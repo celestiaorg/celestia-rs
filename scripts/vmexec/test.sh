@@ -240,6 +240,7 @@ case \$1 in
   create) touch "$C/vms/\$2" ;;
   delete) [ ! -e "$C/fail-delete" ] || exit 1; mv "$C/vms/\$2" "$C/gone/\$2" 2>/dev/null ;;
   build) [ -e "$C/fail-build" ] && exit 1; echo built ;;
+  push) [ "\$4" != /data/follow_provenance.py ] || cp "\$3" "$C/shipped-provenance.py" ;;
   job) echo "\$*" >>"$C/job-calls" ;;
   exec) echo "\$*" >>"$C/exec-calls" ;;
 esac
@@ -277,6 +278,7 @@ refute "ctl failed launch writes no marker"  test -e "$C/bucket/segments/120000/
 eq     "ctl failed launch counts to the cap" 1 "$(cat "$C/bucket/segments/launch-count" 2>/dev/null)"
 mv "$C/fail-build" "$C/gone/fail-build"
 check  "ctl retried launch succeeds"         ctl 'launch 120000 go-snapshots/120000 120000 250000 rs-seg-120000'
+check  "ctl ships its provenance helper to the worker" cmp "$here/segments/follow_provenance.py" "$C/shipped-provenance.py"
 check  "ctl retried launch keeps its VM"     test -e "$C/vms/rs-seg-120000"
 check  "ctl retried launch writes launched"  grep -q 'rs-seg-120000 go-snapshots/120000 120000->250000' "$C/bucket/segments/120000/launched"
 printf '3\n' >"$C/bucket/segments/launch-count"
@@ -376,12 +378,14 @@ exit 0
 EOF
 # ps reports the node's RSS (KiB) for the celestia-rs process.
 printf '#!/bin/bash\n[ "$*" = "-o rss= -C celestia-rs" ] && echo " 4194304"\n' >"$W/bin/ps"
-# pgrep finds "the node": a sleep stands in, so /proc/<pid>/smaps_rollup is real.
+# The provenance watcher identifies the follower. A sleep supplies a real
+# /proc/<pid>/smaps_rollup for the memory reporting test.
 sleep 300 & fake_node=$!
-printf '#!/bin/bash\necho %s\n' "$fake_node" >"$W/bin/pgrep"
-chmod +x "$W/bin/systemctl" "$W/bin/vmx-gcs" "$W/bin/ps" "$W/bin/pgrep"
+cp "$here/segments/seg-watch.sh" "$W/seg-watch.sh"
+printf 'print(%s)\n' "$fake_node" >"$W/follow_provenance.py"
+chmod +x "$W/bin/systemctl" "$W/bin/vmx-gcs" "$W/bin/ps"
 printf 'INFO celestia_rs::follow: resuming height=120000 app_hash=1234\nINFO celestia_rs::follow: followed height=150100 tip=1\n' >"$W/data/home-120000/logs/follow.log"
-PATH=$W/bin:$PATH SEG_DATA=$W/data WATCH_SECS=1 STALL_SECS=2 bash "$here/segments/seg-watch.sh" 120000 250000 >/dev/null 2>&1 &
+PATH=$W/bin:$PATH SEG_DATA=$W/data WATCH_SECS=1 STALL_SECS=2 bash "$W/seg-watch.sh" 120000 250000 >/dev/null 2>&1 &
 wpid=$!
 wait_until 30 test -e "$W/bucket/segments_120000_stalled"
 kill "$wpid" "$fake_node" 2>/dev/null || true
@@ -487,6 +491,11 @@ mkdir -p "$W/bin" "$W/data/home-120000/logs" "$W/bucket"
 printf '#!/bin/bash\necho inactive\n' >"$W/bin/systemctl"
 cat >"$W/bin/vmx-gcs" <<EOF
 #!/bin/bash
+if [[ \$3 == */provenance/* && -e "$W/offline" ]]; then
+  [ -e "$W/first-put" ] && touch "$W/retried"
+  touch "$W/first-put"
+  exit 1
+fi
 [ "\$1" = put ] && cp "\$2" "$W/bucket/\$(echo "\$3" | tr / _)"
 exit 0
 EOF
@@ -496,10 +505,20 @@ PATH=$W/bin:$PATH SEG_DATA=$W/data WATCH_SECS=1 STALL_SECS=600 timeout 30 bash "
 refute "watch rejects unauthenticated final block" test -e "$W/bucket/segments_120000_done"
 check  "watch records missing final header as failure" test -e "$W/bucket/segments_120000_failed"
 printf 'INFO celestia_rs::follow: stop height reached height=250000 verified_header_height=250001\nINFO celestia_rs::follow: follow finished first=120001 last=250000 blocks=130000\n' >"$W/data/home-120000/logs/follow.log"
-PATH=$W/bin:$PATH SEG_DATA=$W/data WATCH_SECS=1 STALL_SECS=600 timeout 30 bash "$here/segments/seg-watch.sh" 120000 250000 >/dev/null 2>&1
+mkdir -p "$W/data/follow-provenance-120000"
+echo '{}' >"$W/data/follow-provenance-120000/pending.json"
+touch "$W/offline"
+PATH=$W/bin:$PATH SEG_DATA=$W/data WATCH_SECS=1 STALL_SECS=600 timeout 30 bash "$here/segments/seg-watch.sh" 120000 250000 >/dev/null 2>&1 &
+wpid=$!
+wait_until 30 test -e "$W/retried"
+refute "watch keeps the worker while a receipt is pending" test -e "$W/bucket/segments_120000_done"
+rm "$W/offline"
+wait "$wpid"
+check "watch publishes the pending receipt" test -e "$W/bucket/rs-replay_120000_provenance_pending.json"
 check  "watch writes done for a finished replay" test -e "$W/bucket/segments_120000_done"
 
 check "bounded and unbounded mainnet wrappers" python3 "$here/test_mainnet_wrappers.py"
+check "preserve running follow executable receipts" python3 -m unittest discover -s "$here/segments" -p test_follow_provenance.py
 check "join authenticated segment ranges" python3 -m unittest discover -s "$here/segments" -p test_coverage.py
 
 echo

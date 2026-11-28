@@ -17,7 +17,10 @@ WATCH_SECS=${WATCH_SECS:-300} STALL_SECS=${STALL_SECS:-600} last_h='' last_chang
 # recorded until both are out, so the markers appear in order. heights.tsv
 # gets the "stalled" reason once, on the poll that detects the stall.
 stall_pend=0 tail_pend=0 resume_pend=0
+helper=$(dirname "$0")/follow_provenance.py
 while true; do
+  published=1
+  pid=$(python3 "$helper" watch "$HOME_DIR") || published=0
   L=$(ls -t $HOME_DIR/logs/*.log 2>/dev/null | head -1)
   h='' observed=''
   if [ -n "$L" ]; then
@@ -59,7 +62,6 @@ while true; do
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "${h:--}" "$a" "$HOST" "$reason" "${rss:--}" >> $T
   # Memory breakdown of the follow process (KiB): smaps_rollup Rss and
   # Anonymous, status RssAnon/RssFile/VmHWM and the thread count.
-  pid=$(pgrep -f 'celestia-rs follow' | head -1)
   if [ -n "$pid" ] && [ -r /proc/$pid/smaps_rollup ]; then
     printf '%s\t%s\t%s%s\n' "$(date +%s)" "${h:--}" \
       "$(awk '$1 ~ /^(Rss|Anonymous):$/ {k=$1; sub(/:$/, "", k); printf "%s=%s ", k, $2}' /proc/$pid/smaps_rollup)" \
@@ -91,6 +93,8 @@ while true; do
   # deliberate restart (stop, then start again) shows it down for one.
   if [ "$a" = active ] || [ "$a" = activating ]; then down=0; else down=$((${down:-0} + 1)); fi
   if [ "$down" -ge 2 ]; then
+    # The controller deletes workers as soon as it sees a terminal marker.
+    [ "$published" = 1 ] || { sleep "$WATCH_SECS"; continue; }
     [ -n "$L" ] && { tail -n 300 "$L" > $DATA/stop-tail.log; vmx-gcs put $DATA/stop-tail.log rs-replay/$SEG/stop-tail-$HOST.log; }
     if ls -d $HOME_DIR/follow-diagnostics/* >/dev/null 2>&1; then
       tar -czf $DATA/diag.tgz -C $HOME_DIR follow-diagnostics && vmx-gcs put $DATA/diag.tgz rs-replay/$SEG/diagnostics-$HOST.tgz

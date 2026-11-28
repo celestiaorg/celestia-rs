@@ -75,6 +75,7 @@ launch() { # launch SEG SRC START STOP NAME
   [ -n "$ref" ] && pin=" && git -C /opt/celestia-rs fetch -q origin $ref && git -C /opt/celestia-rs checkout -q --force $ref"
   if ! { $V exec "$name" -- "git clone -q --depth 1 https://github.com/celestiaorg/celestia-rs /opt/celestia-rs$pin && git -C /opt/celestia-rs log -1 --format='%H %s'" &&
     prepare_binary "$name" "$ref" &&
+    $V push "$name" "$here/follow_provenance.py" /data/follow_provenance.py >/dev/null &&
     $V push "$name" "$here/seg-vm.sh" /data/seg-vm.sh >/dev/null && $V push "$name" "$here/seg-watch.sh" /data/seg-watch.sh >/dev/null &&
     $V job "$name" start seg --interval 300 --status-cmd 'L=$(ls -t /data/home-*/logs/*.log 2>/dev/null | head -1); [ -n "$L" ] && grep -E "restored|followed height|ERROR|diverg" $L | tail -n 2 | cut -c1-250' -- env SEG_EXTRA_RPC="${SEG_EXTRA_RPC:-}" bash /data/seg-vm.sh "$seg" "$src" "$start" "$stop" &&
     $V job "$name" start segwatch --interval 600 --status-cmd "tail -n 2 /data/heights-$seg.tsv" -- bash /data/seg-watch.sh "$seg" "$stop"; }; then

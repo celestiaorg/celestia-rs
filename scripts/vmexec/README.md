@@ -113,6 +113,12 @@ height (`rs-snapshots/<H>/`, from the P2P genesis run) is also checked
 with `celestia-rs compare-snapshots` (`rs-replay/<H>/compare-<H>.txt`).
 Stop the controller with `touch /var/lib/vmexec/controller-stop` on its VM.
 
+Each follow invocation publishes its running executable's SHA-256, embedded
+version and commit, worker checkout commit, observation time, and log name to
+`rs-replay/<H>/provenance/<worker>-<boot-id>-<pid>-<start-ticks>.json`.
+The launcher reads the executable through Linux procfs. The watcher retries
+pending receipts before publishing the segment's terminal marker.
+
 By default each worker builds the checked-out source. To reuse a measured
 Linux AMD64 binary, upload it to `bin/<full-commit>/celestia-rs-linux-amd64`
 in the bucket. Set `SEG_BINARY_REF` to the full commit and
