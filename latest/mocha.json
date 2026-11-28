@@ -1,18 +1,18 @@
 {
   "network": "mocha",
   "chain_id": "mocha-5",
-  "crawled_at": 1795826759,
+  "crawled_at": 1795880446,
   "duration_secs": 83,
   "summary": {
-    "reachable": 114,
-    "direct": 43,
+    "reachable": 117,
+    "direct": 53,
     "rust": 0,
-    "go": 113,
+    "go": 116,
     "unknown": 1,
-    "unreachable": 3844,
+    "unreachable": 3830,
     "versions": {
       "0.0.1": 1,
-      "0.38.17": 113
+      "0.38.17": 116
     },
     "app_releases": {
       "11.0.0-mocha": 6
@@ -90,7 +90,7 @@
       "implementation": "go",
       "moniker": "chainsafe-mocha-5-fullnode-03",
       "app_version": 10,
-      "source": "rpc"
+      "source": "p2p"
     },
     {
       "id": "0df16b033524cd5389ec5b01b13969118654f810",
@@ -154,7 +154,7 @@
       "implementation": "go",
       "moniker": "Anon",
       "app_version": 10,
-      "source": "p2p"
+      "source": "rpc"
     },
     {
       "id": "296215dd0454853c46dcc81856d686d17cb9cabd",
@@ -178,7 +178,7 @@
       "implementation": "go",
       "moniker": "da-proxy-rpc-pruned-1-mocha-5",
       "app_version": 10,
-      "source": "rpc"
+      "source": "p2p"
     },
     {
       "id": "3329e50c8e59bf9f13deee9019b18bf2ad77141f",
@@ -210,6 +210,14 @@
       "implementation": "go",
       "moniker": "huginn-mfnode",
       "app_version": 10,
+      "source": "p2p"
+    },
+    {
+      "id": "3aa440b938dd8e23c629da9f8b2be85e83048dc2",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "block-pro",
+      "app_version": 11,
       "source": "p2p"
     },
     {
@@ -307,7 +315,7 @@
       "implementation": "go",
       "moniker": "P-OPS Team",
       "app_version": 10,
-      "source": "rpc"
+      "source": "p2p"
     },
     {
       "id": "529379c091043375e9437d1562ff98ba8224802b",
@@ -403,6 +411,14 @@
       "implementation": "go",
       "moniker": "binary-builders",
       "app_version": 11,
+      "source": "p2p"
+    },
+    {
+      "id": "7414f624542e1a44c97237d098932a281205f8ba",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "celestia-cb-01",
+      "app_version": 11,
       "source": "rpc"
     },
     {
@@ -412,6 +428,14 @@
       "moniker": "PathrockNetwork",
       "app_version": 10,
       "source": "rpc"
+    },
+    {
+      "id": "7bfeb36f013e1030f0e8e2987540a86d2576e90a",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "PPBCN Validator",
+      "app_version": 10,
+      "source": "p2p"
     },
     {
       "id": "7d01511554a7997d5d51ab5822a681429a2ba4a0",
@@ -451,7 +475,7 @@
       "implementation": "go",
       "moniker": "bitszn_1",
       "app_version": 10,
-      "source": "rpc"
+      "source": "p2p"
     },
     {
       "id": "8b39812121d03a311d098163182438cbbe4d28d3",
@@ -523,7 +547,7 @@
       "implementation": "go",
       "moniker": "qubelabs-snap",
       "app_version": 10,
-      "source": "p2p"
+      "source": "rpc"
     },
     {
       "id": "a108f6231ff4dcbda876c781151fe81d72189762",
@@ -532,14 +556,6 @@
       "moniker": "231451615e0c3f34cb",
       "app_version": 11,
       "source": "p2p"
-    },
-    {
-      "id": "a2eb07cd861baecd314361eb68432d6c9796c789",
-      "version": "0.38.17",
-      "implementation": "go",
-      "moniker": "celestia-cb-01",
-      "app_version": 11,
-      "source": "rpc"
     },
     {
       "id": "a5573cbdee73370fae11a7223f8814cf1128a43d",
@@ -566,6 +582,14 @@
       "source": "rpc"
     },
     {
+      "id": "a98484ac9cb8235bd6a65cdf7648107e3d14dab4",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "kjnodes-testnet-backup",
+      "app_version": 11,
+      "source": "p2p"
+    },
+    {
       "id": "a9bf63542f6b312d825089474a59f10513799ba9",
       "version": "0.38.17",
       "implementation": "go",
@@ -587,7 +611,7 @@
       "implementation": "go",
       "moniker": "Qubelabs",
       "app_version": 10,
-      "source": "rpc"
+      "source": "p2p"
     },
     {
       "id": "ada3f7ee8e8e9c5ccaede94299f9ea8573058c59",
@@ -627,7 +651,7 @@
       "implementation": "go",
       "moniker": "da-proxy-rpc-2-mocha",
       "app_version": 10,
-      "source": "rpc"
+      "source": "p2p"
     },
     {
       "id": "b402fe40f3474e9e208840702e1b7aa37f2edc4b",
@@ -710,7 +734,7 @@
       "implementation": "go",
       "moniker": "kynraze-rpc",
       "app_version": 10,
-      "source": "rpc"
+      "source": "p2p"
     },
     {
       "id": "d0a7c079da963d97f5cdf498e2fdf29d194ec8c8",
@@ -855,7 +879,7 @@
       "implementation": "go",
       "moniker": "BlackNodes",
       "app_version": 11,
-      "source": "rpc"
+      "source": "p2p"
     },
     {
       "id": "f3d70ac8112c74f1ac98578dd1cc8861b5055730",
