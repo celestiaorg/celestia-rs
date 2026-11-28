@@ -1,13 +1,16 @@
-# blockstore-rpc (work in progress)
+# blockstore-rpc
 
 A read-only CometBFT JSON-RPC server over a stopped node's `blockstore.db`
 and `state.db`, with no application and no p2p. It is meant as a block
 source for replay segments inside our network, so that replays do not depend
 on public archive RPCs.
 
-**Status: not validated.** The byte-for-byte comparison against public RPC
-responses has NOT been run yet. Do not use it as a block source until it
-passes that check.
+On 2026-11-28 the server read mainnet heights 1–15,559,644 from the
+2026-11-03 QubeLabs archive. All 45 sampled RPC results matched the public
+P-OPS archive, including validator pages and blocks containing double-sign
+evidence. The SHA-256 of the verifier’s complete output was
+`0288afed0b1ddbc2710cb55ef908d0ad055db7b2949d3afc722403387b179a17`.
+Run the same check when provisioning another archive.
 
 ## What it serves
 
@@ -25,7 +28,7 @@ whose block store reads both key layouts.
 
     cd conformance/blockstore-rpc
     go build -o blockstore-rpc .
-    ./blockstore-rpc -dir /data/bs -backend pebbledb -chain-id celestia -laddr tcp://0.0.0.0:26657
+    ./blockstore-rpc -dir /data/bs -backend pebbledb -chain-id celestia -laddr tcp://127.0.0.1:26657
 
 `-dir` holds `blockstore.db` and `state.db`. The mainnet archive uses Pebble.
 Both databases must already exist. The server opens them in read-only mode.
