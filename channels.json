@@ -20,8 +20,14 @@
       "tag": null
     },
     "mocha": {
-      "history": [],
-      "tag": null
+      "history": [
+        {
+          "at": "2026-11-29T10:39:49Z",
+          "by": "promote",
+          "tag": "v0.1.0"
+        }
+      ],
+      "tag": "v0.1.0"
     }
   },
   "frozen": [],
