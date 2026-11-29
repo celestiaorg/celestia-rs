@@ -433,6 +433,39 @@ fn sync(client: &mut Node, reactor: &Reactor) -> blocksync::SyncOutcome {
 }
 
 #[test]
+fn restart_from_snapshot_requires_its_signed_commit() {
+    let (_, source, _) = chain(3, 0);
+    let state = &source.state;
+    let height = state.last_block_height;
+    let store = BlockStore::new(Arc::new(MemBackend::new())).unwrap();
+    let ss = StateStore::new(Arc::new(MemBackend::new()));
+    ss.bootstrap(state).unwrap();
+    let open = |state: &State| {
+        Reactor::new(
+            state,
+            store.clone(),
+            ss.clone(),
+            0,
+            ReactorOptions::default(),
+        )
+    };
+
+    assert!(open(state).is_err());
+    let commit = source.bs.load_seen_commit(height).unwrap().unwrap();
+    let mut invalid = commit.clone();
+    invalid.signatures[0].signature[0] ^= 1;
+    store.save_seen_commit(height, &invalid).unwrap();
+    assert!(open(state).is_err());
+
+    store.save_seen_commit(height, &commit).unwrap();
+    let mut different_block = state.clone();
+    different_block.last_block_id.hash[0] ^= 1;
+    assert!(open(&different_block).is_err());
+    assert_eq!(open(state).unwrap().pool().height(), height + 1);
+    assert_eq!(store.height(), 0);
+}
+
+#[test]
 fn syncs_chain_and_switches_to_consensus() {
     let (g, server, _) = chain(30, 0);
     let mut client = open_node(&g, TestApp::default());

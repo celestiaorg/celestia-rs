@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ctypes::Evidence;
@@ -112,6 +112,7 @@ pub struct Reactor {
     pool: Pool,
     peers: Mutex<HashMap<String, PeerRoutine>>,
     running: AtomicBool,
+    gossip_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl std::fmt::Debug for Reactor {
@@ -128,6 +129,7 @@ impl Reactor {
             pool,
             peers: Mutex::new(HashMap::new()),
             running: AtomicBool::new(false),
+            gossip_thread: Mutex::new(None),
         }
     }
 
@@ -293,17 +295,39 @@ impl p2p::Reactor for Reactor {
     }
 
     fn on_start(self: Arc<Self>) -> Result<(), String> {
+        let mut worker = self
+            .gossip_thread
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if worker.is_some() {
+            return Ok(());
+        }
         self.running.store(true, Ordering::SeqCst);
         let me = Arc::clone(&self);
-        std::thread::Builder::new()
-            .name("evidence-gossip".into())
-            .spawn(move || me.gossip_routine())
-            .map_err(|e| e.to_string())?;
+        *worker = Some(
+            std::thread::Builder::new()
+                .name("evidence-gossip".into())
+                .spawn(move || me.gossip_routine())
+                .map_err(|e| {
+                    self.running.store(false, Ordering::SeqCst);
+                    e.to_string()
+                })?,
+        );
         Ok(())
     }
 
     fn on_stop(&self) {
+        let mut worker = self
+            .gossip_thread
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         self.running.store(false, Ordering::SeqCst);
+        // Release the worker's evidence pool before the node closes its databases.
+        if let Some(handle) = worker.take()
+            && handle.join().is_err()
+        {
+            tracing::error!("evidence gossip thread panicked");
+        }
     }
 
     fn add_peer(&self, peer: &Arc<Peer>) {
