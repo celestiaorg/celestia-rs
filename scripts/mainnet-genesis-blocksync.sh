@@ -2,12 +2,12 @@
 # Block sync Celestia mainnet from genesis over P2P (no state sync).
 #
 # Usage:
-#   ARCHIVE_PEERS=<id>@<host>:<port>[,...] scripts/mainnet-genesis-blocksync.sh [stop-height]
+#   scripts/mainnet-genesis-blocksync.sh [stop-height]
 #
 # Environment:
-#   ARCHIVE_PEERS    required: persistent peers whose block store starts at
-#                    height 1 (archive nodes); pruned peers cannot serve
-#                    the early heights and are skipped by block sync.
+#   ARCHIVE_PEERS    optional: override the home's persistent peers with a
+#                    comma-separated list of id@host:port. At least one
+#                    connected peer must retain the next block you need.
 #   CELESTIA_RS_BIN  binary (default: celestia-rs on PATH)
 #   CELESTIA_RS_HOME node home (default: ~/.celestia-rs/mainnet-genesis)
 #   KEEP_ALL_BLOCKS  1 = min-retain-blocks 0 (serve history to others; disk grows)
@@ -23,7 +23,6 @@ BIN=${CELESTIA_RS_BIN:-celestia-rs}
 HOME_DIR=${CELESTIA_RS_HOME:-$HOME/.celestia-rs/mainnet-genesis}
 STOP=${1:-0}
 REF=${REFERENCE_RPC:-https://rpc.celestia.pops.one}
-[[ -n ${ARCHIVE_PEERS:-} ]] || { echo "set ARCHIVE_PEERS to archive peers (id@host:port,...)" >&2; exit 2; }
 [[ $STOP =~ ^[0-9]+$ ]] || { echo "stop height must be a number" >&2; exit 2; }
 
 ulimit -n 65536 2>/dev/null || echo "warning: could not raise the open-files limit" >&2
@@ -43,7 +42,10 @@ log=$HOME_DIR/logs/blocksync-$(date -u +%Y%m%dT%H%M%SZ).log
 echo "logging to $log (progress: grep 'Block Sync Rate')"
 # No --statesync-rpc-servers: a fresh home block-syncs from genesis.
 # Restarting this script resumes from the last committed height.
-command=("$BIN" start --home "$HOME_DIR" --p2p.persistent_peers "$ARCHIVE_PEERS" --stop-at-height "$STOP")
+command=("$BIN" start --home "$HOME_DIR" --stop-at-height "$STOP")
+if [[ -n ${ARCHIVE_PEERS:-} ]]; then
+  command+=(--p2p.persistent_peers "$ARCHIVE_PEERS")
+fi
 # A bounded run needs the plain INFO stop record even with a quiet
 # RUST_LOG or a JSON log_format in the existing home.
 if [[ $STOP =~ [1-9] ]]; then

@@ -22,6 +22,7 @@ class MainnetWrappers(unittest.TestCase):
 # Simulate a home configured for JSON and a caller suppressing INFO.
 case " $* " in *' --log_format plain '*) format=plain;; *) format=json;; esac
 echo "$RUST_LOG $format" > "$CELESTIA_RS_HOME/settings"
+printf '%s\\n' "$@" > "$CELESTIA_RS_HOME/arguments"
 if [[ $RUST_LOG = info && $format = plain ]]; then
     printf '%s\\n' "$MOCK_RECORD"
 fi
@@ -29,10 +30,14 @@ exit "$MOCK_STATUS"
 """)
         self.binary.chmod(0o755)
 
-    def invoke(self, mode, stop, record="", status=0):
+    def invoke(self, mode, stop, record="", status=0, peers=None):
         env = dict(os.environ, RUST_LOG="warn", CELESTIA_RS_BIN=str(self.binary),
-                   CELESTIA_RS_HOME=str(self.home), ARCHIVE_PEERS="peer",
+                   CELESTIA_RS_HOME=str(self.home),
                    RPC="http://localhost", MOCK_RECORD=record, MOCK_STATUS=str(status))
+        if peers is None:
+            env.pop("ARCHIVE_PEERS", None)
+        else:
+            env["ARCHIVE_PEERS"] = peers
         if mode == "follow":
             args = [SCRIPTS / "mainnet-snapshot-follow.sh", self.home / "snap", "5", stop]
         else:
@@ -65,6 +70,17 @@ exit "$MOCK_STATUS"
                 self.assertEqual(result.returncode, expected, result.stderr)
                 if height:
                     self.assertIn(f"its header commits the app hash for height {height - 1}", result.stdout)
+
+    def test_block_sync_peer_override(self):
+        for peers in (None, "", "first@host:1,second@host:2"):
+            with self.subTest(peers=peers):
+                result = self.invoke("p2p", "0", peers=peers)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                args = (self.home / "arguments").read_text().splitlines()
+                if peers:
+                    self.assertEqual(args[args.index("--p2p.persistent_peers") + 1], peers)
+                else:
+                    self.assertNotIn("--p2p.persistent_peers", args)
 
     def test_unbounded_runs_and_process_errors(self):
         for mode in ("follow", "p2p"):

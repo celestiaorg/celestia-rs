@@ -1220,16 +1220,22 @@ canonical genesis (app version 1, executed by the Cosmos SDK v0.46
 legacy driver) and block-syncs every height from peers.
 
 ```sh
-celestia-rs init genesis-sync --network mainnet --home ~/.celestia-rs/mainnet-genesis
-# Optional: no snapshots while catching up; keep every block to serve
-# history to other nodes (needs much more disk).
-sed -i 's/^snapshot-interval = .*/snapshot-interval = 0/' ~/.celestia-rs/mainnet-genesis/config/app.toml
-celestia-rs start --home ~/.celestia-rs/mainnet-genesis \
-  --p2p.persistent_peers <id>@<archive-host>:26656 [--stop-at-height 120000]
+H=~/.celestia-rs/mainnet-genesis
+celestia-rs init genesis-sync --network mainnet --home "$H"
+celestia-rs start --home "$H"
 ```
 
-`scripts/mainnet-genesis-blocksync.sh` does the same on a VM
-(`ARCHIVE_PEERS=… scripts/mainnet-genesis-blocksync.sh [stop-height]`).
+At least one connected peer must retain the next block. If discovery finds
+only pruned peers, pass `--p2p.persistent_peers "$ARCHIVE_PEERS"` to `start`,
+with `ARCHIVE_PEERS` set to a comma-separated list of archive peers in
+`id@host:port` format. To resume, run `start` again with the same home.
+For a bounded check, add `--stop-at-height 120000`. Header 120,000 commits
+the application's result for block 119,999.
+
+On a VM, `scripts/mainnet-genesis-blocksync.sh [stop-height]` initializes
+the home on its first run and uses its configured peers. Set `ARCHIVE_PEERS`
+to override its persistent peers. To retain every block for other nodes,
+set `KEEP_ALL_BLOCKS=1` on the first run and provision archival storage.
 
 If your P2P peers prune early blocks, you can execute mainnet from genesis
 over public archive RPCs. Initialize an empty home once.
