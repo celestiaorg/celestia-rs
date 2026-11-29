@@ -6,6 +6,9 @@ on the November 24 candidate `43ba527cce4425c2aea63f1165eb5d3c086f78d3`.
 The historical mainnet v9 era and Mocha heights 1,001–1,082,620 still need
 execution receipts on that candidate. All ranges are inclusive.
 
+For subsequent mainnet support and verification across the historical
+upgrades, see the [November 29 mainnet replay evidence](evidence/mainnet-genesis-replay-2026-11-29/README.md).
+
 ## Earlier runs
 
 | Chain | Documented run | Source snapshot | Recorded comparison | Retained run artifact and candidate identity |
@@ -128,7 +131,7 @@ their first heights. The state before the v9 window has the same 25 stores
 that celestia-rs mounts and no pending plan. It is the one window from 2 to
 9 where a checkpoint would test execution parity.
 
-Consequences for operator-facing claims:
+Consequences for the November 24 candidate:
 
 - **Replay from genesis is not supported.** celestia-rs has no state
   machine for app versions 1 to 8 and cannot cross their upgrades.

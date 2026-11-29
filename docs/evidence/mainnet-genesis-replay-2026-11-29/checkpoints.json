@@ -1,0 +1,1108 @@
+[
+  {
+    "executed_height": 120000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "CFD8789CD34681EE1B82928607C792FF3DD66B5E51115F241D6C07B56BE29F09",
+      "block_id": "FDD545B75BD80A4ADF18F9DDE5C3C12BEC37A77D99CD010F9C8A77A0D0FE0C57",
+      "height": 120001,
+      "last_results_hash": "F65DE26692033E924DD7F626DB3FE06EF721ACE78C1550F7B718422F41A4485D",
+      "previous_block_id": "99F12CEEFE15DDF6A6C806455918410ACE6584B99049D664478D337F4702A3C4",
+      "signed_power": 398118803,
+      "total_power": 398118803,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 200000,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "AC9D1124C4CF41E65D15BCCF1833BB9015C34E2528C6E8BBFB14111B98254E2E",
+      "block_id": "F458E86D1106D1A2B2BAE65FB3A950838A6EFFABCD8C7BAB7D0EEFBB78DBDC84",
+      "height": 200001,
+      "last_results_hash": "5D6096D685BFBB27EFD2EF851936D115583C7CFA7FBF1AC683117EC76E360EBE",
+      "previous_block_id": "E142BC2F4337580C38910F01D60E21AEB663B72F71A34A8ACF37510FBFB707BF",
+      "signed_power": 439532734,
+      "total_power": 439532734,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 250000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "383EEB3296F68BE761E886F159A93342AE1A3B3C4F8E54B86883E98CABFB23CD",
+      "block_id": "4DEDC5EF39169324E7E0FDCE036EF9C76430B319D543700D4C4012221ADC477D",
+      "height": 250001,
+      "last_results_hash": "259F142631C3A0EAE6F3AA95DC155B5207916868E73711F94EA3279D5354A5DF",
+      "previous_block_id": "03B4779B8ACA861E18ABAD1E6529CD8781405896AFB472B6DBC84FE4F0B41AA3",
+      "signed_power": 446472272,
+      "total_power": 446472272,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 350000,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "47E539F7FAF740F4E198DC22E715A01EDBF61A1A0B194563F50E2C8326B6C9D4",
+      "block_id": "753651B310E2A0234F0CEAE267402BB4BC79B5C2BE2A7C75093E0939EC1459FD",
+      "height": 350001,
+      "last_results_hash": "A1D814DF851AB415D0C92D8C8606964289965EA3495FBA4B95AA4EDFFD786233",
+      "previous_block_id": "9415565DC9DDF60F637F3A2BDA086D216BE0B8E0E2ACEDC2D71D1AA2035FB805",
+      "signed_power": 464503480,
+      "total_power": 465325847,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 500000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "ABC62AA2A2ECE45B0F8F4E0F208365808F6EA6BB94D6881CB00C9198304EDF90",
+      "block_id": "C19A6660B39162A00CCC2CD43E0A2B184E25B05A2D8E2BDC4FA8DE5F577B14BE",
+      "height": 500001,
+      "last_results_hash": "EBEC7A5E0B4347620D52D68C167BDF56C7BAF27B9002F7CDAEDB88946B48A3AC",
+      "previous_block_id": "7C552D6A44B7298A3AAAD7D29CFC76A38412DB65B4DE1DE529A6979894B48A33",
+      "signed_power": 478382083,
+      "total_power": 482320638,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 700000,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "253BAE87A9FEC01CA23B98E2F8E4AA56BCC037BFFD42F93A4824D2D80A417D1A",
+      "block_id": "A9C8E5C33EA9C7B30C2A31B14CA519E4F0A04A0701EBC7F2E4367E104E593390",
+      "height": 700001,
+      "last_results_hash": "3B71FFE8C25684168B83782D636CF96AC5C221E013592713CD073F68AA37C8BE",
+      "previous_block_id": "72A9EA817C5E35B899E3DAB41FBD8EF5E84FFFA895E9F222C59E4F1F594E0FDD",
+      "signed_power": 531340846,
+      "total_power": 531340846,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 750000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "168599FF28A804CF6C35CCA39BBF14CD9EC2B4319B685EF45851FFB2FDE7342A",
+      "block_id": "97508F902CADB1017C3D8A1D772506BA00D9501EF3E0545CAEF6BEDD42829857",
+      "height": 750001,
+      "last_results_hash": "547DC42A9D956C93E51EE13FB0B52D7E99C1A40A7A7829435BFC01A17FF7F9C5",
+      "previous_block_id": "D4D085C841B780FCC93FE5A45B1D578B8F8B7EBAF024E2B03E18B783DB79F3EE",
+      "signed_power": 527084590,
+      "total_power": 527084590,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 1000000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "6AB34E21B1AC7D05C7D09A18D3DDA761426E28BE220452E8E7B12295FB85D1D6",
+      "block_id": "81A58E369AF35D76123FE53B241F931CED9FB4D97D14C81C0ED585DCF1AEF139",
+      "height": 1000001,
+      "last_results_hash": "36721B1A49FE2D9B637D20FBE1F91A867164183F5CCD1250CE1540801036E333",
+      "previous_block_id": "D48123AB044E17B59C9950BBF2B6201FD1327A3D497024BC3C14E290029853FE",
+      "signed_power": 543631919,
+      "total_power": 543631919,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 1150000,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "B0D9C9DEF24A20ABF74DBE09E4C4EA36A78F55ED2ABB9C5391DE9019CA17247D",
+      "block_id": "0D3D058C7A61E75D2B2F4E3F7B223E70C2037C7AF34779999A1221528908F7BA",
+      "height": 1150001,
+      "last_results_hash": "418D65F0D592D9170061C6745209B1FE972FEC767AF635821FE52013E7FE27BD",
+      "previous_block_id": "4EFEC1F9A2788411C536961A73AEB7B83E8EE712FDEE66A3A04B2CFE10C13EA6",
+      "signed_power": 563021506,
+      "total_power": 563021506,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 1250000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "B5882085A355F5364F3BFD37192B32BB21BE27E8DA8C55E45F11928BF65FB6FD",
+      "block_id": "A5AD7B64686A30947815827646BFEEC03134F24F9CF2798A4F43F2D4CBEAF72D",
+      "height": 1250001,
+      "last_results_hash": "76B72B2E6053A5CDBC01EB3FE633AAF414BAF8DA2D22DBB6D2C63D8DE8676312",
+      "previous_block_id": "A0A3FF749C0362CB6E7B6FE1EEEA0214AF4DB2B56CEBF5B208F3AB4D2D977100",
+      "signed_power": 695375425,
+      "total_power": 695375425,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 1300000,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "07B3F5FF0C28E50085D1486681093F3682ED914CDA7EF835AB6390FB6686AA83",
+      "block_id": "8053DD4009CD8AB127B609AF4A52EE86BA1BEE5A114CE052D3171CDC46EB4BB8",
+      "height": 1300001,
+      "last_results_hash": "857F608CCF77E795F1477E380E225AD62B185FD65771BD3B7EF4518637345022",
+      "previous_block_id": "A9000062DFACC3E12465F3BE4212279B34562A651367C3D0CD8604AFA578833F",
+      "signed_power": 696268477,
+      "total_power": 696268477,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 1500000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "A4650BA597E66B4289F610B0219C3003E5A3DD010BEB0369C945B05294680833",
+      "block_id": "E07B34F7E412FA358F67D50E60B5066CD5B935B9CFE3978B1EFD1D69935ECCA2",
+      "height": 1500001,
+      "last_results_hash": "B4089CD06CD7EC016CF69EADAE063FBEDF796FF2EB0F4A99AA0FDC8D743281E0",
+      "previous_block_id": "AA2D255CABB72BDE8E238AC614312BBA7F328845D845422029A1EC694DDC9558",
+      "signed_power": 724599117,
+      "total_power": 724599117,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 1550000,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "11BF33A6007DD4E2DDD3EA8CCFF2CFF90285D2E6D9C616A0DA56F6C7A6FFB454",
+      "block_id": "F9FCE846034F54C34BFE0D198B884C1B71A464D3E59D79F622AEA7F3DBFD43F8",
+      "height": 1550001,
+      "last_results_hash": "DD4B0BCB9B53F2F1FC032864E56C8183A5C22EE7DCC36480D5BDB9AC4B5D5631",
+      "previous_block_id": "F439F3855093486AE4C6AAAE8E7225481625D78D9FA2574521EFE7C1DD7DADA6",
+      "signed_power": 725096488,
+      "total_power": 725096488,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 1750000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "822C9B6AC2A7448AC0DAD3E8F7228F494ADFB53BC81F0AACDE32D725E71AA708",
+      "block_id": "BA1CB5DB46B585268CEEC374706404E396E081CD22C8FA2552F4CB1AA0750544",
+      "height": 1750001,
+      "last_results_hash": "03F0693AED469CE8AC610476E2C27C8886F668BEC5909103A3DC3AEC6EA64815",
+      "previous_block_id": "2EE17350E7F837E4ECD7C6F5E07A19A0A3D4573C3A3988273E465E9AB941D123",
+      "signed_power": 726739217,
+      "total_power": 726739217,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 1850000,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "17C9142584909B1AB7FDB53D765B37C1B66831639556CB9ABE6666F1AC9503FB",
+      "block_id": "93B38833A3FCA4B1A61D31CD768BC7E7258A8339D6F6E7F7C979503304ECF83B",
+      "height": 1850001,
+      "last_results_hash": "B577EE0103E27D4D922BFFD849CF6E0E2D53FAABC0FA32035D48CDDF02B88DCD",
+      "previous_block_id": "D9B093009666F94346EFEA53B54DB85BAC2B0FB47BC10CDE242F1EFB56830BFC",
+      "signed_power": 725340391,
+      "total_power": 725340391,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 2000000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "6B62C860B30BBC2A2F92D134A584DF68340E0485EB565D2AAFF7FDE188E1FB9F",
+      "block_id": "36E85D5ECA2F00352A208E9F7C2F33363A376EAEE19A977632251E2FF158A0C2",
+      "height": 2000001,
+      "last_results_hash": "72EEA06E151A997122F473AB8526F216F153B7262E2A9F73E8CF0049FC8F970D",
+      "previous_block_id": "62FA31ADD5A66792AF60A0E2BB619797B55290B88C93126AC0255D031738090D",
+      "signed_power": 725856067,
+      "total_power": 725856067,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 2100000,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "47E944E6B4C27F5E3BB0B140171F2114050EE6E421FD631C6A8ED66B8F7E9918",
+      "block_id": "101A4A55EBA873EC5E581067BFFB392F837C57E233C7A22448E3D04FAA9A1C13",
+      "height": 2100001,
+      "last_results_hash": "94EAA49360019EF78006680D693A5E4BFC4359FDABD6709F0B826DC709C72D45",
+      "previous_block_id": "EA86E9CA2349D5F8F6BE691A58F6BD9FB73068AD94620D1512F28CE3742336A2",
+      "signed_power": 770390251,
+      "total_power": 770390251,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 2250000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "29E991578546F345258696A4A5C7AB61D1B4C1364F22EB5E965244EED22B0FBA",
+      "block_id": "0BDF5D62FBBEF3BB1F60D679DF1BA0A88220A4A92AA8C8F4B57DA8A2BD9418B1",
+      "height": 2250001,
+      "last_results_hash": "D622944687CC707F83C31C0BF0936C4A8E79561009B36FE6791A6935CB3413EF",
+      "previous_block_id": "222B6753C01E38122137F1DD1B5471299EB0891E14AB3B330C1783806A9A40A5",
+      "signed_power": 784443958,
+      "total_power": 784443958,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 2350000,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "11E9A07EC9D8AFAA7E7E756ED775BD4949E8F84D3C4EE5926CE5191955A4E2B3",
+      "block_id": "03C4C47B33D93CF5FB257650FFA7F9F9035AB187EB45CD1533DCD415AC6ED69B",
+      "height": 2350001,
+      "last_results_hash": "944DB80C0B261AAC4295DBA425217862D55C397C5504EEC499DE3F254CFDE30B",
+      "previous_block_id": "2792B4D81333A53F8A9B15040530D9431253D8834F6FAB05B3A3EEE4766BC501",
+      "signed_power": 785285717,
+      "total_power": 785285717,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 2371494,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "84E65A07297A9E40942E23F5907274A243CB16092E3B250B66C5058A276CCB84",
+      "block_id": "0653E694EBF939299CC5781E855572098D5F8C8381EE8374F4AE2DF592BD085D",
+      "height": 2371495,
+      "last_results_hash": "D585CA4EA62A39C9FFD60EEB87E5C7589409950BF580DAFE6D55938D136FD434",
+      "previous_block_id": "6C932326F0EC34B30228FE65A5C4A4AB37C6077A6FA111645103F4C17C3C5545",
+      "signed_power": 669705658,
+      "total_power": 785764008,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 2450000,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "58A305E7D01B3697F65A15B31E5C70AD1039C739320F1372F21F88CED463C2FA",
+      "block_id": "8871042AB7900FA9EC69CA2F31BA4D335DB50A3355E85F0D3DBFD3303B5126D4",
+      "height": 2450001,
+      "last_results_hash": "C724E63971E08067C37B7F426C9FB168A9751FB74C99A2DB8ECE86CF077CDD9F",
+      "previous_block_id": "B2E7C8F933FAA76B346045F8822148F44F584C5F6D97AC4CE074A075B453035A",
+      "signed_power": 789267316,
+      "total_power": 789267316,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 2500000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "94F0C12B0050EE1644F91D7D34C277918F9FB0693079F4BD631278DBF7104612",
+      "block_id": "D40819D6746182A1EB2214733B228DD2FAF90C706323D1FA3E6222D112035828",
+      "height": 2500001,
+      "last_results_hash": "B54A3A1484871E8D253749B0E51AB208238EA4BB61E1363A94CD600AEC6830BB",
+      "previous_block_id": "02F5FF93FBF197FFB271496D98E2F524CE15C12696C161E42D20955311F6E0F6",
+      "signed_power": 780501384,
+      "total_power": 780501384,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 2600000,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "1BBBAAE65CE5B18F892C9319D6C27C2EED9AB14CFE55FA8C707368F69462F1D7",
+      "block_id": "6BE1DDFC87146DAE95355B81E33E7A678DFB6C419AF4C6FEDB16B6C4B64C7DE6",
+      "height": 2600001,
+      "last_results_hash": "C459D3C530A8104B41A01826B9CBCAB2074BC7D5275118AEBA89F87D73415F08",
+      "previous_block_id": "0CE1B597DD0B6472F7F52D82D7BBBA2E370C08F9CE7BCC19E950D49B127BE89A",
+      "signed_power": 735511389,
+      "total_power": 743511415,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 2750000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "DB208D406E5F6A2F00FC78EE6F27AAD46543397C4EDEB0D87AB7AAD5EA60826A",
+      "block_id": "65EA30A34022BBD6AACC894F24A1DDDA447FDF2602308CE64225883FA0D6C4AB",
+      "height": 2750001,
+      "last_results_hash": "C9F77FA4916319040C8A2E972958299774DFEB4FB7E2105CAB58B692F5DB5C73",
+      "previous_block_id": "F9EF7779AB880974472BF8BCB208057BEE0519BEF5411A975BAA9D61C9551C0C",
+      "signed_power": 717497896,
+      "total_power": 725499370,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 2850000,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "F20D51F054795717D2EF6B44A3F3BB87A96BFB11DAC1E8155924FA5ADEAD1361",
+      "block_id": "1A0602F9CB69B0A208DEB314541D53A66C3F38B887F5C8B647647B37BE3A09C8",
+      "height": 2850001,
+      "last_results_hash": "49AE397B71B7FF1A1ECAA0D99BD181E9474BE6FBAF58A2D39A7CB0A80519D084",
+      "previous_block_id": "5058D7064648285A9DA7929FDE9F59741412E69677FE6010B3E8E90668C915E0",
+      "signed_power": 710422521,
+      "total_power": 718426462,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 2993219,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "FB5219B818A94A5F57EA5E34A31560808C34AC1E9AE8B284DCA12BFFA8898318",
+      "block_id": "19C7E7AB1DE6DB49938B2C172402F3B5732E6C2BBDC560F359EFE07897FB4FC7",
+      "height": 2993220,
+      "last_results_hash": "1B09B0A7D08211BDCED46CF053D0A259E2F4CDFEF7D15F0D5427CBC02829452C",
+      "previous_block_id": "F44216D0E94EF41E4E7D5B0EC62EDFDE0F6A116E55B3FB29C3B8BC1408FBB1B5",
+      "signed_power": 577295017,
+      "total_power": 701011272,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 3000000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "B5AD282518FEBF2C1DEF900CA9BE63F06BA588B6E6E6D4EB5363F3EB98C3A32C",
+      "block_id": "294E08DF4767DCF0B5F4864A6C1851D61B55A6246D04F6E2998B8E59CA5025A5",
+      "height": 3000001,
+      "last_results_hash": "16CD2EAC79576453E9B7A0D004F44DB74C8B825C412D054FCE4CC252EA83EF4D",
+      "previous_block_id": "55F9C7C7D1DCE5FEFE60D27DC7454FFD4C12A3209FABE56C9B884C39784485C2",
+      "signed_power": 698610128,
+      "total_power": 698610128,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 3050000,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "35E2B16FF41D1BF3630BB6F5A3EA11FAF9B7509618AA1042234084518CC71F8D",
+      "block_id": "4496BE8ADE1079C427FE337BF842FE0CCCAA75406DF9A430EBC9F982E4376205",
+      "height": 3050001,
+      "last_results_hash": "9FB58CC73C71051051D47240DDCB55A949DF7BAFBA8F5D257B1C2DE700963F69",
+      "previous_block_id": "A8B88D76C1782C54952A6DEE2F6272CF4A730BEBA5CEA93ADCBF72EAC992DBF7",
+      "signed_power": 700936035,
+      "total_power": 700936035,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 3250000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "4451D166AF0AEAD605720F43FD14BE4BBE519AF4545E22ECF924BF2370F67005",
+      "block_id": "2D26781C5E274AF05821D03C2D276BC5A959FFC754574292809DFD5C2FAE1034",
+      "height": 3250001,
+      "last_results_hash": "15E8480200811EC716E38DCA9C8DC930BF34C2E9AFFE58B6BEA8D5E9395EE698",
+      "previous_block_id": "F1C8A7525839E7405266819FE92A56FC801BF23CD25097CCA2FBD2B99C713F7A",
+      "signed_power": 705083765,
+      "total_power": 705083765,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 3500000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "E9812C4CC93DFCC5121DD8303496BB97D8D0ECC64D49373A4446A5237032F1E0",
+      "block_id": "057844EA2931727055906126E57B1366F2B42161053F98330D006124434D4B48",
+      "height": 3500001,
+      "last_results_hash": "7B45C616B4A818AA74F52C81C8802FBE706E4AEAE9860D4FA07ED2C19CF19260",
+      "previous_block_id": "49D4DD9857C9816D474096306A85DC1A40754B76064A60089E82EF8EC8A3835A",
+      "signed_power": 676116084,
+      "total_power": 710770422,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 3550000,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "FE812A045C4C82CD0364B94143AAD2C80A0F26081EA10F26405AD1F25FDFCD75",
+      "block_id": "AFD17CE486293090304FACA96B99CBF394274628430B665D740AAFB4262C3B3D",
+      "height": 3550001,
+      "last_results_hash": "BB16CC73041ACADCDC9C530DE488FD3C574668D5E479C80D9308E2CB04D13036",
+      "previous_block_id": "77A43ED43C0469216D127120406EB90D923A085C61931FA39982DBA26BD6DB8B",
+      "signed_power": 710692263,
+      "total_power": 710692263,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 3750000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "0CAC80A6602043FC7986001FD9243492E1FCAECB627C3B1B73DE8AD1DF524191",
+      "block_id": "55FCBBB9CCBB09305A6C42B99DC2CD9ED46AD64DBE2D1EB40BD87BD96D1EBC11",
+      "height": 3750001,
+      "last_results_hash": "64CD3FA963BF28FA916D86D8E40FD06AF0CF5039A75E1F066BA20B141FDD73AA",
+      "previous_block_id": "AC39E3282C72E149F7E59B9953ECFDC6D5CF201305915A74FE22988BBFACE74E",
+      "signed_power": 714692988,
+      "total_power": 714692988,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 3800000,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "66BAD0AE37F180A2BB6B0909CE82E393CA49DAE9D3CB5183AF34C1CEE6A8EE45",
+      "block_id": "76B47F3B936DA73801489987B05CAE8706B54F838ED69AD5C41348AFCADFE303",
+      "height": 3800001,
+      "last_results_hash": "28ACE3F1F03DA61172583A11B65FF3B7BE3CD1039D9C133F9E1D98A336B67222",
+      "previous_block_id": "AFBF49DB135AB92049C3DB4560ECE0962DED09C2BF79F475019D83C2F6E9AB53",
+      "signed_power": 716276060,
+      "total_power": 716276060,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 4000000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "4882F2E9074954A14EF722458617848FA6E81E39828798FCFEA3218ACBDA0233",
+      "block_id": "9E2D4901DF519A8AA36A503A11D329FA15E30885D42A1F465A45FA7B3BCFA052",
+      "height": 4000001,
+      "last_results_hash": "B8CA9733BB04AD5209E26D42DC9213288FFB9820B94D007BCBBFB9038E5DADE5",
+      "previous_block_id": "04D6AC0F1198E1931BF8844EF376690632DBD1D5D281A73C2C48D9810D72D68A",
+      "signed_power": 717791037,
+      "total_power": 717791037,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 4250000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "172E96A31C20C1CD0C728545AFE26A37FAA75B592C06FDD2A2A976673CE6C433",
+      "block_id": "B68FACB7340E98C0318A7D6881038163B2FFFB6EE1F579E19F72AB8A14040F4D",
+      "height": 4250001,
+      "last_results_hash": "4C3592E44C37405BE43E3E293227FF70B5E7B4B1F92131D59CA57A233384142E",
+      "previous_block_id": "98445DC2AFFA5ED5D6736F0599F2C8BD4503239C72ECB8949AF5816AD04551F0",
+      "signed_power": 701893589,
+      "total_power": 701893589,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 4329901,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "AD9ED15220D319E0725FD6F6AF0A7E7DE899E0767076EEA633C6B926F51FF504",
+      "block_id": "8DFA761A7659CCCD2478365BBB55C4188B339CEBD7D2BD0C2EAF0602D3AD21B0",
+      "height": 4329902,
+      "last_results_hash": "359DB8FD107BEB23313CA379F4FE33FA3C7EA35097EF98ACC8288F0E4870CD37",
+      "previous_block_id": "2401D8465A32CDE6D2B9DCAEFE1F07B4FE3999E67EFE7CB05FF1C9131A2F4C72",
+      "signed_power": 699624051,
+      "total_power": 699624051,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 4500000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "70EC245C64D382E6525006D83BB66FA0C066A1AF7F5B2DB91E4A792B007C7297",
+      "block_id": "0E75F12EB83FEB84FEB1FDDEAFE5FC7C3FA6E8ACF8A641F04671CDD3F3E2228F",
+      "height": 4500001,
+      "last_results_hash": "E7CDAECB33DC604AE81E88D2E8937B5DF637042326F02E175A27666F2C9EC27F",
+      "previous_block_id": "5D54F646E12E1DD5048489DA35610F753A9228E0D7DA4D22359096B1D6F84389",
+      "signed_power": 695232881,
+      "total_power": 698251902,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 4562002,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "B37781D8CA76151957FB4377E7CB5F738B3315F1218FC5BBC138BBC4E4368CE6",
+      "block_id": "44FCAEF9FF50C60828976A409BD1D03A87B6009F056DA2F71980B8D8C5B802CB",
+      "height": 4562003,
+      "last_results_hash": "BF022B1CF298C75FD20E125B5871FC9CE2750D208FFE86AAE1E571A5A414ECA6",
+      "previous_block_id": "5E9DE4098513D52DAF762C6F41CB06B2842B6BC6F10CDC1E05A2E110D5C5A3F6",
+      "signed_power": 698319888,
+      "total_power": 698319888,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 4750000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "064F25B8CA3DF6DB7F2496AEA8287BF1DF77D99FD871CBF352A5D092C1DA0BD8",
+      "block_id": "825ED5F6090D0F9672AFA439D9F304FDDA306F85A8B1A5B7994BB57354B84F84",
+      "height": 4750001,
+      "last_results_hash": "42E19753C68B5A91A3181C1EE159403B2C073D792260AFE130AF43504D437826",
+      "previous_block_id": "8CC8E6453AC04DBC4917279FF4F3FEAF1E5EEF30847A050386C72A118FB1BD68",
+      "signed_power": 697627897,
+      "total_power": 697627897,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 4813102,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "86F98B112ED0453F6D5A3BE2BB8DF436E9AF6B8700AB8C31EBDA4C64A0060576",
+      "block_id": "84DC2DD07C86894A6EB05E12094564C595F849D697F4EDC54D7A7DA1877813B6",
+      "height": 4813103,
+      "last_results_hash": "BF9D1D5610816FA8F4612CD5B4572FB7649086598916D7A023E4697FDAB13DCF",
+      "previous_block_id": "C6865AB67964BE94F5C72AECCA7E757B19A0739294FC65DF1662B60D5E800B30",
+      "signed_power": 648128767,
+      "total_power": 648128767,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 5000000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "D4AEAD39BC100A272E99E0BF0860454F15FFBAC0D45E3C441426AE4D1B0EC5A2",
+      "block_id": "10804B7E316941C22A8B4B08D104BCA8883D0032C349B3DB0878AAC5DAABFC8E",
+      "height": 5000001,
+      "last_results_hash": "0EC9928CD458DF6525436A817EF82C8BB827F79A1A4D631721DA69CC92F285C5",
+      "previous_block_id": "0E12096767C64F74AC5B1308FB473A75E370146B90C26A82A25B539C9194C4AA",
+      "signed_power": 647029464,
+      "total_power": 647029464,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 5250000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "FB220AC445DD97BD26104168FD41FAA34639EAF6741344A09DD087100D59216F",
+      "block_id": "B3B467A6455D449D99E30F0507AB4658584A9D09973929B07A8D649500B71B52",
+      "height": 5250001,
+      "last_results_hash": "D6BC429BFB1E2404212F44A3D94462FBB7C0A6D624E7AAA5160CD73146BAB431",
+      "previous_block_id": "BCF5106992E91C72F786DD7106B8CEE964218FD4D53A5562DD716EFB5357FEFA",
+      "signed_power": 649351592,
+      "total_power": 649351592,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 5500000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "FA0F306FA3183DFBA657170A818D92640EB0422EEC1D0078D8E1DA5E8FD96F90",
+      "block_id": "870B3AB19E3DBBA54A3D19B843D53303B8D5B644CDC5B69BB92CB9B589FB319F",
+      "height": 5500001,
+      "last_results_hash": "3C3D856172677EEFA43D0F1C21ABC0934E93762195C489913364CB993BAC8F65",
+      "previous_block_id": "5A09DF22EE0619D98AC3AEA1EE95E06B068DB3F00EE2F7A84033DC89C8309ADA",
+      "signed_power": 636930508,
+      "total_power": 636930508,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 5750000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "7964A0B0795266A6CF0846810AD8B65A67399C151163AAEF98E4D35E85CE2C66",
+      "block_id": "702BB5E28FF3C62C56D45AF0A8F864830C5842368542B7E70558D195305C2ED6",
+      "height": 5750001,
+      "last_results_hash": "2304CB8290F8683A053BA496C99CA353DC3534D02552CAA49030C914ED65741C",
+      "previous_block_id": "7B488116321700DC252A9F365BC27C5F8DA44F6FE57DDE2DB26114931252481A",
+      "signed_power": 630032514,
+      "total_power": 630032514,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 6000000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "21D502CB03DBF4EF5FF7CFEA56D5C3F66A259329EECF05D7116C301036710BA8",
+      "block_id": "6196E9730BECB9C918A3225FA294BDFF6173F3238AC39EA9287AD4837BB73947",
+      "height": 6000001,
+      "last_results_hash": "6DD51219FE1600A4BE0327B384714E4AA6D73870C1A9C5B547EE1C5B5C1BACFC",
+      "previous_block_id": "229D535AB32D21B18CF1CD693C1D1B6A97A3C8BB1D7E78D1D5AB67A11B2A3FE7",
+      "signed_power": 620450099,
+      "total_power": 620450099,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 6250000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "16C1077D664542D4EDCCF3CE4F36D88A1A2D15BBEF3772F31120505D639C0468",
+      "block_id": "D3037066650135B53DC6EF8A1A42A4A6174D3571DADDDF266E3E7B3BA6B4825D",
+      "height": 6250001,
+      "last_results_hash": "B8096473D6C85E1D08E2590108E137A42F87C3120BA04F6CA8EF827D3994A896",
+      "previous_block_id": "5A5974863D6D0A618756696D0441DE13F379403409D41722B28489E6F1C9D2CB",
+      "signed_power": 625684054,
+      "total_power": 625684054,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 6500000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "DDFA061A79BD80D12C5D04D590D9B1F40E4D7A9CE82DC415123C0E4182FDC3DE",
+      "block_id": "8F4DFC3BAF87BC61A8AE495170D5A00F64B57CBA21B6EE92BC6303C99314A4BE",
+      "height": 6500001,
+      "last_results_hash": "B82DFC6FA1F8C0241A461FE96DD93E6F67A1C4387BF82A205C29D45DA4EA91AF",
+      "previous_block_id": "FA31FA784F61E2AF8CF3EB8C195B8B9FE812571F992421E3992DB0660A05B470",
+      "signed_power": 641124634,
+      "total_power": 641124634,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 6680339,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "7C7A57466A3E0E684F6CF4BE46207D8013E3C70789571B650A06DA216B0D119E",
+      "block_id": "C4E49D79871D5FD62590FC87CEB2CB065D62A55EBFBB96D287B24B16DBFBAD62",
+      "height": 6680340,
+      "last_results_hash": "F5203DED6D5AEE0AF21B3825595C0B6D02E69CB4221C295ABCE603945E863CD2",
+      "previous_block_id": "3268F79F5D304CEDD0A4FF667E0899C5F887E92BBCA374708E2FC88C8798E77D",
+      "signed_power": 376852234,
+      "total_power": 554077369,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 6748821,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "CF63807B7E526A78F7E74E8966E1FE6BEB7BAD921EDA902BED381A7668BFA99F",
+      "block_id": "96A22186412B87786BDE96D28DF7E5B4FB8E93D3EFDF183A8FCAAC3B5403960F",
+      "height": 6748822,
+      "last_results_hash": "E242D4A58DA6B689D7BC848D4D55079C556A6A42D6E1B84A57BAD1B526CEF182",
+      "previous_block_id": "06CC95E542BBB592A6C9AEB223519C431C196EE88C0C4CFF7F2645F57F5285FC",
+      "signed_power": 482017413,
+      "total_power": 541046497,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 7000000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "D0E3C7FC19EFCE1904856061F67D69C47F86FFBEDE86DB224E2160CDC6F714F7",
+      "block_id": "6169291ED8BC281752869C99C23C890ADD1449DB975800ECEE6EB2A366CE9A7F",
+      "height": 7000001,
+      "last_results_hash": "E242D4A58DA6B689D7BC848D4D55079C556A6A42D6E1B84A57BAD1B526CEF182",
+      "previous_block_id": "2A7B37698A32F3E02372716C0C22BBF5294AB74AA49F9DAFFA2DBE6021DE041E",
+      "signed_power": 502304046,
+      "total_power": 502304046,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 7500000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "6B9C6F09EE028B37B31B303FC95C8E0049CD6F90C274B1480A233C54A6944451",
+      "block_id": "21F1A08B411D3B620CCFCF803CD0958D74099564EA9AC53D34DBA4B664A56159",
+      "height": 7500001,
+      "last_results_hash": "5DD72038311EFB04FEA2239524E5641C86B0ECCFFE0B823B8D40D79E8E0AC3EE",
+      "previous_block_id": "651DE0570C9E47EF5A666AC10BF6E4F567902E7D4FD7F4C8D058BEDC918D7DEF",
+      "signed_power": 493484408,
+      "total_power": 493484408,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 8000000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "FEDB3C4D5767281FB1E7A4E66EEB3B66C6A0B61B9043C20A2BC9D94B23B11518",
+      "block_id": "D56FA7F8849345636D12ADEF246D54C8ADBD618EAB2EC82FDABCDF814DB794AC",
+      "height": 8000001,
+      "last_results_hash": "07EE9250C1FB162CE788B4376A5B6806318C0501ED1DD41F5A11D4A090F759DD",
+      "previous_block_id": "024D989B5AE7AD3A3DA41F95488A4DE8F5EFE309C2AE47F5E624F86BC3C05B22",
+      "signed_power": 473035354,
+      "total_power": 473035354,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 8218900,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "74E7C6F70A7CE34C81CD382AD2B85FDEED2024C1DD3C5D9B08C8D627EF6E84A6",
+      "block_id": "6F477FC48E7309A869E0C86A9B215929EF41B10366AAB05A7608FEBC9B41D1D1",
+      "height": 8218901,
+      "last_results_hash": "9A67A03259DDCA40EC690C6042435977E6871EE666706B3D606DEE8B5938019F",
+      "previous_block_id": "3C7732E51132702E3C7F366CFAB7407DEB8F515DA1C41C0CC9537156EE039345",
+      "signed_power": 450817730,
+      "total_power": 452958172,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 8500000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "46E0DA0B8F3F8A0671EA7E66096FBAB03616F69EFB0AF36E6C36D011DB93A8DD",
+      "block_id": "45AC16B6C3FC0BA6BC6ADCF3D514161EA193E309AF245CE2D3EB116031954EC0",
+      "height": 8500001,
+      "last_results_hash": "AE00E4825647E132CAAE183EA87D9F1CBA1EE35BA5F64A5A0E202A0F05E41E6B",
+      "previous_block_id": "67DDD0639AC7CBA73894AB27E9884C89310DE37D0331EECD6C9EFBCBF3ADF1FD",
+      "signed_power": 453761892,
+      "total_power": 453761892,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 8662012,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "2439FD27799D5559A6835026C9AB276F008ECADF0B26911B1C100E3512D7288A",
+      "block_id": "113C78E18442DE47ACE812B3C00A0E9810FCD3AEF11B0FE8B7C9B6A696B91EDB",
+      "height": 8662013,
+      "last_results_hash": "4582D505CD61A4E217003FF4D98CF8598C3F6047428E68C78695F677C7369070",
+      "previous_block_id": "B4E466347A0E139FC007221BE796B1C9AA49E724FD836291D86968EA27193896",
+      "signed_power": 431916657,
+      "total_power": 446985443,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 9000000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "BFEE107CB983E24B6B41313B21DC2C1733419DC7E0F257CEBC05D664E38D4190",
+      "block_id": "396C10B94B5FD20C0038F60130978D8E96AFB78B75B71B4B89AC0A154E8B4666",
+      "height": 9000001,
+      "last_results_hash": "C6615ED7827CA92BD9EA8644EEDBEEA35476F1942930336CAABB915E30879369",
+      "previous_block_id": "BB4841D33AE86BF32FAC85F26E8D8BD2AFD6F39D0B3BAD4CF33A4D349C9A6AAF",
+      "signed_power": 296504144,
+      "total_power": 433729074,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 9021302,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "0C12599E7796195964BB1013032A65EAB46E7266DD3F7673F40313A2043AFA9A",
+      "block_id": "849FFEBED96FCE396FE4C3EF04A99F3998EE6DA7AA69AE3CF7AB2ADB69D12795",
+      "height": 9021303,
+      "last_results_hash": "F1BF14F821ADA94C4A5B9FB44DCD5DF242611C6AE5F30A517FEC051DF22CC833",
+      "previous_block_id": "89E7ECEF8A2361E742D5125C296C51D51E1F39A292527E7372FC7C3F30FBAB39",
+      "signed_power": 299554843,
+      "total_power": 433322940,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 9217850,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "AFF46F029216E3516C6B9D75F421FD54B95CD611597E0830FDC922CC4CFD53E4",
+      "block_id": "E0F107B4576D56330919F5FDEEB10CE44F9E86CCDD72D0BDA2E3C88C83D27351",
+      "height": 9217851,
+      "last_results_hash": "70F21F4279BB53443D71FF2BC99D5F860116B738DEA998403DBBBDEE01A2D859",
+      "previous_block_id": "6A687D0E868085328E71583C65FA123F8B6D97A4B313FE93D61CEB3D1B9B5CCA",
+      "signed_power": 291691633,
+      "total_power": 429114007,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 9500000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "67569BDCA93C9DD7F16A3BB435680798E67B495E93272DF1A3A8653E865C9C8E",
+      "block_id": "0A48FA5C616BDC00A4F47FA71512652C0B094DD360760F0FBE95E9B2E01A304A",
+      "height": 9500001,
+      "last_results_hash": "E384A4C2A7B8FBC707B0425A94645908A657AEFF345A6CE07CE9435B50F9CDDE",
+      "previous_block_id": "F94CF14D356D7905EE791BA74F9286F1D06F670B613AB7C0C86FB3AE6A277AA3",
+      "signed_power": 276768169,
+      "total_power": 409011972,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 10000000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "4065745828B9DD28882830B96D03B592A6E4345655321E6DDBF314A1B421B5D3",
+      "block_id": "71F9DCA75BEEB46AC65B86E020D73B5CC3AD066A540D51D4BE197A13DA580759",
+      "height": 10000001,
+      "last_results_hash": "74D434B6447351015BA9782FF8ECE73B888F462B525FF4E562C0F736FFAFC348",
+      "previous_block_id": "E6B852C828CDE735D7D0BA273AC0874424C9A4C9AFA9E61A42307ED9253FF23E",
+      "signed_power": 359344982,
+      "total_power": 509260394,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 10500000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "AD70C89A35CF82CDB62A8ACE483EC356022C0A4FA5567544154ADB3E114D80D6",
+      "block_id": "7E728A6BB16F03973D2CBF22D49DBCC94C356DA71CCA496D188A2050839D072F",
+      "height": 10500001,
+      "last_results_hash": "2E0799FEB0A7D5A1EF620FFCF13BA7BEDB8194C22E0B6AED12D70001C25E7C81",
+      "previous_block_id": "2D9041788956122BCFBC8B7875CDEF472736BCA78C8444E5A794F7AA9AF1419D",
+      "signed_power": 342634480,
+      "total_power": 508863908,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 10960599,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "DED0A012A50A3E4F82ED52091436827E4CAC535027A4559565E7290C995756E8",
+      "block_id": "C592AA1AD52F47003C3A7762E09F3A03A6D83333B5225AEC902FD24D3579C524",
+      "height": 10960600,
+      "last_results_hash": "EB81F564B297B9D31FED729F0039D82E1654B452C7268C7705BCE64A66E2C619",
+      "previous_block_id": "07973DC6DC30ADDDC50AE9288D04086994441D1AE3BBEA5B0D4D8C86CA785813",
+      "signed_power": 393703342,
+      "total_power": 506778737,
+      "validators": 91
+    }
+  },
+  {
+    "executed_height": 11000000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "D582682847002EB3BA2C5BCF2470E2A0684E60F72BB035AF5599FC0A6B24B5F0",
+      "block_id": "336A118741575C8DF06CCCAED232342C6C5A60F34A6DDDC27EB14FF759CFB9FE",
+      "height": 11000001,
+      "last_results_hash": "8C1D8635E916484707EA446B36EB6867785CF5B26DAF83C7E5DC3282E8AD62AB",
+      "previous_block_id": "52A79E400C2B051381AE803389C0018A6B96003953C24622FAE34A52849C2294",
+      "signed_power": 371233288,
+      "total_power": 507869441,
+      "validators": 94
+    }
+  },
+  {
+    "executed_height": 11500000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "DC3275D94B8F69FED9DA4E321D5931C060C16FD7A6CB1B72D663E5157796E5A5",
+      "block_id": "0D587177FA749E472AFF3B0C577E943D37B3C84CADF71C3386F5FA02C07AFEBC",
+      "height": 11500001,
+      "last_results_hash": "D5C1D96EB035CD8C38A6BAB44B7656936CCA6B36D243A79E249EA047F666FB1A",
+      "previous_block_id": "3AEFB23C666C202EA6E3FEB5D2EDD0E210244D4DA52BC24F779B8506650E941A",
+      "signed_power": 338233197,
+      "total_power": 506847292,
+      "validators": 97
+    }
+  },
+  {
+    "executed_height": 11771698,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "C15E1DCC676402E164431E50F5D3C989F80D06D02B8E9A8403DD869350515ADC",
+      "block_id": "C466510DFEA1C73E0ABF19ADFE7938770F15D226030AD4CBCC508F9D3A749BB5",
+      "height": 11771699,
+      "last_results_hash": "81469DA76242A8BB4210812192B51F17C0458820247538D5C28CC356EE354215",
+      "previous_block_id": "BC7B790AE40045DF97F44484AA495C95377BC56176EE836A45DC26F602A3C204",
+      "signed_power": 342879390,
+      "total_power": 503939568,
+      "validators": 97
+    }
+  },
+  {
+    "executed_height": 12000000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "71BA1B4A176409484EC7858F6D27519FE7E45D0BEBFC2CE58981C63762E8C7BD",
+      "block_id": "AB7AFC43DEC9A24CC86078C822593153705E63955A170C92CB9A0AD749CD7376",
+      "height": 12000001,
+      "last_results_hash": "18ACE4656DC39B9BE1A8272761373CCDE641ADE6A965D9532D712CE7A7AADB51",
+      "previous_block_id": "C6DC034662AB5C4FF510C25F18C5D29BA60C28639D27B95163366BCD88BD403F",
+      "signed_power": 502027012,
+      "total_power": 502029651,
+      "validators": 98
+    }
+  },
+  {
+    "executed_height": 12500000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "9F8FA075D337AFC00D9B3B0DA2DB62A7FA9973EF74893EE5DFF8A2F10C0AF36A",
+      "block_id": "BA6CA2BE7ADEB707DBBB1D59F51B06C3FB9A388DC4E4DD734E4290CBDACBA4FA",
+      "height": 12500001,
+      "last_results_hash": "EDD0F9AB4EC16D77D98DE8FFD8DDDCF3BEA1E6586F749BF7498EE8EE69F9F5B9",
+      "previous_block_id": "420AD4EB8C5152DF5DADA37447FB5B7CAF0F3FF87016AE85EDB43C54F390C6D0",
+      "signed_power": 503232979,
+      "total_power": 503235966,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 13000000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "9E0A832B79E1987A991BB5101FBC6A7EF7A580DCB71BA15A7521D4A36C6544E4",
+      "block_id": "F972FBCF0320723B8A2DF471BF46CB55B57A6BC1D0E053CA59AA3A0B22F53D51",
+      "height": 13000001,
+      "last_results_hash": "F63AAF3DDEC2A42D7666263DCCB88DA57ACB9BB4B304A5F103DACC197C7071E1",
+      "previous_block_id": "E7B1FD2209CA3325CD70354EA81C3248047241C60C52F1CB989BDCB6CB924B76",
+      "signed_power": 497737304,
+      "total_power": 497738497,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 13500000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "FBD5449AD28BF150D4BF4C9DD3BFB85C93FEE7FEF5936FA770DAA1EB66804E19",
+      "block_id": "EE309C828954783CE486D71F2490A50D553A801E4A3E4B7847343DFF6A131ED2",
+      "height": 13500001,
+      "last_results_hash": "1D9678020A21D8F2E6351A55CC06BE42CD8C19D29DBA2679A3E7E7AE70A09BE4",
+      "previous_block_id": "C74248283807C06F4E650F698439461EA4E0C7E47E4F071DAA3106210C584056",
+      "signed_power": 480330289,
+      "total_power": 480331482,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 13592902,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "A4E7563FAF4767F3943FC2D1100F448D15D7B6024B8F2E9A8D6DC4886BA02185",
+      "block_id": "9F1F3F6FA66B54D4738CC6827C93DBC026AF8857A3AED8D0844D7FD83667C689",
+      "height": 13592903,
+      "last_results_hash": "C4C309E0AFE1D36D0246B665BD12D037D1C4B5013FCD8B56E6B49D12FD0D8169",
+      "previous_block_id": "98DADB0C48500D9E2F0BC3753EB23490EC4B29DDCDC24CC12EFE877CB3A09473",
+      "signed_power": 480268189,
+      "total_power": 480269382,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 14000000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "16600E583452B8820E3ED81E23D59A8F79E1245F7650AF11637C754DE432E1E6",
+      "block_id": "E9D7BFB339011FE8C299F901A6E7B61DFD1B5ED5A1011ED6C3CA95451324D65E",
+      "height": 14000001,
+      "last_results_hash": "4F2BD2FD7AFD533872560B08CE2119A241F0942A2D521A31578EC03C673D9AE6",
+      "previous_block_id": "AD2D791524FFA03A640DD8184800A0F9EA874C7DFED4E3B0A209D77CADFBAF33",
+      "signed_power": 477502748,
+      "total_power": 477541829,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 14032901,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "25EE09DFA67E8AB0D4513C6B17403217C857D22D57C726C40AD93FC833CA5396",
+      "block_id": "EAE2E724302D8B426A55B1E65F4DB3A0D772F133A43E17189D27F280D1D8B3F6",
+      "height": 14032902,
+      "last_results_hash": "07BBDE1F5AC97FF5DFD460D45CA727C6E0E18BBE22EAAAF06367DF4E70AFD08A",
+      "previous_block_id": "93F5BBCA8CEDB371F2B6C721A3BEA8401E6A90A19AAC92E509B8B97B22075D8B",
+      "signed_power": 477648863,
+      "total_power": 477650056,
+      "validators": 100
+    }
+  },
+  {
+    "executed_height": 14500000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "1A5A3B5B9356A62EB2B6C0CE30AE02D3EEB54CEA9830B6543C45DFD2D909EDA2",
+      "block_id": "1906532883047634D9FB61FFB9859D2353E4686147A36580A19A6041C9DE1AFE",
+      "height": 14500001,
+      "last_results_hash": "7BD1282FECD922FFC54649C7982F26916DDD0353F924C9214A8C9772738749AC",
+      "previous_block_id": "F5CFB11D1E24CB6D95B784AE29DF71593B8E70635EF619266BC72A6BD4B613E0",
+      "signed_power": 474047892,
+      "total_power": 474052878,
+      "validators": 96
+    }
+  },
+  {
+    "executed_height": 14537803,
+    "segment_boundary": false,
+    "signed_successor": {
+      "app_hash": "F751F3A6DD3AC6EE2BA2BEBD334D5E2C621AAAE13F6E59585F46E69F35243E10",
+      "block_id": "E09AF267EE46729AE978FA769F404848006A3C567BF95702B7B700BBA3DCEC81",
+      "height": 14537804,
+      "last_results_hash": "B6C84DA36A6A74EAE054F955CECE04F622ED83F17D7DADE2C6B1B632BB9619F4",
+      "previous_block_id": "FF664517B807FFFCDFCF72F91B2AD91C2D914D81C0C3CB048A81D50B059402B8",
+      "signed_power": 474043316,
+      "total_power": 474044631,
+      "validators": 97
+    }
+  },
+  {
+    "executed_height": 15000000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "BD6F4DEB19FBE324A01BCE6292905C24778C19777BA041488E83B6DEEBF3E8C9",
+      "block_id": "A2FFB6AADAC69C7EB13B79F1C3740FB457B36A0290C812D141D84A04CC200F92",
+      "height": 15000001,
+      "last_results_hash": "7880EB15B258005F7E5F740D77CCBDA11B039756F472B2F34651AC1EE0695441",
+      "previous_block_id": "C595A87CB10DABFEAE48FA34FF7B7181282D8413DEDE7779588BA687F20AD9EF",
+      "signed_power": 486759092,
+      "total_power": 486761730,
+      "validators": 96
+    }
+  },
+  {
+    "executed_height": 15105000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "6882A871DBD238464F4315AAD3E211162359863C384631004B90C91B5B5CA864",
+      "block_id": "3E4C0BCA7C86A7ABD3B7C2C2D3C8E3C12920BA39005DC66139453D3D91BA1BDE",
+      "height": 15105001,
+      "last_results_hash": "F5D61C6E37B4754EED1D09C65A52928FF3BC20F91E75CF7FAEF3D84D0E94CDFF",
+      "previous_block_id": "F21215C8E27843F4A038DAA28CF3CC71D70939EFD34E38E460509B4B7208C296",
+      "signed_power": 464778778,
+      "total_power": 464781416,
+      "validators": 98
+    }
+  },
+  {
+    "executed_height": 15530000,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "7440199094FB434297C505E7EC7199D0E00920FE17308D1CBB32539EDA0FDFC3",
+      "block_id": "47BE2FF7FFD10A9C32AACACD96C485AC7CB34725E16EF208FC852264FBEB457A",
+      "height": 15530001,
+      "last_results_hash": "924B14E91967B2E0EC66FBD13505994AD780CEA3DE1ADABFCBE0B082C69F7B8C",
+      "previous_block_id": "C5C8DCAE1B28BF293C552ADF51E2F0C0634363D241AFE6C455A53B8E78B983AE",
+      "signed_power": 464078596,
+      "total_power": 464087455,
+      "validators": 99
+    }
+  },
+  {
+    "executed_height": 15917512,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "A2FE1E0F5D64B23D25DF93CDB3BAFE23161850341329844B213FF70AA1B3DCB4",
+      "block_id": "413135B04E2580A1092F0A2016E6B56667EBB75729D11FCD646D9EFACCBE6FD0",
+      "height": 15917513,
+      "last_results_hash": "23E11774C334ADD51D44C527036F7EDAFA73D0E08F596201A6462270B939D383",
+      "previous_block_id": "DC5CD650E5B295F337EB9445E927A6F406A3B25DFBC59C73DB4E7C45DCFDD2CE",
+      "signed_power": 481747970,
+      "total_power": 481747970,
+      "validators": 98
+    }
+  },
+  {
+    "executed_height": 16301725,
+    "segment_boundary": true,
+    "signed_successor": {
+      "app_hash": "96179B115E61EB6C42232BAE8652BFF07029D8FABA87FC0025D5F1F6721D831A",
+      "block_id": "85CA1A67FF8041B2556E27B30F170662491844F3CFCC811DBABF558206FED2E3",
+      "height": 16301726,
+      "last_results_hash": "298D4AB74DEB8075514CCFD955562102F8BD94B7704CE0331BE41DC3E3BF3DD3",
+      "previous_block_id": "3C062C0AF5CBFC63F3C7B9224E32F5E0A7A7083928E68603E1B45E4425AE2B3D",
+      "signed_power": 466154495,
+      "total_power": 466154495,
+      "validators": 100
+    }
+  }
+]

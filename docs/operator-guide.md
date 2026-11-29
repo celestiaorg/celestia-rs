@@ -1217,7 +1217,9 @@ from the environment), as do `--node https://…` for `tx` / `query`.
 `follow` replays history over RPC. To replay it over P2P like a Go node,
 start a fresh home without state sync: the node runs InitChain from the
 canonical genesis (app version 1, executed by the Cosmos SDK v0.46
-legacy driver) and block-syncs every height from peers.
+legacy driver) and block-syncs every height from peers. The
+[mainnet replay evidence](evidence/mainnet-genesis-replay-2026-11-29/README.md)
+records the historical coverage and live consensus tests.
 
 ```sh
 H=~/.celestia-rs/mainnet-genesis
