@@ -219,9 +219,8 @@ fn now_time() -> Time {
 }
 
 impl Reactor {
-    /// `NewReactorWithAddr`: the pool starts at the block store height + 1
-    /// (`state.InitialHeight` for an empty store; `offline_state_sync_height`
-    /// for stores bootstrapped offline).
+    /// Starts requests after the stored block height or the snapshot height
+    /// for a bootstrapped store. A fresh chain starts at its initial height.
     pub fn new(
         state: &State,
         store: BlockStore,
@@ -233,7 +232,29 @@ impl Reactor {
         if store_height == 0 {
             store_height = offline_state_sync_height;
         }
-        if state.last_block_height != store_height {
+        // Snapshot bootstrap saves the seen commit at H before downloading
+        // any blocks. A restart in that interval must request H+1.
+        let height = state.last_block_height;
+        if store_height == 0
+            && height > 0
+            && store.base() == 0
+            && let Some(commit) = store.load_seen_commit(height).map_err(|e| e.to_string())?
+            && store
+                .load_block_meta(height)
+                .map_err(|e| e.to_string())?
+                .is_none()
+        {
+            ctypes::verify_commit(
+                &state.chain_id,
+                &state.last_validators,
+                &state.last_block_id,
+                height,
+                &commit,
+            )
+            .map_err(|e| format!("invalid snapshot commit at height {height}: {e}"))?;
+            store_height = height;
+        }
+        if height != store_height {
             return Err(format!(
                 "state ({}) and store ({store_height}) height mismatch, stores were left in an inconsistent state",
                 state.last_block_height
