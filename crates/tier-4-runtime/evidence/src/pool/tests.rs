@@ -362,6 +362,18 @@ impl GossipPeer for FakePeer {
 }
 
 #[test]
+fn stopped_gossip_releases_its_pool_before_returning() {
+    use p2p::Reactor as _;
+
+    let reactor = Arc::new(Reactor::new(pool(&env(1))));
+    for _ in 0..2 {
+        reactor.clone().on_start().unwrap();
+        reactor.on_stop();
+        assert_eq!(Arc::strong_count(&reactor), 1);
+    }
+}
+
+#[test]
 fn reactor_gossips_to_ready_peers() {
     // TestReactorBroadcastEvidence / TestReactorSelectiveBroadcast
     let e = env(10);
