@@ -1,0 +1,130 @@
+{
+  "chain_id": "celestia",
+  "canonical_genesis_sha256": "9727aac9bbfb021ce7fc695a92f901986421283a891b89e0af97bc9fad187793",
+  "historical": {
+    "first": 1,
+    "last": 16301725,
+    "freeze_utc": "20261129T1300Z",
+    "terminal_stats": {
+      "ambiguous_invocation_bindings": 0,
+      "completed_with_any_evidence_gaps": 0,
+      "completed_with_worker_only_gaps": 8,
+      "direct_terminal_app_hash": 34,
+      "independently_rehashed_internal_resume_snapshots": 1,
+      "independently_rehashed_terminal_snapshots": 6,
+      "named_stdout_captures": 19,
+      "planned_segments": 56,
+      "terminal_checkout_differences": 0,
+      "terminal_elf_measured": 43,
+      "terminal_joins": 56
+    },
+    "execution_coverage_sha256": "5e7e680472d87be84f6fd906f2835fd10420386b1c6ce2f9500a9a730bd9b6e3",
+    "boundary_joins_sha256": "c67a624f7638c6102b634cece56d2687fef2759ccd5f94b3c0bbc7afdbc701ac",
+    "signed_checkpoints_sha256": "50c7f67efd2e8e23c36c296f66d3e6dc66fcc51b52d8ad48b908e20efe070dc7"
+  },
+  "live_rpc_follow": {
+    "first": 16297289,
+    "last": 16341668,
+    "blocks": 44380,
+    "transactions": 188353,
+    "candidate": "bebd429b1cad984e21a32718fe81c9be7061393d",
+    "binary_sha256": "c40c516f4aac9427bafae66eb59b2488b700f7c316ae19772967bcdede8d8f4d",
+    "observed_height": 16341569,
+    "quorum_tip": 16341571,
+    "observed_utc": "2026-11-29T12:54:12.410662Z",
+    "audit_sha256": "b6e513b51948aa86bdf326c74b40cf7b03149d32eca26fe0dd79164b5fc1ad81"
+  },
+  "upgrade_comparison": {
+    "commits": [
+      "bebd429b1cad984e21a32718fe81c9be7061393d",
+      "469dbb545cb74ba891fc0d857286040dbf271c3d"
+    ],
+    "windows": [
+      {
+        "version": 2,
+        "first": 2371495,
+        "last": 2371498,
+        "blocks": 4,
+        "transactions": 25,
+        "canonical_rows_sha256": "edbe8f289fa9e77ed047b08d6cf0cbe2603b0e56c5a109d6f454859ac475fe80"
+      },
+      {
+        "version": 3,
+        "first": 2993220,
+        "last": 2993223,
+        "blocks": 4,
+        "transactions": 13,
+        "canonical_rows_sha256": "edd654f2152ebb6b25b4d336aaf5624ca6ff90c29c3e6b9052079cae1fb1ae97"
+      },
+      {
+        "version": 4,
+        "first": 6680340,
+        "last": 6680343,
+        "blocks": 4,
+        "transactions": 4,
+        "canonical_rows_sha256": "f06e9d76371142eb9bbd4c71654cc74aa7e68023781efa7cf715cf4d7aa85dda"
+      },
+      {
+        "version": 5,
+        "first": 6748822,
+        "last": 6748825,
+        "blocks": 4,
+        "transactions": 12,
+        "canonical_rows_sha256": "2517a0bdafb0d58f14aafb29073dabc18e847741e4ad367f4909bd62d6e490e6"
+      },
+      {
+        "version": 6,
+        "first": 8662013,
+        "last": 8662016,
+        "blocks": 4,
+        "transactions": 3,
+        "canonical_rows_sha256": "4249ed79c7f8d68461243bb7246d5c2708d542a4a4c800415ac5bd09fe4d69ce"
+      },
+      {
+        "version": 8,
+        "first": 10960600,
+        "last": 10960603,
+        "blocks": 4,
+        "transactions": 13,
+        "canonical_rows_sha256": "ca77cb434f4c25cca427207ab50dcf8f28b1a3f03c1dc47a91631c23438287dd"
+      },
+      {
+        "version": 9,
+        "first": 11771699,
+        "last": 11771702,
+        "blocks": 4,
+        "transactions": 9,
+        "canonical_rows_sha256": "fcad3f8510b79de9e5b8ff5d04c9315d4de0987004f0f4a379fc4ec15bf4001f"
+      },
+      {
+        "version": 10,
+        "first": 15105001,
+        "last": 15116661,
+        "blocks": 11661,
+        "transactions": 49606,
+        "canonical_rows_sha256": "8de848a1c314b356ddc995ef75e3fbe36cb47387c85f8e930944d0cf345fccb6"
+      }
+    ],
+    "fields": "All height-record fields and full consensus transaction result array, excluding reference server index."
+  },
+  "native_from_recent_state": {
+    "commit": "469dbb545cb74ba891fc0d857286040dbf271c3d",
+    "binary_sha256": "1bab7ca6ff921e096e06593a08b11f204ef318cfbacedb0f08ee383c9bfc6b2d",
+    "first": 16327756,
+    "last": 16340968,
+    "first_consensus": 16340958,
+    "consensus_blocks": 11,
+    "transactions_in_these_blocks": 55638,
+    "execution_sha256": "18a9281c615d31bf3b129597d12cafb08e089e316bc1afb982da375c58e8321e",
+    "signed_successor": {
+      "app_hash": "58AE7699735870D4396A3CDB523C840C32789C4B6B15D477C51FE3DC163423D7",
+      "block_id": "90CF503BF92391C8FDF11C83BA72EE4C8F72A1600D99C63B94B12003D997FD73",
+      "height": 16340969,
+      "last_results_hash": "28F72211073D4EE814F206C2A7125F8EBC6FCC3C5CFA723306CE53E65F1E835C",
+      "previous_block_id": "30217B0C315E0113CEFC362CBB4D52D3B6261051513AF8418B293726B6C90824",
+      "signed_power": 466253161,
+      "total_power": 466253161,
+      "validators": 100
+    }
+  }
+}
