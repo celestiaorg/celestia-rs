@@ -300,7 +300,7 @@ impl PexReactor {
     /// `ensurePeers`: dial book addresses up to the outbound limit and ask
     /// for more addresses when the book is small.
     async fn ensure_peers(self: &Arc<Self>, sw: &Switch, period_elapsed: bool) {
-        let (out, _inb, dial) = sw.num_peers();
+        let (out, inbound, dial) = sw.num_peers();
         let max_out = sw.max_num_outbound_peers();
         if max_out <= out + dial {
             return;
@@ -322,16 +322,21 @@ impl PexReactor {
         if self.book.need_more_addrs() {
             self.book.reinstate_bad_peers();
         }
-        if self.book.need_more_addrs() {
+        let need_more = self.book.need_more_addrs();
+        if need_more {
             let peers = sw.peers();
             if !peers.is_empty() && period_elapsed {
                 let i = rand::rng().random_range(0..peers.len());
                 tracing::debug!(peer = %peers[i], "We need more addresses. Sending pexRequest to random peer");
                 self.request_addrs(&peers[i]);
             }
-            if self.book.get_selection().is_empty() {
-                self.dial_seeds(sw).await;
-            }
+        }
+        // Persistent peers stay in the book even when all of them are offline.
+        // Consult seeds on the periodic tick while disconnected.
+        if (period_elapsed && out + inbound == 0)
+            || (need_more && self.book.get_selection().is_empty())
+        {
+            self.dial_seeds(sw).await;
         }
     }
 

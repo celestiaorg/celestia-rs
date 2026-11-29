@@ -365,6 +365,28 @@ async fn a_fresh_node_gets_addresses_from_a_seed_that_hangs_up() {
     seed.stop();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_disconnected_node_consults_seeds_with_an_unreachable_persistent_peer() {
+    let (seed, _, _) = pex_node(23, PexConfig::default());
+    seed.start().await.unwrap();
+    let (client, book, _) = pex_node(
+        24,
+        PexConfig {
+            seeds: vec![seed.net_address().unwrap().to_string()],
+            ensure_peers_period: Duration::from_millis(300),
+            ..PexConfig::default()
+        },
+    );
+    let stale =
+        p2p::NetAddress::with_id(NodeKey::from_seed(&[25; 32]).id(), [127, 0, 0, 1].into(), 1);
+    client.add_persistent_peers(&[stale.to_string()]).unwrap();
+    book.add_address(&stale, &stale).unwrap();
+    client.start().await.unwrap();
+    wait_for(|| client.get_peer(&seed.node_id()).is_some()).await;
+    client.stop();
+    seed.stop();
+}
+
 const BLOCK: u8 = 0x72;
 
 /// A reactor whose `receive` blocks until the test releases it, as a stuck
