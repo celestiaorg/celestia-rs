@@ -65,6 +65,78 @@ pub struct Tree {
     /// iavl v0.19 versioning of the first commit
     /// ([`Self::set_initial_version_v019`]).
     v019_first_nodes: bool,
+    /// Hashes of dirty nodes computed by [`Self::root_hash`], reused by
+    /// the next commit.
+    hash_memo: HashMemo,
+}
+
+/// Hashes of the working tree's dirty nodes for one version, keyed by the
+/// node's address. Valid while the working tree is unchanged: every
+/// change of `Tree::root` clears it, and the dirty nodes it names stay
+/// alive (and at their addresses) as long as the root does. A clone of
+/// the tree starts empty.
+#[derive(Default)]
+struct HashMemo(std::sync::Mutex<Option<(Version, std::collections::HashMap<usize, Hash>)>>);
+
+impl Clone for HashMemo {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for HashMemo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HashMemo")
+    }
+}
+
+impl HashMemo {
+    fn clear(&mut self) {
+        *self
+            .0
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    /// The memo for `version`, or none.
+    fn take(&mut self, version: Version) -> Option<std::collections::HashMap<usize, Hash>> {
+        self.0
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .filter(|(v, _)| *v == version)
+            .map(|(_, hashes)| hashes)
+    }
+}
+
+/// [`Node::hash_for`] of `link`, remembering the hash of every dirty node
+/// in `hashes` and using the ones already there.
+fn memoized_hash(
+    link: &Link,
+    version: Version,
+    hashes: &mut std::collections::HashMap<usize, Hash>,
+) -> Hash {
+    let arc = match link {
+        Link::Stored(r, _) => return r.hash,
+        Link::Mem(arc) => arc,
+    };
+    if let Some(hash) = arc.saved_hash() {
+        return hash;
+    }
+    let key = Arc::as_ptr(arc) as usize;
+    if let Some(hash) = hashes.get(&key) {
+        return *hash;
+    }
+    let hash = match &**arc {
+        Node::Leaf(leaf) => leaf_hash(version, &leaf.key, &leaf.value),
+        Node::Inner(inner) => {
+            let left = memoized_hash(&inner.left, version, hashes);
+            let right = memoized_hash(&inner.right, version, hashes);
+            inner_hash(i64::from(inner.height), inner.size, version, left, right)
+        }
+    };
+    hashes.insert(key, hash);
+    hash
 }
 
 impl Default for Tree {
@@ -78,6 +150,7 @@ impl Default for Tree {
             orphans: Vec::new(),
             versions: BTreeMap::new(),
             v019_first_nodes: false,
+            hash_memo: HashMemo::default(),
         }
     }
 }
@@ -166,6 +239,7 @@ impl Tree {
         if version == 0 && self.versions.is_empty() {
             self.root = None;
             self.version = 0;
+            self.hash_memo.clear();
         } else {
             let root = self
                 .versions
@@ -177,6 +251,7 @@ impl Tree {
             }
             self.root = root;
             self.version = version;
+            self.hash_memo.clear();
         }
         self.dirty = false;
         self.orphans.clear();
@@ -186,6 +261,7 @@ impl Tree {
     /// Discard uncommitted changes.
     pub fn rollback(&mut self) {
         self.root = self.versions.get(&self.version).cloned().flatten();
+        self.hash_memo.clear();
         self.dirty = false;
         self.orphans.clear();
     }
@@ -243,9 +319,26 @@ impl Tree {
     }
 
     /// Return the deterministic root hash for the current tree contents.
+    /// A storage-backed tree remembers the hashes of its dirty nodes, so
+    /// the next commit does not compute them again.
     #[must_use]
     pub fn root_hash(&self) -> Hash {
-        self.view().root_hash()
+        let (Some(root), Some(_)) = (&self.root, &self.ndb) else {
+            return self.view().root_hash();
+        };
+        let version = self.hash_version();
+        let mut memo = self
+            .hash_memo
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if memo.as_ref().is_none_or(|(v, _)| *v != version) {
+            *memo = Some((version, std::collections::HashMap::new()));
+        }
+        match memo.as_mut() {
+            Some((_, hashes)) => memoized_hash(root, version, hashes),
+            None => self.view().root_hash(),
+        }
     }
 
     /// Return the value for `key`, if present.
@@ -270,6 +363,7 @@ impl Tree {
             None => (Link::mem(Node::leaf(key, value)), None),
         };
         self.root = Some(root);
+        self.hash_memo.clear();
         self.dirty = true;
         Ok(previous)
     }
@@ -291,6 +385,7 @@ impl Tree {
             return Ok(None);
         }
         self.root = removed.node;
+        self.hash_memo.clear();
         self.dirty = true;
         Ok(removed.value)
     }
@@ -313,12 +408,14 @@ impl Tree {
     pub fn save_version_to(&mut self, batch: &mut WriteBatch) -> Result<CommitInfo> {
         let next_version = self.next_version()?;
         let node_version = self.node_version(next_version);
+        let hashes = self.hash_memo.take(node_version).unwrap_or_default();
         let root = match self.root.take() {
             None => None,
             Some(root) => Some(match &self.ndb {
                 Some(ndb) => {
                     let mut node_index = 0u32;
-                    let (r, node) = persist(ndb, root, node_version, &mut node_index, batch)?;
+                    let (r, node) =
+                        persist(ndb, root, node_version, &mut node_index, batch, &hashes)?;
                     Link::Stored(r, remembered(node.as_ref()))
                 }
                 None => assign_hashes(root, node_version),
@@ -436,6 +533,7 @@ impl Tree {
         }
         self.version = target;
         self.root = self.versions.get(&target).cloned().flatten();
+        self.hash_memo.clear();
         self.dirty = false;
         self.orphans.clear();
         Ok(())
@@ -477,6 +575,7 @@ impl Tree {
                 .map(|(v, r)| (*v, r.clone()))
                 .collect(),
             v019_first_nodes: false,
+            hash_memo: HashMemo::default(),
         })
     }
 
@@ -589,11 +688,14 @@ fn persist(
     version: Version,
     node_index: &mut u32,
     batch: &mut WriteBatch,
+    hashes: &std::collections::HashMap<usize, Hash>,
 ) -> Result<(StoredRef, Option<Arc<Node>>)> {
     let arc = match link {
         Link::Stored(r, child) => return Ok((r, child.get())),
         Link::Mem(arc) => arc,
     };
+    // The working root hash's hash of this node, if it computed one.
+    let known = hashes.get(&(Arc::as_ptr(&arc) as usize)).copied();
     if arc.saved_version().is_some() {
         return Err(Error::Corrupt(
             "saved in-memory node in a storage-backed tree",
@@ -602,7 +704,7 @@ fn persist(
     let node = Arc::try_unwrap(arc).unwrap_or_else(|arc| (*arc).clone());
     let (r, bytes, saved) = match node {
         Node::Leaf(leaf) => {
-            let hash = leaf_hash(version, &leaf.key, &leaf.value);
+            let hash = known.unwrap_or_else(|| leaf_hash(version, &leaf.key, &leaf.value));
             *node_index += 1;
             let r = StoredRef {
                 nk: NodeKey {
@@ -622,15 +724,18 @@ fn persist(
             (r, bytes, saved)
         }
         Node::Inner(inner) => {
-            let (left, left_node) = persist(ndb, inner.left, version, node_index, batch)?;
-            let (right, right_node) = persist(ndb, inner.right, version, node_index, batch)?;
-            let hash = inner_hash(
-                i64::from(inner.height),
-                inner.size,
-                version,
-                left.hash,
-                right.hash,
-            );
+            let (left, left_node) = persist(ndb, inner.left, version, node_index, batch, hashes)?;
+            let (right, right_node) =
+                persist(ndb, inner.right, version, node_index, batch, hashes)?;
+            let hash = known.unwrap_or_else(|| {
+                inner_hash(
+                    i64::from(inner.height),
+                    inner.size,
+                    version,
+                    left.hash,
+                    right.hash,
+                )
+            });
             *node_index += 1;
             let r = StoredRef {
                 nk: NodeKey {
@@ -1387,6 +1492,17 @@ pub(crate) fn inner_hash(
     node_hash(height, size, version, None, Some((left, right)))
 }
 
+/// Node hashes computed on this thread (tests).
+#[cfg(test)]
+pub(crate) fn hash_count() -> u64 {
+    HASHES.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+thread_local! {
+    static HASHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn node_hash(
     height: i64,
     size: i64,
@@ -1394,6 +1510,8 @@ fn node_hash(
     leaf: Option<(&[u8], &[u8])>,
     children: Option<(Hash, Hash)>,
 ) -> Hash {
+    #[cfg(test)]
+    HASHES.with(|h| h.set(h.get() + 1));
     // Three varints (at most 10 bytes each), then two length-prefixed
     // hashes or a length-prefixed key and value hash: one allocation.
     let key_len = leaf.map_or(0, |(key, _)| key.len() + 10);
@@ -1457,6 +1575,50 @@ mod tests {
             (e.key, e.value)
         })
         .collect()
+    }
+
+    /// A storage-backed commit hashes each dirty node once: the hashes the
+    /// working root hash computed are reused by the commit, and the
+    /// committed hashes equal those of a tree that never computed a
+    /// working hash. Changes after a working hash are hashed again.
+    #[test]
+    fn commit_reuses_the_working_hash() -> Result<(), Error> {
+        let run = |working_hash: bool| -> Result<(Vec<[u8; 32]>, Vec<u64>), Error> {
+            let mut tree = Tree::open(NodeDb::in_memory(1000))?;
+            let (mut roots, mut counts) = (Vec::new(), Vec::new());
+            for round in 0u32..6 {
+                for i in 0u32..40 {
+                    let k = ((i * 7 + round * 3) % 61).to_be_bytes().to_vec();
+                    tree.set(k, (i + round).to_be_bytes().to_vec())?;
+                }
+                if round % 2 == 1 {
+                    tree.remove(&((round * 5) % 61).to_be_bytes())?;
+                }
+                if working_hash {
+                    let early = tree.root_hash();
+                    // A change after the working hash invalidates it.
+                    tree.set(round.to_be_bytes().to_vec(), b"late".to_vec())?;
+                    assert_ne!(tree.root_hash(), early);
+                } else {
+                    tree.set(round.to_be_bytes().to_vec(), b"late".to_vec())?;
+                }
+                let working = working_hash.then(|| tree.root_hash());
+                let before = super::hash_count();
+                let info = tree.save_version()?;
+                counts.push(super::hash_count() - before);
+                if let Some(w) = working {
+                    assert_eq!(w, info.root_hash);
+                }
+                roots.push(info.root_hash);
+            }
+            Ok((roots, counts))
+        };
+        let (plain, plain_counts) = run(false)?;
+        let (memo, memo_counts) = run(true)?;
+        assert_eq!(memo, plain);
+        assert!(plain_counts.iter().all(|c| *c > 0), "{plain_counts:?}");
+        assert!(memo_counts.iter().all(|c| *c == 0), "{memo_counts:?}");
+        Ok(())
     }
 
     #[test]
