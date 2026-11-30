@@ -27,15 +27,17 @@ bench_claim_driver() { mkdir "$1/started" 2>/dev/null; }
 bench_valid() {
   local peer='[0-9a-f]{40}@[A-Za-z0-9.-]{1,253}:[0-9]{1,5}'
   case $1 in
-    campaign) [[ $2 =~ ^(genesis-prefix|state-sync|bridge|block-range)$ ]] ;;
+    campaign) [[ $2 =~ ^(genesis-prefix|state-sync|bridge|block-range|disk)$ ]] ;;
+    arm) [[ $2 =~ ^(custom|default|nofastnode)$ ]] ;;
     blocks) [[ $2 =~ ^[1-9][0-9]{0,3}$ ]] ;;
+    long_blocks) [[ $2 =~ ^[1-9][0-9]{0,4}$ ]] ;;
     disk) [[ $2 =~ ^(pd|nvme)$ ]] ;;
     role) [[ $2 =~ ^(rs|go)$ ]] ;;
     height | trust_height) [[ $2 =~ ^[1-9][0-9]{0,7}$ ]] ;;
     pairs) [[ $2 =~ ^[1-3]$ ]] ;;
     minutes) [[ $2 =~ ^[1-9][0-9]{0,2}$ ]] ;;
     commit) [[ $2 =~ ^[0-9a-f]{40}$ ]] ;;
-    run_id | deadline) [[ $2 =~ ^[0-9]{1,20}$ ]] ;;
+    run_id | deadline | epoch) [[ $2 =~ ^[0-9]{1,20}$ ]] ;;
     trust_hash) [[ $2 =~ ^[0-9A-F]{64}$ ]] ;;
     peers) [[ -z $2 || ($2 =~ ^$peer(,$peer){0,31}$) ]] ;;
     *) return 1 ;;
@@ -207,4 +209,46 @@ bench_range_stats() {
        mem_peak_B: (map(.[2]) | max), mem_median_B: (map(.[2]) | median),
        rss_peak_KiB: (map(.[3]) | max), rss_median_KiB: (map(.[3]) | median),
        disk_used_peak_B: (map(.[7]) | max)}' "$1" | grep .
+}
+
+# bench_du_json FILE: lines "allocated_bytes apparent_bytes path" as a JSON array.
+bench_du_json() {
+  jq -Rnc '[inputs | split("\t") | select(length == 3 and (.[0] | test("^[0-9]+$")) and (.[1] | test("^[0-9]+$")))
+    | {path: .[2], alloc_B: (.[0] | tonumber), apparent_B: (.[1] | tonumber)}]' "$1"
+}
+
+# bench_disk_verdict RUST_SUMMARY GO_SUMMARY: one verdict for each checkpoint
+# of the disk campaign, "a=... b=... c=...". A checkpoint is valid when both
+# nodes started within 10 s of each other, both verified it and both stopped
+# at the same height. While a block store still holds blocks from its restore
+# point, the two nodes must also have restored the same snapshot. Fails
+# unless every checkpoint is valid.
+bench_disk_verdict() {
+  local summary role=rs verdict
+  for summary in "$1" "$2"; do
+    if ! jq -se --arg role "$role" 'length == 1 and (.[0] | .role == $role and .campaign == "disk" and (.disk | type == "object"))' \
+      "$summary" >/dev/null 2>&1; then
+      echo discard:missing_or_invalid_summary; return 1
+    fi
+    role=go
+  done
+  verdict=$(jq -nr --slurpfile rs "$1" --slurpfile go "$2" '
+    def snap: .snapshot | tostring | if test("^[1-9][0-9]*$") then tonumber else null end;
+    ($rs[0].disk.node_start_epoch) as $ra | ($go[0].disk.node_start_epoch) as $ga |
+    ([$rs[0], $go[0]] | map(snap)) as $snaps |
+    [("a", "b", "c") as $n |
+      ($rs[0].disk.checkpoints | map(select(.name == $n))[0]) as $r |
+      ($go[0].disk.checkpoints | map(select(.name == $n))[0]) as $g |
+      $n + "=" + (
+        if ($ra | type) != "number" or ($ga | type) != "number" then "discard:missing_start_time"
+        elif (($ra - $ga) | fabs) > 10 then "discard:start_skew:\(($ra - $ga) | fabs | floor)s"
+        elif $r == null or $g == null then "discard:missing"
+        elif ($r.height | type) != "number" or ($g.height | type) != "number" then "discard:missing"
+        elif $r.verified != true or $g.verified != true then "discard:unverified"
+        elif $r.height != $g.height then "discard:different_heights:rs=\($r.height),go=\($g.height)"
+        elif $snaps[0] == $snaps[1] and $snaps[0] != null then "valid"
+        elif ($snaps | all(. != null)) and ([$r.earliest_block, $g.earliest_block] | all(type == "number" and . > ($snaps | max) + 1)) then "valid"
+        else "discard:different_snapshots" end)] | join(" ")') || { echo discard:missing_or_invalid_summary; return 1; }
+  echo "$verdict"
+  [[ $verdict == "a=valid b=valid c=valid" ]]
 }

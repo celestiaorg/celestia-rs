@@ -417,6 +417,142 @@ check  "range records a missing halt" range_fixture runaway
 check  "range recovers the height of an exited node" range_fixture exited
 refute "range rejects a late node" range_fixture late
 
+# --- disk campaign: checkpoints a (after restore), b and c on both sides -------
+check  "campaign disk"          bench_valid campaign disk
+check  "arm custom"             bench_valid arm custom
+check  "arm default"            bench_valid arm default
+check  "arm nofastnode"         bench_valid arm nofastnode
+refute "arm other"              bench_valid arm 'custom;id'
+check  "long blocks ok"         bench_valid long_blocks 30000
+refute "long blocks too many"   bench_valid long_blocks 100000
+refute "long blocks zero"       bench_valid long_blocks 0
+
+printf '100\t90\thome\n40\t30\thome/data/application.db\n' >"$t/du.tsv"
+eq "du json" '[{"path":"home","alloc_B":100,"apparent_B":90},{"path":"home/data/application.db","alloc_B":40,"apparent_B":30}]' "$(bench_du_json "$t/du.tsv")"
+eq "du json empty" '[]' "$(bench_du_json /dev/null)"
+
+# Per-checkpoint verdicts: a and b need the same snapshot, every checkpoint
+# needs the same verified height, and the nodes must start together.
+ck() { jq -nc --arg n "$1" --argjson h "$2" --argjson e "$3" '{name:$n, height:$h, verified:true, earliest_block:$e}'; }
+jq -n --argjson cps "[$(ck a 16200000 16200001),$(ck b 16206000 16203001),$(ck c 16215000 16212001)]" \
+  '{role:"rs", campaign:"disk", snapshot:"16200000", disk:{arm:"custom", node_start_epoch:1000.2, checkpoints:$cps}}' >"$rs"
+jq '.role = "go" | .disk.node_start_epoch = 1001.0' "$rs" >"$go"
+eq "disk all valid" "a=valid b=valid c=valid" "$(bench_disk_verdict "$rs" "$go")"
+jq '.disk.checkpoints[2].height = 16215001' "$go" >"$t/d"
+eq "disk height gap" "a=valid b=valid c=discard:different_heights:rs=16215000,go=16215001" "$(bench_disk_verdict "$rs" "$t/d" || true)"
+refute "disk height gap exits nonzero" bench_disk_verdict "$rs" "$t/d"
+jq '.disk.checkpoints[1].verified = false' "$go" >"$t/d"
+eq "disk unverified" "a=valid b=discard:unverified c=valid" "$(bench_disk_verdict "$rs" "$t/d" || true)"
+jq 'del(.disk.checkpoints[2])' "$go" >"$t/d"
+eq "disk missing checkpoint" "a=valid b=valid c=discard:missing" "$(bench_disk_verdict "$rs" "$t/d" || true)"
+# Different snapshots: a differs in height; b still holds blocks from the
+# restore point; c is comparable once both block stores were pruned past it.
+jq '.snapshot = "16198500" | .disk.checkpoints[0] |= (.height = 16198500 | .earliest_block = 16198501) | .disk.checkpoints[1].earliest_block = 16198501' "$go" >"$t/d"
+eq "disk different snapshots" "a=discard:different_heights:rs=16200000,go=16198500 b=discard:different_snapshots c=valid" "$(bench_disk_verdict "$rs" "$t/d" || true)"
+jq '.disk.node_start_epoch = 1090' "$go" >"$t/d"
+eq "disk start skew" "a=discard:start_skew:89s b=discard:start_skew:89s c=discard:start_skew:89s" "$(bench_disk_verdict "$rs" "$t/d" || true)"
+eq "disk missing summary" "discard:missing_or_invalid_summary" "$(bench_disk_verdict "$rs" "$t/absent" || true)"
+eq "disk wrong role" "discard:missing_or_invalid_summary" "$(bench_disk_verdict "$rs" "$rs" || true)"
+
+disk_dry() { # disk_dry ROLE ARM DIR [ENV...]
+  local role=$1 arm=$2 dir=$3; shift 3
+  env BENCH_DRY_RUN="$dir" BENCH_META_campaign=disk BENCH_META_role="$role" BENCH_META_arm="$arm" \
+    BENCH_META_height=10 BENCH_META_rust_commit=58be8ae90d00518800df5506b3a1e988f009c1c6 \
+    BENCH_META_range_start=16205000 BENCH_META_disk_b_blocks=1000 BENCH_META_disk_blocks=10000 BENCH_META_start_at=4102444000 \
+    BENCH_META_trust_height=16200000 BENCH_META_trust_hash="$(printf 'A%.0s' {1..64})" \
+    BENCH_META_peers="$peer" BENCH_META_deadline=4102444800 "$@" bash "$here/vm.sh"
+}
+for r in rs go; do
+  for a in custom default; do
+    out=$(disk_dry "$r" "$a" "$t/dry-disk-$a-$r" 2>&1) && rc=0 || rc=$?
+    eq "dry run disk $a $r" 0 "$rc"
+    [[ $rc == 0 ]] || printf '%s\n' "$out" | sed 's/^/     | /'
+  done
+  # The first halt is at the trust height, below every snapshot: the node stops right after the restore.
+  check "dry run disk $r first halt" grep -qx 'halt-height = 16200000' "$t/dry-disk-custom-$r/data/home/config/app.toml"
+  check "dry run disk $r summary" jq -e '.campaign == "disk" and .disk.arm == "custom" and .disk.start_at == 4102444000 and
+    .disk.schedule == {a: "restore", b: 16206000, c: 16215000} and .disk.checkpoints == []' "$t/dry-disk-custom-$r/attrs/summary"
+  check "dry run disk $r compaction tool" grep -q 'install -m 755 .*bench-compact /usr/local/bin/bench-compact' "$t/dry-disk-custom-$r/plan"
+  check "dry run disk $r custom pruning" grep -qx 'pruning = "custom"' "$t/dry-disk-custom-$r/data/home/config/app.toml"
+  refute "dry run disk $r default pruning untouched" grep -qE '^(pruning|pruning-keep-recent|pruning-interval|min-retain-blocks) ' "$t/dry-disk-default-$r/data/home/config/app.toml"
+  check "dry run disk $r default keeps snapshots off" grep -qx 'snapshot-interval = 0' "$t/dry-disk-default-$r/data/home/config/app.toml"
+done
+check "dry run disk rs halt flag" grep -q -- '--halt-height 16200000' "$t/dry-disk-custom-rs/plan"
+check "dry run disk same app config" cmp "$t/dry-disk-custom-rs/data/home/config/app.toml" "$t/dry-disk-custom-go/data/home/config/app.toml"
+disk_dry go nofastnode "$t/dry-disk-nofast" >/dev/null 2>&1 && rc=0 || rc=$?
+eq "dry run disk nofastnode go" 0 "$rc"
+check "dry run disk nofastnode key" grep -qx 'iavl-disable-fastnode = true' "$t/dry-disk-nofast/data/home/config/app.toml"
+refute "dry run disk fastnode default elsewhere" grep -q iavl-disable-fastnode "$t/dry-disk-custom-go/data/home/config/app.toml"
+refute "dry run disk nofastnode is go only" disk_dry rs nofastnode "$t/dry-disk-nofast-rs"
+refute "dry run disk bad arm" disk_dry go 'x;y' "$t/dry-disk-badarm"
+refute "dry run disk b after c" disk_dry go custom "$t/dry-disk-bad" BENCH_META_disk_b_blocks=10000
+
+# The checkpoint runner against a scripted chain. The node restores snapshot
+# 900, halts before 901 (halt-height 800 is below it), then before 1011 and
+# 1041. Each checkpoint is verified after the next start; the last one after
+# a start without a halt height.
+disk_fixture() (
+  # shellcheck source=scripts/bench/vm.sh
+  . "$here/vm.sh"
+  STATE=$t/disk-$1
+  mkdir -p "$STATE"
+  local fault=$1
+  role=go arm=custom trust_height=800 range_start=1000 disk_b_blocks=10 disk_blocks=40 start_at=50 deadline=4102444800
+  t0=0 units=() past_units=() node_base=(node) HOMEDIR=$STATE/home DATA=$STATE compact_tool=/usr/local/bin/bench-compact
+  mkdir -p "$HOMEDIR/config" "$HOMEDIR/data/application.db"
+  touch "$HOMEDIR/config/app.toml" "$HOMEDIR/data/application.db/CURRENT"
+  echo 0 >"$STATE/h"; echo 40 >"$STATE/clock"; : >"$STATE/halted"
+  [[ $fault != late ]] || echo 60 >"$STATE/clock"
+  now() { cat "$STATE/clock"; }
+  sleep() { echo $(($(cat "$STATE/clock") + 1)) >"$STATE/clock"; }
+  mono() { cat "$STATE/clock"; }
+  status() { :; }
+  run() { printf '%s\n' "$*" >>"$STATE/plan"; }
+  start_unit() { units+=("bench-$1"); echo "start $1 halt=$halt_height" >>"$STATE/plan"; : >"$STATE/halted"; }
+  poll() { # one block per poll; the node stops one below its halt height (or at the snapshot)
+    local h; read -r h <"$STATE/h"
+    if ((h == 0)); then h=900; elif ((halt_height == 0 || h + 1 < halt_height)); then h=$((h + 1)); fi
+    echo "$h" >"$STATE/h"
+    if ((halt_height != 0 && h + 1 >= halt_height)); then echo $((h + 1)) >"$STATE/halted"; height=-; else height=$h; fi
+    [[ $fault != crash || $h -lt 1005 ]] || { height=-; : >"$STATE/halted"; echo dead >"$STATE/dead"; }
+    printf '%s %s %s false 1 1 1 1 %s 1\n' "$h" "$height" "$h" "$((h > 1000 ? h - 100 : 901))" >>"$STATE/polls.tsv"
+  }
+  disk_unit_running() { [[ ! -s $STATE/halted && ! -e $STATE/dead ]]; }
+  disk_halt_log_height() { cat "$STATE/halted"; }
+  rpc() {
+    case $1 in
+      */status) printf '{"result":{"sync_info":{"latest_block_height":"%s","earliest_block_height":"901"}}}' "$(cat "$STATE/h")" ;;
+      "$LOCAL"/block*) [[ $fault == fork ]] && echo '{"result":{"block_id":{"hash":"FF"},"block":{"header":{"app_hash":"AA"}}}}' ||
+        echo '{"result":{"block_id":{"hash":"EE"},"block":{"header":{"app_hash":"AA"}}}}' ;;
+      */block*) echo '{"result":{"block_id":{"hash":"EE"},"block":{"header":{"app_hash":"AA"}}}}' ;;
+      */abci_query*) local q=${1##*height=}; if ((q >= 950)); then echo '{"result":{"response":{"code":0}}}'; else echo '{"result":{"response":{"code":1}}}'; fi ;;
+    esac
+  }
+  run_disk || { cat "$STATE/disk.json" 2>/dev/null; echo "reason=$reason"; return 1; }
+  cat "$STATE/disk.json"
+)
+disk_fixture matched >"$t/disk.out" 2>&1 && rc=0 || rc=$?
+eq "disk fixture runs" 0 "$rc"
+[[ $rc == 0 ]] || sed 's/^/     | /' "$t/disk.out"
+dj() { jq -e "$1" "$t/disk-matched/disk.json"; }
+check "disk checkpoint heights" dj '[.checkpoints[] | [.name, .height]] == [["a",900],["b",1010],["c",1040]]'
+check "disk checkpoints verified" dj 'all(.checkpoints[]; .verified == true and .block_id == "EE" and .app_hash_next == "AA")'
+check "disk du per checkpoint" dj 'all(.checkpoints[]; (.du | map(.path) | index("home/data/application.db")) != null and (.fs_used_B | type == "number"))'
+check "disk retained ranges" dj '.checkpoints[0].earliest_block == 901 and .checkpoints[1].earliest_block == 909 and .checkpoints[2].earliest_block == 939'
+check "disk app versions" dj '.checkpoints[2].app_versions.earliest == 950 and .checkpoints[2].app_versions.latest >= 1041'
+check "disk compaction at c only" dj '(.checkpoints[2].compacted.du | length > 0) and .checkpoints[0].compacted == null and .checkpoints[1].compacted == null'
+check "disk compaction runs offline" grep -q 'bench-compact .*/home/data/application.db' "$t/disk-matched/plan"
+check "disk start recorded" dj '.node_start_epoch >= 50 and .start_at == 50 and .bin_inside_home == false'
+check "disk halts in order" bash -c "[[ \$(grep -o 'halt=[0-9]*' '$t/disk-matched/plan' | tr '\n' ' ') == 'halt=800 halt=1011 halt=1041 halt=0 ' ]]"
+check "disk samples" grep -q '^[0-9]* [0-9-]* home ' "$t/disk-matched/disk-samples.tsv"
+refute "disk rejects a late start" disk_fixture late
+disk_fixture crash >"$t/crash.out" 2>&1 && rc=0 || rc=$?
+check "disk records a crash" test "$rc" -ne 0
+check "disk crash reason" grep -q 'reason=service_exited' "$t/crash.out"
+check "disk crash keeps checkpoint a" jq -se '.[0].checkpoints | length == 1 and .[0].name == "a"' <(grep -v '^reason=' "$t/crash.out")
+disk_fixture fork >/dev/null 2>&1 || true
+check "disk fork is unverified" jq -e 'all(.checkpoints[]; .verified == false)' "$t/disk-fork/disk.json"
+
 # The local dispatcher and the report have their own tests.
 bash "$here/cloud-test.sh" || fails=$((fails + 1))
 python3 -m unittest discover -s "$here" -p 'test_*.py' || fails=$((fails + 1))
