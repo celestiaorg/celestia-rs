@@ -10,11 +10,7 @@
 # - Go modules raise alerts only, never pull requests (see the gomod entry).
 version: 2
 updates:
-  # Rust workspace (the node binary). Minor / patch updates are grouped
-  # into one monthly pull request and majors into a second one, except the
-  # consensus-sensitive families below, which are migrated by hand
-  # because a new major can change encoding, hashing or signatures
-  # (every bump must keep the parity suite green).
+  # Group eligible Rust security updates. Agents handle routine upgrades.
   - package-ecosystem: cargo
     assignees: [rootulp]
     directory: /
@@ -22,14 +18,8 @@ updates:
       interval: monthly
     cooldown:
       default-days: 7
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     groups:
-      rust-minor-patch:
-        applies-to: version-updates
-        update-types: [minor, patch]
-      rust-major:
-        applies-to: version-updates
-        update-types: [major]
       rust-security:
         applies-to: security-updates
         patterns: ["*"]
@@ -110,8 +100,10 @@ updates:
       interval: monthly
     cooldown:
       default-days: 7
+    open-pull-requests-limit: 0
     groups:
       github-actions:
+        applies-to: security-updates
         patterns: ["*"]
 
   # Go conformance modules: test-only generators and oracles, never shipped.

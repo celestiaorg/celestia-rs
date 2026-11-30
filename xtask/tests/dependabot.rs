@@ -84,13 +84,19 @@ fn dependabot_runs_monthly() {
 }
 
 #[test]
-fn dependabot_groups_rust_majors() {
+fn dependabot_disables_version_updates() {
     let root = workspace_root();
     let config = fs::read_to_string(root.join(".github/dependabot.yml")).unwrap();
-    assert!(
-        config.contains("rust-major:") && config.contains("update-types: [major]"),
-        "cargo major version updates must share one group"
-    );
+    let entries = entries(&config);
+    assert!(!entries.is_empty(), "no dependabot entries found");
+    for entry in entries {
+        assert!(
+            entry
+                .lines()
+                .any(|line| line == "    open-pull-requests-limit: 0"),
+            "version update PRs must be disabled:\n{entry}"
+        );
+    }
 }
 
 /// The `- package-ecosystem:` entries of the configuration, one string each.
