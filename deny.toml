@@ -8,6 +8,7 @@ all-features = true
 [advisories]
 yanked = "deny"
 ignore = [
+    { id = "RUSTSEC-2026-0620", allow = ["snow@0.10.0", "x25519-dalek@2.0.1"], expiry = "2027-01-15", reason = "These callers require dalek 4.x and use X25519, which the advisory identifies as unaffected" },
     { id = "RUSTSEC-2026-0543", allow = ["pbjson-types@0.7.0"], expiry = "2026-12-17", reason = "chrono is unmaintained; pbjson-types uses it for protobuf timestamps (upstream #162)" },
     # Unmaintained, no safe upgrade: paste (proc-macro, build time only) via
     # ark-ff (x/zkism) and tendermint-proto.
