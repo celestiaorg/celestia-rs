@@ -16,6 +16,7 @@ updates:
   # because a new major can change encoding, hashing or signatures
   # (every bump must keep the parity suite green).
   - package-ecosystem: cargo
+    assignees: [rootulp]
     directory: /
     schedule:
       interval: monthly
@@ -103,6 +104,7 @@ updates:
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
+    assignees: [rootulp]
     directory: /
     schedule:
       interval: monthly
