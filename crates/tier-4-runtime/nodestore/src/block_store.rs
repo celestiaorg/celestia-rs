@@ -334,7 +334,18 @@ impl BlockStore {
         Ok(())
     }
 
-    fn write_with_state(&self, mut batch: WriteBatch, bh: BaseHeight) -> Result<()> {
+    fn write_with_state(&self, batch: WriteBatch, bh: BaseHeight) -> Result<()> {
+        self.write_with_state_opt(batch, bh, true)
+    }
+
+    /// Writes `batch` with the store's base and height in it. Not
+    /// `durable`: the write is deferred ([`KvBackend::write_deferred`]).
+    fn write_with_state_opt(
+        &self,
+        mut batch: WriteBatch,
+        bh: BaseHeight,
+        durable: bool,
+    ) -> Result<()> {
         batch.put(
             BLOCK_STORE_KEY.to_vec(),
             pbstore::BlockStoreState {
@@ -343,7 +354,12 @@ impl BlockStore {
             }
             .encode_to_vec(),
         );
-        self.db.write(batch).map_err(kv_err)?;
+        if durable {
+            self.db.write(batch)
+        } else {
+            self.db.write_deferred(batch)
+        }
+        .map_err(kv_err)?;
         if let Ok(mut g) = self.bh.lock() {
             *g = bh;
         }
@@ -405,6 +421,12 @@ impl BlockStore {
     /// `PruneBlocks`: removes blocks below `height`, keeping headers and
     /// commits still inside the evidence window. Returns the number pruned
     /// and the evidence retain point.
+    ///
+    /// The deletions are not fsynced on their own (Go: `WriteSync`). Each
+    /// batch carries the new base, so a crash that loses one leaves the
+    /// older base with its blocks, as if it had come before the pruning,
+    /// and the next pruning deletes them again. The next block's save
+    /// makes the deletions durable.
     pub fn prune_blocks(&self, height: i64, state: &State) -> Result<(u64, i64)> {
         if height <= 0 {
             return Err(Error::new("height must be greater than 0"));
@@ -458,21 +480,23 @@ impl BlockStore {
             pruned += 1;
             if pruned.is_multiple_of(1000) {
                 let b = std::mem::take(&mut batch);
-                self.write_with_state(
+                self.write_with_state_opt(
                     b,
                     BaseHeight {
                         base: h,
                         height: bh.height,
                     },
+                    false,
                 )?;
             }
         }
-        self.write_with_state(
+        self.write_with_state_opt(
             batch,
             BaseHeight {
                 base: height,
                 height: bh.height,
             },
+            false,
         )?;
         Ok((pruned, evidence_point))
     }
