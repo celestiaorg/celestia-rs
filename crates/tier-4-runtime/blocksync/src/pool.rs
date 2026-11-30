@@ -722,11 +722,19 @@ impl BlockPool {
         let g = self.lock();
         let h = g.height;
         let block = |h: i64| g.requesters.get(&h).and_then(|r| r.block.clone());
+        let (first, second) = (block(h), block(h + 1));
+        // Copied only when the pair can be processed: the executor peeks on
+        // every retry while it waits for the successor.
+        let ext_commit = if first.is_some() && second.is_some() {
+            g.requesters.get(&h).and_then(|r| r.ext_commit.clone())
+        } else {
+            None
+        };
         SharedBlocks {
-            first: block(h),
-            second: block(h + 1),
+            first,
+            second,
             third: block(h + 2),
-            ext_commit: g.requesters.get(&h).and_then(|r| r.ext_commit.clone()),
+            ext_commit,
         }
     }
 
@@ -787,6 +795,9 @@ impl BlockPool {
     }
 
     /// `AddBlock`: stores the block if it was requested from `peer`.
+    /// `Ok(true)` when the block was stored, `Ok(false)` when the response
+    /// was accepted but changed nothing (a duplicate, or one from a banned
+    /// peer).
     pub fn add_block(
         &self,
         peer: &str,
@@ -794,7 +805,7 @@ impl BlockPool {
         ext_commit: Option<ExtendedCommit>,
         block_size: usize,
         now: Instant,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let (res, remove_peer) = self.add_block_inner(peer, block, ext_commit, block_size, now);
         if remove_peer && let Err(e) = &res {
             self.send_error(e, peer.to_owned());
@@ -809,7 +820,7 @@ impl BlockPool {
         ext_commit: Option<ExtendedCommit>,
         block_size: usize,
         now: Instant,
-    ) -> (Result<(), String>, bool) {
+    ) -> (Result<bool, String>, bool) {
         let mut g = self.lock();
         let height = block.header.height;
         if let Some(ec) = &ext_commit
@@ -848,7 +859,7 @@ impl BlockPool {
             let current = r.peer_id.clone().unwrap_or_default();
             if g.is_peer_banned(peer, now) {
                 tracing::trace!(peer, height, "Ignoring block from recently banned peer");
-                return (Ok(()), false);
+                return (Ok(false), false);
             }
             return (
                 Err(format!(
@@ -885,7 +896,7 @@ impl BlockPool {
                 "Block added"
             );
         }
-        (Ok(()), false)
+        (Ok(block_set), false)
     }
 
     /// `Height`.

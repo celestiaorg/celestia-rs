@@ -443,7 +443,10 @@ impl Reactor {
                     })?),
                 };
                 match self.pool.add_block(peer, block, ext, size, Instant::now()) {
-                    Ok(()) => self.block_arrived.notify(),
+                    Ok(true) => self.block_arrived.notify(),
+                    // A duplicate or ignored response gives the executor
+                    // nothing new to try.
+                    Ok(false) => {}
                     Err(e) => tracing::error!(peer, err = %e, "failed to add block"),
                 }
             }

@@ -530,3 +530,59 @@ fn a_redone_block_is_a_different_shared_block() {
     assert_eq!(*old, *new);
     assert!(!Arc::ptr_eq(&old, &new));
 }
+
+#[test]
+fn peek_shared_copies_the_extended_commit_only_with_both_blocks() {
+    // The executor peeks on every retry while it waits for the successor;
+    // an extended commit can be most of a block response, so it must not
+    // be copied until the pair it belongs to can be processed.
+    let mut h = Harness::new(1);
+    h.pool.set_peer_range("a", 1, 10, h.now);
+    h.advance(PEER_CONN_WAIT);
+    let ext = |height| ExtendedCommit {
+        height,
+        ..ExtendedCommit::default()
+    };
+    let mut second_from = None;
+    for _ in 0..100 {
+        h.advance(REQUEST_INTERVAL);
+        for r in h.requests() {
+            match r.height {
+                1 => assert_eq!(
+                    h.pool
+                        .add_block(&r.peer_id, block(1), Some(ext(1)), 1000, h.now),
+                    Ok(true)
+                ),
+                2 => second_from = Some(r.peer_id),
+                _ => {}
+            }
+        }
+    }
+    let alone = h.pool.peek_shared();
+    assert!(alone.first.is_some() && alone.second.is_none());
+    assert!(alone.ext_commit.is_none());
+
+    let peer = second_from.expect("height 2 requested");
+    h.pool
+        .add_block(&peer, block(2), None, 1000, h.now)
+        .unwrap();
+    assert_eq!(h.pool.peek_shared().ext_commit, Some(ext(1)));
+}
+
+#[test]
+fn add_block_reports_whether_the_block_was_stored() {
+    let mut h = Harness::new(1);
+    h.pool.set_peer_range("a", 1, 10, h.now);
+    h.advance(PEER_CONN_WAIT);
+    h.advance(REQUEST_INTERVAL);
+    let r = h.requests().into_iter().find(|r| r.height == 1).unwrap();
+    assert_eq!(
+        h.pool.add_block(&r.peer_id, block(1), None, 1000, h.now),
+        Ok(true)
+    );
+    // The same peer answers again: accepted, but nothing new is stored.
+    assert_eq!(
+        h.pool.add_block(&r.peer_id, block(1), None, 1000, h.now),
+        Ok(false)
+    );
+}
