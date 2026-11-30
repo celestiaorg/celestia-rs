@@ -68,6 +68,13 @@ $V delete rs-1
   `/var/lib/vmexec/jobs/<name>/log`). `--restart` restarts on failure;
   `--boot` also starts the job at every boot (only for jobs that resume
   safely: a one-shot command that truncates its output would start over).
+  At boot the agent and the jobs start before the startup script, so on a
+  VM with a `/data` disk they wait until the startup script has mounted it
+  (they fail after 15 minutes without a mount). The units are not ordered
+  after `google-startup-scripts.service`: on Ubuntu 24.04 that service is
+  ordered after `multi-user.target`, and systemd would drop them at boot to
+  break the ordering cycle. A job started with an older agent keeps its old
+  unit: stop it and start it again to get the new one.
   Every `--interval` seconds the agent publishes the unit state, the
   `--status-cmd` output (run in the job directory, so `log` is the job log)
   and the last 25 log lines as guest attribute `vmx/job-<name>`.

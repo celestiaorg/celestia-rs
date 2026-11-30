@@ -11,6 +11,7 @@
 #   agent.sh runone ID       run one decoded request (started by the daemon)
 #   agent.sh put KEY FILE|-  publish guest attribute vmx/u-KEY (vmx-put)
 #   agent.sh job ...         long-running jobs (vmx-job; see usage below)
+#   agent.sh wait-data CMD...  run CMD once /data is mounted (the units' ExecStart)
 #
 # VMX_FAKE=DIR replaces the metadata server, guest attributes and systemd
 # with files under DIR and background processes (scripts/vmexec/test.sh).
@@ -130,21 +131,30 @@ install_agent() {
   # upload what they need to keep.
   local dev=/dev/disk/by-id/google-data
   [[ -e $dev ]] || dev=/dev/disk/by-id/google-local-nvme-ssd-0
+  # $ROOT/data-disk tells wait-data, on this and on later boots, that /data
+  # is going to be mounted.
   if [[ -e $dev ]]; then
+    touch "$ROOT/data-disk"
     mkdir -p /data
     blkid -p "$dev" >/dev/null 2>&1 || mkfs.ext4 -q -m 0 -E lazy_itable_init=1 "$dev"
     mountpoint -q /data || mount -o noatime,discard "$dev" /data
+  else
+    rm -f "$ROOT/data-disk"
   fi
   cat >/etc/systemd/system/vmexec-agent.service <<EOF
 [Unit]
 Description=vmexec agent
-# After the startup script: at boot it mounts /data, and a request run
-# before that would write under the mount point and vanish.
-After=network-online.target google-startup-scripts.service
+# Not After=google-startup-scripts.service: that service is ordered after
+# multi-user.target, so systemd would drop this unit at boot to break the
+# ordering cycle. wait-data waits for the startup script to mount /data: a
+# request run before that would write under the mount point and vanish. The
+# wait is in ExecStart, not in an ExecStartPre: multi-user.target waits for
+# its units to start, and the startup script waits for multi-user.target.
+After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=$SELF daemon
+ExecStart=$SELF wait-data $SELF daemon
 Restart=always
 RestartSec=5
 
@@ -153,8 +163,25 @@ WantedBy=multi-user.target
 EOF
   systemctl daemon-reload
   systemctl enable vmexec-agent.service >/dev/null 2>&1
-  # --no-block: the unit is ordered after this very startup script.
   systemctl restart --no-block vmexec-agent.service
+}
+
+# wait-data COMMAND...: the ExecStart of the agent and of every job. At boot
+# these units start before the startup script has run. While a data disk is
+# expected ($ROOT/data-disk, written by the startup script on the boot that
+# last saw one) this waits for /data to be mounted, then runs COMMAND. The
+# startup script removes the file when the disk is gone, which also ends the
+# wait. After VMX_WAIT_DATA_S (default 900 s) without a mount it fails.
+data_mounted() {
+  if [[ -n $FAKE ]]; then [[ -e $FAKE/data-mounted ]]; else mountpoint -q /data; fi
+}
+wait_data() {
+  local deadline=$((SECONDS + ${VMX_WAIT_DATA_S:-900}))
+  until [[ ! -e $ROOT/data-disk ]] || data_mounted; do
+    ((SECONDS < deadline)) || { log "/data is not mounted"; return 1; }
+    sleep "${FAKE:+0.}1"
+  done
+  (($# == 0)) || exec "$@"
 }
 
 # --- running requests -----------------------------------------------------------
@@ -340,8 +367,16 @@ job() {
         (cd "$j" && setsid bash "$j/cmd" >>"$j/log" 2>&1 </dev/null & echo $! >"$j/pid")
       else
         vmx_job_unit "$name" "$j/cmd" "$j/log" "$restart" >"/etc/systemd/system/$unit.service"
+        # Flush what the next boot needs: after a hard reset, files still in
+        # the page cache come back empty, and an empty unit file is masked.
+        sync "/etc/systemd/system/$unit.service" "$j/cmd" "$j/interval" || return 1
         systemctl daemon-reload || return 1
-        if ((boot)); then systemctl enable --now "$unit" >/dev/null 2>&1 || return 1; else systemctl start "$unit" || return 1; fi
+        if ((boot)); then
+          systemctl enable --now "$unit" >/dev/null 2>&1 || return 1
+          sync -f /etc/systemd/system # the enable symlink
+        else
+          systemctl start "$unit" || return 1
+        fi
       fi
       echo 0 >"$j/published" # publish on the agent's next pass
       echo "started job $name"
@@ -384,9 +419,10 @@ put() { # put KEY FILE|-
 case ${1:-install} in
   install) [[ -z $FAKE ]] && install_agent ;;
   daemon) daemon ;;
+  wait-data) shift; wait_data "$@" ;;
   runone) runone "$2" ;;
   job) shift; job "$@" ;;
   put) shift; put "$@" ;;
   gcs) shift; gcs "$@" ;;
-  *) echo "usage: agent.sh [install|daemon|runone ID|job ...|put KEY FILE]" >&2; exit 2 ;;
+  *) echo "usage: agent.sh [install|daemon|wait-data COMMAND...|runone ID|job ...|put KEY FILE]" >&2; exit 2 ;;
 esac
