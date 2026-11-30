@@ -46,6 +46,8 @@ struct AppCfg {
     probe: Option<Arc<Probe>>,
     /// The save of this block fails (a crash before it reached the disk).
     fail_block_save_at: Option<i64>,
+    /// The save of this block panics in the block database.
+    panic_block_save_at: Option<i64>,
     /// `Commit` of this height fails (a crash after the block was saved
     /// and executed, before the app committed).
     fail_commit_at: Option<i64>,
@@ -149,6 +151,11 @@ impl KvBackend for HookedDb {
                 return Err(kvdb::Error::new("crash before the state save"));
             }
         } else if let Some(height) = saved_block(&batch) {
+            assert_ne!(
+                self.cfg.panic_block_save_at,
+                Some(height),
+                "the block database panicked"
+            );
             if self.cfg.fail_block_save_at == Some(height) {
                 return Err(kvdb::Error::new("crash before the block save"));
             }
@@ -1314,4 +1321,42 @@ fn home_restarts_after_a_crash_between_app_commit_and_state_save() {
         "crash before the state save",
         (7, 6, 7),
     );
+}
+
+#[test]
+fn panic_in_the_block_writer_is_the_error_of_the_block() {
+    // The save of block 8 panics on the writer thread while FinalizeBlock
+    // of block 8 runs: block sync returns the save error, its threads end
+    // and nothing of block 8 is persisted.
+    let app = changing_validators();
+    let (g, server) = chain(20, &app);
+    let cfg = AppCfg {
+        panic_block_save_at: Some(8),
+        ..app.clone()
+    };
+    let home = Home::default();
+    let left = home.clone();
+    let err = within(60, move || {
+        sync_home(
+            &g,
+            &server,
+            &home,
+            &cfg,
+            &["s1", "s2"],
+            true,
+            None,
+            60,
+            None,
+        )
+        .map(|_| ())
+    })
+    .expect("the writer's panic must not leave run_sync as a panic")
+    .expect_err("block sync must fail");
+    assert_eq!(err, "failed to save block 8: the block save panicked");
+    assert_eq!(left.app.lock().unwrap().height, 7);
+    let ss = StateStore::new(Arc::new(left.states.clone()));
+    assert_eq!(ss.load().unwrap().unwrap().last_block_height, 7);
+    assert!(ss.load_finalize_block_response(8).unwrap().is_none());
+    let bs = BlockStore::new(Arc::new(left.blocks.clone())).unwrap();
+    assert_eq!(bs.height(), 7);
 }
