@@ -21,8 +21,10 @@ use p2p::{ChannelDescriptor, Envelope, Peer, WeakSwitch};
 
 use crate::msgs::{self, BLOCKSYNC_CHANNEL, MAX_MSG_SIZE, validate_block_sync_bytes, validate_msg};
 use crate::pool::{BlockPool, BlockRequest, PeerError, REQUEST_INTERVAL};
+use crate::wake::Wake;
 
-/// `trySyncIntervalMS`.
+/// `trySyncIntervalMS`: the longest the executor waits for a block before
+/// it looks at the pool (and its stop conditions) again.
 pub const TRY_SYNC_INTERVAL: Duration = Duration::from_millis(10);
 /// `statusUpdateIntervalSeconds`.
 pub const STATUS_UPDATE_INTERVAL: Duration = Duration::from_secs(10);
@@ -226,6 +228,8 @@ pub struct Reactor {
     syncing: AtomicBool,
     quit: AtomicBool,
     timings: Mutex<SyncTimings>,
+    /// Notified when the pool stored a block.
+    block_arrived: Wake,
 }
 
 impl std::fmt::Debug for Reactor {
@@ -303,6 +307,7 @@ impl Reactor {
             syncing: AtomicBool::new(false),
             quit: AtomicBool::new(false),
             timings: Mutex::new(SyncTimings::default()),
+            block_arrived: Wake::default(),
         })
     }
 
@@ -339,6 +344,7 @@ impl Reactor {
     pub fn stop(&self) {
         self.quit.store(true, Ordering::SeqCst);
         self.pool.stop();
+        self.block_arrived.notify();
     }
 
     fn status_response(&self) -> Vec<u8> {
@@ -436,8 +442,12 @@ impl Reactor {
                         e.to_string()
                     })?),
                 };
-                if let Err(e) = self.pool.add_block(peer, block, ext, size, Instant::now()) {
-                    tracing::error!(peer, err = %e, "failed to add block");
+                match self.pool.add_block(peer, block, ext, size, Instant::now()) {
+                    Ok(true) => self.block_arrived.notify(),
+                    // A duplicate or ignored response gives the executor
+                    // nothing new to try.
+                    Ok(false) => {}
+                    Err(e) => tracing::error!(peer, err = %e, "failed to add block"),
                 }
             }
             Some(Sum::StatusRequest(_)) => {
@@ -586,6 +596,9 @@ impl Reactor {
                     return Ok(outcome(state, blocks_synced, SwitchToConsensus::CaughtUp));
                 }
             }
+            // Read before looking at the pool: a block stored after this
+            // point ends the wait below at once.
+            let arrivals = self.block_arrived.seq();
             if self.try_sync_one(&mut state, exec, &chain_id, blocks_synced)? {
                 blocks_synced += 1;
                 if blocks_synced.is_multiple_of(100) {
@@ -624,7 +637,7 @@ impl Reactor {
                 }
             } else {
                 let idle = Instant::now();
-                std::thread::sleep(TRY_SYNC_INTERVAL);
+                self.block_arrived.wait(arrivals, TRY_SYNC_INTERVAL);
                 waited += idle.elapsed();
             }
         }
@@ -640,13 +653,11 @@ impl Reactor {
         chain_id: &str,
         blocks_synced: u64,
     ) -> Result<bool, String> {
-        if !self.pool.has_two_blocks() {
-            return Ok(false);
-        }
-        let (first, second, ext_commit) = self.pool.peek_two_blocks();
-        let (Some(mut first), Some(second)) = (first, second) else {
+        let peeked = self.pool.peek_shared();
+        let (Some(first), Some(second)) = (peeked.first, peeked.second) else {
             return Ok(false);
         };
+        let ext_commit = peeked.ext_commit;
         if state.last_block_height > 0 && state.last_block_height + 1 != first.header.height {
             return Err(format!(
                 "peeked first block has unexpected height; expected {}, got {}",
@@ -667,6 +678,9 @@ impl Reactor {
             *d += now - mark;
             mark = now;
         };
+        // The pool keeps its block (a peer may have to be asked again);
+        // this copy is validated, saved and executed.
+        let mut first = (*first).clone();
         let first_parts = first
             .make_part_set(ctypes::BLOCK_PART_SIZE_BYTES)
             .map_err(|e| {
