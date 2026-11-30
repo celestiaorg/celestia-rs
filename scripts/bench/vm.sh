@@ -49,8 +49,8 @@ read_inputs() {
   campaign=$(meta campaign); height_target=$(meta height); rust_commit=$(meta rust-commit)
   trust_height=$(meta trust-height); trust_hash=$(meta trust-hash); peers=$(meta peers); deadline=$(meta deadline)
   if [[ -n $DRY ]]; then role=$(meta role); arm=$(meta arm); name=bench-dry-${arm:+$arm-}$role; else
-    name=$(curl -fsS -m 10 -H Metadata-Flavor:Google "$MD/name"); role=${name##*-}
-    arm=${name%-*}; arm=${arm##*-} # bench-disk-<run>-p<N>-<arm>-<role>
+    name=$(curl -fsS -m 10 -H Metadata-Flavor:Google "$MD/name")
+    read -r role arm < <(bench_name_parts "$name")
   fi
   if ! { bench_valid campaign "$campaign" && bench_valid role "$role" && bench_valid height "$height_target" &&
     bench_valid commit "$rust_commit" && bench_valid peers "$peers" && bench_valid deadline "$deadline"; }; then

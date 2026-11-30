@@ -65,14 +65,14 @@ cmd=${1:-}
 shift
 project=fibreda zone=us-central1-a campaign=block-range pairs=1 machine=n2-highcpu-32
 cpu_platform="Intel Ice Lake" local_ssds=4 data_gb='' data_type=pd-balanced rust_commit=''
-arms='' b_blocks=1000 start_lead_min=45 blocks_set=''
+name_prefix='' name_date='' arms='' b_blocks=1000 start_lead_min=45 blocks_set=''
 blocks=1000 lead_min=60 lead_set='' max_hours=4 run_id='' max_usd=40 out='' dry=0 machine_usd_h=''
 while (($#)); do
   case $1 in
     --dry-run) dry=1; shift; continue ;;
     --project | --zone | --campaign | --pairs | --machine-type | --min-cpu-platform | --local-ssds | --data-disk-gb | \
       --data-disk-type | --rust-commit | --blocks | --lead-min | --max-hours | --run-id | --max-usd | --out | --machine-usd-hour | \
-      --arms | --b-blocks | --start-lead-min)
+      --arms | --b-blocks | --start-lead-min | --name-prefix | --name-date)
       (($# >= 2)) || die "$1 needs a value" ;;
     *) die "unknown flag $1" ;;
   esac
@@ -82,7 +82,7 @@ while (($#)); do
     --data-disk-gb) data_gb=$2 ;; --data-disk-type) data_type=$2 ;; --rust-commit) rust_commit=$2 ;;
     --blocks) blocks=$2 blocks_set=1 ;; --lead-min) lead_min=$2 lead_set=1 ;; --max-hours) max_hours=$2 ;;
     --run-id) run_id=$2 ;; --max-usd) max_usd=$2 ;; --out) out=$2 ;; --machine-usd-hour) machine_usd_h=$2 ;;
-    --arms) arms=$2 ;; --b-blocks) b_blocks=$2 ;; --start-lead-min) start_lead_min=$2 ;;
+    --arms) arms=$2 ;; --b-blocks) b_blocks=$2 ;; --start-lead-min) start_lead_min=$2 ;; --name-prefix) name_prefix=$2 ;; --name-date) name_date=$2 ;;
   esac
   shift 2
 done
@@ -106,19 +106,31 @@ fi
 bench_valid run_id "$run_id" || die "--run-id must be digits"
 filter="labels.bench-run=$run_id AND labels.owner=$OWNER"
 labels="owner=$OWNER,bench-run=$run_id,campaign=$campaign"
+# --name-prefix P names the VMs P-<campaign>-p<N>[-<arm>]-<role>-<YYYYMMDD>
+# (--name-date, default today in UTC) instead of bench-<campaign>-<run>-....
+stem="bench-$campaign-$run_id" suffix=''
+if [[ -n $name_prefix ]]; then
+  [[ $name_prefix =~ ^[a-z][a-z0-9-]{0,40}[a-z0-9]$ ]] || die "invalid --name-prefix"
+  name_date=${name_date:-$(jq -nr --argjson t "${CLOUD_NOW:-$(date +%s)}" '$t | strftime("%Y%m%d")')}
+  [[ $name_date =~ ^[0-9]{8}$ ]] || die "--name-date must be YYYYMMDD"
+  stem="$name_prefix-$campaign" suffix="-$name_date"
+fi
 names=()
 for ((p = 1; p <= pairs; p++)); do
   if [[ $campaign == disk ]]; then
     for a in "${arm_list[@]}"; do
-      [[ $a == nofastnode ]] || names+=("bench-disk-$run_id-p$p-$a-rs") # the fast-node index exists only in Go
-      names+=("bench-disk-$run_id-p$p-$a-go")
+      [[ $a == nofastnode ]] || names+=("$stem-p$p-$a-rs$suffix") # the fast-node index exists only in Go
+      names+=("$stem-p$p-$a-go$suffix")
     done
   else
-    names+=("bench-$campaign-$run_id-p$p-rs" "bench-$campaign-$run_id-p$p-go")
+    names+=("$stem-p$p-rs$suffix" "$stem-p$p-go$suffix")
   fi
 done
-own_vm="^bench-(state-sync|bridge|block-range|disk)-$run_id-p[1-3](-(custom|default|nofastnode))?-(rs|go)$"
-own_disk="^bench-(state-sync|bridge|block-range|disk)-$run_id-p[1-3](-(custom|default|nofastnode))?-(rs|go)(-data)?$"
+for a in "${names[@]}"; do ((${#a} <= 63)) || die "instance name $a is longer than 63 characters"; done
+own="bench-(state-sync|bridge|block-range|disk)-$run_id"
+[[ -z $name_prefix ]] || own="$name_prefix-(state-sync|bridge|block-range|disk)"
+own_vm="^$own-p[1-3](-(custom|default|nofastnode))?-(rs|go)$suffix$"
+own_disk="^$own-p[1-3](-(custom|default|nofastnode))?-(rs|go)$suffix(-data)?$"
 
 shell_quote() { # one argument, single-quoted unless it is plainly safe (same on bash 3.2 and 5)
   if [[ $1 =~ ^[A-Za-z0-9_=,./:@+-]+$ ]]; then printf '%s' "$1"; else printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; fi
@@ -254,6 +266,7 @@ provision() {
   done
   local args="--run-id $run_id --campaign $campaign --pairs $pairs"
   [[ $campaign != disk ]] || args+=" --arms $(IFS=,; echo "${arm_list[*]}")"
+  [[ -z $name_prefix ]] || args+=" --name-prefix $name_prefix --name-date $name_date"
   [[ $project == fibreda && $zone == us-central1-a ]] || args+=" --project $project --zone $zone"
   cat <<EOF
 Run $run_id: $campaign, $pairs pair(s), celestia-rs $rust_commit.
@@ -309,7 +322,7 @@ collect_cmd() {
     for ((p = 1; p <= pairs; p++)); do
       for a in "${arm_list[@]}"; do
         if [[ $a == nofastnode ]]; then verdict="go only"; else
-          verdict=$(bench_disk_verdict "$out/bench-disk-$run_id-p$p-$a-rs/summary.json" "$out/bench-disk-$run_id-p$p-$a-go/summary.json" || true)
+          verdict=$(bench_disk_verdict "$out/$stem-p$p-$a-rs$suffix/summary.json" "$out/$stem-p$p-$a-go$suffix/summary.json" || true)
         fi
         echo "pair p$p $a: $verdict" | tee -a "$out/pairs.txt"
       done
@@ -318,7 +331,7 @@ collect_cmd() {
     return 0
   fi
   for ((p = 1; p <= pairs; p++)); do
-    rs=$out/bench-$campaign-$run_id-p$p-rs/summary.json go=$out/bench-$campaign-$run_id-p$p-go/summary.json
+    rs=$out/$stem-p$p-rs$suffix/summary.json go=$out/$stem-p$p-go$suffix/summary.json
     verdict=$(bench_pair_verdict "$campaign" "$rs" "$go" || true)
     if [[ $verdict == discard:incomplete_run ]]; then
       reasons=$(jq -sr 'map("\(.role): \(.outcome) \(.reason // "")") | join("; ")' "$rs" "$go" 2>/dev/null || true)

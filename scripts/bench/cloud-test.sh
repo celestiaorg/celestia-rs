@@ -193,5 +193,23 @@ mk_disk bench-disk-7-p1-custom-go go 16215601
 cloud collect --run-id 7 --campaign disk --out "$t/dout2" >/dev/null 2>&1 || true
 check  "disk collect height gap"    grep -qx 'pair p1 custom: a=valid b=valid c=discard:different_heights:rs=16215600,go=16215601' "$t/dout2/pairs.txt"
 
+# --- --name-prefix: <prefix>-<purpose>-<YYYYMMDD> instance names ------------------
+day=$(jq -nr '1795000000 | strftime("%Y%m%d")')
+disk --arms custom,nofastnode --blocks 10000 --name-prefix rootulp-01k7abc >"$t/np.out" 2>&1 && rc=0 || rc=$?
+check  "name prefix dry run"        test "$rc" -eq 0
+check  "name prefix VM names"       grep -q "instances create rootulp-01k7abc-disk-p1-custom-rs-$day rootulp-01k7abc-disk-p1-custom-go-$day rootulp-01k7abc-disk-p1-nofastnode-go-$day " "$t/np.out"
+check  "name prefix in next steps"  grep -q -- "--name-prefix rootulp-01k7abc --name-date $day" "$t/np.out"
+refute "name prefix invalid"        disk --blocks 10000 --name-prefix 'Bad_Prefix'
+refute "name too long"              disk --blocks 10000 --arms nofastnode --name-prefix rootulp-0123456789012345678901234
+printf '%s\n' "rootulp-01k7abc-disk-p1-custom-rs-$day" "rootulp-other-disk-p1-custom-rs-$day" bench-disk-7-p1-custom-go >"$t/gc/list"
+: >"$t/gcloud.log"
+cloud delete --run-id 7 --campaign disk --name-prefix rootulp-01k7abc --name-date "$day" >/dev/null 2>&1
+check  "delete prefixed VMs only"   grep -qx "compute instances delete rootulp-01k7abc-disk-p1-custom-rs-$day --project=fibreda --zone=us-central1-a --quiet" "$t/gcloud.log"
+mk_disk "rootulp-01k7abc-disk-p1-custom-rs-$day" rs 16215600
+mk_disk "rootulp-01k7abc-disk-p1-custom-go-$day" go 16215600
+sed -i.bak 's/bench-\*) vm=\$a ;;/bench-*|rootulp-*) vm=$a ;;/' "$t/bin/gcloud"
+cloud collect --run-id 7 --campaign disk --name-prefix rootulp-01k7abc --name-date "$day" --out "$t/npout" >/dev/null 2>&1 || true
+check  "collect prefixed pair"      grep -qx 'pair p1 custom: a=valid b=valid c=valid' "$t/npout/pairs.txt"
+
 [[ $fails == 0 ]] || { echo "cloud: $fails failed"; exit 1; }
 echo "cloud: all passed"

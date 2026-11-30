@@ -252,3 +252,12 @@ bench_disk_verdict() {
   echo "$verdict"
   [[ $verdict == "a=valid b=valid c=valid" ]]
 }
+
+# bench_name_parts NAME: "role arm" of an instance name
+# ...-p<N>[-<arm>]-<role>[-<YYYYMMDD>]. The arm is empty outside the disk campaign.
+bench_name_parts() {
+  local n=${1%-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]} role arm
+  role=${n##*-}; arm=${n%-*}; arm=${arm##*-}
+  [[ $arm =~ ^(custom|default|nofastnode)$ ]] || arm=''
+  echo "$role $arm"
+}

@@ -427,6 +427,11 @@ check  "long blocks ok"         bench_valid long_blocks 30000
 refute "long blocks too many"   bench_valid long_blocks 100000
 refute "long blocks zero"       bench_valid long_blocks 0
 
+eq "name parts bench"    "go custom" "$(bench_name_parts bench-disk-7-p1-custom-go)"
+eq "name parts dated"    "rs default" "$(bench_name_parts rootulp-01k7abc-disk-p2-default-rs-20261130)"
+eq "name parts no arm"   "go " "$(bench_name_parts bench-block-range-7-p1-go)"
+eq "name parts run id"   "rs " "$(bench_name_parts bench-state-sync-20261130-p1-rs)"
+
 printf '100\t90\thome\n40\t30\thome/data/application.db\n' >"$t/du.tsv"
 eq "du json" '[{"path":"home","alloc_B":100,"apparent_B":90},{"path":"home/data/application.db","alloc_B":40,"apparent_B":30}]' "$(bench_du_json "$t/du.tsv")"
 eq "du json empty" '[]' "$(bench_du_json /dev/null)"

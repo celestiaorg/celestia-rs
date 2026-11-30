@@ -3,7 +3,9 @@
     python3 scripts/bench/disk_report.py DIR [DIR...]
 
 Each DIR is the output of `cloud.sh collect --campaign disk`: one directory
-for each VM (`bench-disk-<run>-p<N>-<arm>-<rs|go>/summary.json`) and
+for each VM (`bench-disk-<run>-p<N>-<arm>-<rs|go>/summary.json`, or
+`<prefix>-disk-p<N>-<arm>-<rs|go>-<date>/summary.json` in a directory named
+by the run) and
 `pairs.txt` with one verdict for each checkpoint. A pair enters the table of
 a checkpoint only if its verdict for that checkpoint is `valid`. Sizes are
 allocated bytes (`du -sB1`) in MiB. The median column is the median over the
@@ -66,7 +68,7 @@ def load(root):
     """[(run, pair, arm, {role: summary}, verdict)] of one collect directory."""
     nodes, verdicts = {}, {}
     for path in sorted(Path(root).glob("*/summary.json")):
-        match = re.fullmatch(r"bench-disk-(\d+)-p(\d+)-([a-z]+)-(rs|go)", path.parent.name)
+        match = re.fullmatch(r"(?:bench-disk-(\d+)|.+-disk)-p(\d+)-([a-z]+)-(rs|go)(?:-\d{8})?", path.parent.name)
         if not match:
             continue
         try:
@@ -74,6 +76,7 @@ def load(root):
         except (OSError, ValueError):
             continue
         run, pair, arm, role = match.groups()
+        run = run or Path(root).name  # prefixed names carry no run ID: the collect directory names the run
         nodes.setdefault((run, int(pair), arm), {})[role] = data
     pairs_file = Path(root) / "pairs.txt"
     run = next(iter(nodes))[0] if nodes else Path(root).name
