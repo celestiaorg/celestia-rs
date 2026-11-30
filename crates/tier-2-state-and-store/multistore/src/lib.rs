@@ -200,8 +200,21 @@ impl PruningOptions {
         }
     }
 
-    /// Validator default (ADR 0002): the latest 100 versions, pruned after
-    /// every commit. Pruning every commit spreads the deletes evenly; with
+    /// Go cosmos-sdk's `default` pruning strategy (`pruning = "default"` in
+    /// `app.toml`; store `pruning/types/options.go`): the latest 362,880
+    /// versions (about 3.5 weeks at 6 s blocks), pruned after every tenth
+    /// commit.
+    #[must_use]
+    pub const fn sdk_default() -> Self {
+        Self {
+            keep_recent: 362_880,
+            keep_every: 0,
+            interval: 10,
+        }
+    }
+
+    /// Validator-minimal policy (ADR 0002): the latest 100 versions, pruned
+    /// after every commit. Pruning every commit spreads the deletes evenly; with
     /// the SDK's `interval = 10` each tenth commit deletes ten versions at
     /// once (2–4 s commit spikes at heavy load in the ADR 0002
     /// measurements).
@@ -224,6 +237,18 @@ impl PruningOptions {
         let keep_every = Version::try_from(self.keep_every).unwrap_or(0);
         version >= latest.saturating_sub(keep_recent)
             || (keep_every > 0 && version % keep_every == 0)
+    }
+
+    /// The oldest version that [`Self::retains`] keeps for certain at
+    /// `latest`: every version from it to `latest` survives, so a pruner
+    /// need only look at older ones.
+    #[must_use]
+    pub fn retain_floor(&self, latest: Version) -> Version {
+        if self.interval == 0 {
+            return 1;
+        }
+        let keep_recent = Version::try_from(self.keep_recent).unwrap_or(Version::MAX);
+        latest.saturating_sub(keep_recent).clamp(1, latest.max(1))
     }
 
     /// True when pruning runs after committing `version`.
@@ -841,6 +866,9 @@ impl Store {
             .keys()
             .copied()
             .collect();
+        // Versions from the floor up are retained: planning looks only at
+        // the older ones (a few per prune), not every retained version.
+        let floor = pruning.retain_floor(latest);
         let mut deleted = BTreeSet::new();
         let plans: Vec<(String, iavl::PrunePlan)> = self
             .stores
@@ -848,7 +876,7 @@ impl Store {
             .map(|(name, store)| {
                 let plan = store
                     .tree()
-                    .plan_prune(|v| pruning.retains(v, latest) || pinned.contains(&v));
+                    .plan_prune_below(floor, |v| pruning.retains(v, latest) || pinned.contains(&v));
                 deleted.extend(plan.versions());
                 (name.clone(), plan)
             })
@@ -1605,6 +1633,46 @@ mod tests {
     #![allow(clippy::expect_used, clippy::panic)]
 
     use super::*;
+
+    /// Every version at or above `retain_floor` is retained, so the
+    /// planner need not look at them.
+    #[test]
+    fn retain_floor_bounds_the_retained_window() {
+        let opts = [
+            PruningOptions::sdk_default(),
+            PruningOptions::validator(),
+            PruningOptions {
+                keep_recent: 3,
+                keep_every: 5,
+                interval: 1,
+            },
+            PruningOptions::latest_only(),
+            PruningOptions::nothing(),
+        ];
+        for o in opts {
+            for latest in [1, 50, 400_000] {
+                let floor = o.retain_floor(latest);
+                assert!(floor <= latest + 1);
+                for v in floor..=latest {
+                    assert!(o.retains(v, latest), "{o:?} at {latest} drops {v}");
+                }
+            }
+        }
+        assert_eq!(
+            PruningOptions::sdk_default().retain_floor(400_000),
+            400_000 - 362_880
+        );
+        assert_eq!(PruningOptions::nothing().retain_floor(50), 1);
+    }
+
+    #[test]
+    fn sdk_default_is_go_default() {
+        let p = PruningOptions::sdk_default();
+        assert_eq!((p.keep_recent, p.keep_every, p.interval), (362_880, 0, 10));
+        assert!(p.due(1_000_000) && !p.due(1_000_001));
+        assert!(p.retains(1_000_000 - 362_880, 1_000_000));
+        assert!(!p.retains(1_000_000 - 362_881, 1_000_000));
+    }
 
     #[test]
     fn store_info_lookup_cache_helpers_and_defaults_work() {
