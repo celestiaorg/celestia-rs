@@ -32,6 +32,13 @@ pub struct RocksOptions {
     /// Compact an SST file early when half of a window of its entries are
     /// tombstones (for data deleted long after it was written).
     pub compact_on_deletion: bool,
+    /// Write-ahead log files kept for reuse instead of deleted (0 = none).
+    /// A record appended to a new file changes the file's size, so its
+    /// fsync also commits the file system journal; in a reused file the
+    /// blocks are already allocated and written, and the fsync is a single
+    /// device flush (measured 0.33 ms instead of 1.13 ms on a network
+    /// disk). Pebble, which the Go node uses, recycles its WAL files too.
+    pub recycle_wal_files: usize,
 }
 
 impl Default for RocksOptions {
@@ -42,6 +49,7 @@ impl Default for RocksOptions {
             sync_writes: true,
             max_open_files: 512,
             compact_on_deletion: true,
+            recycle_wal_files: 4,
         }
     }
 }
@@ -114,6 +122,10 @@ impl RocksBackend {
             );
         }
         opts.set_keep_log_file_num(4);
+        // Recovery stays point-in-time (the default): a reused file's tail
+        // holds records of its earlier life, which carry the old file
+        // number and end the replay.
+        opts.set_recycle_log_file_num(options.recycle_wal_files);
         opts.set_max_log_file_size(16 << 20);
         let db = Arc::new(DB::open(&opts, &path).map_err(Error::new)?);
         if let Ok(mut open) = OPEN.lock() {
