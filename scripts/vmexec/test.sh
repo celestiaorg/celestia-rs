@@ -38,6 +38,9 @@ refute "id injection"        vmx_valid id 'abcdef;rm'
 check  "name ok"             vmx_valid name rs-follow-1
 refute "name trailing dash"  vmx_valid name rs-
 refute "name upper"          vmx_valid name Rs
+# Compute Engine allows 63 characters; owner-session-purpose-date names need them.
+check  "name of 63 chars"    vmx_valid name rootulp-01k7rnxxsuztqtiagizz11zg-genesis-fast-20261130-abcdefgh
+refute "name of 64 chars"    vmx_valid name rootulp-01k7rnxxsuztqtiagizz11zg-genesis-fast-20261130-abcdefghi
 check  "job ok"              vmx_valid job follow
 refute "job slash"           vmx_valid job a/b
 check  "timeout ok"          vmx_valid timeout 3600
