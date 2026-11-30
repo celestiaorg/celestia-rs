@@ -1452,11 +1452,15 @@ mod tests {
             );
             last = cur;
         }
-        let log = std::fs::read_to_string(dir.path().join("db").join("LOG")).unwrap();
-        assert!(
-            log.contains("reuse") || log.contains("recycle"),
-            "no WAL reuse logged"
-        );
+        // The writers' messages are in the archived logs (every open starts
+        // a new `LOG`). The option line alone would not show a reuse.
+        let reused = std::fs::read_dir(dir.path().join("db"))
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("LOG"))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .any(|log| log.contains("reusing log"));
+        assert!(reused, "no WAL file was reused");
     }
 
     #[test]
