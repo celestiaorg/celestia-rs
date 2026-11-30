@@ -1338,8 +1338,10 @@ even when the state is the same.
   executing thread. A second thread verifies the next block while the
   current one executes: `window_lookahead_ms` is its time per block, and
   `window_prepared` and `window_commits_ahead` count the blocks of the
-  last hundred whose part set and commit check came from it. `synced
-  block` lines show each height and app hash.
+  last hundred whose part set and commit check came from it. A third
+  thread saves the block while it executes (`window_save_async_ms`;
+  `save_ms` is then the time the executing thread waited for it).
+  `synced block` lines show each height and app hash.
 - **Disk.** With the defaults (`min-retain-blocks = 3000`, `pruning =
   default`) disk stays bounded while catching up. Set
   `min-retain-blocks = 0` only for a node meant to serve history.
