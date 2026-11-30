@@ -48,7 +48,7 @@ shares. [Paired Mainnet measurements](docs/benchmarks/operator-sync-2026-11-26.m
 
 Snapshot discovery can dominate sync time. In separate 1,000-block runs on
 32-vCPU VMs, Rust restored snapshots about 8× faster, but time to verified tip
-ranged from 18.6 vs 4.4 minutes to 16.9 vs 17.7 minutes (Rust vs Go).
+ranged from 18.6 vs 4.4 minutes to 16.9 vs 17.7 minutes (Go vs Rust).
 [Block-range measurements](docs/benchmarks/operator-block-range-2026-11-26.md)
 
 ## Development
