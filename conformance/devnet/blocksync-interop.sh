@@ -29,6 +29,7 @@ export PATH=$BIN:$PATH
 OFF=${DEVNET_PORT_OFFSET:-16000}
 BLOCKS=${BLOCKS:-200}
 INTERVAL=${INTERVAL:-50}
+[[ $INTERVAL =~ ^[1-9][0-9]*$ ]] || { echo "INTERVAL must be a positive integer" >&2; exit 1; }
 CHAIN_ID=rs-blocksync-1
 W=$(mktemp -d)
 V=$W/val; R=$W/rust; G=$W/go; S=$W/rust-ss
@@ -205,18 +206,22 @@ kill $GPID 2>/dev/null || true
 # --- Phase C: state sync -> block sync -> follow ---------------------------
 rust_home "$S" rust1
 : > "$W/rust-ss.log"
-TH=$(( $(gh "$(port 26657 0)") - 2 ))
+# The trust height is the minimum eligible snapshot height. Anchor at a
+# snapshot boundary for which V already has both verification headers.
+wait_go "$(port 26657 0)" $((INTERVAL + 2)) "$W/val.log" 1800 || fail "validator did not reach the first snapshot plus two headers"
+VH=$(gh "$(port 26657 0)")
+TH=$(( (VH - 2) / INTERVAL * INTERVAL ))
 THASH=$(curl -s "$VAL_RPC/block?height=$TH" | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["block_id"]["hash"])')
 "$RS" start --home "$S" --p2p-laddr "127.0.0.1:$(port 26656 300)" --persistent-peers "$VAL_P2P" \
   --allow-duplicate-ip --moniker rust1 --statesync-rpc-servers "$VAL_RPC,$VAL_RPC" \
   --statesync-trust-height "$TH" --statesync-trust-hash "$THASH" --statesync-discovery-secs 5 \
   > "$W/rust-ss.log" 2>&1 & SPID=$!; PIDS+=($SPID)
 for _ in $(seq 1 300); do
-  plain "$W/rust-ss.log" | grep -q "state sync complete" && break
+  grep -q "state sync complete" "$W/rust-ss.log" && break
   kill -0 $SPID 2>/dev/null || fail "state-sync node exited"
   sleep 1
 done
-plain "$W/rust-ss.log" | grep -q "state sync complete" || fail "rust node did not state sync"
+grep -q "state sync complete" "$W/rust-ss.log" || fail "rust node did not state sync"
 SNAP=$(plain "$W/rust-ss.log" | grep "state sync complete" | grep -o ' height=[0-9]*' | tail -1 | cut -d= -f2)
 VH=$(gh "$(port 26657 0)")
 wait_rust "$W/rust-ss.log" $((VH + 5)) $SPID 300 || fail "state-synced node did not block-sync and follow (at $(rh "$W/rust-ss.log"))"
