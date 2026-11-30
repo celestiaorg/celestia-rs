@@ -162,7 +162,9 @@ cmd_create() {
   local disk=() auto=yes
   [[ $keep == no ]] && auto=no
   if [[ -n $data_gb ]]; then
-    disk=(--create-disk="name=$name-data,size=${data_gb}GB,type=$data_type,device-name=data,auto-delete=$auto")
+    local data_disk
+    data_disk=$(vmx_data_disk_name "$name") || die "create: the data disk name $name-data is longer than 63 characters; use a VM name of at most 58"
+    disk=(--create-disk="name=$data_disk,size=${data_gb}GB,type=$data_type,device-name=data,auto-delete=$auto")
   elif [[ -n $attach ]]; then
     disk=(--disk="name=$attach,device-name=data,auto-delete=no")
   fi

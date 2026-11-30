@@ -41,6 +41,9 @@ refute "name upper"          vmx_valid name Rs
 # Compute Engine allows 63 characters; owner-session-purpose-date names need them.
 check  "name of 63 chars"    vmx_valid name rootulp-01k7rnxxsuztqtiagizz11zg-genesis-fast-20261130-abcdefgh
 refute "name of 64 chars"    vmx_valid name rootulp-01k7rnxxsuztqtiagizz11zg-genesis-fast-20261130-abcdefghi
+# `create --data-gb` names the disk <name>-data, and a disk name has the same limit.
+check  "data disk of 63"     vmx_data_disk_name rootulp-01k7rnxxsuztqtiagizz11zg-genesis-fast-20261130-abc
+refute "data disk of 64"     vmx_data_disk_name rootulp-01k7rnxxsuztqtiagizz11zg-genesis-fast-20261130-abcd
 check  "job ok"              vmx_valid job follow
 refute "job slash"           vmx_valid job a/b
 check  "timeout ok"          vmx_valid timeout 3600
