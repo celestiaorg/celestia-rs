@@ -165,6 +165,17 @@ only three warnings; two of them left with reed-solomon-erasure.
 than crates.io, or from a git URL other than the two the DA bridge
 features pin by commit (`[sources]` in `deny.toml`).
 
+### Curve25519 AVX-512 arithmetic advisory (2026-11-30)
+
+The workspace locks `curve25519-dalek` 5.1.0, which fixes RUSTSEC-2026-0620.
+Two direct dependents still require 4.x. Both use X25519. Snow 0.10.0
+derives public keys from a fixed base point and performs key agreement
+with a Montgomery point. RustSec identifies x-only multiplication as
+unaffected by the bug in scalar multiplication on attacker-chosen Edwards
+or Ristretto points. The exception covers only Snow 0.10.0 and
+`x25519-dalek` 2.0.1. Revisit it when either dependency upgrades or by
+2027-01-15. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0620.html)
+
 ### Chrono maintenance advisory (2026-11-17)
 
 RustSec lists every Chrono version as unmaintained. The workspace resolves
