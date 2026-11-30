@@ -252,6 +252,15 @@ jobs:
           [[ "$("$@" "$bin" version)" == "$VERSION" ]]
           "$@" "$bin" start --help | grep -- --bridge-p2p-listen
           "$@" "$bin" da-light --help >/dev/null
+      - name: Smoke test on Fedora
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          bin="$PWD/target/x86_64-unknown-linux-gnu/dist/celestia-rs"
+          actual=$(docker run --rm --mount "type=bind,source=$bin,target=/celestia-rs,readonly" fedora:latest /celestia-rs version)
+          [[ "$actual" == "$VERSION" ]]
       - name: Package
         shell: bash
         env:

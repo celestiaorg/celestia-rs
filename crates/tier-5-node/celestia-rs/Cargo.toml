@@ -121,7 +121,9 @@ tokio-util = { version = "0.7", features = ["compat"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 tikv-jemallocator = { version = "0.7", optional = true, features = ["unprefixed_malloc_on_supported_platforms"] }
 tikv-jemalloc-ctl = { version = "0.7", optional = true, features = ["stats"] }
-mimalloc = { version = "0.1", optional = true, default-features = false, features = ["override"] }
+# The bundled v3 can crash before main on glibc 2.44. Use v2 until the Rust
+# crate ships the upstream fix: https://github.com/microsoft/mimalloc/issues/1341
+mimalloc = { version = "0.1", optional = true, default-features = false, features = ["override", "v2"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", features = ["termios"] }
