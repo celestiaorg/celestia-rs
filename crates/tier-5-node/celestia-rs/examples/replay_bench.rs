@@ -144,7 +144,18 @@ fn args() -> anyhow::Result<Args> {
             _ => bail!("unknown argument {k}"),
         }
     }
+    check_pruning(a.min_retain_blocks, a.save_blocks)?;
     Ok(a)
+}
+
+/// Block pruning needs the replayed blocks in the block store: without
+/// them every prune fails (and is only logged), so the prune step would
+/// time the failure.
+fn check_pruning(min_retain_blocks: u64, save_blocks: bool) -> anyhow::Result<()> {
+    if min_retain_blocks > 0 && !save_blocks {
+        bail!("--min-retain-blocks {min_retain_blocks} needs --save-blocks true");
+    }
+    Ok(())
 }
 
 /// Blocks from `--blocks-jsonl` files (RPC `/block` results, one
@@ -824,6 +835,14 @@ fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn block_pruning_needs_saved_blocks() {
+        assert!(check_pruning(0, false).is_ok());
+        assert!(check_pruning(300, true).is_ok());
+        let err = check_pruning(300, false).unwrap_err().to_string();
+        assert!(err.contains("--save-blocks true"), "{err}");
+    }
 
     #[test]
     fn per_block_rows_match_the_header() {
