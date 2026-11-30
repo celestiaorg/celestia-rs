@@ -99,18 +99,15 @@ Dependabot rules) that can auto-dismiss alerts by package name for the
 
 ### Dependabot configuration
 
-`.github/dependabot.yml` (there was none; the alerts' pull requests came
-from repository-level security updates):
+Coding agents and maintainers open dependency PRs when an advisory,
+bug fix, or compatibility requirement affects this repository. Explain
+the reason for the bump and run the relevant tests. Dependabot version
+update PRs are disabled for every ecosystem.
 
-- **cargo** (root): monthly with a seven-day version update cooldown.
-  Minor / patch version updates, major version updates and security
-  updates each have their own pull request group, so version updates
-  arrive as at most two pull requests a month.
-  `flate2`, `blst` and `axum` (pinned with `=`) are ignored, and new
-  *major* versions of the consensus-sensitive families listed under
-  "Deferred majors" are ignored (migrated by hand).
-- **github-actions**: monthly with a seven-day version update cooldown
-  and one group for version update pull requests.
+- **Cargo** groups eligible security fixes in one PR. The exact pins
+  for `flate2`, `blst` and `axum` and the major upgrades listed under
+  "Deferred majors" require manual review.
+- **GitHub Actions** groups eligible security fixes in one PR.
 - **gomod** (every live `conformance/` module in one entry): no pull
   requests. `open-pull-requests-limit: 0` stops version updates and
   ignoring `"*"` stops security updates. Many of these modules reproduce
@@ -130,16 +127,16 @@ schedule and the cooldown; they open when an advisory is published.
 
 `xtask/tests/dependabot.rs` fails when a `conformance/**/go.mod` is in
 neither entry, when an entry is not monthly or has no seven-day cooldown,
-when a gomod entry can open pull requests, when cargo majors lose their
-group, or when secp256k1 / tendermint majors are no longer deferred. An
+when a gomod entry can open pull requests, when any entry enables
+version update PRs, or when secp256k1 / tendermint majors are no longer deferred. An
 unlisted module falls back to the repository-level security updates,
 which are not grouped and ignore nothing.
 
 How `ignore` and security updates interact: `ignore` conditions apply to
 security updates too (an ignored dependency still gets an *alert*, but no
 pull request), and `open-pull-requests-limit: 0` disables only version
-updates. So: Go modules raise alerts but no pull requests; every Rust
-advisory raises a grouped pull request. An
+updates. So: Go modules raise alerts but no pull requests; eligible Rust
+security updates share a pull request. An
 advisory whose only fix is an ignored Rust major still shows up as an
 alert and fails `cargo deny check advisories` in CI (`ci.yml` on every
 push, `nightly.yml` job `advisories` daily, which catches new advisories

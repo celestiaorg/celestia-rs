@@ -338,8 +338,8 @@ jobs:
       # are listed with reasons in deny.toml and docs/security.md.
       # Pinned by commit: each action release bundles one cargo-deny
       # version (v2.1.5: cargo-deny 0.22.1), so a new release reaches this
-      # job only through a Dependabot pull request, not through the moving
-      # v2 tag. Keep nightly.yml on the same pin.
+      # job when a pull request updates this pin. Keep nightly.yml on the
+      # same pin.
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check
