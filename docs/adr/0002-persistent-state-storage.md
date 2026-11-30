@@ -37,6 +37,17 @@ a layout that suits Rust.
    recorded per version and deleted when their version falls out of the
    retention window. Validator default: keep recent 100 versions plus
    snapshot heights, pruned after every commit (`interval = 1`).
+   *Amended 2026-11-30:* `celestia-rs start` no longer uses this policy
+   for `pruning = "default"`, which now keeps Go's 362,880 versions and
+   prunes every 10 heights, so the same `app.toml` behaves the same on Go
+   and Rust. The policy stays available as `pruning = "custom"`,
+   `pruning-keep-recent = "100"`, `pruning-interval = "1"`, and stays the
+   default of the `abci` and `follow` flags and of `StoreOptions`. The
+   commit spikes measured below with `interval = 10` were taken with the
+   deletes inside the commit; `start` now runs the storage part of pruning
+   (orphan scans and deletes) on a background thread, off the commit path.
+   Commit latency with `interval = 10` and background pruning has not been
+   measured.
 4. **Snapshots.** Export/import uses the SDK snapshot format (IAVL export
    nodes in post-order) so Rust and Go nodes can state-sync from each other.
 5. **Concurrency.** Commit holds the write lock; queries read committed

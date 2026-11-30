@@ -200,8 +200,21 @@ impl PruningOptions {
         }
     }
 
-    /// Validator default (ADR 0002): the latest 100 versions, pruned after
-    /// every commit. Pruning every commit spreads the deletes evenly; with
+    /// Go cosmos-sdk's `default` pruning strategy (`pruning = "default"` in
+    /// `app.toml`; store `pruning/types/options.go`): the latest 362,880
+    /// versions (about 3.5 weeks at 6 s blocks), pruned after every tenth
+    /// commit.
+    #[must_use]
+    pub const fn sdk_default() -> Self {
+        Self {
+            keep_recent: 362_880,
+            keep_every: 0,
+            interval: 10,
+        }
+    }
+
+    /// Validator-minimal policy (ADR 0002): the latest 100 versions, pruned
+    /// after every commit. Pruning every commit spreads the deletes evenly; with
     /// the SDK's `interval = 10` each tenth commit deletes ten versions at
     /// once (2–4 s commit spikes at heavy load in the ADR 0002
     /// measurements).
@@ -1605,6 +1618,15 @@ mod tests {
     #![allow(clippy::expect_used, clippy::panic)]
 
     use super::*;
+
+    #[test]
+    fn sdk_default_is_go_default() {
+        let p = PruningOptions::sdk_default();
+        assert_eq!((p.keep_recent, p.keep_every, p.interval), (362_880, 0, 10));
+        assert!(p.due(1_000_000) && !p.due(1_000_001));
+        assert!(p.retains(1_000_000 - 362_880, 1_000_000));
+        assert!(!p.retains(1_000_000 - 362_881, 1_000_000));
+    }
 
     #[test]
     fn store_info_lookup_cache_helpers_and_defaults_work() {

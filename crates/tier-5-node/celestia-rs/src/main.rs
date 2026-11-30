@@ -1295,23 +1295,13 @@ fn app_options(home: &Path, args: Option<&StartArgs>) -> anyhow::Result<app::App
         if a.pruning.is_some() || a.pruning_keep_recent.is_some() || a.pruning_interval.is_some() {
             let strategy = a.pruning.clone().unwrap_or_else(|| "custom".into());
             pruning = match strategy.as_str() {
-                "default" => multistore::PruningOptions::validator(),
-                "everything" => multistore::PruningOptions {
-                    keep_recent: 2,
-                    keep_every: 0,
-                    interval: 10,
-                },
-                "nothing" => multistore::PruningOptions {
-                    keep_recent: 0,
-                    keep_every: 0,
-                    interval: 0,
-                },
                 "custom" => multistore::PruningOptions {
                     keep_recent: a.pruning_keep_recent.unwrap_or(pruning.keep_recent),
                     keep_every: 0,
                     interval: a.pruning_interval.unwrap_or(pruning.interval).max(1),
                 },
-                other => bail!("unknown pruning strategy {other:?}"),
+                other => config::pruning_preset(other)
+                    .ok_or_else(|| anyhow!("unknown pruning strategy {other:?}"))?,
             };
         }
         opts.db.cache_size = a.db_cache_mib << 20;

@@ -10,8 +10,13 @@ Release binaries run on Apple silicon macOS (`aarch64-apple-darwin`) and on
 | Validator (pruned) | 8 CPU cores | 16 GB | 500 GB NVMe SSD |
 | Archive node | 8 CPU cores | 16 GB | 4 TB NVMe SSD, expandable |
 
-Pruned uses `pruning = "default"` and `min-retain-blocks = 3000` in
-`app.toml`. Archive uses `pruning = "nothing"`, `min-retain-blocks = 0` and
+Pruned uses `min-retain-blocks = 3000` and the minimal app-state profile
+(`pruning = "custom"`, `pruning-keep-recent = "100"`,
+`pruning-interval = "1"`) in `app.toml`; see
+[Pruning and disk](operator-guide.md#7-pruning-and-disk). `pruning =
+"default"` keeps Go's 362,880 app-state versions, as celestia-app does;
+its disk use on celestia-rs has not been measured, so the 500 GB figure
+covers the minimal profile only. Archive uses `pruning = "nothing"`, `min-retain-blocks = 0` and
 `tx_index.indexer = "kv"`, and keeps every block and app state from the
 height it starts at (its state-sync snapshot). Archive disk grows with the
 chain: 4 TB is a starting size, so plan to add storage. A Go archive of full
@@ -52,7 +57,7 @@ and pruning settings. [Bridge retention](operator-guide.md#bridge-retention)
 | Resource | Budget | Notes |
 |---|---|---|
 | Resident memory | ≤ 8 GB steady state, ≤ 12 GB peak | Leaves headroom for the OS and page cache. |
-| Disk | ≤ 350 GB after 1 year | Validator-minimal pruning of blocks and app state, plus a fixed ≤ 1 GB for the consensus WAL (`data/cs.wal`, rotated and capped like Go). |
+| Disk | ≤ 350 GB after 1 year | Minimal pruning of blocks (`min-retain-blocks = 3000`) and app state (the minimal profile above: 100 versions, not `default`), plus a fixed ≤ 1 GB for the consensus WAL (`data/cs.wal`, rotated and capped like Go). |
 | Block processing | Finalize + commit a full-size block well inside the block time | Measured against the Go node in the post-mainnet benchmark phase. |
 
 ## State storage defaults
@@ -66,7 +71,7 @@ behind these defaults:
 | Backend | `--db-backend` | `rocksdb` (`redb` available) | RocksDB disk ≈ 1.1–1.4× live data (peaks 1.85× during compaction); redb 2.7–5× |
 | Backend block cache | `--db-cache-mib` | 512 | Bounded: data, index and filter blocks all live in it; plus ≤ 256 MiB memtables (2 × 128 MiB, application database). It fills within minutes of catching up, so RSS grows by about the size raised: `--db-cache-mib 4096` costs about 3.5 GiB more than the default (measured on mainnet `follow` nodes) |
 | IAVL node cache | app.toml `iavl-cache-size` (`--node-cache-size` for `abci`) | 4,000,000 nodes | about 510 B per cached node (measured at mainnet height ~560k: 3.58M nodes took 1.43 GB more RSS than 0.78M) → about 2.0 GB when full; 781,250 (celestia-app's default) is the low-memory setting, ~6% slower at height ~560k |
-| Pruning | `--pruning-keep-recent` / `--pruning-keep-every` / `--pruning-interval` | 100 / 0 / 1 | Retained history dominates live data; pruning every commit keeps commit p99 < 0.5 s at 600 tx/block |
+| Pruning | `--pruning-keep-recent` / `--pruning-keep-every` / `--pruning-interval` | 100 / 0 / 1 (`abci` only; `start` reads `app.toml`, where `pruning = "default"` is Go's 362,880 / 10) | Retained history dominates live data; pruning every commit inside the commit kept commit p99 < 0.5 s at 600 tx/block (ADR 0002, before background pruning) |
 
 With the default caches, a node's steady state is about 2.0 GB for the node
 cache when full, 512 MiB of block cache, up to 256 MiB of memtables and about
