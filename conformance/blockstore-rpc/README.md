@@ -1,7 +1,7 @@
 # blockstore-rpc
 
 A read-only CometBFT JSON-RPC server over a stopped node's `blockstore.db`
-and `state.db`, with no application and no p2p. It is meant as a block
+and `state.db`, with no application. It is meant as a block
 source for replay segments inside our network, so that replays do not depend
 on public archive RPCs.
 
@@ -32,6 +32,42 @@ whose block store reads both key layouts.
 
 `-dir` holds `blockstore.db` and `state.db`. The mainnet archive uses Pebble.
 Both databases must already exist. The server opens them in read-only mode.
+
+## Block sync peer
+
+With `-p2p-laddr` the same process is also a p2p peer that serves block
+sync, so a node syncing from genesis (celestia-rs or Go) can take every
+stored height from it:
+
+    ./blockstore-rpc -dir /data/bs -laddr tcp://127.0.0.1:26657 \
+        -p2p-laddr tcp://0.0.0.0:26656 -node-key /data/p2p/node_key.json
+
+It logs `block sync peer: <node id>@<address>`. The peer answers
+StatusRequest with the stored base and height and BlockRequest with the
+stored block, and requests nothing. It has no PEX, no mempool and no
+consensus. It advertises the block propagation and CAT mempool channels,
+because Go and celestia-rs nodes refuse a peer without them, and drops what
+arrives there. It reads the next 32 heights ahead of each request, removes
+the per-connection rate limit and flushes every 1 ms. Keep the listener
+inside a private network: it verifies nothing about its peers.
+
+On the syncing node, in `config.toml` `[p2p]`:
+
+    persistent_peers = "<node id>@<host>:26656"
+    pex = false
+    addr_book_strict = false       # the peer has a private address
+    flush_throttle_timeout = "1ms" # the default 100 ms delays every request
+
+On 2026-11-30 a probe on a c3-standard-8 in the same zone drained mainnet
+blocks from the 6 TB pd-balanced archive (n2-standard-8, cold cache) at
+238 MB/s (302 blocks/s) around height 3,400,000 with 10 requests pending
+and at 228 MB/s with 2 pending: the disk limit of that machine type.
+Without the read-ahead and with the 100 ms flush, 2 pending requests gave
+14 blocks/s. A celestia-rs node (71c492c1) with this peer alone synced
+heights 1–22,000, 3,300,002–3,306,000 and 8,200,002–8,206,000 at 18 to 35
+blocks/s, limited by execution: its block IDs and app hashes matched public
+RPC at all 33 sampled heights, and `window_wait_ms` was 0 in every rate
+window but the first of each run.
 
 ## Check before use
 

@@ -1334,8 +1334,14 @@ even when the state is the same.
 - **Progress.** Every 100 blocks the log line `Block Sync Rate` shows
   `blocks_per_s` and the mean time per block of each phase
   (`block_id_ms`, `verify_commit_ms`, `validate_ms`, `verify_data_ms`,
-  `save_ms`, `apply_ms`; `apply` is execution). `synced block` lines show
-  each height and app hash.
+  `save_ms`, `apply_ms`; `apply` is execution). These are times of the
+  executing thread. A second thread verifies the next block while the
+  current one executes: `window_lookahead_ms` is its time per block, and
+  `window_prepared` and `window_commits_ahead` count the blocks of the
+  last hundred whose part set and commit check came from it. A third
+  thread saves the block while it executes (`window_save_async_ms`;
+  `save_ms` is then the time the executing thread waited for it).
+  `synced block` lines show each height and app hash.
 - **Disk.** With the defaults (`min-retain-blocks = 3000`, `pruning =
   default`) disk stays bounded while catching up. Set
   `min-retain-blocks = 0` only for a node meant to serve history.

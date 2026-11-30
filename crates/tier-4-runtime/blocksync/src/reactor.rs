@@ -15,12 +15,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use celestia_core_proto::tendermint::blocksync as bcproto;
-use ctypes::{Block, BlockId, ExtendedCommit, Time};
+use ctypes::{Block, ExtendedCommit, Time};
 use nodestore::{BlockExecutor, BlockStore, State, StateStore};
 use p2p::{ChannelDescriptor, Envelope, Peer, WeakSwitch};
 
+use crate::lookahead::{self, Lookahead};
 use crate::msgs::{self, BLOCKSYNC_CHANNEL, MAX_MSG_SIZE, validate_block_sync_bytes, validate_msg};
 use crate::pool::{BlockPool, BlockRequest, PeerError, REQUEST_INTERVAL};
+use crate::saver::{self, Saver, Seen};
 use crate::wake::Wake;
 
 /// `trySyncIntervalMS`: the longest the executor waits for a block before
@@ -107,6 +109,11 @@ impl Network for WeakSwitch {
 /// `ProcessProposal` rules this binary does not run (historical versions):
 /// it rebuilds the data square from the block's txs and compares it with
 /// the committed data root.
+///
+/// The check must depend on the block alone. Block sync may run it on
+/// another thread ahead of the state checks of that block (for a block
+/// whose commit verified with the expected validator set), and uses the
+/// result only when every check before it has passed.
 pub trait CommittedDataCheck: Send + Sync + std::fmt::Debug {
     /// The data check of `block`, or `None` to ask the app.
     fn check(&self, block: &Block) -> Option<Result<(), String>>;
@@ -127,6 +134,13 @@ pub struct ReactorOptions {
     pub local_addr: Option<Vec<u8>>,
     /// How often to check whether to switch to consensus.
     pub switch_to_consensus_interval: Duration,
+    /// Do the work on the next block that needs no application state
+    /// (part set, `BlockID`, `VerifyCommit`, committed data check) on a
+    /// second thread while the current block executes, and save a
+    /// verified block on a writer thread while its FinalizeBlock runs
+    /// (default true). The checks and their outcomes are the same either
+    /// way, and so are the states a crash can leave on disk.
+    pub pipeline: bool,
 }
 
 impl Default for ReactorOptions {
@@ -136,12 +150,15 @@ impl Default for ReactorOptions {
             committed_data_check: None,
             local_addr: None,
             switch_to_consensus_interval: SWITCH_TO_CONSENSUS_INTERVAL,
+            pipeline: true,
         }
     }
 }
 
 /// Where block sync spent its time, summed over the applied blocks
-/// (for throughput reports; execution is `apply`).
+/// (for throughput reports; execution is `apply`). The phase times are
+/// those of the executor thread: work the look-ahead stage did for a block
+/// is in `lookahead` instead of its phase.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SyncTimings {
     /// Blocks applied.
@@ -159,10 +176,21 @@ pub struct SyncTimings {
     pub save: Duration,
     /// `ApplyVerifiedBlock`: FinalizeBlock, Commit, state save.
     pub apply: Duration,
+    /// Blocks whose part set and `BlockID` the look-ahead stage computed.
+    pub prepared: u64,
+    /// Blocks whose `VerifyCommit` result came from the look-ahead stage.
+    pub commits_ahead: u64,
+    /// Time the look-ahead stage spent on those blocks, beside the
+    /// executor (not part of [`Self::total`]).
+    pub lookahead: Duration,
+    /// Time the block writer thread spent saving blocks beside their
+    /// execution (not part of [`Self::total`]; `save` is then the hand-off
+    /// and the executor's wait for the save).
+    pub save_async: Duration,
 }
 
 impl SyncTimings {
-    /// The time of all phases.
+    /// The time of all phases on the executor thread.
     #[must_use]
     pub fn total(&self) -> Duration {
         self.block_id
@@ -184,6 +212,10 @@ impl SyncTimings {
             verify_data: self.verify_data.saturating_sub(earlier.verify_data),
             save: self.save.saturating_sub(earlier.save),
             apply: self.apply.saturating_sub(earlier.apply),
+            prepared: self.prepared.saturating_sub(earlier.prepared),
+            commits_ahead: self.commits_ahead.saturating_sub(earlier.commits_ahead),
+            lookahead: self.lookahead.saturating_sub(earlier.lookahead),
+            save_async: self.save_async.saturating_sub(earlier.save_async),
         }
     }
 
@@ -230,11 +262,26 @@ pub struct Reactor {
     timings: Mutex<SyncTimings>,
     /// Notified when the pool stored a block.
     block_arrived: Wake,
+    /// The look-ahead verification slot (served while a sync runs with
+    /// `opts.pipeline`).
+    lookahead: Lookahead,
+    /// The block writer (served while a sync runs with `opts.pipeline`).
+    saver: Saver,
 }
 
 impl std::fmt::Debug for Reactor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("BlockSyncReactor")
+    }
+}
+
+/// Stops the look-ahead verifier and the block writer when dropped.
+struct StopStages<'a>(&'a Reactor);
+
+impl Drop for StopStages<'_> {
+    fn drop(&mut self) {
+        self.0.lookahead.stop();
+        self.0.saver.close();
     }
 }
 
@@ -308,6 +355,8 @@ impl Reactor {
             quit: AtomicBool::new(false),
             timings: Mutex::new(SyncTimings::default()),
             block_arrived: Wake::default(),
+            lookahead: Lookahead::default(),
+            saver: Saver::default(),
         })
     }
 
@@ -332,6 +381,14 @@ impl Reactor {
     #[must_use]
     pub fn timings(&self) -> SyncTimings {
         self.timings.lock().map(|t| *t).unwrap_or_default()
+    }
+
+    /// Whether the pipeline stages hold no block and their threads are not
+    /// serving (true outside [`Self::run_sync`]).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn pipeline_is_idle(&self) -> bool {
+        self.lookahead.is_idle() && !self.saver.is_open()
     }
 
     /// Whether [`Self::run_sync`] is running.
@@ -529,7 +586,28 @@ impl Reactor {
                 .spawn(move || pool_ticker(&pool, net.as_deref(), &requests, &errors, &done))
                 .map_err(|e| e.to_string())?
         };
-        let res = self.sync_loop(state, exec, state_synced, switch_to_consensus, stop);
+        // The look-ahead verifier and the block writer live for this run.
+        let res = std::thread::scope(|scope| {
+            // Stops them when the loop returns, and also when it panics:
+            // the scope would wait for the threads forever otherwise.
+            let _stages = StopStages(self);
+            if self.opts.pipeline {
+                // Both are opened here, not by their threads: the loop may
+                // be done (and the stages stopped) before a thread first
+                // runs.
+                self.lookahead.open();
+                std::thread::Builder::new()
+                    .name("blocksync-ahead".into())
+                    .spawn_scoped(scope, || self.lookahead.run())
+                    .map_err(|e| e.to_string())?;
+                let jobs = self.saver.open();
+                std::thread::Builder::new()
+                    .name("blocksync-save".into())
+                    .spawn_scoped(scope, move || saver::run(&self.store, &jobs))
+                    .map_err(|e| e.to_string())?;
+            }
+            self.sync_loop(state, exec, state_synced, switch_to_consensus, stop)
+        });
         self.pool.stop();
         ticker_done.store(true, Ordering::SeqCst);
         let _ = ticker.join();
@@ -625,6 +703,10 @@ impl Reactor {
                         window_verify_data_ms = w.per_block_ms(w.verify_data),
                         window_save_ms = w.per_block_ms(w.save),
                         window_apply_ms = w.per_block_ms(w.apply),
+                        window_lookahead_ms = w.per_block_ms(w.lookahead),
+                        window_save_async_ms = w.per_block_ms(w.save_async),
+                        window_prepared = w.prepared,
+                        window_commits_ahead = w.commits_ahead,
                         pending,
                         requesters,
                         peers = self.pool.num_peers(),
@@ -678,33 +760,61 @@ impl Reactor {
             *d += now - mark;
             mark = now;
         };
-        // The pool keeps its block (a peer may have to be asked again);
-        // this copy is validated, saved and executed.
-        let mut first = (*first).clone();
-        let first_parts = first
-            .make_part_set(ctypes::BLOCK_PART_SIZE_BYTES)
-            .map_err(|e| {
-                format!(
-                    "failed to make part set at height {}: {e}",
-                    first.header.height
-                )
-            })?;
-        let first_id = BlockId {
-            hash: first.hash().unwrap_or_default(),
-            part_set_header: first_parts.header(),
+        // What the look-ahead stage computed for exactly this block (taken
+        // before the slot is given the next block).
+        let ahead = self.lookahead.take(&first);
+        // While this block is verified and executed, the look-ahead stage
+        // prepares its successor: after this block the state's validators
+        // are its `next_validators`.
+        if self.opts.pipeline {
+            self.lookahead
+                .offer(&second, peeked.third.as_ref(), || lookahead::Job {
+                    first: Arc::clone(&second),
+                    second: peeked.third.clone(),
+                    chain_id: chain_id.to_owned(),
+                    vals: state.next_validators.clone(),
+                    data_check: self
+                        .opts
+                        .committed_data_check
+                        .clone()
+                        .filter(|_| self.opts.verify_data),
+                });
+        }
+        // The pool keeps its block (a peer may have to be asked again); a
+        // copy is validated, saved and executed. What the look-ahead stage
+        // computed for exactly this block is used below at the point where
+        // it is computed otherwise.
+        let (mut first, parts, id, ahead_commit, ahead_data) = if let Some(p) = ahead {
+            t.prepared = 1;
+            t.lookahead = p.spent;
+            (p.block, p.parts, p.id, p.commit, p.data)
+        } else {
+            let mut block = (*first).clone();
+            let (parts, id) = lookahead::part_set_and_id(&mut block);
+            (block, parts, id, None, None)
+        };
+        let height = first.header.height;
+        let (first_parts, first_id) = match (parts, id) {
+            (Ok(parts), Some(id)) => (parts, id),
+            (Err(e), _) => return Err(format!("failed to make part set at height {height}: {e}")),
+            (Ok(_), None) => return Err(format!("no block ID at height {height}")),
         };
         let second_commit = second.last_commit.clone().unwrap_or_default();
-        let height = first.header.height;
         lap(&mut t.block_id);
-        let mut err: Option<String> = ctypes::verify_commit(
-            chain_id,
-            &state.validators,
-            &first_id,
-            height,
-            &second_commit,
-        )
-        .err()
-        .map(|e| e.to_string());
+        let ahead_commit = ahead_commit.and_then(|c| c.result_for(&second, &state.validators));
+        t.commits_ahead = u64::from(ahead_commit.is_some());
+        let mut err: Option<String> = ahead_commit
+            .unwrap_or_else(|| {
+                ctypes::verify_commit(
+                    chain_id,
+                    &state.validators,
+                    &first_id,
+                    height,
+                    &second_commit,
+                )
+                .map_err(|e| e.to_string())
+            })
+            .err();
         lap(&mut t.verify_commit);
         if err.is_none() {
             let r = if blocks_synced == 0 {
@@ -716,10 +826,14 @@ impl Reactor {
         }
         lap(&mut t.validate);
         let committed_check = if err.is_none() && self.opts.verify_data {
-            self.opts
-                .committed_data_check
-                .as_ref()
-                .and_then(|c| c.check(&first))
+            match ahead_data {
+                Some(verdict) => verdict.0,
+                None => self
+                    .opts
+                    .committed_data_check
+                    .as_ref()
+                    .and_then(|c| c.check(&first)),
+            }
         } else {
             None
         };
@@ -798,29 +912,89 @@ impl Reactor {
             return Ok(false);
         }
         self.pool.pop_request();
-        let saved = if ext_enabled {
-            match &ext_commit {
-                Some(ec) => {
-                    self.store
-                        .save_block_with_extended_commit(&mut first, &first_parts, ec)
+        let seen = if ext_enabled {
+            match ext_commit {
+                Some(ec) => Seen::Extended(ec),
+                None => {
+                    return Err(format!(
+                        "failed to save block {height}: missing extended commit"
+                    ));
                 }
-                None => Err(nodestore::Error::new("missing extended commit")),
             }
         } else {
-            self.store
-                .save_block(&mut first, &first_parts, &second_commit)
+            Seen::Commit(second_commit)
         };
-        saved.map_err(|e| format!("failed to save block {height}: {e}"))?;
-        lap(&mut t.save);
-        *state = exec
-            .apply_verified_block(state, first_id.clone(), &mut first)
-            .map_err(|e| {
-                format!(
-                    "Failed to process committed block ({height}:{}): {e}",
-                    hex::encode_upper(&first_id.hash)
-                )
-            })?;
-        lap(&mut t.apply);
+        let apply_err = |e: nodestore::Error| {
+            format!(
+                "Failed to process committed block ({height}:{}): {e}",
+                hex::encode_upper(&first_id.hash)
+            )
+        };
+        // With a block writer the save runs beside FinalizeBlock of this
+        // block, and the executor waits for it before anything of this
+        // height is persisted (see `saver`). Otherwise: save, then apply.
+        let pending = if self.saver.is_open() {
+            self.saver
+                .submit(saver::Job {
+                    block: first.clone(),
+                    parts: first_parts,
+                    seen,
+                })
+                .map_err(|job| (job.parts, job.seen))
+        } else {
+            Err((first_parts, seen))
+        };
+        match pending {
+            Ok(pending) => {
+                lap(&mut t.save);
+                let mut pending = Some(pending);
+                let mut joined = None;
+                let mut waited = Duration::ZERO;
+                let applied = exec.apply_verified_block_with(
+                    state,
+                    first_id.clone(),
+                    &mut first,
+                    &mut || {
+                        let start = Instant::now();
+                        let outcome = pending.take().map(saver::Pending::wait);
+                        waited = start.elapsed();
+                        let ok = matches!(outcome, Some((Ok(()), _)));
+                        joined = outcome;
+                        if ok {
+                            Ok(())
+                        } else {
+                            Err(nodestore::Error::new("the block was not saved"))
+                        }
+                    },
+                );
+                // not reached when the execution failed before the hook
+                let (saved, spent) = match (joined, pending) {
+                    (Some(outcome), _) => outcome,
+                    (None, Some(p)) => p.wait(),
+                    (None, None) => (Err("the block writer stopped".to_owned()), Duration::ZERO),
+                };
+                // As on the serial path, a failed save is the error. Unlike
+                // there, FinalizeBlock of this height has already run on
+                // the app and is not committed. The node exits on this
+                // error; `run_sync` must not be tried again on the same
+                // app instance.
+                saved.map_err(|e| format!("failed to save block {height}: {e}"))?;
+                *state = applied.map_err(apply_err)?;
+                lap(&mut t.apply);
+                t.apply = t.apply.saturating_sub(waited);
+                t.save += waited;
+                t.save_async = spent;
+            }
+            Err((parts, seen)) => {
+                saver::save(&self.store, &mut first, &parts, &seen)
+                    .map_err(|e| format!("failed to save block {height}: {e}"))?;
+                lap(&mut t.save);
+                *state = exec
+                    .apply_verified_block(state, first_id.clone(), &mut first)
+                    .map_err(apply_err)?;
+                lap(&mut t.apply);
+            }
+        }
         if let Ok(mut all) = self.timings.lock() {
             all.blocks += 1;
             all.block_id += t.block_id;
@@ -829,6 +1003,10 @@ impl Reactor {
             all.verify_data += t.verify_data;
             all.save += t.save;
             all.apply += t.apply;
+            all.prepared += t.prepared;
+            all.commits_ahead += t.commits_ahead;
+            all.lookahead += t.lookahead;
+            all.save_async += t.save_async;
         }
         Ok(true)
     }

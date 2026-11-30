@@ -201,6 +201,9 @@ pub struct ApplyTimings {
     pub prepare: Duration,
     /// The app's FinalizeBlock.
     pub finalize: Duration,
+    /// The caller's hook between FinalizeBlock and the first write (block
+    /// sync waits there for its concurrent block save).
+    pub after_finalize: Duration,
     /// Block store: per-tx execution info.
     pub save_tx_info: Duration,
     /// State store: the FinalizeBlock response.
@@ -222,10 +225,11 @@ pub struct ApplyTimings {
 impl ApplyTimings {
     /// The steps in the order they run, with their names.
     #[must_use]
-    pub fn steps(&self) -> [(&'static str, Duration); 10] {
+    pub fn steps(&self) -> [(&'static str, Duration); 11] {
         [
             ("prepare", self.prepare),
             ("finalize", self.finalize),
+            ("after_finalize", self.after_finalize),
             ("save_tx_info", self.save_tx_info),
             ("save_response", self.save_response),
             ("update_state", self.update_state),
@@ -777,6 +781,26 @@ impl BlockExecutor {
         block_id: BlockId,
         block: &mut Block,
     ) -> Result<State> {
+        self.apply_verified_block_with(state, block_id, block, &mut || Ok(()))
+    }
+
+    /// [`Self::apply_verified_block`] with a hook that runs once, after
+    /// FinalizeBlock returned and before anything of this block is
+    /// persisted (tx info, the FinalizeBlock response, the app's Commit,
+    /// the state). An error from the hook ends the call there.
+    ///
+    /// Block sync saves the block while FinalizeBlock runs and waits for
+    /// that save in the hook, so the block is in the block store before
+    /// the app or the state can be at its height, which is what the
+    /// handshake needs after a crash (app <= store, state <= store <=
+    /// state + 1).
+    pub fn apply_verified_block_with(
+        &mut self,
+        state: &State,
+        block_id: BlockId,
+        block: &mut Block,
+        after_finalize: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<State> {
         let started = Instant::now();
         let mut t = self.timings;
         let mut at = started;
@@ -790,6 +814,8 @@ impl BlockExecutor {
         lap(&mut at, &mut t.prepare);
         let resp = self.app.finalize_block(req)?;
         lap(&mut at, &mut t.finalize);
+        after_finalize()?;
+        lap(&mut at, &mut t.after_finalize);
         if block.data.txs.len() != resp.tx_results.len() {
             return Err(Error::new(format!(
                 "expected tx results length to match size of transactions in block. Expected {}, got {}",
