@@ -1325,6 +1325,140 @@ mod tests {
         assert_eq!((db.synced_writes(), db.deferred_writes()), (2, 3));
     }
 
+    /// WAL files are recycled (the option survives RocksDB's sanitizing,
+    /// which drops it for some recovery modes).
+    #[cfg(feature = "rocksdb")]
+    #[test]
+    fn rocks_recycles_wal_files() {
+        assert_eq!(RocksOptions::default().recycle_wal_files, 4);
+        let dir = tempfile::tempdir().unwrap();
+        let db = RocksBackend::open(dir.path(), RocksOptions::default()).unwrap();
+        db.write(put(b"a")).unwrap();
+        let log = std::fs::read_to_string(dir.path().join("LOG")).unwrap();
+        assert!(log.contains("Options.recycle_log_file_num: 4"), "{log}");
+        assert!(
+            log.contains("Options.wal_recovery_mode: 2"),
+            "point-in-time recovery"
+        );
+    }
+
+    const CRASH_DIR: &str = "KVDB_RECYCLED_WAL_CRASH_DIR";
+    /// Keys alive at any time in the crash test.
+    const CRASH_WINDOW: u64 = 50;
+
+    #[cfg(feature = "rocksdb")]
+    fn crash_options() -> RocksOptions {
+        RocksOptions {
+            // A new WAL file every few hundred batches.
+            write_buffer_size: 256 << 10,
+            ..RocksOptions::default()
+        }
+    }
+
+    fn crash_key(i: u64) -> Vec<u8> {
+        [b"k".as_slice(), &i.to_be_bytes()].concat()
+    }
+
+    /// The writer of `recycled_wal_recovers_what_was_written_after_a_kill`
+    /// (does nothing in a normal test run). Batch `i` sets `cur = i`, adds
+    /// key `i` and deletes key `i - CRASH_WINDOW`, then reports `i`.
+    #[cfg(feature = "rocksdb")]
+    #[test]
+    fn recycled_wal_crash_writer() {
+        use std::io::Write as _;
+        let Some(dir) = std::env::var_os(CRASH_DIR) else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        let db = RocksBackend::open(dir.join("db"), crash_options()).unwrap();
+        let mut i = db
+            .get(b"cur")
+            .unwrap()
+            .map_or(0, |v| u64::from_be_bytes(v.try_into().unwrap()));
+        let mut acked = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("acked"))
+            .unwrap();
+        loop {
+            i += 1;
+            let mut batch = WriteBatch::new();
+            batch.put(b"cur".to_vec(), i.to_be_bytes().to_vec());
+            batch.put(crash_key(i), vec![u8::try_from(i % 251).unwrap(); 1024]);
+            if i > CRASH_WINDOW {
+                batch.delete(crash_key(i - CRASH_WINDOW));
+            }
+            if i.is_multiple_of(3) {
+                db.write_deferred(batch).unwrap();
+            } else {
+                db.write(batch).unwrap();
+                writeln!(acked, "{i}").unwrap();
+            }
+        }
+    }
+
+    /// A process killed while it writes leaves WAL files whose tails hold
+    /// records of the files' earlier lives (recycling). Reopening recovers
+    /// every acknowledged batch and nothing stale: `cur` is the last batch,
+    /// and exactly the last `CRASH_WINDOW` keys exist, with their values.
+    #[cfg(feature = "rocksdb")]
+    #[test]
+    fn recycled_wal_recovers_what_was_written_after_a_kill() {
+        let dir = tempfile::tempdir().unwrap();
+        let acked_path = dir.path().join("acked");
+        let acked = || -> u64 {
+            std::fs::read_to_string(&acked_path)
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| l.ends_with(char::is_numeric))
+                .filter_map(|l| l.parse().ok())
+                .max()
+                .unwrap_or(0)
+        };
+        let mut last = 0;
+        for round in 0..4 {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::recycled_wal_crash_writer", "--nocapture"])
+                .env(CRASH_DIR, dir.path())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            // Enough batches for several WAL files per round.
+            let target = last + 1_500;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+            while acked() < target {
+                assert!(
+                    child.try_wait().unwrap().is_none(),
+                    "writer exited in round {round}"
+                );
+                assert!(std::time::Instant::now() < deadline, "writer too slow");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            child.kill().unwrap();
+            child.wait().unwrap();
+            let acknowledged = acked();
+            let db = RocksBackend::open(dir.path().join("db"), crash_options()).unwrap();
+            let cur = u64::from_be_bytes(db.get(b"cur").unwrap().unwrap().try_into().unwrap());
+            assert!(cur >= acknowledged, "round {round}: {cur} < {acknowledged}");
+            let keys = collect(db.prefix_range(b"k", false).unwrap());
+            let want: Vec<KvPair> = (cur - CRASH_WINDOW + 1..=cur)
+                .map(|i| (crash_key(i), vec![u8::try_from(i % 251).unwrap(); 1024]))
+                .collect();
+            assert_eq!(keys.len(), want.len(), "round {round}, cur {cur}");
+            assert!(
+                keys == want,
+                "round {round}, cur {cur}: stale or missing keys"
+            );
+            last = cur;
+        }
+        let log = std::fs::read_to_string(dir.path().join("db").join("LOG")).unwrap();
+        assert!(
+            log.contains("reuse") || log.contains("recycle"),
+            "no WAL reuse logged"
+        );
+    }
+
     #[test]
     fn prefix_end_edges() {
         assert_eq!(prefix_end(b"ab"), Some(b"ac".to_vec()));
