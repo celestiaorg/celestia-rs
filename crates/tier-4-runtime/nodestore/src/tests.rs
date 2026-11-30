@@ -36,6 +36,9 @@ pub(crate) struct TestApp {
     pub param_updates: Vec<(i64, ctypes::proto::types::ConsensusParams)>,
     /// Calls of FinalizeBlock (for replay assertions).
     pub finalized: Arc<Mutex<Vec<i64>>>,
+    /// Time FinalizeBlock and Commit take (timing tests).
+    pub finalize_delay: std::time::Duration,
+    pub commit_delay: std::time::Duration,
 }
 
 impl TestApp {
@@ -46,6 +49,8 @@ impl TestApp {
             val_updates: Vec::new(),
             param_updates: Vec::new(),
             finalized: Arc::new(Mutex::new(Vec::new())),
+            finalize_delay: std::time::Duration::ZERO,
+            commit_delay: std::time::Duration::ZERO,
         }
     }
 }
@@ -112,6 +117,7 @@ impl AppConn for TestApp {
         &mut self,
         req: abci::RequestFinalizeBlock,
     ) -> Result<abci::ResponseFinalizeBlock> {
+        std::thread::sleep(self.finalize_delay);
         let prev = self.disk.lock().unwrap().clone();
         assert_eq!(req.height, prev.height + 1, "app asked to skip a height");
         self.finalized.lock().unwrap().push(req.height);
@@ -153,6 +159,7 @@ impl AppConn for TestApp {
         })
     }
     fn commit(&mut self) -> Result<abci::ResponseCommit> {
+        std::thread::sleep(self.commit_delay);
         if let Some(p) = self.pending.take() {
             *self.disk.lock().unwrap() = p;
         }
@@ -511,6 +518,37 @@ fn produce_and_validate_chain() {
     assert_eq!(node.pool.size(), 0);
     assert_eq!(node.pool.height(), 10);
     assert_eq!(node.state.app_hash, disk.lock().unwrap().hash);
+}
+
+/// The step timings of `apply_verified_block` count every applied block,
+/// charge the app's FinalizeBlock and Commit to their own steps, and add up
+/// to no more than the wall time of the calls.
+#[test]
+fn apply_timings_cover_every_step() {
+    let disk = Arc::new(Mutex::new(AppDisk::default()));
+    let mut app = TestApp::new(disk);
+    app.finalize_delay = std::time::Duration::from_millis(15);
+    app.commit_delay = std::time::Duration::from_millis(5);
+    let mut node = open_node(mem(), mem(), app, 1);
+    assert_eq!(
+        node.exec.apply_timings(),
+        execution::ApplyTimings::default()
+    );
+    let started = std::time::Instant::now();
+    for _ in 0..3 {
+        node.produce(Stop::Complete);
+    }
+    let wall = started.elapsed();
+    let t = node.exec.apply_timings();
+    assert_eq!(t.blocks, 3);
+    assert!(t.finalize >= std::time::Duration::from_millis(45), "{t:?}");
+    assert!(t.commit >= std::time::Duration::from_millis(15), "{t:?}");
+    assert!(t.commit < t.finalize, "{t:?}");
+    let steps = t.steps();
+    assert_eq!(steps.len(), 11);
+    let sum: std::time::Duration = steps.iter().map(|(_, d)| *d).sum();
+    assert!(sum <= wall, "steps {sum:?} exceed wall {wall:?}");
+    assert!(t.total >= sum && t.total <= wall, "{t:?}");
 }
 
 #[test]

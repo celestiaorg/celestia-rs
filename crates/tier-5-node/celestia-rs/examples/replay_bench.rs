@@ -16,7 +16,7 @@
 //!   [--discard-abci-responses true] [--blocks-jsonl a.jsonl.gz,b.jsonl] \
 //!   [--background-pruning true] [--prune-in-place false] \
 //!   [--home DIR [--in-place true]] [--blocks-home DIR] [--save-blocks false] \
-//!   [--per-block-csv blocks.csv]
+//!   [--min-retain-blocks 0] [--per-block-csv blocks.csv]
 //! ```
 //!
 //! `--base` holds a home after InitChain (created on first use), so later
@@ -34,6 +34,11 @@
 //! from the `.pb` cache. `--save-blocks true` also stores each block with
 //! its seen commit (the next block's last commit) before executing it, as
 //! block sync does; this makes the home usable as a `--blocks-home`.
+//!
+//! `--min-retain-blocks N` is app.toml `min-retain-blocks`: with `N > 0`
+//! (and `--save-blocks true`) every block also prunes the block and state
+//! stores below `height - N`, as a pruned node does. The run ends with the
+//! time per step of applying a block (`apply step`, `commit step`).
 //!
 //! `--per-block-csv FILE` writes one row per block ([`BlockRow::HEADER`]):
 //! its size and tx count next to its time and node-cache work, to see
@@ -84,6 +89,7 @@ struct Args {
     prune_in_place: bool,
     blocks_home: Option<PathBuf>,
     save_blocks: bool,
+    min_retain_blocks: u64,
     per_block_csv: Option<PathBuf>,
 }
 
@@ -111,6 +117,8 @@ fn args() -> anyhow::Result<Args> {
         prune_in_place: false,
         blocks_home: None,
         save_blocks: false,
+        // app.toml `min-retain-blocks` (template: 0, no block pruning).
+        min_retain_blocks: 0,
         per_block_csv: None,
     };
     let mut it = std::env::args().skip(1);
@@ -131,11 +139,23 @@ fn args() -> anyhow::Result<Args> {
             "--prune-in-place" => a.prune_in_place = v.parse()?,
             "--blocks-home" => a.blocks_home = Some(v.into()),
             "--save-blocks" => a.save_blocks = v.parse()?,
+            "--min-retain-blocks" => a.min_retain_blocks = v.parse()?,
             "--per-block-csv" => a.per_block_csv = Some(v.into()),
             _ => bail!("unknown argument {k}"),
         }
     }
+    check_pruning(a.min_retain_blocks, a.save_blocks)?;
     Ok(a)
+}
+
+/// Block pruning needs the replayed blocks in the block store: without
+/// them every prune fails (and is only logged), so the prune step would
+/// time the failure.
+fn check_pruning(min_retain_blocks: u64, save_blocks: bool) -> anyhow::Result<()> {
+    if min_retain_blocks > 0 && !save_blocks {
+        bail!("--min-retain-blocks {min_retain_blocks} needs --save-blocks true");
+    }
+    Ok(())
 }
 
 /// Blocks from `--blocks-jsonl` files (RPC `/block` results, one
@@ -264,6 +284,8 @@ impl nodestore::AppConn for Timed {
 /// Counters read between blocks.
 struct Probes {
     abci: Arc<Mutex<AbciTime>>,
+    /// The multi-store's commit step timings.
+    commit: Box<dyn Fn() -> multistore::CommitTimings>,
     /// IAVL node cache: hits, misses, disk reads, disk bytes, reads made
     /// to resolve a child reference, and of those, records later decoded.
     nodes: Box<dyn Fn() -> [u64; 6]>,
@@ -275,6 +297,12 @@ struct Probes {
 }
 
 impl Probes {
+    /// The end-of-run lines the probes feed: apply and commit steps, cache.
+    fn print_end(&self, apply: &nodestore::ApplyTimings) {
+        print_apply_steps(apply, &(self.commit)());
+        self.print_cache();
+    }
+
     /// How full the node cache is: with the process's peak RSS this gives
     /// the memory per cached node.
     fn print_cache(&self) {
@@ -342,6 +370,7 @@ fn open(home: &Path, a: &Args) -> anyhow::Result<(BlockExecutor, State, Probes)>
         ..app::AppOptions::default()
     };
     opts.node.home = Some(home.to_path_buf());
+    opts.node.min_retain_blocks = a.min_retain_blocks;
     opts.store.node_cache_size = a.iavl_cache;
     opts.db.cache_size = a.db_cache_mib << 20;
     opts.store.pruning = pruning(a, opts.store.pruning);
@@ -352,7 +381,18 @@ fn open(home: &Path, a: &Args) -> anyhow::Result<(BlockExecutor, State, Probes)>
     let state = ss.load_from_db_or_genesis(&genesis)?;
     let evpool = sync::open_evidence_pool(home, &ss, &bs, &state)?;
     let cache = Arc::clone(app.multistore().root().node_cache());
+    let app = Arc::new(Mutex::new(app));
     let probes = Probes {
+        commit: {
+            let app = Arc::clone(&app);
+            Box::new(move || {
+                app.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .multistore()
+                    .root()
+                    .commit_timings()
+            })
+        },
         abci: Arc::default(),
         remembered_dead: {
             let cache = Arc::clone(&cache);
@@ -381,7 +421,7 @@ fn open(home: &Path, a: &Args) -> anyhow::Result<(BlockExecutor, State, Probes)>
         ss.clone(),
         bs.clone(),
         Box::new(Timed {
-            inner: node::AppAdapter(Arc::new(Mutex::new(app))),
+            inner: node::AppAdapter(app),
             time: Arc::clone(&probes.abci),
         }),
         Arc::new(nodestore::NopMempool),
@@ -471,6 +511,27 @@ fn print_phases(blocks: usize) {
             t.reads as f64 / n,
             t.lookups as f64 / n,
         );
+    }
+}
+
+/// Where the time of applying a block goes: every step of
+/// `apply_verified_block`, and the multi-store's part of Commit.
+#[allow(clippy::cast_precision_loss)]
+fn print_apply_steps(apply: &nodestore::ApplyTimings, commit: &multistore::CommitTimings) {
+    let per = |d: Duration, n: u64| d.as_secs_f64() * 1e3 / n.max(1) as f64;
+    println!(
+        "apply total: {:.3} ms/block",
+        per(apply.total, apply.blocks)
+    );
+    for (name, d) in apply.steps() {
+        println!("apply step {name}: {:.3} ms/block", per(d, apply.blocks));
+    }
+    for (name, d) in [
+        ("persist", commit.persist),
+        ("write", commit.write),
+        ("prune", commit.prune),
+    ] {
+        println!("commit step {name}: {:.3} ms/block", per(d, commit.commits));
     }
 }
 
@@ -645,8 +706,8 @@ fn print_config(a: &Args) {
     };
     println!(
         "config: iavl_cache {} nodes, db_cache {} MiB, pruning {pruning}, \
-         discard_abci_responses {}",
-        a.iavl_cache, a.db_cache_mib, a.discard_abci_responses,
+         discard_abci_responses {}, min_retain_blocks {}",
+        a.iavl_cache, a.db_cache_mib, a.discard_abci_responses, a.min_retain_blocks,
     );
     let allocator = if cfg!(feature = "jemalloc") {
         "jemalloc"
@@ -763,7 +824,7 @@ fn main() -> anyhow::Result<()> {
     summary(&times, txs, started.elapsed(), &digest);
     print_slowest(&mut slow);
     print_phases(times.len());
-    probes.print_cache();
+    probes.print_end(&exec.apply_timings());
     println!(
         "per_block: {}",
         probes.sample().report(&first_sample, times.len())
@@ -774,6 +835,14 @@ fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn block_pruning_needs_saved_blocks() {
+        assert!(check_pruning(0, false).is_ok());
+        assert!(check_pruning(300, true).is_ok());
+        let err = check_pruning(300, false).unwrap_err().to_string();
+        assert!(err.contains("--save-blocks true"), "{err}");
+    }
 
     #[test]
     fn per_block_rows_match_the_header() {
