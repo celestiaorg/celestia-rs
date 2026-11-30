@@ -935,10 +935,11 @@ impl Switch {
             return false;
         }
         tracing::info!(peer = %peer, reason, "Evicting peer");
-        self.stop_and_remove_peer(peer, Some(reason));
+        // Ban first: the slot must not open while PEX may still dial the peer.
         if let Some(book) = self.addr_book() {
             book.mark_bad(peer.socket_addr(), ban, reason);
         }
+        self.stop_and_remove_peer(peer, Some(reason));
         true
     }
 

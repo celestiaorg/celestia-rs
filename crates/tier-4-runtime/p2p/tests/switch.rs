@@ -609,6 +609,11 @@ async fn evict_peer_drops_and_bans_only_an_ordinary_outbound_peer() {
     assert!(!book.has_address(&a_addr));
     // An evicted peer is gone: a second call has nothing to evict.
     assert!(!b.evict_peer(&outbound, "cannot serve", ban));
+    // An `ensurePeers` round that selected the address before the ban must
+    // not dial it into the slot the eviction just freed.
+    let err = pex_b.dial_peer(&b, &a_addr).await.unwrap_err();
+    assert!(err.contains("banned"), "{err}");
+    assert!(b.peers().is_empty());
 
     a.stop();
     b.stop();
