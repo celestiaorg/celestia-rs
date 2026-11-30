@@ -256,12 +256,21 @@ pub struct Reactor {
     block_arrived: Wake,
     /// The look-ahead verification slot (served while a sync runs with
     /// `opts.pipeline`).
-    lookahead: Arc<Lookahead>,
+    lookahead: Lookahead,
 }
 
 impl std::fmt::Debug for Reactor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("BlockSyncReactor")
+    }
+}
+
+/// Stops the pipeline stages when dropped.
+struct StopStages<'a>(&'a Reactor);
+
+impl Drop for StopStages<'_> {
+    fn drop(&mut self) {
+        self.0.lookahead.stop();
     }
 }
 
@@ -335,7 +344,7 @@ impl Reactor {
             quit: AtomicBool::new(false),
             timings: Mutex::new(SyncTimings::default()),
             block_arrived: Wake::default(),
-            lookahead: Arc::new(Lookahead::default()),
+            lookahead: Lookahead::default(),
         })
     }
 
@@ -360,6 +369,14 @@ impl Reactor {
     #[must_use]
     pub fn timings(&self) -> SyncTimings {
         self.timings.lock().map(|t| *t).unwrap_or_default()
+    }
+
+    /// Whether the pipeline stages hold no block and their threads are not
+    /// serving (true outside [`Self::run_sync`]).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn pipeline_is_idle(&self) -> bool {
+        self.lookahead.is_idle()
     }
 
     /// Whether [`Self::run_sync`] is running.
@@ -557,30 +574,23 @@ impl Reactor {
                 .spawn(move || pool_ticker(&pool, net.as_deref(), &requests, &errors, &done))
                 .map_err(|e| e.to_string())?
         };
-        let ahead = if self.opts.pipeline {
-            let slot = Arc::clone(&self.lookahead);
-            match std::thread::Builder::new()
-                .name("blocksync-ahead".into())
-                .spawn(move || slot.run())
-            {
-                Ok(t) => Some(t),
-                Err(e) => {
-                    self.pool.stop();
-                    ticker_done.store(true, Ordering::SeqCst);
-                    let _ = ticker.join();
-                    self.syncing.store(false, Ordering::SeqCst);
-                    return Err(e.to_string());
-                }
+        // The look-ahead verifier lives for this run.
+        let res = std::thread::scope(|scope| {
+            // Stops it when the loop returns, and also when it panics: the
+            // scope would wait for the thread forever otherwise.
+            let _stages = StopStages(self);
+            if self.opts.pipeline {
+                // opened here, not by the thread: the loop may be done
+                // (and the slot stopped) before the thread first runs
+                self.lookahead.open();
+                std::thread::Builder::new()
+                    .name("blocksync-ahead".into())
+                    .spawn_scoped(scope, || self.lookahead.run())
+                    .map_err(|e| e.to_string())?;
             }
-        } else {
-            None
-        };
-        let res = self.sync_loop(state, exec, state_synced, switch_to_consensus, stop);
+            self.sync_loop(state, exec, state_synced, switch_to_consensus, stop)
+        });
         self.pool.stop();
-        self.lookahead.stop();
-        if let Some(t) = ahead {
-            let _ = t.join();
-        }
         ticker_done.store(true, Ordering::SeqCst);
         let _ = ticker.join();
         self.syncing.store(false, Ordering::SeqCst);

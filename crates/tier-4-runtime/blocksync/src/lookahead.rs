@@ -247,14 +247,14 @@ impl Lookahead {
         }
     }
 
-    /// The worker loop; returns after [`Self::stop`].
+    /// The worker loop of a slot that was [`Self::open`]ed; returns after
+    /// [`Self::stop`].
     pub(crate) fn run(&self) {
         self.run_with(prepare);
     }
 
     fn run_with(&self, prepare: impl Fn(Job) -> Prepared) {
         let mut g = self.lock();
-        g.active = true;
         loop {
             while g.active && !matches!(g.stage, Stage::Queued(_)) {
                 g = self.changed.wait(g).unwrap_or_else(PoisonError::into_inner);
@@ -274,7 +274,10 @@ impl Lookahead {
             g = self.lock();
             // the executor may have moved on to another block meanwhile
             if matches!(&g.stage, Stage::Running(s) if Arc::ptr_eq(s, &src)) {
-                g.stage = if let Ok(p) = res {
+                g.stage = if !g.active {
+                    // stopped: nobody takes the result any more
+                    Stage::Idle
+                } else if let Ok(p) = res {
                     Stage::Done(Box::new(p))
                 } else {
                     tracing::error!(
@@ -299,10 +302,17 @@ impl Lookahead {
         self.changed.notify_all();
     }
 
-    /// Whether a worker serves the slot.
-    #[cfg(test)]
-    fn is_active(&self) -> bool {
-        self.lock().active
+    /// Opens the slot for a worker. Called before the worker thread is
+    /// spawned, so that a [`Self::stop`] that comes before the thread runs
+    /// still ends it.
+    pub(crate) fn open(&self) {
+        self.lock().active = true;
+    }
+
+    /// Whether the slot holds no block and no worker serves it.
+    pub(crate) fn is_idle(&self) -> bool {
+        let g = self.lock();
+        !g.active && matches!(g.stage, Stage::Idle)
     }
 }
 
@@ -355,6 +365,7 @@ mod tests {
     /// A slot with a running worker thread.
     fn with_worker(test: impl FnOnce(&Lookahead)) {
         let slot = Lookahead::default();
+        slot.open();
         std::thread::scope(|s| {
             // preparing a block at height 13 panics
             s.spawn(|| {
@@ -363,9 +374,6 @@ mod tests {
                     prepare(job)
                 });
             });
-            while !slot.is_active() {
-                std::thread::yield_now();
-            }
             // also when the test fails, or the scope never ends
             let _stop = Stop(&slot);
             test(&slot);
@@ -447,6 +455,51 @@ mod tests {
             assert!(slot.take(&b).is_none());
             assert!(slot.take(&a).is_some());
         });
+    }
+
+    #[test]
+    fn worker_that_starts_after_the_stop_returns() {
+        // `run_sync` can end before its look-ahead thread ran at all.
+        let slot = Lookahead::default();
+        slot.open();
+        slot.stop();
+        std::thread::scope(|s| {
+            let worker = s.spawn(|| slot.run());
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !worker.is_finished() {
+                if Instant::now() > deadline {
+                    // let the scope end, then fail
+                    slot.lock().active = false;
+                    slot.changed.notify_all();
+                    panic!("the worker waits although the slot was stopped");
+                }
+                std::thread::yield_now();
+            }
+        });
+    }
+
+    #[test]
+    fn nothing_is_kept_when_the_slot_is_stopped_during_a_preparation() {
+        let slot = Lookahead::default();
+        slot.open();
+        let (started, release) = (std::sync::Barrier::new(2), std::sync::Barrier::new(2));
+        let a = block(5, b"a");
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                slot.run_with(|job| {
+                    started.wait();
+                    release.wait();
+                    prepare(job)
+                });
+            });
+            slot.offer(&a, None, || job(&a, None));
+            started.wait();
+            slot.stop();
+            release.wait();
+        });
+        assert!(slot.is_idle());
+        // the block is not kept alive by the slot
+        assert_eq!(Arc::strong_count(&a), 1);
     }
 
     #[test]

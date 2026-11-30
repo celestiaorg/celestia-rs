@@ -798,7 +798,11 @@ fn committed_data_check_replaces_process_proposal() {
     let out = sync(&mut client, &rc);
     assert_eq!(out.reason, SwitchToConsensus::CaughtUp);
     assert_eq!(out.state.last_block_height, 29);
-    assert_eq!(*check.seen.lock().unwrap(), (1..=29).collect::<Vec<_>>());
+    // every block exactly once; the look-ahead thread may check a block
+    // while the executor checks the one before it
+    let mut seen = check.seen.lock().unwrap().clone();
+    seen.sort_unstable();
+    assert_eq!(seen, (1..=29).collect::<Vec<_>>());
     assert!(net.stopped.lock().unwrap().is_empty());
 }
 

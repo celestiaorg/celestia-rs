@@ -37,6 +37,54 @@ struct AppCfg {
     /// `FinalizeBlock` takes this long (so the look-ahead stage gets to
     /// run beside it).
     finalize_delay: Duration,
+    /// `FinalizeBlock` of one height waits here until the test lets go.
+    gate: Option<Arc<Gate>>,
+    /// `FinalizeBlock` of this height panics.
+    panic_finalize_at: Option<i64>,
+}
+
+/// Holds `FinalizeBlock` of `height` until [`Gate::open`].
+#[derive(Debug)]
+struct Gate {
+    height: i64,
+    /// (entered, open)
+    state: Mutex<(bool, bool)>,
+    changed: std::sync::Condvar,
+}
+
+impl Gate {
+    fn new(height: i64) -> Arc<Self> {
+        Arc::new(Self {
+            height,
+            state: Mutex::new((false, false)),
+            changed: std::sync::Condvar::new(),
+        })
+    }
+
+    fn wait(&self, done: impl Fn(&(bool, bool)) -> bool) {
+        let g = self.state.lock().unwrap();
+        let (_g, res) = self
+            .changed
+            .wait_timeout_while(g, Duration::from_secs(30), |s| !done(s))
+            .unwrap();
+        assert!(!res.timed_out(), "gate at height {} timed out", self.height);
+    }
+
+    /// Called by the app.
+    fn pass(&self) {
+        self.state.lock().unwrap().0 = true;
+        self.changed.notify_all();
+        self.wait(|s| s.1);
+    }
+
+    fn wait_entered(&self) {
+        self.wait(|s| s.0);
+    }
+
+    fn open(&self) {
+        self.state.lock().unwrap().1 = true;
+        self.changed.notify_all();
+    }
 }
 
 /// The part of the app that survives a restart.
@@ -106,6 +154,14 @@ impl AppConn for TestApp {
             (d.height, d.hash.clone())
         };
         assert_eq!(req.height, height + 1);
+        assert_ne!(
+            self.cfg.panic_finalize_at,
+            Some(req.height),
+            "FinalizeBlock panicked"
+        );
+        if let Some(gate) = self.cfg.gate.as_ref().filter(|g| g.height == req.height) {
+            gate.pass();
+        }
         std::thread::sleep(self.cfg.finalize_delay);
         let mut buf = hash;
         buf.extend_from_slice(&req.height.to_be_bytes());
@@ -366,6 +422,8 @@ fn chain(n_blocks: i64, cfg: &AppCfg) -> (GenesisDoc, Served) {
 struct Net {
     reactors: RwLock<HashMap<String, Arc<Reactor>>>,
     stopped: Mutex<Vec<(String, String)>>,
+    /// `(sender, height)` of every block response, in order.
+    served: Mutex<Vec<(String, i64)>>,
     /// Rewrites messages in transit.
     tamper: Mutex<Option<Box<dyn Fn(Vec<u8>) -> Vec<u8> + Send>>>,
 }
@@ -386,6 +444,17 @@ impl Network for Endpoint {
             .any(|(p, _)| p == peer || p == &self.me)
         {
             return false;
+        }
+        if let Ok(bc::Message {
+            sum: Some(bc::message::Sum::BlockResponse(br)),
+        }) = bc::Message::decode(msg.as_slice())
+        {
+            let height = br.block.and_then(|b| b.header).map_or(0, |h| h.height);
+            self.net
+                .served
+                .lock()
+                .unwrap()
+                .push((self.me.clone(), height));
         }
         let msg = match &*self.net.tamper.lock().unwrap() {
             Some(f) => f(msg),
@@ -489,12 +558,34 @@ fn sync_from(
     tamper: Option<Box<dyn Fn(Vec<u8>) -> Vec<u8> + Send>>,
     secs: u64,
 ) -> Run {
+    let home = Home::default();
+    sync_home(g, server, &home, app, peers, pipeline, tamper, secs, None).unwrap()
+}
+
+/// Something a test does to the client's reactor and network while the
+/// sync runs.
+type During<'a> = Option<&'a (dyn Fn(&Reactor, &Net) + Sync)>;
+
+/// As [`sync_from`] for a node on `home`; the error when block sync
+/// failed.
+#[allow(clippy::too_many_arguments)]
+fn sync_home(
+    g: &GenesisDoc,
+    server: &Served,
+    home: &Home,
+    app: &AppCfg,
+    peers: &[&str],
+    pipeline: bool,
+    tamper: Option<Box<dyn Fn(Vec<u8>) -> Vec<u8> + Send>>,
+    secs: u64,
+    during: During<'_>,
+) -> Result<Run, String> {
     // the same app as the chain's, taking a while to execute a block
     let cfg = AppCfg {
         finalize_delay: Duration::from_millis(2),
         ..app.clone()
     };
-    let mut client = open_node(g, &Home::default(), &cfg);
+    let mut client = open_node(g, home, &cfg);
     let net = Arc::new(Net::default());
     *net.tamper.lock().unwrap() = tamper;
     for p in peers {
@@ -527,11 +618,16 @@ fn sync_from(
     }
     let deadline = Instant::now() + Duration::from_secs(secs);
     let state = client.state.clone();
-    let out = rc
-        .run_sync(state, &mut client.exec, false, true, &mut |_| {
+    let out = std::thread::scope(|scope| {
+        if let Some(during) = during {
+            let (rc, net) = (&rc, &net);
+            scope.spawn(move || during(rc, net));
+        }
+        rc.run_sync(state, &mut client.exec, false, true, &mut |_| {
             Instant::now() > deadline
         })
-        .unwrap();
+    })?;
+    assert!(rc.pipeline_is_idle(), "a stage holds work after the sync");
     let stopped = net.stopped.lock().unwrap().clone();
     let app = client.home.app.lock().unwrap();
     let synced = Synced {
@@ -550,14 +646,27 @@ fn sync_from(
     assert_eq!(saved.app_hash, out.state.app_hash);
     assert_eq!(saved.validators.hash(), out.state.validators.hash());
     let checked = check.seen.lock().unwrap().clone();
-    Run {
+    Ok(Run {
         synced,
         reason: out.reason,
         stopped,
         checked,
         timings: rc.timings(),
         client,
-    }
+    })
+}
+
+/// Runs `f` on its own thread; a hang fails the test instead of the suite.
+fn within<T: Send + 'static>(
+    secs: u64,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> std::thread::Result<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
+    });
+    rx.recv_timeout(Duration::from_secs(secs))
+        .expect("block sync hangs")
 }
 
 /// Runs the same sync on the serial path and on the pipeline.
@@ -749,17 +858,159 @@ fn block_replaced_after_look_ahead_is_verified_again() {
 #[test]
 fn block_with_a_bad_commit_is_rejected_like_on_the_serial_path() {
     // block 13 carries the commit of block 12
-    tampered_in_transit(
-        |b| {
-            let lc = b.last_commit.as_mut().unwrap();
-            lc.signatures.first_mut().unwrap().signature[0] ^= 1;
-            // keep the block well-formed, so that it reaches the pool
-            let hash = Commit::from_proto(lc).unwrap().hash();
-            b.header.as_mut().unwrap().last_commit_hash = hash;
-        },
-        13,
-        "wrong signature",
-    );
+    tampered_in_transit(flip_commit_signature, 13, "wrong signature");
+}
+
+/// A commit with a wrong signature, in a block that is otherwise
+/// well-formed (so that it reaches the pool).
+fn flip_commit_signature(b: &mut celestia_core_proto::tendermint::types::Block) {
+    let lc = b.last_commit.as_mut().unwrap();
+    lc.signatures.first_mut().unwrap().signature[0] ^= 1;
+    let hash = Commit::from_proto(lc).unwrap().hash();
+    b.header.as_mut().unwrap().last_commit_hash = hash;
+}
+
+#[test]
+fn commit_verified_ahead_is_not_used_for_a_replaced_successor() {
+    // While block 10 executes, the look-ahead stage verifies block 11 with
+    // the commit in block 12. Then the peer that sent block 12 goes away
+    // and block 12 comes again from another peer, now with a bad commit;
+    // block 11 stays. The result verified with the first block 12 must
+    // not stand in for the commit that would be saved with block 11.
+    let app = changing_validators();
+    let (g, server) = chain(30, &app);
+    for pipeline in [false, true] {
+        let gate = Gate::new(10);
+        let cfg = AppCfg {
+            gate: Some(Arc::clone(&gate)),
+            ..app.clone()
+        };
+        let (seen, tamper) = tamper(vec![(12, 1)], flip_commit_signature);
+        let during = |rc: &Reactor, net: &Net| {
+            gate.wait_entered();
+            // time for the look-ahead stage to finish block 11
+            std::thread::sleep(Duration::from_millis(300));
+            let sender = |h: i64| {
+                let log = net.served.lock().unwrap();
+                log.iter().rev().find(|(_, x)| *x == h).unwrap().0.clone()
+            };
+            let (of_11, of_12) = (sender(11), sender(12));
+            assert_ne!(of_11, of_12, "one peer sent both blocks");
+            rc.pool().remove_peer(&of_12);
+            let again = Instant::now() + Duration::from_secs(20);
+            while seen.lock().unwrap().get(&12).copied().unwrap_or(0) < 2 {
+                assert!(Instant::now() < again, "block 12 was not sent again");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            gate.open();
+        };
+        let home = Home::default();
+        let run = sync_home(
+            &g,
+            &server,
+            &home,
+            &cfg,
+            &PEERS,
+            pipeline,
+            tamper,
+            60,
+            Some(&during),
+        )
+        .unwrap();
+        assert_eq!(run.reason, SwitchToConsensus::CaughtUp);
+        assert_eq!(run.synced.height, 29);
+        assert!(
+            run.stopped
+                .iter()
+                .any(|(_, r)| r.contains("wrong signature")),
+            "pipeline {pipeline}: {:?}",
+            run.stopped
+        );
+        for h in 1..=29 {
+            assert_eq!(
+                run.client.bs.load_block(h).unwrap(),
+                server.bs.load_block(h).unwrap(),
+                "block {h}"
+            );
+            assert_eq!(
+                run.client.bs.load_seen_commit(h).unwrap(),
+                server.bs.load_seen_commit(h).unwrap(),
+                "seen commit {h}"
+            );
+        }
+    }
+}
+
+#[test]
+fn run_sync_returns_when_it_is_stopped_before_its_threads_started() {
+    let (g, _) = chain(3, &AppCfg::default());
+    for pipeline in [true, false] {
+        for _ in 0..40 {
+            let g = g.clone();
+            let height = within(20, move || {
+                let mut client = open_node(&g, &Home::default(), &AppCfg::default());
+                let net = Arc::new(Net::default());
+                let rc = reactor(
+                    &client.state,
+                    &client.bs,
+                    &client.ss,
+                    "client",
+                    &net,
+                    ReactorOptions {
+                        pipeline,
+                        ..ReactorOptions::default()
+                    },
+                );
+                let state = client.state.clone();
+                let out = rc
+                    .run_sync(state, &mut client.exec, false, true, &mut |_| true)
+                    .unwrap();
+                assert_eq!(out.reason, SwitchToConsensus::Stopped);
+                assert!(rc.pipeline_is_idle());
+                out.state.last_block_height
+            })
+            .unwrap();
+            assert_eq!(height, 0);
+        }
+    }
+}
+
+#[test]
+fn panic_in_finalize_block_ends_the_sync_and_its_threads() {
+    // The panic leaves `run_sync` as a panic (as without the pipeline);
+    // the stages must not keep it from unwinding.
+    let app = changing_validators();
+    let (g, server) = chain(20, &app);
+    for pipeline in [false, true] {
+        let cfg = AppCfg {
+            panic_finalize_at: Some(8),
+            ..app.clone()
+        };
+        let (g, server) = (g.clone(), server.clone());
+        let home = Home::default();
+        let left = home.clone();
+        let res = within(60, move || {
+            sync_home(
+                &g,
+                &server,
+                &home,
+                &cfg,
+                &["s1", "s2"],
+                pipeline,
+                None,
+                60,
+                None,
+            )
+            .map(|_| ())
+        });
+        let panic = res.expect_err("the panic must reach the caller");
+        let msg = panic.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(msg.contains("FinalizeBlock panicked"), "{msg}");
+        // nothing of block 8 but (at most) the block itself was persisted
+        assert_eq!(left.app.lock().unwrap().height, 7);
+        let ss = StateStore::new(Arc::new(left.states.clone()));
+        assert_eq!(ss.load().unwrap().unwrap().last_block_height, 7);
+    }
 }
 
 #[test]
