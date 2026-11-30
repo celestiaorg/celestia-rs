@@ -706,10 +706,14 @@ disk_halt_log_height() {
   journalctl -u "${units[0]}" --no-pager -g 'per configuration' 2>/dev/null |
     sed -n 's/.*per configuration \(at \)\{0,1\}height \([0-9][0-9]*\).*/\2/p' | tail -1
 }
+disk_snapshot_log_height() { # the height of "Snapshot restored" in the current unit's log
+  journalctl -u "${units[0]}" --no-pager -g 'Snapshot restored' 2>/dev/null |
+    sed -n 's/.*Snapshot restored.*height[=: "]*\([0-9][0-9]*\).*/\1/p' | tail -1
+}
 disk_du() { # disk_du OUT: allocated and apparent bytes of the home, its entries, data/* and the multiplexer bin directories
   local p
   : >"$1"
-  for p in "$HOMEDIR" "$HOMEDIR"/* "$HOMEDIR"/data/* "$HOMEDIR"/bin/* "$DATA/userhome/.celestia-app/bin"; do
+  for p in "$HOMEDIR" "$HOMEDIR"/* "$HOMEDIR"/data/* "$HOMEDIR"/data/snapshots/* "$HOMEDIR"/bin/* "$DATA/userhome/.celestia-app/bin"; do
     [[ -e $p ]] || continue
     printf '%s\t%s\t%s\n' "$(du -sB1 "$p" 2>/dev/null | cut -f1)" "$(du -sB1 --apparent-size "$p" 2>/dev/null | cut -f1)" "${p#"$DATA"/}" >>"$1"
   done
@@ -765,13 +769,17 @@ disk_verify() {
 }
 # disk_loop STALL_S: poll until the node halts at its halt height or, without
 # one, until the pending checkpoint is verified. Samples du every 5 minutes.
+# Progress is a higher height or, during a restore, 64 MiB more on the disk.
 disk_loop() {
-  local best=0 since=$SECONDS h
+  local best=0 since h used mark=0
+  since=$(now)
   while :; do
     poll
     status "$phase"
     if (($(now) - last_sample >= 300)); then last_sample=$(now); disk_sample || true; fi
-    if [[ $height =~ ^[0-9]+$ ]] && ((height > best)); then best=$height since=$SECONDS; fi
+    if [[ $height =~ ^[0-9]+$ ]] && ((height > best)); then best=$height since=$(now); fi
+    used=$(disk_fs_used) || used=''
+    if [[ $used =~ ^[0-9]+$ ]] && ((used - mark >= 67108864)); then mark=$used since=$(now); fi
     [[ -z $verify_h ]] || disk_verify || true
     if ((halt_height == 0)); then
       [[ -n $verify_h ]] || return 0
@@ -781,14 +789,20 @@ disk_loop() {
     fi
     disk_unit_running || { reason=service_exited; return 1; }
     (($(now) < deadline)) || { reason=deadline; return 1; }
-    ((SECONDS - since < $1)) || { reason=stalled; return 1; }
+    (($(now) - since < $1)) || { reason=stalled; return 1; }
     if ((halt_height != 0)) && [[ $height =~ ^[0-9]+$ ]] && ((height >= halt_height - 4)); then sleep 1; else sleep 5; fi
   done
 }
 # disk_checkpoint NAME: stop the halted node and measure. The committed
-# height is one below the logged halt.
+# height is one below the halt height. At checkpoint a the halt height is
+# below the snapshot and the node executed no block, so the committed height
+# is the restored snapshot height.
 disk_checkpoint() {
   local u h=$((halt_logged - 1)) last earliest='' i result
+  if [[ $1 == a ]]; then
+    h=$(disk_snapshot_log_height) || h=''
+    [[ $h =~ ^[0-9]+$ ]] || { reason=no_snapshot_height; return 1; }
+  fi
   for ((i = 0; i < 60; i++)); do
     disk_unit_running || break
     sleep 1
@@ -806,6 +820,7 @@ disk_checkpoint() {
      earliest_block: ($earliest | tonumber? // null), fs_used_B: ($fs | tonumber? // null), du: $du}' >>"$STATE/disk-checkpoints.jsonl"
   verify_h=$h verify_name=$1 verify_tries=0
   disk_json
+  put disk "$STATE/disk.json" # completed checkpoints survive a later failure of the run or the VM
 }
 disk_compact() { # full manual compaction of every database directory, then du again
   local -a dirs=()
@@ -822,16 +837,17 @@ disk_compact() { # full manual compaction of every database directory, then du a
     --arg dirs "$(printf '%s\n' "${dirs[@]#"$DATA"/}")" \
     '{ok: $ok, seconds: $s, databases: ($dirs | split("\n")), fs_used_B: ($fs | tonumber? // null), du: $du}' >"$STATE/disk-compacted.json"
   disk_json
+  put disk "$STATE/disk.json"
 }
 disk_json() { # disk.json: schedule, start, every completed checkpoint with its verification
   local inside=false
   [[ ! -d $HOMEDIR/bin ]] || inside=true
   jq -n --arg arm "$arm" --argjson start_at "$start_at" --arg started "${node_start_epoch:-}" \
-    --argjson b "$((range_start + disk_b_blocks))" --argjson c "$((range_start + disk_blocks))" --argjson inside "$inside" \
+    --argjson b "$((range_start + disk_b_blocks))" --argjson c "$((range_start + disk_blocks))" --argjson inside "$inside" --argjson attempts "${sync_attempts:-0}" \
     --slurpfile cps <(cat "$STATE/disk-checkpoints.jsonl" 2>/dev/null) --slurpfile ver <(cat "$STATE/disk-verify.jsonl" 2>/dev/null) \
     --slurpfile compacted <(cat "$STATE/disk-compacted.json" 2>/dev/null) '
     {arm: $arm, start_at: $start_at, node_start_epoch: ($started | tonumber? // null),
-     schedule: {a: "restore", b: $b, c: $c}, bin_inside_home: $inside,
+     schedule: {a: "restore", b: $b, c: $c}, bin_inside_home: $inside, sync_attempts: $attempts,
      checkpoints: [$cps[] | . as $cp | ($ver | map(select(.name == $cp.name))[0] // {verified: false}) as $v
        | $cp + ($v | del(.name))
        | .earliest_block //= $v.after_restart.earliest_block
@@ -843,7 +859,7 @@ run_disk() {
   local i
   phase=wait-start; t0=$(mono); poll_s=5
   unit_props=(-p RemainAfterExit=yes) # a clean halt leaves the unit active (exited), not gone
-  past_units=() verify_h='' verify_name='' verify_tries=0 last_sample=-300 node_start_epoch=''
+  past_units=() verify_h='' verify_name='' verify_tries=0 last_sample=-300 node_start_epoch='' sync_attempts=0
   : >"$STATE/disk-checkpoints.jsonl"
   : >"$STATE/disk-verify.jsonl"
   rm -f "$STATE/disk-compacted.json"
@@ -853,6 +869,7 @@ run_disk() {
     return 0
   fi
   disk_json
+  cp -a "$HOMEDIR/data" "$DATA/data.init" # the initialised data directory, for a state-sync retry
   # Both nodes of a pair start at the same second, whichever built first.
   (($(now) <= start_at)) || { reason=missed_start_time; return 1; }
   status wait-start force
@@ -862,9 +879,24 @@ run_disk() {
     disk_set_halt "${halts[i]}"
     units=(); phase=to-${names[i]}
     start_unit "node-${names[i]}" "${node_cmd[@]}" || { reason=start_failed; return 1; }
-    disk_loop "$( ((i == 0)) && echo 3600 || echo 900)" || { disk_json; return 1; }
+    if ((i == 0)); then
+      # A state sync without progress (no snapshot offered, a stalled chunk
+      # fetch) is wiped and started again: at most six attempts.
+      sync_attempts=1
+      until disk_loop "${DISK_SYNC_STALL_S:-900}"; do
+        if [[ $reason != stalled ]] || ((sync_attempts >= 6)); then disk_json; return 1; fi
+        sync_attempts=$((sync_attempts + 1)) reason=''
+        run systemctl stop "${units[0]}" || true
+        past_units+=("${units[0]}")
+        rm -rf "$HOMEDIR/data" && cp -a "$DATA/data.init" "$HOMEDIR/data"
+        units=()
+        start_unit "node-a$sync_attempts" "${node_cmd[@]}" || { reason=start_failed; return 1; }
+      done
+    else
+      disk_loop 900 || { disk_json; return 1; }
+    fi
     phase=checkpoint-${names[i]}; status "$phase" force
-    disk_checkpoint "${names[i]}"
+    disk_checkpoint "${names[i]}" || { disk_json; return 1; }
     if [[ ${names[i]} == c ]]; then
       phase=compact; status "$phase" force
       disk_compact

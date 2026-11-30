@@ -22,6 +22,7 @@ for i in 0 1; do
   printf '{"result":{"block_id":{"hash":"%s"},"block":{"header":{"time":"2026-11-26T10:00:00.5Z"}}}}\n' "$hash" >"$fx/ref$i-block-16204900"
   printf '{"result":{"block_id":{"hash":"%s"}}}\n' "$hash" >"$fx/ref$i-block-16202000"
 done
+for i in 0 1; do printf '{"result":{"block_id":{"hash":"%s"}}}\n' "${hash/B/C}" >"$fx/ref$i-block-16204950"; done
 cat >"$fx/ref0-net_info" <<'EOF'
 {"result":{"peers":[{"node_info":{"id":"0cd6b8188957d18e8326559ee59e86fad4bbc2c0","listen_addr":"tcp://0.0.0.0:26656"},"remote_ip":"170.101.101.70"}]}}
 EOF
@@ -154,6 +155,8 @@ check  "disk dry run"               test "$rc" -eq 0
 check  "disk VMs by arm"            grep -q 'instances create bench-disk-7-p1-custom-rs bench-disk-7-p1-custom-go bench-disk-7-p1-nofastnode-go ' "$t/disk.out"
 refute "disk nofastnode is go only" grep -q 'nofastnode-rs' "$t/disk.out"
 check  "disk schedule metadata"     grep -q 'bench-range-start=16205600,bench-disk-b-blocks=1000,bench-disk-blocks=10000,bench-start-at='"$((1795000000 + 45 * 60))" "$t/disk.out"
+# A trust height 50 blocks below the tip leaves only the newest snapshots usable.
+check  "disk recent trust height"   grep -q "bench-trust-height=16204950,bench-trust-hash=${hash/B/C}" "$t/disk.out"
 check  "disk campaign label"        grep -q -- '--labels=owner=claude-blog-bench,bench-run=7,campaign=disk' "$t/disk.out"
 check  "disk cost for three VMs"    grep -q 'upper-bound cost: [$]88[.][0-9][0-9] for 3 VM' "$t/disk.out"
 disk --blocks 10000 --pairs 2 --arms custom,default --start-lead-min 30 --b-blocks 500 --max-usd 300 >"$t/disk2.out" 2>&1 && rc=0 || rc=$?
@@ -179,7 +182,7 @@ mk_disk() { # mk_disk VM ROLE C_HEIGHT
       {name:"a", height:16202000, verified:true, earliest_block:16202001},
       {name:"b", height:16206600, verified:true, earliest_block:16203600},
       {name:"c", height:$c, verified:true, earliest_block:16212600}]}}' >"$t/disk-summary.json"
-  jq -n --rawfile s "$t/disk-summary.json" '[{key:"status", value:"x done-ok height=1"}, {key:"summary", value:$s}]' >"$t/gc/$1.json"
+  jq -n --rawfile s "$t/disk-summary.json" '[{key:"status", value:"x done-ok height=1"}, {key:"summary", value:$s}, {key:"disk", value:"{\"partial\":1}"}]' >"$t/gc/$1.json"
 }
 mk_disk bench-disk-7-p1-custom-rs rs 16215600
 mk_disk bench-disk-7-p1-custom-go go 16215600
@@ -188,6 +191,7 @@ cloud collect --run-id 7 --campaign disk --arms custom,nofastnode --out "$t/dout
 check  "disk collect succeeds"      test "$rc" -eq 0
 check  "disk collect verdict"       grep -qx 'pair p1 custom: a=valid b=valid c=valid' "$t/dout/pairs.txt"
 check  "disk collect go-only arm"   grep -qx 'pair p1 nofastnode: go only' "$t/dout/pairs.txt"
+check  "disk collect partial data"  jq -e '.partial == 1' "$t/dout/bench-disk-7-p1-custom-go/disk.json"
 check  "disk collect summary"       jq -e '.disk.arm == "custom"' "$t/dout/bench-disk-7-p1-custom-go/summary.json"
 mk_disk bench-disk-7-p1-custom-go go 16215601
 cloud collect --run-id 7 --campaign disk --out "$t/dout2" >/dev/null 2>&1 || true

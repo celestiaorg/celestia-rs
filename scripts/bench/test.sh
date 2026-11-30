@@ -513,17 +513,23 @@ disk_fixture() (
   mono() { cat "$STATE/clock"; }
   status() { :; }
   run() { printf '%s\n' "$*" >>"$STATE/plan"; }
-  start_unit() { units+=("bench-$1"); echo "start $1 halt=$halt_height" >>"$STATE/plan"; : >"$STATE/halted"; }
+  start_unit() { units+=("bench-$1"); echo "start $1 halt=$halt_height" >>"$STATE/plan"; : >"$STATE/halted"; echo x >>"$STATE/starts"; }
+  DISK_SYNC_STALL_S=20
+  put() { cp "$2" "$STATE/attr-$1"; }
+  mkdir -p "$STATE/data.init"; echo init >"$STATE/data.init/priv_validator_state.json"
   poll() { # one block per poll; the node stops one below its halt height (or at the snapshot)
     local h; read -r h <"$STATE/h"
-    if ((h == 0)); then h=900; elif ((halt_height == 0 || h + 1 < halt_height)); then h=$((h + 1)); fi
+    if ((h == 0)) && [[ $fault == stuck && $(wc -l <"$STATE/starts") -lt 2 ]]; then h=0
+    elif ((h == 0)) && [[ $fault == dead ]]; then h=0
+    elif ((h == 0)); then h=900; elif ((halt_height == 0 || h + 1 < halt_height)); then h=$((h + 1)); fi
     echo "$h" >"$STATE/h"
     if ((halt_height != 0 && h + 1 >= halt_height)); then echo $((h + 1)) >"$STATE/halted"; height=-; else height=$h; fi
     [[ $fault != crash || $h -lt 1005 ]] || { height=-; : >"$STATE/halted"; echo dead >"$STATE/dead"; }
     printf '%s %s %s false 1 1 1 1 %s 1\n' "$h" "$height" "$h" "$((h > 1000 ? h - 100 : 901))" >>"$STATE/polls.tsv"
   }
   disk_unit_running() { [[ ! -s $STATE/halted && ! -e $STATE/dead ]]; }
-  disk_halt_log_height() { cat "$STATE/halted"; }
+  disk_halt_log_height() { [[ -s $STATE/halted ]] && echo "$halt_height"; } # the log names the configured height
+  disk_snapshot_log_height() { [[ $fault == nosnapshot ]] || echo 900; }
   rpc() {
     case $1 in
       */status) printf '{"result":{"sync_info":{"latest_block_height":"%s","earliest_block_height":"901"}}}' "$(cat "$STATE/h")" ;;
@@ -550,7 +556,19 @@ check "disk compaction runs offline" grep -q 'bench-compact .*/home/data/applica
 check "disk start recorded" dj '.node_start_epoch >= 50 and .start_at == 50 and .bin_inside_home == false'
 check "disk halts in order" bash -c "[[ \$(grep -o 'halt=[0-9]*' '$t/disk-matched/plan' | tr '\n' ' ') == 'halt=800 halt=1011 halt=1041 halt=0 ' ]]"
 check "disk samples" grep -q '^[0-9]* [0-9-]* home ' "$t/disk-matched/disk-samples.tsv"
+check "disk publishes checkpoints as they complete" jq -e '.checkpoints | length == 3' "$t/disk-matched/attr-disk"
 refute "disk rejects a late start" disk_fixture late
+# A state sync without progress is wiped and started again, a limited number of times.
+disk_fixture stuck >"$t/stuck.out" 2>&1 && rc=0 || rc=$?
+eq "disk retries a stalled state sync" 0 "$rc"
+check "disk retry wipes the data" grep -q 'init' "$t/disk-stuck/home/data/priv_validator_state.json"
+check "disk retry is recorded" jq -e '.sync_attempts == 2 and (.checkpoints | length == 3)' "$t/disk-stuck/disk.json"
+check "disk first attempt recorded" jq -e '.sync_attempts == 1' "$t/disk-matched/disk.json"
+disk_fixture dead >"$t/dead.out" 2>&1 && rc=0 || rc=$?
+check "disk gives up after six attempts" grep -q 'reason=stalled' "$t/dead.out"
+eq "disk six starts" 6 "$(wc -l <"$t/disk-dead/starts" | tr -d ' ')"
+disk_fixture nosnapshot >"$t/nosnap.out" 2>&1 || true
+check "disk needs the restored height" grep -q 'reason=no_snapshot_height' "$t/nosnap.out"
 disk_fixture crash >"$t/crash.out" 2>&1 && rc=0 || rc=$?
 check "disk records a crash" test "$rc" -ne 0
 check "disk crash reason" grep -q 'reason=service_exited' "$t/crash.out"

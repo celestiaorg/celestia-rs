@@ -197,6 +197,9 @@ provision() {
   local latest trust_height trust_hash other span range_start='' bridge_start='' deadline now
   latest=$(ref_get 0 /status | jq -er '.result.sync_info.latest_block_height | tonumber')
   trust_height=$(((latest - 3000) / 1000 * 1000))
+  # The disk campaign compares nodes that restored the same snapshot. A trust
+  # height just below the tip leaves only the newest snapshots usable.
+  [[ $campaign != disk ]] || trust_height=$((latest - 50))
   trust_hash=$(ref_get 0 "/block?height=$trust_height" | jq -er .result.block_id.hash)
   other=$(ref_get 1 "/block?height=$trust_height" | jq -er .result.block_id.hash)
   if ! { bench_valid trust_height "$trust_height" && bench_valid trust_hash "$trust_hash"; }; then die "invalid trust inputs"; fi
@@ -308,6 +311,7 @@ collect_cmd() {
     attr() { jq -r --arg k "$1" '.[] | select(.key == $k) | .value' "$d/attributes.json"; }
     attr status >"$d/status"
     attr summary >"$d/summary.json"
+    [[ $campaign != disk ]] || attr disk >"$d/disk.json" # checkpoints published before the run ended
     n=$(attr raw-count)
     if [[ $n =~ ^[1-8]$ ]]; then
       for ((i = 0; i < n; i++)); do attr "raw-$i" >"$d/raw.$i"; done
