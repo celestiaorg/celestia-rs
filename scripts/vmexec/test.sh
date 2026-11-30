@@ -112,25 +112,22 @@ if command -v systemd-analyze >/dev/null; then
   ln -s ../vmxjob-pc.service ../google-startup-scripts.service "$t/units/multi-user.target.wants/"
   refute "job unit has no ordering cycle" grep -q 'ordering cycle' <(SYSTEMD_UNIT_PATH="$t/units:" systemd-analyze verify multi-user.target 2>&1)
 fi
-# wait-data COMMAND... (the units' ExecStart): runs COMMAND at once on a VM
-# without a data disk, else only when the startup script has mounted /data.
+# wait-data COMMAND... (the units' ExecStart): runs COMMAND only when the
+# startup script has finished its /data step in this boot. A fact kept from
+# an earlier boot is not enough: a data disk may have been attached since.
 wd="$t/wd"; mkdir -p "$wd/state"
-check  "wait-data without a data disk" env VMX_FAKE="$wd" timeout 5 "$here/agent.sh" wait-data
-touch "$wd/state/data-disk"
-refute "wait-data blocks until /data is mounted" env VMX_FAKE="$wd" timeout 1 "$here/agent.sh" wait-data
-(sleep 0.5; touch "$wd/data-mounted") &
-check  "wait-data returns once /data is mounted" env VMX_FAKE="$wd" timeout 20 "$here/agent.sh" wait-data
-rm "$wd/data-mounted"; (sleep 0.5; rm "$wd/state/data-disk") &
-check  "wait-data returns when the data disk is gone" env VMX_FAKE="$wd" timeout 20 "$here/agent.sh" wait-data
+refute "wait-data blocks until the startup script is done" env VMX_FAKE="$wd" timeout 1 "$here/agent.sh" wait-data
+(sleep 0.5; touch "$wd/data-ready") &
+check  "wait-data returns once the startup script is done" env VMX_FAKE="$wd" timeout 20 "$here/agent.sh" wait-data
 wait
 eq     "wait-data runs its command" "a b" "$(VMX_FAKE="$wd" "$here/agent.sh" wait-data echo 'a b')"
-touch "$wd/state/data-disk"
-refute "wait-data gives up after VMX_WAIT_DATA_S" env VMX_FAKE="$wd" VMX_WAIT_DATA_S=1 timeout 20 "$here/agent.sh" wait-data true
-rm "$wd/state/data-disk"
+rm "$wd/data-ready"
+eq     "wait-data gives up after VMX_WAIT_DATA_S" 1 "$(VMX_FAKE="$wd" VMX_WAIT_DATA_S=1 timeout 20 "$here/agent.sh" wait-data true 2>/dev/null; echo $?)"
+check  "startup script marks /data ready per boot" grep -q 'touch /run/vmexec/data-ready' <(sed -n '/^install_agent/,/^}/p' "$here/agent.sh")
+refute "startup script keeps no data disk fact across boots" grep -q 'ROOT/data-disk' "$here/agent.sh"
 # A hard reset (gcloud compute instances reset) soon after `vmx-job start`
 # must not leave an empty unit file: systemd treats that as a masked unit.
 check  "job start flushes the unit to disk" grep -q 'sync "/etc/systemd/system/$unit.service" "$j/cmd" "$j/interval"' "$here/agent.sh"
-check  "startup script records the data disk" grep -q 'touch "$ROOT/data-disk"' <(sed -n '/^install_agent/,/^}/p' "$here/agent.sh")
 check  "agent mounts a local SSD without a data disk" grep -q 'google-local-nvme-ssd-0' <(sed -n '/^install_agent/,/^}/p' "$here/agent.sh")
 check  "agent restart does not block" grep -q 'systemctl restart --no-block vmexec-agent.service' "$here/agent.sh"
 check  "job unit restart"    grep -q '^Restart=on-failure$' <(vmx_job_unit follow /x/cmd /x/log on-failure)

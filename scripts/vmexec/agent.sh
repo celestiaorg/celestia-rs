@@ -131,16 +131,14 @@ install_agent() {
   # upload what they need to keep.
   local dev=/dev/disk/by-id/google-data
   [[ -e $dev ]] || dev=/dev/disk/by-id/google-local-nvme-ssd-0
-  # $ROOT/data-disk tells wait-data, on this and on later boots, that /data
-  # is going to be mounted.
   if [[ -e $dev ]]; then
-    touch "$ROOT/data-disk"
     mkdir -p /data
     blkid -p "$dev" >/dev/null 2>&1 || mkfs.ext4 -q -m 0 -E lazy_itable_init=1 "$dev"
     mountpoint -q /data || mount -o noatime,discard "$dev" /data
-  else
-    rm -f "$ROOT/data-disk"
   fi
+  # Tell wait-data that /data is settled for this boot (/run is a tmpfs):
+  # mounted, or there is no disk to mount. Not after a failed mount.
+  if [[ ! -e $dev ]] || mountpoint -q /data; then mkdir -p /run/vmexec && touch /run/vmexec/data-ready; fi
   cat >/etc/systemd/system/vmexec-agent.service <<EOF
 [Unit]
 Description=vmexec agent
@@ -167,18 +165,15 @@ EOF
 }
 
 # wait-data COMMAND...: the ExecStart of the agent and of every job. At boot
-# these units start before the startup script has run. While a data disk is
-# expected ($ROOT/data-disk, written by the startup script on the boot that
-# last saw one) this waits for /data to be mounted, then runs COMMAND. The
-# startup script removes the file when the disk is gone, which also ends the
-# wait. After VMX_WAIT_DATA_S (default 900 s) without a mount it fails.
-data_mounted() {
-  if [[ -n $FAKE ]]; then [[ -e $FAKE/data-mounted ]]; else mountpoint -q /data; fi
-}
+# these units start before the startup script has run. This waits until the
+# startup script has mounted /data, or found no disk to mount, in this boot
+# (/run/vmexec/data-ready), then runs COMMAND. A fact kept from an earlier
+# boot would not do: a disk may have been attached or detached since. After
+# VMX_WAIT_DATA_S (default 900 s) without that file it fails.
 wait_data() {
-  local deadline=$((SECONDS + ${VMX_WAIT_DATA_S:-900}))
-  until [[ ! -e $ROOT/data-disk ]] || data_mounted; do
-    ((SECONDS < deadline)) || { log "/data is not mounted"; return 1; }
+  local ready=${FAKE:-/run/vmexec}/data-ready deadline=$((SECONDS + ${VMX_WAIT_DATA_S:-900}))
+  until [[ -e $ready ]]; do
+    ((SECONDS < deadline)) || { log "the startup script has not set up /data"; return 1; }
     sleep "${FAKE:+0.}1"
   done
   (($# == 0)) || exec "$@"
