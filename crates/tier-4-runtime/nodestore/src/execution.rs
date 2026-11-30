@@ -710,6 +710,26 @@ impl BlockExecutor {
         block_id: BlockId,
         block: &mut Block,
     ) -> Result<State> {
+        self.apply_verified_block_with(state, block_id, block, &mut || Ok(()))
+    }
+
+    /// [`Self::apply_verified_block`] with a hook that runs once, after
+    /// FinalizeBlock returned and before anything of this block is
+    /// persisted (tx info, the FinalizeBlock response, the app's Commit,
+    /// the state). An error from the hook ends the call there.
+    ///
+    /// Block sync saves the block while FinalizeBlock runs and waits for
+    /// that save in the hook, so the block is in the block store before
+    /// the app or the state can be at its height, which is what the
+    /// handshake needs after a crash (app <= store, state <= store <=
+    /// state + 1).
+    pub fn apply_verified_block_with(
+        &mut self,
+        state: &State,
+        block_id: BlockId,
+        block: &mut Block,
+        after_finalize: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<State> {
         let commit_info = if block.header.height == state.initial_height {
             abci::CommitInfo::default()
         } else {
@@ -719,6 +739,7 @@ impl BlockExecutor {
         let resp = self
             .app
             .finalize_block(finalize_request(block, commit_info))?;
+        after_finalize()?;
         if block.data.txs.len() != resp.tx_results.len() {
             return Err(Error::new(format!(
                 "expected tx results length to match size of transactions in block. Expected {}, got {}",

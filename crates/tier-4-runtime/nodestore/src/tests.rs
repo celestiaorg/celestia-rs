@@ -416,6 +416,56 @@ fn finalize_block_response_retention_survives_store_reopen() {
 }
 
 #[test]
+fn apply_hook_runs_after_finalize_block_and_before_the_block_is_persisted() {
+    // Block sync joins its concurrent block save in this hook: nothing of
+    // the block (FinalizeBlock response, app Commit, state) may be
+    // persisted before it returned.
+    let disk = Arc::new(Mutex::new(AppDisk::default()));
+    let app = TestApp::new(disk.clone());
+    let finalized = app.finalized.clone();
+    let mut node = open_node(mem(), mem(), app, 4);
+    node.produce(Stop::Complete);
+    node.produce(Stop::AfterSaveBlock);
+    let state = node.state.clone();
+    let bs = node.exec.block_store.clone();
+    let ss = node.exec.state_store.clone();
+    let mut block = bs.load_block(2).unwrap().unwrap();
+    let bid = bs.load_block_meta(2).unwrap().unwrap().block_id;
+
+    // a failing hook: the app executed the block, nothing was persisted
+    let err = node
+        .exec
+        .apply_verified_block_with(&state, bid.clone(), &mut block, &mut || {
+            Err(crate::Error::new("save failed"))
+        })
+        .unwrap_err();
+    assert!(err.to_string().contains("save failed"), "{err}");
+    assert_eq!(*finalized.lock().unwrap(), vec![1, 2]);
+    assert_eq!(disk.lock().unwrap().height, 1);
+    assert_eq!(ss.load().unwrap().unwrap().last_block_height, 1);
+    assert!(ss.load_finalize_block_response(2).unwrap().is_none());
+
+    // a passing hook sees the same, then the block is committed
+    let mut calls = 0;
+    let new_state = node
+        .exec
+        .apply_verified_block_with(&state, bid, &mut block, &mut || {
+            calls += 1;
+            assert_eq!(*finalized.lock().unwrap(), vec![1, 2, 2]);
+            assert_eq!(disk.lock().unwrap().height, 1);
+            assert_eq!(ss.load().unwrap().unwrap().last_block_height, 1);
+            assert!(ss.load_finalize_block_response(2).unwrap().is_none());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(calls, 1);
+    assert_eq!(new_state.last_block_height, 2);
+    assert_eq!(disk.lock().unwrap().height, 2);
+    assert_eq!(ss.load().unwrap().unwrap().last_block_height, 2);
+    assert!(ss.load_finalize_block_response(2).unwrap().is_some());
+}
+
+#[test]
 fn produce_and_validate_chain() {
     let disk = Arc::new(Mutex::new(AppDisk::default()));
     let mut node = open_node(mem(), mem(), TestApp::new(disk.clone()), 4);
