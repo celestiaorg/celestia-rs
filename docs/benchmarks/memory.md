@@ -133,9 +133,10 @@ one head (15 files).
 
 ## Allocator: mimalloc by default (2026-11-27)
 
-celestia-rs now uses mimalloc (v3.3.2, `override`, so RocksDB's C++
-allocations use it too) instead of jemalloc by default. The jemalloc
-build stays available (feature `jemalloc`, implied by `memstats`).
+These runs used mimalloc v3.3.2 with `override`, which also serves RocksDB's
+C++ allocations. The default build now uses mimalloc v2 with the same
+override to avoid a startup crash on glibc 2.44. The jemalloc build stays
+available (feature `jemalloc`, implied by `memstats`).
 
 Mainnet replay, heights 558,371-573,370 (15,000 blocks), IAVL node cache
 4,000,000, block cache 512 MiB, copied pruned home, NVMe. Every run gave
