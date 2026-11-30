@@ -74,6 +74,28 @@ impl std::fmt::Display for PeerError {
     }
 }
 
+/// A peer's reported `[base, height]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerRange {
+    /// Peer.
+    pub id: PeerId,
+    /// Lowest height the peer has.
+    pub base: i64,
+    /// Highest height the peer has.
+    pub height: i64,
+}
+
+/// How the peers' ranges relate to the pool height (not in Go).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PeerCoverage {
+    /// Peers whose range holds the pool height: they can serve the next
+    /// block.
+    pub serving: usize,
+    /// Peers whose base is above the pool height, by ID. They pruned the
+    /// blocks we need and cannot serve us until we reach their base.
+    pub pruned: Vec<PeerRange>,
+}
+
 /// `interpolate`: linear interpolation clamped to `[min_out, max_out]`.
 #[must_use]
 #[allow(
@@ -912,6 +934,27 @@ impl BlockPool {
         let mut g = self.lock();
         g.last_received_blocks.add(size);
         g.recalculate_params();
+    }
+
+    /// Which peers can serve the pool height and which pruned it (not in
+    /// Go; the reactor uses it to replace peers that cannot serve).
+    #[must_use]
+    pub fn peer_coverage(&self) -> PeerCoverage {
+        let g = self.lock();
+        let mut c = PeerCoverage::default();
+        for p in g.peers.values() {
+            if p.base > g.height {
+                c.pruned.push(PeerRange {
+                    id: p.id.clone(),
+                    base: p.base,
+                    height: p.height,
+                });
+            } else if p.height >= g.height && !p.did_timeout {
+                c.serving += 1;
+            }
+        }
+        c.pruned.sort_by(|a, b| a.id.cmp(&b.id));
+        c
     }
 
     /// Number of peers in the pool.

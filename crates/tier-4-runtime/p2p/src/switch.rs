@@ -920,6 +920,28 @@ impl Switch {
         }
     }
 
+    /// Disconnect a healthy peer a reactor has no use for, and keep PEX
+    /// from redialing it for `ban`, so another address gets its outbound
+    /// slot. Returns whether the peer was dropped: persistent,
+    /// unconditional and inbound peers are kept (not in Go).
+    pub fn evict_peer(&self, peer: &Arc<Peer>, reason: &str, ban: Duration) -> bool {
+        if !peer.is_outbound() || peer.is_persistent() || self.is_peer_unconditional(&peer.id()) {
+            return false;
+        }
+        if !lock(&self.inner.peers)
+            .get(&peer.id())
+            .is_some_and(|p| Arc::ptr_eq(p, peer))
+        {
+            return false;
+        }
+        tracing::info!(peer = %peer, reason, "Evicting peer");
+        self.stop_and_remove_peer(peer, Some(reason));
+        if let Some(book) = self.addr_book() {
+            book.mark_bad(peer.socket_addr(), ban, reason);
+        }
+        true
+    }
+
     /// Remove a peer from one reactor; stop it when no reactor uses it
     /// (`StopPeerGracefully`).
     pub fn stop_peer_gracefully(&self, peer: &Arc<Peer>, reactor_name: &str) {
