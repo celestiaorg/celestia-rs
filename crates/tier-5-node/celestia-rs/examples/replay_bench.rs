@@ -286,6 +286,12 @@ struct Probes {
 }
 
 impl Probes {
+    /// The end-of-run lines the probes feed: apply and commit steps, cache.
+    fn print_end(&self, apply: &nodestore::ApplyTimings) {
+        print_apply_steps(apply, &(self.commit)());
+        self.print_cache();
+    }
+
     /// How full the node cache is: with the process's peak RSS this gives
     /// the memory per cached node.
     fn print_cache(&self) {
@@ -807,8 +813,7 @@ fn main() -> anyhow::Result<()> {
     summary(&times, txs, started.elapsed(), &digest);
     print_slowest(&mut slow);
     print_phases(times.len());
-    print_apply_steps(&exec.apply_timings(), &(probes.commit)());
-    probes.print_cache();
+    probes.print_end(&exec.apply_timings());
     println!(
         "per_block: {}",
         probes.sample().report(&first_sample, times.len())
