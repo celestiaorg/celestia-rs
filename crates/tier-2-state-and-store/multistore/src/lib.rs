@@ -312,6 +312,22 @@ pub struct Store {
     background_pruning: bool,
     /// The running background prune, if any.
     pruner: Pruner,
+    timings: CommitTimings,
+}
+
+/// Wall time of the steps of [`Store::commit`] on the committing thread,
+/// summed over the commits of one store (benchmarks).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CommitTimings {
+    /// Commits.
+    pub commits: u64,
+    /// Encoding the new nodes of every store into the commit batch.
+    pub persist: std::time::Duration,
+    /// The backend write of the commit batch.
+    pub write: std::time::Duration,
+    /// Pruning: all of it when synchronous; with background pruning, the
+    /// wait for the previous prune, the plan and the hand-off.
+    pub prune: std::time::Duration,
 }
 
 type Pins = Arc<Mutex<BTreeMap<Version, usize>>>;
@@ -383,6 +399,7 @@ impl Store {
             pins: Pins::default(),
             background_pruning: false,
             pruner: Pruner::default(),
+            timings: CommitTimings::default(),
         }
     }
 
@@ -710,6 +727,7 @@ impl Store {
             });
         }
 
+        let started = std::time::Instant::now();
         let mut batch = WriteBatch::new();
         let mut store_infos = self.memory_store_infos();
         for (name, store) in &mut self.stores {
@@ -728,6 +746,7 @@ impl Store {
             commit_info.timestamp = Some(ts);
         }
         let commit_id = commit_info.commit_id()?;
+        let persisted = std::time::Instant::now();
         if let Some(db) = &self.db {
             batch.put(commit_info_key(next_version), commit_info.to_proto_bytes()?);
             batch.put(LATEST_KEY, next_version.to_be_bytes().to_vec());
@@ -739,6 +758,7 @@ impl Store {
             self.pending_metadata.clear();
             self.history.insert(next_version, commit_info.clone());
         }
+        let written = std::time::Instant::now();
         self.version = next_version;
         self.last_commit_info = Some(commit_info);
         if self.pruning.due(next_version) {
@@ -748,7 +768,17 @@ impl Store {
                 self.prune()?;
             }
         }
+        self.timings.commits += 1;
+        self.timings.persist += persisted.duration_since(started);
+        self.timings.write += written.duration_since(persisted);
+        self.timings.prune += written.elapsed();
         Ok(commit_id)
+    }
+
+    /// Step timings of every commit so far.
+    #[must_use]
+    pub fn commit_timings(&self) -> CommitTimings {
+        self.timings
     }
 
     /// Keeps committed `version` from being pruned until the returned pin
@@ -963,6 +993,7 @@ impl Store {
             pins: Pins::default(),
             background_pruning: false,
             pruner: Pruner::default(),
+            timings: CommitTimings::default(),
         })
     }
 
@@ -1862,6 +1893,59 @@ mod tests {
     }
 
     /// A full database dump.
+    /// Commit timings count every commit and charge the backend write to
+    /// its own step.
+    #[test]
+    fn commit_timings_split_persist_write_and_prune() -> Result<()> {
+        #[derive(Debug, Default)]
+        struct Slow(kvdb::MemBackend);
+        impl KvBackend for Slow {
+            fn get(&self, key: &[u8]) -> kvdb::Result<Option<Vec<u8>>> {
+                self.0.get(key)
+            }
+            fn range(
+                &self,
+                start: Option<&[u8]>,
+                end: Option<&[u8]>,
+                reverse: bool,
+            ) -> kvdb::Result<kvdb::KvIter> {
+                self.0.range(start, end, reverse)
+            }
+            fn write(&self, batch: WriteBatch) -> kvdb::Result<()> {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                self.0.write(batch)
+            }
+            fn sync(&self) -> kvdb::Result<()> {
+                Ok(())
+            }
+        }
+        let mut store = Store::open(
+            Arc::new(Slow::default()),
+            StoreOptions {
+                pruning: PruningOptions::nothing(),
+                node_cache_size: 64,
+                background_pruning: false,
+            },
+        );
+        store.mount_store("acc", StoreKind::Iavl)?;
+        store.load_latest_version()?;
+        assert_eq!(store.commit_timings(), CommitTimings::default());
+        let started = std::time::Instant::now();
+        for i in 0u32..3 {
+            store
+                .get_store_mut("acc")?
+                .set(i.to_be_bytes().to_vec(), vec![1; 8])?;
+            store.commit()?;
+        }
+        let wall = started.elapsed();
+        let t = store.commit_timings();
+        assert_eq!(t.commits, 3);
+        assert!(t.write >= std::time::Duration::from_millis(15), "{t:?}");
+        assert!(t.persist < t.write && t.prune < t.write, "{t:?}");
+        assert!(t.persist + t.write + t.prune <= wall, "{t:?}");
+        Ok(())
+    }
+
     type Dump = Vec<(Vec<u8>, Vec<u8>)>;
 
     /// Background pruning leaves the database byte for byte as synchronous
