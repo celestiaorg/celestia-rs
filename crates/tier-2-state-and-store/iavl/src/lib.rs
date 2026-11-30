@@ -375,19 +375,31 @@ impl Tree {
     /// records of the deleted versions) and [`Self::forget_versions`].
     #[must_use]
     pub fn plan_prune(&self, keep: impl Fn(Version) -> bool) -> PrunePlan {
-        let latest = self.version;
-        let delete: BTreeSet<Version> = self
+        self.plan_prune_below(self.version, keep)
+    }
+
+    /// [`Self::plan_prune`] for a caller that knows every version at or
+    /// above `floor` survives: `keep` is asked only about older versions,
+    /// so the work is proportional to the versions below `floor`, not to
+    /// every retained version. The latest version always survives.
+    ///
+    /// The plan holds only the retained versions below the newest deleted
+    /// one: [`PrunePlan::write_to`] looks up nothing newer.
+    #[must_use]
+    pub fn plan_prune_below(&self, floor: Version, keep: impl Fn(Version) -> bool) -> PrunePlan {
+        let floor = floor.min(self.version);
+        let (delete, mut kept): (BTreeSet<Version>, BTreeSet<Version>) = self
             .versions
-            .keys()
-            .copied()
-            .filter(|v| *v != latest && !keep(*v))
-            .collect();
-        let retained: BTreeSet<Version> = self
-            .versions
-            .keys()
-            .copied()
-            .filter(|v| !delete.contains(v))
-            .collect();
+            .range(..floor)
+            .map(|(v, _)| *v)
+            .partition(|v| !keep(*v));
+        let retained = match delete.last() {
+            Some(&newest) => {
+                drop(kept.split_off(&newest));
+                kept
+            }
+            None => BTreeSet::new(),
+        };
         PrunePlan {
             ndb: if delete.is_empty() {
                 None
@@ -1912,6 +1924,32 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(reopened.root_hash(), infos.last().unwrap().0.root_hash);
+    }
+
+    /// A prune plan holds only the retained versions its writer can look up
+    /// (those below the newest deleted version), and the keep rule is not
+    /// asked about versions at or above the floor, so a tree with many
+    /// retained versions does not copy them all at every prune.
+    #[test]
+    fn prune_plan_holds_only_retained_versions_below_the_deletions() {
+        let mut tree = Tree::new();
+        for ops in workload(50, 5, 3) {
+            apply(&mut tree, &ops);
+            tree.save_version().unwrap();
+        }
+        let keep = |v: Version| v > 40 || v % 10 == 0;
+        let plan = tree.plan_prune(keep);
+        assert_eq!(plan.delete, (1..40).filter(|v| v % 10 != 0).collect());
+        assert_eq!(plan.retained, [10, 20, 30].into_iter().collect());
+
+        let asked = std::cell::RefCell::new(Vec::new());
+        let below = tree.plan_prune_below(41, |v| {
+            asked.borrow_mut().push(v);
+            keep(v)
+        });
+        assert!(asked.borrow().iter().all(|v| *v < 41));
+        assert_eq!(below.delete, plan.delete);
+        assert_eq!(below.retained, plan.retained);
     }
 
     #[test]
