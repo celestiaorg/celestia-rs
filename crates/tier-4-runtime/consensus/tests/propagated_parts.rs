@@ -1,0 +1,412 @@
+//! Which block parts from the propagation reactor reach the WAL.
+//!
+//! Go (`syncData`) queues the parts the propagator holds as internal,
+//! WAL-synced messages only when the height, round or step changes; parts
+//! that arrive after the proposal go to `peerMsgQueue` with an empty peer
+//! ID, which `only_internal_wal` keeps out of the WAL. A proposer and a
+//! non-validating observer run the real [`ConsensusState`]; the observer's
+//! propagator already holds the proposer's parts.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::sync::{Arc, Mutex};
+
+use consensus::wal::{TimedWalMessage, WalError, WalMessage};
+use consensus::{ConsensusConfig, ConsensusMessage, ConsensusState, MemWal, RoundStep, Wal};
+use ctypes::proto::abci;
+use ctypes::{PartSet, PartSetHeader, Proposal, PubKey, Time};
+use kvdb::MemBackend;
+use nodestore::genesis::GenesisValidator;
+use nodestore::{
+    AppConn, BlockExecutor, BlockStore, GenesisDoc, Handshaker, MemEvidencePool, StateStore,
+};
+use privval::FilePv;
+use propagation::{Propagator, TxMetaData};
+
+const START: i64 = 1_800_000_000;
+
+/// An application that accepts every block.
+#[derive(Default)]
+struct App {
+    height: i64,
+}
+
+fn timeouts() -> abci::TimeoutInfo {
+    let d = |s, n| {
+        Some(pbjson_types::Duration {
+            seconds: s,
+            nanos: n,
+        })
+    };
+    abci::TimeoutInfo {
+        timeout_propose: d(3, 0),
+        timeout_propose_delta: d(0, 500_000_000),
+        timeout_prevote: d(2, 0),
+        timeout_prevote_delta: d(0, 500_000_000),
+        timeout_precommit: d(2, 0),
+        timeout_precommit_delta: d(0, 500_000_000),
+        timeout_commit: d(0, 100_000_000),
+        delayed_precommit_timeout: d(0, 0),
+        dynamic_timeout_commit: None,
+    }
+}
+
+impl AppConn for App {
+    fn info(&mut self) -> nodestore::Result<abci::ResponseInfo> {
+        Ok(abci::ResponseInfo {
+            last_block_height: self.height,
+            app_version: 1,
+            timeout_info: Some(timeouts()),
+            ..Default::default()
+        })
+    }
+    fn init_chain(
+        &mut self,
+        _: abci::RequestInitChain,
+    ) -> nodestore::Result<abci::ResponseInitChain> {
+        Ok(abci::ResponseInitChain {
+            app_hash: hash::sha256(b"genesis").to_vec(),
+            timeout_info: Some(timeouts()),
+            ..Default::default()
+        })
+    }
+    fn prepare_proposal(
+        &mut self,
+        req: abci::RequestPrepareProposal,
+    ) -> nodestore::Result<abci::ResponsePrepareProposal> {
+        let txs: Vec<ctypes::Tx> = req.txs.iter().cloned().map(ctypes::Tx).collect();
+        Ok(abci::ResponsePrepareProposal {
+            data_root_hash: ctypes::txs_hash(&txs),
+            square_size: 1,
+            txs: req.txs,
+        })
+    }
+    fn process_proposal(
+        &mut self,
+        _: abci::RequestProcessProposal,
+    ) -> nodestore::Result<abci::ResponseProcessProposal> {
+        Ok(abci::ResponseProcessProposal {
+            status: abci::response_process_proposal::ProposalStatus::Accept.into(),
+        })
+    }
+    fn finalize_block(
+        &mut self,
+        req: abci::RequestFinalizeBlock,
+    ) -> nodestore::Result<abci::ResponseFinalizeBlock> {
+        self.height = req.height;
+        Ok(abci::ResponseFinalizeBlock {
+            tx_results: vec![abci::ExecTxResult::default(); req.txs.len()],
+            app_hash: hash::sha256(&req.height.to_be_bytes()).to_vec(),
+            timeout_info: Some(timeouts()),
+            ..Default::default()
+        })
+    }
+    fn extend_vote(
+        &mut self,
+        _: abci::RequestExtendVote,
+    ) -> nodestore::Result<abci::ResponseExtendVote> {
+        Ok(abci::ResponseExtendVote::default())
+    }
+    fn verify_vote_extension(
+        &mut self,
+        _: abci::RequestVerifyVoteExtension,
+    ) -> nodestore::Result<abci::ResponseVerifyVoteExtension> {
+        Ok(abci::ResponseVerifyVoteExtension {
+            status: abci::response_verify_vote_extension::VerifyStatus::Accept.into(),
+        })
+    }
+    fn commit(&mut self) -> nodestore::Result<abci::ResponseCommit> {
+        Ok(abci::ResponseCommit::default())
+    }
+}
+
+struct AcceptAll;
+
+impl mempool::AppConnMempool for AcceptAll {
+    fn check_tx(
+        &self,
+        _: abci::RequestCheckTx,
+    ) -> std::result::Result<abci::ResponseCheckTx, String> {
+        Ok(abci::ResponseCheckTx {
+            gas_wanted: 1,
+            ..Default::default()
+        })
+    }
+    fn query_sequence(&self, _: &[u8]) -> std::result::Result<u64, String> {
+        Ok(0)
+    }
+}
+
+struct TestClock(Arc<Mutex<Time>>);
+
+impl consensus::Clock for TestClock {
+    fn now(&self) -> Time {
+        *self.0.lock().unwrap()
+    }
+    fn sleep_until(&mut self, t: Time) -> bool {
+        let mut now = self.0.lock().unwrap();
+        if t > *now {
+            *now = t;
+        }
+        true
+    }
+}
+
+/// A WAL that records every message written, and whether it was synced.
+struct RecordingWal {
+    inner: MemWal,
+    written: Arc<Mutex<Vec<(TimedWalMessage, bool)>>>,
+}
+
+impl Wal for RecordingWal {
+    fn write(&mut self, m: &TimedWalMessage) -> Result<(), WalError> {
+        self.written.lock().unwrap().push((m.clone(), false));
+        self.inner.write(m)
+    }
+    fn write_sync(&mut self, m: &TimedWalMessage) -> Result<(), WalError> {
+        self.written.lock().unwrap().push((m.clone(), true));
+        self.inner.write_sync(m)
+    }
+    fn flush_and_sync(&mut self) -> Result<(), WalError> {
+        self.inner.flush_and_sync()
+    }
+    fn search_for_end_height(
+        &mut self,
+        height: i64,
+    ) -> Result<Option<Vec<TimedWalMessage>>, WalError> {
+        self.inner.search_for_end_height(height)
+    }
+    fn repair(&mut self) -> Result<(), WalError> {
+        self.inner.repair()
+    }
+}
+
+/// A propagator that records the block it is asked to propose and serves
+/// the parts of `held` it has been given.
+#[derive(Default)]
+struct HeldParts {
+    proposed: Mutex<Option<(Proposal, PartSet)>>,
+    held: Mutex<Option<(Proposal, PartSet)>>,
+}
+
+impl Propagator for HeldParts {
+    fn get_proposal(&self, height: i64, round: i32) -> Option<(Proposal, PartSet)> {
+        self.held
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|(p, _)| p.height == height && p.round == round)
+    }
+    fn propose_block(
+        &self,
+        proposal: &Proposal,
+        parts: &PartSet,
+        _: Vec<TxMetaData>,
+        _: &dyn privval::PrivValidator,
+    ) -> Result<(), String> {
+        *self.proposed.lock().unwrap() = Some((proposal.clone(), parts.clone()));
+        Ok(())
+    }
+    fn add_commitment(&self, _: i64, _: i32, _: &PartSetHeader) {}
+    fn prune(&self, _: i64) {}
+    fn set_consensus_state(&self, _: i64, _: i32, _: &PubKey) {}
+    fn set_block_max_bytes(&self, _: i64) {}
+    fn start_processing(&self) {}
+    fn is_catching_up(&self) -> bool {
+        false
+    }
+}
+
+const SEED: [u8; 32] = [7; 32];
+
+fn genesis() -> GenesisDoc {
+    let pk = crypto::ed25519::private_key_from_seed(&SEED);
+    let mut g = GenesisDoc {
+        genesis_time: Time::from_unix(START, 0),
+        chain_id: "parts-chain".into(),
+        initial_height: 1,
+        consensus_params: ctypes::ConsensusParams::default_params(),
+        validators: vec![GenesisValidator {
+            address: Vec::new(),
+            pub_key: PubKey::Ed25519(crypto::ed25519::public_key_from_private_key(&pk).unwrap()),
+            power: 10,
+            name: "v0".into(),
+        }],
+        app_hash: Vec::new(),
+        app_state: b"{}".to_vec(),
+    };
+    g.validate_and_complete(Time::ZERO).unwrap();
+    g
+}
+
+struct Node {
+    cs: ConsensusState,
+    clock: Arc<Mutex<Time>>,
+    wal: Arc<Mutex<Vec<(TimedWalMessage, bool)>>>,
+    propagator: Arc<HeldParts>,
+}
+
+fn boot(validator: bool, only_internal_wal: bool, txs: &[Vec<u8>]) -> Node {
+    let genesis = genesis();
+    let bs = BlockStore::new(Arc::new(MemBackend::new())).unwrap();
+    let ss = StateStore::new(Arc::new(MemBackend::new()));
+    let state = ss.load_from_db_or_genesis(&genesis).unwrap();
+    let pool = Arc::new(mempool::TxPool::new(
+        mempool::MempoolConfig::celestia_app(),
+        Arc::new(AcceptAll),
+        0,
+    ));
+    for tx in txs {
+        pool.check_tx(tx, mempool::TxInfo::default()).unwrap();
+    }
+    let mut exec = BlockExecutor::new(
+        ss.clone(),
+        bs.clone(),
+        Box::new(App::default()),
+        pool,
+        Box::new(MemEvidencePool::new(ss.clone(), bs.clone())),
+    );
+    let now = Time::from_unix(START, 0);
+    let state = Handshaker::new(ss, state, bs, &genesis, now)
+        .handshake(&mut exec)
+        .unwrap();
+    let written = Arc::new(Mutex::new(Vec::new()));
+    let wal = RecordingWal {
+        inner: MemWal::open(Arc::new(Mutex::new(Vec::new())), now).unwrap(),
+        written: written.clone(),
+    };
+    let clock = Arc::new(Mutex::new(now));
+    let pv: Option<Box<dyn privval::PrivValidator>> = validator.then(|| {
+        let key = privval::FilePvKey::from_priv_key(crypto::ed25519::private_key_from_seed(&SEED))
+            .unwrap();
+        Box::new(FilePv::new(key, None, None)) as Box<dyn privval::PrivValidator>
+    });
+    let config = ConsensusConfig {
+        only_internal_wal,
+        ..ConsensusConfig::default()
+    };
+    let mut cs = ConsensusState::new(
+        config,
+        state,
+        exec,
+        Box::new(wal) as Box<dyn Wal>,
+        Box::new(TestClock(clock.clone())),
+        pv,
+    )
+    .unwrap();
+    let propagator = Arc::new(HeldParts::default());
+    cs.set_propagator(propagator.clone());
+    cs.start().unwrap();
+    Node {
+        cs,
+        clock,
+        wal: written,
+        propagator,
+    }
+}
+
+impl Node {
+    /// Fires timeouts until `done` holds.
+    fn tick_until(&mut self, done: impl Fn(&ConsensusState) -> bool) {
+        for _ in 0..20 {
+            if done(&self.cs) {
+                return;
+            }
+            let t = self.cs.next_timeout().expect("a timeout is scheduled");
+            *self.clock.lock().unwrap() = t;
+            self.cs.tick();
+            assert_eq!(self.cs.failure(), None);
+        }
+        panic!("condition not reached: {:?}", self.cs.round_state().step);
+    }
+
+    /// The block parts written to the WAL: (buffered as peer messages,
+    /// synced as internal messages).
+    fn wal_block_parts(&self) -> (usize, usize) {
+        let written = self.wal.lock().unwrap();
+        let parts = |synced: bool| {
+            written
+                .iter()
+                .filter(|(r, s)| {
+                    *s == synced
+                        && matches!(
+                            r.msg,
+                            WalMessage::MsgInfo {
+                                msg: ConsensusMessage::BlockPart { .. },
+                                ..
+                            }
+                        )
+                })
+                .count()
+        };
+        (parts(false), parts(true))
+    }
+}
+
+/// The proposal and parts of height 1, round 0, from a proposer whose
+/// block has more than one part.
+fn proposed_block() -> (Proposal, PartSet) {
+    // Three ~30 KiB txs: a block of several 64 KiB parts.
+    let txs: Vec<Vec<u8>> = (0..3u8).map(|i| vec![i; 30_000]).collect();
+    let mut proposer = boot(true, true, &txs);
+    let propagator = proposer.propagator.clone();
+    proposer.tick_until(|_| propagator.proposed.lock().unwrap().is_some());
+    let block = propagator.proposed.lock().unwrap().clone().unwrap();
+    assert_eq!((block.0.height, block.0.round), (1, 0));
+    assert!(block.1.total() > 1, "parts: {}", block.1.total());
+    block
+}
+
+/// An observer in round 0's propose step.
+fn observer(only_internal_wal: bool) -> Node {
+    let mut obs = boot(false, only_internal_wal, &[]);
+    obs.tick_until(|cs| cs.round_state().step == RoundStep::Propose);
+    obs
+}
+
+fn has_block(cs: &ConsensusState) -> bool {
+    cs.round_state().proposal_block.is_some()
+}
+
+#[test]
+fn parts_held_when_the_proposal_arrives_are_not_written_to_the_wal() {
+    let (proposal, parts) = proposed_block();
+    let mut obs = observer(true);
+    *obs.propagator.held.lock().unwrap() = Some((proposal.clone(), parts));
+    obs.cs
+        .receive_peer(ConsensusMessage::Proposal(proposal), "");
+    // The block completes on the proposal, without a timeout.
+    assert!(has_block(&obs.cs));
+    assert_eq!(obs.cs.round_state().step, RoundStep::Prevote);
+    assert_eq!(obs.wal_block_parts(), (0, 0));
+}
+
+#[test]
+fn parts_held_when_the_proposal_arrives_are_peer_messages_without_only_internal_wal() {
+    let (proposal, parts) = proposed_block();
+    let total = parts.total() as usize;
+    let mut obs = observer(false);
+    *obs.propagator.held.lock().unwrap() = Some((proposal.clone(), parts));
+    obs.cs
+        .receive_peer(ConsensusMessage::Proposal(proposal), "");
+    assert!(has_block(&obs.cs));
+    assert_eq!(obs.cs.round_state().step, RoundStep::Prevote);
+    assert_eq!(obs.wal_block_parts(), (total, 0));
+}
+
+#[test]
+fn parts_held_on_a_step_change_are_written_to_the_wal() {
+    let (proposal, parts) = proposed_block();
+    let total = parts.total() as usize;
+    let mut obs = observer(true);
+    // The proposal arrives before any part.
+    obs.cs
+        .receive_peer(ConsensusMessage::Proposal(proposal.clone()), "");
+    assert!(!has_block(&obs.cs));
+    // The parts arrive at the propagator; the propose timeout moves the
+    // observer to prevote, and `syncData` hands them over as internal
+    // messages (WAL-synced), as Go does on a step change.
+    *obs.propagator.held.lock().unwrap() = Some((proposal, parts));
+    obs.tick_until(has_block);
+    assert_eq!(obs.wal_block_parts(), (0, total));
+}
