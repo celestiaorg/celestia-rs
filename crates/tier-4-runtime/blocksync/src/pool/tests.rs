@@ -411,3 +411,40 @@ fn interpolate_clamps() {
     assert_eq!(interpolate(false, 100, 10, 20, 1, 5), 5);
     assert_eq!(interpolate(true, 0, 10, 20, 1, 5), 5);
 }
+
+#[test]
+fn peer_coverage_counts_serving_peers_and_lists_pruned_ones() {
+    // The pool is at 1000. An archive peer and a peer whose base is just
+    // at the pool height can serve it; peers pruned past it cannot; a peer
+    // that is behind us is neither.
+    let h = Harness::new(1000);
+    h.pool.set_peer_range("archive", 1, 9000, h.now);
+    h.pool.set_peer_range("edge", 1000, 9000, h.now);
+    h.pool.set_peer_range("pruned-b", 8000, 9000, h.now);
+    h.pool.set_peer_range("pruned-a", 1001, 9000, h.now);
+    h.pool.set_peer_range("behind", 1, 500, h.now);
+
+    let c = h.pool.peer_coverage();
+    assert_eq!(c.serving, 2);
+    assert_eq!(
+        c.pruned,
+        vec![
+            PeerRange {
+                id: "pruned-a".into(),
+                base: 1001,
+                height: 9000
+            },
+            PeerRange {
+                id: "pruned-b".into(),
+                base: 8000,
+                height: 9000
+            },
+        ]
+    );
+
+    // Once the pool passes a peer's base the peer serves.
+    h.pool.set_height(1001);
+    let c = h.pool.peer_coverage();
+    assert_eq!(c.serving, 3);
+    assert_eq!(c.pruned.len(), 1);
+}

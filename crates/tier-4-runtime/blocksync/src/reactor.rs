@@ -31,6 +31,16 @@ pub const SWITCH_TO_CONSENSUS_INTERVAL: Duration = Duration::from_secs(1);
 /// `ReactorIncomingMessageQueueSize`.
 pub const REACTOR_INCOMING_MESSAGE_QUEUE_SIZE: usize = 100;
 
+/// While fewer peers than this can serve the pool height, peers that
+/// pruned it are replaced (not in Go).
+pub const MIN_SERVING_PEERS: usize = 4;
+/// At most this many peers are replaced per status interval, so the node
+/// keeps most of its connections (and its view of the chain height) while
+/// it looks for peers that have the blocks.
+pub const MAX_EVICTIONS_PER_ROUND: usize = 3;
+/// How long the address book leaves a replaced peer alone.
+pub const PRUNED_PEER_BAN: Duration = Duration::from_secs(3600);
+
 /// What the reactor needs from the p2p layer (implemented for the
 /// [`p2p::Switch`]; tests plug in an in-memory network).
 pub trait Network: Send + Sync {
@@ -40,6 +50,12 @@ pub trait Network: Send + Sync {
     fn broadcast(&self, msg: Vec<u8>);
     /// `Switch.StopPeerForError`.
     fn stop_peer_for_error(&self, peer: &str, reason: &str);
+    /// Disconnects a peer that is of no use to block sync so that another
+    /// one takes its connection slot. Returns whether the peer was dropped;
+    /// the network may keep it (persistent, unconditional or inbound).
+    fn evict_peer(&self, _peer: &str, _reason: &str) -> bool {
+        false
+    }
 }
 
 impl Network for WeakSwitch {
@@ -68,6 +84,16 @@ impl Network for WeakSwitch {
         if let Some(p) = sw.peers().into_iter().find(|p| p.id().to_string() == peer) {
             sw.stop_peer_for_error(&p, reason);
         }
+    }
+
+    fn evict_peer(&self, peer: &str, reason: &str) -> bool {
+        let Some(sw) = self.upgrade() else {
+            return false;
+        };
+        sw.peers()
+            .into_iter()
+            .find(|p| p.id().to_string() == peer)
+            .is_some_and(|p| sw.evict_peer(&p, reason, PRUNED_PEER_BAN))
     }
 }
 
@@ -589,6 +615,7 @@ impl Reactor {
                         pending,
                         requesters,
                         peers = self.pool.num_peers(),
+                        serving_peers = self.pool.peer_coverage().serving,
                         "Block Sync Rate"
                     );
                     reported = t;
@@ -800,6 +827,42 @@ impl Reactor {
     }
 }
 
+/// Replaces peers that cannot serve the pool height while too few peers
+/// can; returns how many were dropped.
+///
+/// A node far behind the chain mostly meets peers that pruned the blocks it
+/// needs. They hold the outbound slots forever (PEX only dials while a slot
+/// is free), so the node is left with whatever few archive peers it found
+/// first. Dropping some of them every status interval makes PEX walk the
+/// address book until enough peers have the blocks.
+fn evict_pruned_peers(pool: &BlockPool, net: &dyn Network) -> usize {
+    let coverage = pool.peer_coverage();
+    if coverage.serving >= MIN_SERVING_PEERS {
+        return 0;
+    }
+    let pool_height = pool.height();
+    let mut evicted = 0;
+    for p in coverage.pruned {
+        if evicted == MAX_EVICTIONS_PER_ROUND {
+            break;
+        }
+        if !net.evict_peer(&p.id, "peer pruned the blocks block sync needs") {
+            continue;
+        }
+        tracing::info!(
+            peer = %p.id,
+            base = p.base,
+            height = p.height,
+            pool_height,
+            serving = coverage.serving,
+            "Replacing peer that pruned the blocks we need"
+        );
+        pool.remove_peer(&p.id);
+        evicted += 1;
+    }
+    evicted
+}
+
 /// The request / error / status goroutine plus the pool's routines.
 fn pool_ticker(
     pool: &BlockPool,
@@ -826,6 +889,7 @@ fn pool_ticker(
         if now >= next_status {
             next_status = now + STATUS_UPDATE_INTERVAL;
             if let Some(n) = net {
+                evict_pruned_peers(pool, n);
                 n.broadcast(msgs::status_request());
             }
         }
@@ -869,6 +933,87 @@ impl p2p::Reactor for Reactor {
 
     fn queue_size(&self) -> usize {
         REACTOR_INCOMING_MESSAGE_QUEUE_SIZE
+    }
+}
+
+#[cfg(test)]
+mod eviction_tests {
+    use std::sync::mpsc::channel;
+
+    use super::*;
+
+    /// Records evictions; refuses the peers in `keep` (as the switch does
+    /// for persistent, unconditional and inbound peers).
+    #[derive(Default)]
+    struct FakeNet {
+        keep: Vec<&'static str>,
+        evicted: Mutex<Vec<String>>,
+    }
+
+    impl Network for FakeNet {
+        fn try_send(&self, _: &str, _: Vec<u8>) -> bool {
+            true
+        }
+        fn broadcast(&self, _: Vec<u8>) {}
+        fn stop_peer_for_error(&self, _: &str, _: &str) {}
+        fn evict_peer(&self, peer: &str, _: &str) -> bool {
+            if self.keep.contains(&peer) {
+                return false;
+            }
+            self.evicted.lock().expect("evicted").push(peer.to_owned());
+            true
+        }
+    }
+
+    fn pool_at(height: i64) -> BlockPool {
+        let (rt, _) = channel();
+        let (et, _) = channel();
+        BlockPool::new(height, rt, et, Instant::now())
+    }
+
+    #[test]
+    fn evicts_pruned_peers_while_too_few_peers_can_serve() {
+        // The situation measured on mainnet at height 3.2M: one peer has
+        // the blocks we need, the other outbound slots are held by peers
+        // pruned past our height.
+        let pool = pool_at(1000);
+        let now = Instant::now();
+        pool.set_peer_range("archive", 1, 9000, now);
+        pool.set_peer_range("persistent", 8000, 9000, now);
+        for id in ["p1", "p2", "p3", "p4", "p5"] {
+            pool.set_peer_range(id, 8000, 9000, now);
+        }
+        let net = FakeNet {
+            keep: vec!["persistent"],
+            ..FakeNet::default()
+        };
+
+        // A refused peer does not use up the round's budget.
+        assert_eq!(evict_pruned_peers(&pool, &net), MAX_EVICTIONS_PER_ROUND);
+        let evicted = net.evicted.lock().expect("evicted").clone();
+        assert_eq!(evicted, ["p1", "p2", "p3"]);
+        assert_eq!(pool.num_peers(), 7 - MAX_EVICTIONS_PER_ROUND);
+
+        // The next round takes the rest; the refused peer and the serving
+        // peer stay.
+        assert_eq!(evict_pruned_peers(&pool, &net), 2);
+        assert_eq!(evict_pruned_peers(&pool, &net), 0);
+        assert_eq!(pool.num_peers(), 2);
+        assert_eq!(pool.peer_coverage().serving, 1);
+    }
+
+    #[test]
+    fn keeps_pruned_peers_when_enough_peers_can_serve() {
+        let pool = pool_at(1000);
+        let now = Instant::now();
+        for i in 0..MIN_SERVING_PEERS {
+            pool.set_peer_range(&format!("archive{i}"), 1, 9000, now);
+        }
+        pool.set_peer_range("pruned", 8000, 9000, now);
+        let net = FakeNet::default();
+        assert_eq!(evict_pruned_peers(&pool, &net), 0);
+        assert!(net.evicted.lock().expect("evicted").is_empty());
+        assert_eq!(pool.num_peers(), MIN_SERVING_PEERS + 1);
     }
 }
 
