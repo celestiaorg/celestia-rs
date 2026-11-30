@@ -1,10 +1,11 @@
 // Command blockstore-rpc serves a stopped node's blockstore.db and state.db
 // read-only over CometBFT's JSON-RPC: /block, /commit, /validators,
 // /consensus_params, /header, /blockchain (celestia-core's inspect routes)
-// plus a minimal /status. No application and no p2p: a block source for
-// replays inside the VPC.
+// plus a minimal /status. With -p2p-laddr it is also a p2p peer that serves
+// block sync (p2p.go). No application: a block source inside the VPC.
 //
-//	blockstore-rpc -dir /data/bs -backend pebbledb -chain-id celestia -laddr tcp://0.0.0.0:26657
+//	blockstore-rpc -dir /data/bs -backend pebbledb -chain-id celestia -laddr tcp://0.0.0.0:26657 \
+//		-p2p-laddr tcp://0.0.0.0:26656 -node-key /data/p2p/node_key.json
 package main
 
 import (
@@ -35,6 +36,8 @@ func main() {
 	backend := flag.String("backend", "pebbledb", "database backend: pebbledb or goleveldb")
 	chainID := flag.String("chain-id", "celestia", "chain ID reported by /status")
 	laddr := flag.String("laddr", "tcp://0.0.0.0:26657", "listen address")
+	p2pLaddr := flag.String("p2p-laddr", "", "also serve block sync to p2p peers on this address, e.g. tcp://0.0.0.0:26656")
+	nodeKey := flag.String("node-key", "node_key.json", "p2p node key file; created if missing")
 	flag.Parse()
 	if *dir == "" {
 		flag.Usage()
@@ -52,6 +55,22 @@ func main() {
 	bs := store.NewBlockStore(bsDB)
 	ss := state.NewStore(sDB, state.StoreOptions{})
 	fmt.Fprintf(os.Stderr, "block store: base %d, height %d\n", bs.Base(), bs.Height())
+
+	if *p2pLaddr != "" {
+		key, err := p2p.LoadOrGenNodeKey(*nodeKey)
+		if err != nil {
+			fail(err)
+		}
+		sw, err := newSwitch(*chainID, *p2pLaddr, key, newServeReactor(bs),
+			log.NewFilter(logger, log.AllowInfo()).With("module", "p2p"))
+		if err != nil {
+			fail(err)
+		}
+		if err := sw.Start(); err != nil {
+			fail(err)
+		}
+		fmt.Fprintf(os.Stderr, "block sync peer: %s@%s\n", key.ID(), *p2pLaddr)
+	}
 
 	cfg := config.DefaultRPCConfig()
 	cfg.ListenAddress = *laddr
