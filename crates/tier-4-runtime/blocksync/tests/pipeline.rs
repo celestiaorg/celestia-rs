@@ -11,7 +11,6 @@
 )]
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -631,16 +630,15 @@ fn pipeline_stores_the_same_blocks_and_states_as_the_serial_path() {
     assert_eq!(piped.timings.blocks, 39);
 }
 
-/// Rewrites the first `BlockResponse` for `height` (whoever sends it).
-fn tamper_first(
-    height: i64,
-    edit: impl Fn(&mut celestia_core_proto::tendermint::types::Block) + Send + 'static,
-) -> (
-    Arc<AtomicUsize>,
-    Option<Box<dyn Fn(Vec<u8>) -> Vec<u8> + Send>>,
-) {
-    let count = Arc::new(AtomicUsize::new(0));
-    let c = Arc::clone(&count);
+type BlockEdit = fn(&mut celestia_core_proto::tendermint::types::Block);
+type Tamper = Option<Box<dyn Fn(Vec<u8>) -> Vec<u8> + Send>>;
+
+/// Rewrites `BlockResponse`s in transit, whoever sends them: for each
+/// `(height, n)` of `plan` the `n`th response (from 0) for that height.
+/// Also returns the number of responses seen per height.
+fn tamper(plan: Vec<(i64, usize)>, edit: BlockEdit) -> (Arc<Mutex<HashMap<i64, usize>>>, Tamper) {
+    let seen = Arc::new(Mutex::new(HashMap::new()));
+    let counts = Arc::clone(&seen);
     let f = move |msg: Vec<u8>| {
         let mut m = bc::Message::decode(msg.as_slice()).unwrap();
         let Some(bc::message::Sum::BlockResponse(br)) = &mut m.sum else {
@@ -649,15 +647,27 @@ fn tamper_first(
         let Some(b) = br.block.as_mut() else {
             return msg;
         };
-        if b.header.as_ref().map(|h| h.height) != Some(height)
-            || c.fetch_add(1, Ordering::SeqCst) > 0
-        {
+        let height = b.header.as_ref().map_or(0, |h| h.height);
+        let n = {
+            let mut counts = counts.lock().unwrap();
+            let n = counts.entry(height).or_insert(0usize);
+            *n += 1;
+            *n - 1
+        };
+        if !plan.contains(&(height, n)) {
             return msg;
         }
         edit(b);
         m.encode_to_vec()
     };
-    (count, Some(Box::new(f)))
+    (seen, Some(Box::new(f)))
+}
+
+/// Other txs: the header (and so the block hash) is unchanged, but the
+/// parts are not the ones the commit signed.
+fn flip_tx(b: &mut celestia_core_proto::tendermint::types::Block) {
+    let tx = b.data.as_mut().unwrap().txs.first_mut().unwrap();
+    tx[0] ^= 1;
 }
 
 const PEERS: [&str; 5] = ["p1", "p2", "p3", "p4", "p5"];
@@ -665,18 +675,14 @@ const PEERS: [&str; 5] = ["p1", "p2", "p3", "p4", "p5"];
 /// A block tampered in transit at a height the look-ahead stage sees
 /// before the executor: both paths must stop peers for the same error,
 /// take the block from another peer and end with the same stores.
-fn tampered_in_transit(
-    edit: fn(&mut celestia_core_proto::tendermint::types::Block),
-    tampered_height: i64,
-    expect: &str,
-) {
+fn tampered_in_transit(edit: BlockEdit, tampered_height: i64, expect: &str) {
     let app = changing_validators();
     let (g, server) = chain(30, &app);
     let (serial, piped) = both(|pipeline| {
-        let (count, tamper) = tamper_first(tampered_height, edit);
+        let (seen, tamper) = tamper(vec![(tampered_height, 0)], edit);
         let run = sync_from(&g, &server, &app, &PEERS, pipeline, tamper, 60);
         assert!(
-            count.load(Ordering::SeqCst) >= 2,
+            seen.lock().unwrap()[&tampered_height] >= 2,
             "tampered block not redone"
         );
         run
@@ -704,16 +710,40 @@ fn tampered_in_transit(
 
 #[test]
 fn block_with_a_bad_part_set_is_rejected_like_on_the_serial_path() {
-    // other txs: the header (and so the block hash) is unchanged, but the
-    // parts are not the ones the commit signed
-    tampered_in_transit(
-        |b| {
-            let tx = b.data.as_mut().unwrap().txs.first_mut().unwrap();
-            tx[0] ^= 1;
-        },
-        12,
-        "wrong block ID",
-    );
+    tampered_in_transit(flip_tx, 12, "wrong block ID");
+}
+
+#[test]
+fn block_replaced_after_look_ahead_is_verified_again() {
+    // Block 12 arrives intact and the look-ahead stage verifies it while
+    // block 11 is checked. Block 11 was tampered with, so the peers of 11
+    // and 12 are removed and both blocks are asked for again; this time
+    // block 12 is the tampered one. A result remembered for height 12
+    // would accept it: it must be rejected for its own error, exactly as
+    // on the serial path.
+    let app = changing_validators();
+    let (g, server) = chain(30, &app);
+    let (serial, piped) = both(|pipeline| {
+        let (seen, tamper) = tamper(vec![(11, 0), (12, 1)], flip_tx);
+        let run = sync_from(&g, &server, &app, &PEERS, pipeline, tamper, 60);
+        let seen = seen.lock().unwrap();
+        assert!(seen[&11] >= 2 && seen[&12] >= 3, "{seen:?}");
+        run
+    });
+    for run in [&serial, &piped] {
+        assert_eq!(run.reason, SwitchToConsensus::CaughtUp);
+        assert_eq!(run.synced.height, 29);
+        // one error for the tampered block 11, another for block 12
+        assert_eq!(run.synced.stop_reasons.len(), 2, "{:?}", run.stopped);
+        for h in 1..=29 {
+            assert_eq!(
+                run.client.bs.load_block(h).unwrap(),
+                server.bs.load_block(h).unwrap(),
+                "block {h}"
+            );
+        }
+    }
+    assert_eq!(serial.synced, piped.synced);
 }
 
 #[test]
