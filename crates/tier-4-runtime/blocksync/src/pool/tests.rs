@@ -1,5 +1,6 @@
 //! Ports of `blocksync/pool_test.go` on a simulated clock.
 
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use super::*;
@@ -447,4 +448,85 @@ fn peer_coverage_counts_serving_peers_and_lists_pruned_ones() {
     let c = h.pool.peer_coverage();
     assert_eq!(c.serving, 3);
     assert_eq!(c.pruned.len(), 1);
+}
+
+/// Ticks until the pool asked for every height up to `upto`, answering
+/// each request with a block from the asked peer.
+fn serve_blocks(h: &mut Harness, upto: i64) {
+    h.advance(PEER_CONN_WAIT);
+    let mut served = HashSet::new();
+    for _ in 0..1_000 {
+        h.advance(REQUEST_INTERVAL);
+        for r in h.requests() {
+            if r.height <= upto {
+                h.pool
+                    .add_block(&r.peer_id, block(r.height), None, 1000, h.now)
+                    .unwrap();
+                served.insert(r.height);
+            }
+        }
+        if (h.pool.height()..=upto).all(|x| served.contains(&x)) {
+            return;
+        }
+    }
+    panic!("heights up to {upto} were not requested");
+}
+
+#[test]
+fn peek_shared_hands_out_the_stored_blocks_without_copying() {
+    let mut h = Harness::new(1);
+    h.pool.set_peer_range("a", 1, 10, h.now);
+    serve_blocks(&mut h, 3);
+    let w = h.pool.peek_shared();
+    let (first, second, third) = (w.first.unwrap(), w.second.unwrap(), w.third.unwrap());
+    assert_eq!(
+        (
+            first.header.height,
+            second.header.height,
+            third.header.height
+        ),
+        (1, 2, 3)
+    );
+    assert!(w.ext_commit.is_none());
+    // the same allocation every time: nothing is copied
+    let again = h.pool.peek_shared();
+    assert!(Arc::ptr_eq(&first, &again.first.unwrap()));
+    assert!(Arc::ptr_eq(&second, &again.second.unwrap()));
+    assert!(Arc::ptr_eq(&third, &again.third.unwrap()));
+    // `PeekTwoBlocks` still returns the same blocks
+    let (f, s, _) = h.pool.peek_two_blocks();
+    assert_eq!(
+        (f.unwrap(), s.unwrap()),
+        ((*first).clone(), (*second).clone())
+    );
+}
+
+#[test]
+fn a_redone_block_is_a_different_shared_block() {
+    // The identity of a peeked block is what cached verification results
+    // are bound to: a block that was dropped and received again (even with
+    // the same bytes) must not be mistaken for the one verified before.
+    let mut h = Harness::new(1);
+    h.pool.set_peer_range("a", 1, 10, h.now);
+    serve_blocks(&mut h, 3);
+    let before = h.pool.peek_shared();
+    h.pool.set_peer_range("b", 1, 10, h.now);
+    h.pool.remove_peer("a");
+    h.advance(REQUEST_INTERVAL);
+    assert!(h.pool.peek_shared().second.is_none());
+    for _ in 0..100 {
+        h.advance(REQUEST_INTERVAL);
+        for r in h.requests() {
+            assert_eq!(r.peer_id, "b");
+            if r.height <= 3 {
+                h.pool
+                    .add_block("b", block(r.height), None, 1000, h.now)
+                    .unwrap();
+            }
+        }
+    }
+    let after = h.pool.peek_shared();
+    let (old, new) = (before.second.unwrap(), after.second.unwrap());
+    assert_eq!(*old, *new);
+    assert!(!Arc::ptr_eq(&old, &new));
 }

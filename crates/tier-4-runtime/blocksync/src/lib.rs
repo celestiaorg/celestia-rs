@@ -30,6 +30,7 @@ pub mod flowrate;
 pub mod msgs;
 pub mod pool;
 pub mod reactor;
+mod wake;
 
 pub use msgs::BLOCKSYNC_CHANNEL;
 pub use pool::{BlockPool, BlockRequest, PeerError};

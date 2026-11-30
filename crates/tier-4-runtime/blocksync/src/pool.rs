@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc::Sender;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use ctypes::{Block, ExtendedCommit};
@@ -192,7 +192,9 @@ struct Requester {
     peer_id: Option<PeerId>,
     requested_from: HashSet<PeerId>,
     got_block_from: Option<PeerId>,
-    block: Option<Block>,
+    /// Shared so the reactor can look at it (and verify it ahead of
+    /// execution) without copying; a block received again is a new `Arc`.
+    block: Option<Arc<Block>>,
     ext_commit: Option<ExtendedCommit>,
     /// `gotBlock` in `requestRoutine`.
     got_block: bool,
@@ -277,6 +279,19 @@ struct Inner {
     last_received_blocks: BlockStats,
     num_pending: i32,
     epoch: Instant,
+}
+
+/// The blocks [`BlockPool::peek_shared`] returns.
+#[derive(Debug, Clone, Default)]
+pub struct SharedBlocks {
+    /// The block at the pool height.
+    pub first: Option<Arc<Block>>,
+    /// The block after it (its `LastCommit` verifies `first`).
+    pub second: Option<Arc<Block>>,
+    /// The block after `second`.
+    pub third: Option<Arc<Block>>,
+    /// The extended commit of `first`.
+    pub ext_commit: Option<ExtendedCommit>,
 }
 
 /// The block pool.
@@ -691,10 +706,28 @@ impl BlockPool {
         let h = g.height;
         let first = g.requesters.get(&h);
         (
-            first.and_then(|r| r.block.clone()),
-            g.requesters.get(&(h + 1)).and_then(|r| r.block.clone()),
+            first.and_then(|r| r.block.as_deref().cloned()),
+            g.requesters
+                .get(&(h + 1))
+                .and_then(|r| r.block.as_deref().cloned()),
             first.and_then(|r| r.ext_commit.clone()),
         )
+    }
+
+    /// As [`Self::peek_two_blocks`] plus the block after them, without
+    /// copying the blocks. Two results hold the same `Arc` for a height
+    /// exactly when the pool held the same received block both times.
+    #[must_use]
+    pub fn peek_shared(&self) -> SharedBlocks {
+        let g = self.lock();
+        let h = g.height;
+        let block = |h: i64| g.requesters.get(&h).and_then(|r| r.block.clone());
+        SharedBlocks {
+            first: block(h),
+            second: block(h + 1),
+            third: block(h + 2),
+            ext_commit: g.requesters.get(&h).and_then(|r| r.ext_commit.clone()),
+        }
     }
 
     /// Whether both blocks `PeekTwoBlocks` needs are present (cheap check
@@ -830,7 +863,7 @@ impl BlockPool {
         let block_set = if r.block.is_some() {
             false
         } else {
-            r.block = Some(block);
+            r.block = Some(Arc::new(block));
             r.ext_commit = ext_commit;
             r.got_block_from = Some(peer.to_owned());
             r.got_block_signal = true;
