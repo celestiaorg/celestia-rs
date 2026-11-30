@@ -11,6 +11,7 @@
 )]
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,16 @@ struct AppCfg {
     gate: Option<Arc<Gate>>,
     /// `FinalizeBlock` of this height panics.
     panic_finalize_at: Option<i64>,
+    /// Records whether each block save ran beside its `FinalizeBlock`.
+    probe: Option<Arc<Probe>>,
+    /// The save of this block fails (a crash before it reached the disk).
+    fail_block_save_at: Option<i64>,
+    /// `Commit` of this height fails (a crash after the block was saved
+    /// and executed, before the app committed).
+    fail_commit_at: Option<i64>,
+    /// The state database fails once the app committed this height (a
+    /// crash between the app's `Commit` and the state save).
+    fail_state_save_at: Option<i64>,
 }
 
 /// Holds `FinalizeBlock` of `height` until [`Gate::open`].
@@ -87,6 +98,85 @@ impl Gate {
     }
 }
 
+/// What the block database and the app saw of each other.
+#[derive(Debug, Default)]
+struct Probe {
+    /// The height `FinalizeBlock` was last entered for.
+    finalizing: Mutex<i64>,
+    entered: std::sync::Condvar,
+    /// Block saves that started before / only with their `FinalizeBlock`.
+    serial: AtomicUsize,
+    overlapped: AtomicUsize,
+}
+
+/// A database of a [`Home`] with the faults and probes of `cfg`.
+#[derive(Debug)]
+struct HookedDb {
+    inner: MemBackend,
+    cfg: AppCfg,
+    app: Arc<Mutex<AppDisk>>,
+    blocks: bool,
+}
+
+/// The height of the block a block store batch saves.
+fn saved_block(batch: &kvdb::WriteBatch) -> Option<i64> {
+    batch.ops().iter().find_map(|op| match op {
+        kvdb::Op::Put(k, _) => std::str::from_utf8(k)
+            .ok()?
+            .strip_prefix("H:")?
+            .parse()
+            .ok(),
+        kvdb::Op::Delete(_) => None,
+    })
+}
+
+impl KvBackend for HookedDb {
+    fn get(&self, key: &[u8]) -> kvdb::Result<Option<Vec<u8>>> {
+        self.inner.get(key)
+    }
+    fn range(
+        &self,
+        start: Option<&[u8]>,
+        end: Option<&[u8]>,
+        reverse: bool,
+    ) -> kvdb::Result<kvdb::KvIter> {
+        self.inner.range(start, end, reverse)
+    }
+    fn write(&self, batch: kvdb::WriteBatch) -> kvdb::Result<()> {
+        if !self.blocks {
+            let app_height = self.app.lock().unwrap().height;
+            if self.cfg.fail_state_save_at.is_some_and(|h| app_height >= h) {
+                return Err(kvdb::Error::new("crash before the state save"));
+            }
+        } else if let Some(height) = saved_block(&batch) {
+            if self.cfg.fail_block_save_at == Some(height) {
+                return Err(kvdb::Error::new("crash before the block save"));
+            }
+            if let Some(probe) = &self.cfg.probe {
+                // Wait for FinalizeBlock of this block: it only comes
+                // while the save is pending if the two run concurrently.
+                let g = probe.finalizing.lock().unwrap();
+                let (g, res) = probe
+                    .entered
+                    .wait_timeout_while(g, Duration::from_millis(300), |h| *h < height)
+                    .unwrap();
+                drop(g);
+                if res.timed_out() {
+                    probe.serial.fetch_add(1, Ordering::SeqCst);
+                } else {
+                    probe.overlapped.fetch_add(1, Ordering::SeqCst);
+                    // a save slower than the execution beside it
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+            }
+        }
+        self.inner.write(batch)
+    }
+    fn sync(&self) -> kvdb::Result<()> {
+        self.inner.sync()
+    }
+}
+
 /// The part of the app that survives a restart.
 #[derive(Debug, Default)]
 struct AppDisk {
@@ -98,6 +188,8 @@ struct AppDisk {
 struct TestApp {
     cfg: AppCfg,
     disk: Arc<Mutex<AppDisk>>,
+    /// The block database (to check the block store invariant).
+    blocks: MemBackend,
     pending: Option<(i64, Vec<u8>)>,
 }
 
@@ -162,6 +254,10 @@ impl AppConn for TestApp {
         if let Some(gate) = self.cfg.gate.as_ref().filter(|g| g.height == req.height) {
             gate.pass();
         }
+        if let Some(probe) = &self.cfg.probe {
+            *probe.finalizing.lock().unwrap() = req.height;
+            probe.entered.notify_all();
+        }
         std::thread::sleep(self.cfg.finalize_delay);
         let mut buf = hash;
         buf.extend_from_slice(&req.height.to_be_bytes());
@@ -196,6 +292,18 @@ impl AppConn for TestApp {
     }
     fn commit(&mut self) -> nodestore::Result<abci::ResponseCommit> {
         if let Some((h, hash)) = self.pending.take() {
+            // What the handshake needs after a crash: the app is never
+            // ahead of the block store.
+            assert!(
+                self.blocks
+                    .get(format!("H:{h}").as_bytes())
+                    .unwrap()
+                    .is_some(),
+                "the app commits block {h} before it is in the block store"
+            );
+            if self.cfg.fail_commit_at == Some(h) {
+                return Err(nodestore::Error::new("crash before the app commit"));
+            }
             let mut d = self.disk.lock().unwrap();
             d.height = h;
             d.hash = hash;
@@ -280,8 +388,16 @@ struct Node {
 
 /// Opens (or reopens) a node on `home` and runs the ABCI handshake.
 fn open_node(g: &GenesisDoc, home: &Home, cfg: &AppCfg) -> Node {
-    let bs = BlockStore::new(Arc::new(home.blocks.clone())).unwrap();
-    let ss = StateStore::new(Arc::new(home.states.clone()));
+    let db = |inner: &MemBackend, blocks: bool| {
+        Arc::new(HookedDb {
+            inner: inner.clone(),
+            cfg: cfg.clone(),
+            app: Arc::clone(&home.app),
+            blocks,
+        })
+    };
+    let bs = BlockStore::new(db(&home.blocks, true)).unwrap();
+    let ss = StateStore::new(db(&home.states, false));
     let state = ss.load_from_db_or_genesis(g).unwrap();
     let pool = Arc::new(mempool::TxPool::new(
         mempool::MempoolConfig::celestia_app(),
@@ -291,6 +407,7 @@ fn open_node(g: &GenesisDoc, home: &Home, cfg: &AppCfg) -> Node {
     let app = TestApp {
         cfg: cfg.clone(),
         disk: Arc::clone(&home.app),
+        blocks: home.blocks.clone(),
         pending: None,
     };
     let mut exec = BlockExecutor::new(
@@ -1064,5 +1181,137 @@ fn block_with_a_bad_data_root_is_rejected_and_never_saved() {
         piped.checked.iter().all(|h| *h <= 13),
         "{:?}",
         piped.checked
+    );
+}
+
+#[test]
+fn block_is_saved_while_it_executes_and_before_the_app_commits_it() {
+    // The block database holds every block save until FinalizeBlock of
+    // that block was entered (or 300 ms passed), then takes longer than
+    // the execution. The app asserts in every Commit that its block is in
+    // the block store.
+    let app = changing_validators();
+    let (g, server) = chain(12, &app);
+    let run = |pipeline: bool| {
+        let probe = Arc::new(Probe::default());
+        let cfg = AppCfg {
+            probe: Some(Arc::clone(&probe)),
+            ..app.clone()
+        };
+        let run = sync_from(&g, &server, &cfg, &["s1", "s2"], pipeline, None, 60);
+        assert_eq!(run.synced.height, 11);
+        (
+            run.synced,
+            probe.overlapped.load(Ordering::SeqCst),
+            probe.serial.load(Ordering::SeqCst),
+            run.timings,
+        )
+    };
+    let (serial, piped) = std::thread::scope(|s| {
+        let a = s.spawn(|| run(false));
+        let b = s.spawn(|| run(true));
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    // serial path: every block is saved before its execution starts
+    assert_eq!((serial.1, serial.2), (0, 11));
+    assert_eq!(serial.3.save_async, Duration::ZERO);
+    // pipeline: every save ran beside FinalizeBlock of its block
+    assert_eq!((piped.1, piped.2), (11, 0));
+    assert!(piped.3.save_async >= Duration::from_millis(11 * 15));
+    assert_eq!(serial.0, piped.0);
+}
+
+/// Block sync dies at block 7 with `fault`; the node is then opened again
+/// on what the crash left and must sync on to the same result as a node
+/// that never crashed.
+fn restarts_after(fault: &AppCfg, expect_err: &str, left: (i64, i64, i64)) {
+    let app = changing_validators();
+    let (g, server) = chain(20, &app);
+    let clean = sync_from(&g, &server, &app, &["s1", "s2"], false, None, 60);
+    assert_eq!(clean.synced.height, 19);
+    for pipeline in [false, true] {
+        let home = Home::default();
+        let cfg = AppCfg {
+            val_updates: app.val_updates.clone(),
+            ..fault.clone()
+        };
+        let err = sync_home(
+            &g,
+            &server,
+            &home,
+            &cfg,
+            &["s1", "s2"],
+            pipeline,
+            None,
+            60,
+            None,
+        )
+        .err()
+        .expect("block sync must fail");
+        assert!(err.contains(expect_err), "{err}");
+        // (block store, state, app) heights after the crash
+        let after = {
+            let bs = BlockStore::new(Arc::new(home.blocks.clone())).unwrap();
+            let ss = StateStore::new(Arc::new(home.states.clone()));
+            (
+                bs.height(),
+                ss.load().unwrap().unwrap().last_block_height,
+                home.app.lock().unwrap().height,
+            )
+        };
+        assert_eq!(after, left, "pipeline {pipeline}");
+        // restart: handshake, then block sync to the end
+        let run = sync_home(
+            &g,
+            &server,
+            &home,
+            &app,
+            &["s1", "s2"],
+            pipeline,
+            None,
+            60,
+            None,
+        )
+        .unwrap();
+        assert_eq!(run.reason, SwitchToConsensus::CaughtUp);
+        assert!(run.stopped.is_empty(), "{:?}", run.stopped);
+        assert_eq!(run.synced, clean.synced, "pipeline {pipeline}");
+    }
+}
+
+#[test]
+fn home_restarts_after_a_crash_while_the_block_is_saved_and_executed() {
+    // the save of block 7 never reached the disk; its execution had begun
+    restarts_after(
+        &AppCfg {
+            fail_block_save_at: Some(7),
+            ..AppCfg::default()
+        },
+        "failed to save block 7: ",
+        (6, 6, 6),
+    );
+}
+
+#[test]
+fn home_restarts_after_a_crash_between_block_save_and_app_commit() {
+    restarts_after(
+        &AppCfg {
+            fail_commit_at: Some(7),
+            ..AppCfg::default()
+        },
+        "crash before the app commit",
+        (7, 6, 6),
+    );
+}
+
+#[test]
+fn home_restarts_after_a_crash_between_app_commit_and_state_save() {
+    restarts_after(
+        &AppCfg {
+            fail_state_save_at: Some(7),
+            ..AppCfg::default()
+        },
+        "crash before the state save",
+        (7, 6, 7),
     );
 }
