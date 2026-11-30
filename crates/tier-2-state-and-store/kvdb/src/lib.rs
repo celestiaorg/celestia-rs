@@ -1343,6 +1343,8 @@ mod tests {
     }
 
     const CRASH_DIR: &str = "KVDB_RECYCLED_WAL_CRASH_DIR";
+    #[cfg(feature = "rocksdb")]
+    const CRASH_ACK_PATH: &str = "KVDB_RECYCLED_WAL_CRASH_ACK_PATH";
     /// Keys alive at any time in the crash test.
     const CRASH_WINDOW: u64 = 50;
 
@@ -1375,11 +1377,8 @@ mod tests {
             .get(b"cur")
             .unwrap()
             .map_or(0, |v| u64::from_be_bytes(v.try_into().unwrap()));
-        let mut acked = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(dir.join("acked"))
-            .unwrap();
+        let mut acked =
+            std::fs::File::create_new(std::env::var_os(CRASH_ACK_PATH).unwrap()).unwrap();
         loop {
             i += 1;
             let mut batch = WriteBatch::new();
@@ -1405,21 +1404,23 @@ mod tests {
     #[test]
     fn recycled_wal_recovers_what_was_written_after_a_kill() {
         let dir = tempfile::tempdir().unwrap();
-        let acked_path = dir.path().join("acked");
-        let acked = || -> u64 {
-            std::fs::read_to_string(&acked_path)
-                .unwrap_or_default()
-                .lines()
-                .filter(|l| l.ends_with(char::is_numeric))
-                .filter_map(|l| l.parse().ok())
-                .max()
-                .unwrap_or(0)
-        };
         let mut last = 0;
         for round in 0..4 {
+            // A kill can interrupt writeln!. Keep the next writer from
+            // appending to a partial record and count only complete lines.
+            let acked_path = dir.path().join(format!("acked-{round}"));
+            let acked = || -> u64 {
+                std::fs::read_to_string(&acked_path)
+                    .unwrap_or_default()
+                    .split_inclusive('\n')
+                    .filter_map(|line| line.strip_suffix('\n')?.parse().ok())
+                    .max()
+                    .unwrap_or(0)
+            };
             let mut child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::recycled_wal_crash_writer", "--nocapture"])
                 .env(CRASH_DIR, dir.path())
+                .env(CRASH_ACK_PATH, &acked_path)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn()
