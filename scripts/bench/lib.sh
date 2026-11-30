@@ -220,7 +220,9 @@ bench_du_json() {
 # bench_disk_verdict RUST_SUMMARY GO_SUMMARY: one verdict for each checkpoint
 # of the disk campaign, "a=... b=... c=...". A checkpoint is valid when both
 # nodes started within 10 s of each other, both verified it and both stopped
-# at the same height. While a block store still holds blocks from its restore
+# at the same height. Runs before the header-based check left the block ID
+# of the restored snapshot height empty; checkpoint a then counts as verified
+# by the app hash in header a+1. While a block store still holds blocks from its restore
 # point, the two nodes must also have restored the same snapshot. Fails
 # unless every checkpoint is valid.
 bench_disk_verdict() {
@@ -244,7 +246,9 @@ bench_disk_verdict() {
         elif (($ra - $ga) | fabs) > 10 then "discard:start_skew:\(($ra - $ga) | fabs | floor)s"
         elif $r == null or $g == null then "discard:missing"
         elif ($r.height | type) != "number" or ($g.height | type) != "number" then "discard:missing"
-        elif $r.verified != true or $g.verified != true then "discard:unverified"
+        elif ([$r, $g] | all(.verified == true or
+              ($n == "a" and (.app_hash_next | type == "string" and length > 0) and .app_hash_next == .reference_app_hash_next)) | not)
+          then "discard:unverified"
         elif $r.height != $g.height then "discard:different_heights:rs=\($r.height),go=\($g.height)"
         elif $snaps[0] == $snaps[1] and $snaps[0] != null then "valid"
         elif ($snaps | all(. != null)) and ([$r.earliest_block, $g.earliest_block] | all(type == "number" and . > ($snaps | max) + 1)) then "valid"

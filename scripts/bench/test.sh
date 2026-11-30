@@ -448,6 +448,14 @@ eq "disk height gap" "a=valid b=valid c=discard:different_heights:rs=16215000,go
 refute "disk height gap exits nonzero" bench_disk_verdict "$rs" "$t/d"
 jq '.disk.checkpoints[1].verified = false' "$go" >"$t/d"
 eq "disk unverified" "a=valid b=discard:unverified c=valid" "$(bench_disk_verdict "$rs" "$t/d" || true)"
+# Checkpoint a is the snapshot height: a state-synced block store starts one
+# above it, so only the app hash in header a+1 can be compared.
+jq '.disk.checkpoints[0] |= (.verified = false | .block_id = "" | .app_hash_next = "AA" | .reference_app_hash_next = "AA")' "$go" >"$t/d"
+eq "disk restore verified by app hash" "a=valid b=valid c=valid" "$(bench_disk_verdict "$rs" "$t/d")"
+jq '.disk.checkpoints[0] |= (.verified = false | .block_id = "" | .app_hash_next = "AA" | .reference_app_hash_next = "AB")' "$go" >"$t/d"
+eq "disk restore app hash mismatch" "a=discard:unverified b=valid c=valid" "$(bench_disk_verdict "$rs" "$t/d" || true)"
+jq '.disk.checkpoints[1] |= (.verified = false | .block_id = "" | .app_hash_next = "AA" | .reference_app_hash_next = "AA")' "$go" >"$t/d"
+eq "disk later checkpoints need the block ID" "a=valid b=discard:unverified c=valid" "$(bench_disk_verdict "$rs" "$t/d" || true)"
 jq 'del(.disk.checkpoints[2])' "$go" >"$t/d"
 eq "disk missing checkpoint" "a=valid b=valid c=discard:missing" "$(bench_disk_verdict "$rs" "$t/d" || true)"
 # Different snapshots: a differs in height; b still holds blocks from the
@@ -533,9 +541,10 @@ disk_fixture() (
   rpc() {
     case $1 in
       */status) printf '{"result":{"sync_info":{"latest_block_height":"%s","earliest_block_height":"901"}}}' "$(cat "$STATE/h")" ;;
-      "$LOCAL"/block*) [[ $fault == fork ]] && echo '{"result":{"block_id":{"hash":"FF"},"block":{"header":{"app_hash":"AA"}}}}' ||
-        echo '{"result":{"block_id":{"hash":"EE"},"block":{"header":{"app_hash":"AA"}}}}' ;;
-      */block*) echo '{"result":{"block_id":{"hash":"EE"},"block":{"header":{"app_hash":"AA"}}}}' ;;
+      "$LOCAL"/block?height=900) echo '{"error":{"message":"height 900 is not available, lowest height is 901"}}' ;;
+      "$LOCAL"/block*) [[ $fault == fork ]] && echo '{"result":{"block_id":{"hash":"FF"},"block":{"header":{"app_hash":"AA","last_block_id":{"hash":"FF"}}}}}' ||
+        echo '{"result":{"block_id":{"hash":"EE"},"block":{"header":{"app_hash":"AA","last_block_id":{"hash":"EE"}}}}}' ;;
+      */block*) echo '{"result":{"block_id":{"hash":"EE"},"block":{"header":{"app_hash":"AA","last_block_id":{"hash":"EE"}}}}}' ;;
       */abci_query*) local q=${1##*height=}; if ((q >= 950)); then echo '{"result":{"response":{"code":0}}}'; else echo '{"result":{"response":{"code":1}}}'; fi ;;
     esac
   }

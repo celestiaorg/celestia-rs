@@ -748,8 +748,10 @@ disk_verify() {
   local x=$verify_h st ours theirs='' our_app their_app='' r versions earliest
   [[ $height =~ ^[0-9]+$ ]] && ((height > x)) || return 1
   st=$(rpc "$LOCAL/status") || return 1
-  ours=$(rpc "$LOCAL/block?height=$x" | jq -r '.result.block_id.hash // empty') || ours=''
-  our_app=$(rpc "$LOCAL/block?height=$((x + 1))" | jq -r '.result.block.header.app_hash // empty') || our_app=''
+  # Header X+1 holds the ID of block X and the app hash after X. A
+  # state-synced store starts at X+1 for the restored snapshot X.
+  read -r ours our_app < <(rpc "$LOCAL/block?height=$((x + 1))" |
+    jq -r '[.result.block.header.last_block_id.hash // "", .result.block.header.app_hash // ""] | join(" ")') || ours='' our_app=''
   for r in "${BENCH_REF_RPCS[@]}"; do
     theirs=$(rpc "$r/block?height=$x" | jq -r '.result.block_id.hash // empty') || theirs=''
     their_app=$(rpc "$r/block?height=$((x + 1))" | jq -r '.result.block.header.app_hash // empty') || their_app=''
