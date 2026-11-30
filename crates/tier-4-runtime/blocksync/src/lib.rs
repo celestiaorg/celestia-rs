@@ -31,6 +31,7 @@ mod lookahead;
 pub mod msgs;
 pub mod pool;
 pub mod reactor;
+mod saver;
 mod wake;
 
 pub use msgs::BLOCKSYNC_CHANNEL;
