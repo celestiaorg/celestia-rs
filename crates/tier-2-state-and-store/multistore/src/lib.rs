@@ -803,6 +803,11 @@ impl Store {
     /// Delete every version the pruning policy no longer retains, in one
     /// backend batch. Pinned versions ([`Self::pin_version`]) are kept.
     /// Returns the deleted versions.
+    ///
+    /// The batch is a deferred write ([`KvBackend::write_deferred`]): the
+    /// next commit makes it durable. A crash that loses it leaves the
+    /// versions on disk and the next pruning deletes them. Go's IAVL does
+    /// not fsync its batches by default either (`Options.Sync` is false).
     pub fn prune(&mut self) -> Result<Vec<Version>> {
         self.wait_for_pruning()?;
         let (plans, deleted) = self.plan_prune();
@@ -818,7 +823,7 @@ impl Store {
                 batch.delete(commit_info_key(*version));
             }
             if !batch.is_empty() {
-                db.write(batch).map_err(db_err)?;
+                db.write_deferred(batch).map_err(db_err)?;
             }
         }
         Ok(deleted.into_iter().collect())
@@ -882,7 +887,7 @@ impl Store {
                 if batch.is_empty() {
                     return Ok(());
                 }
-                db.write(batch).map_err(db_err)
+                db.write_deferred(batch).map_err(db_err)
             })
             .map_err(|e| Error::Db(format!("start the pruning thread: {e}")))?;
         *self.pruner.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(handle);
@@ -1893,6 +1898,56 @@ mod tests {
     }
 
     /// A full database dump.
+    /// Pruning costs no fsync of its own: each commit makes one durable
+    /// write, and the pruning batch is deferred. A crash that loses it
+    /// leaves the pruned versions on disk, as a crash before the pruning
+    /// does (`crash_during_background_pruning_reopens_to_a_superset`).
+    #[test]
+    fn pruning_writes_are_deferred() -> Result<()> {
+        for background in [false, true] {
+            let db = Arc::new(kvdb::PowerLossBackend::new());
+            let mut store = Store::open(
+                db.clone(),
+                StoreOptions {
+                    pruning: PruningOptions {
+                        keep_recent: 2,
+                        keep_every: 0,
+                        interval: 1,
+                    },
+                    node_cache_size: 64,
+                    background_pruning: background,
+                },
+            );
+            store.mount_store("acc", StoreKind::Iavl)?;
+            store.load_latest_version()?;
+            for i in 0u32..10 {
+                store
+                    .get_store_mut("acc")?
+                    .set((i % 3).to_be_bytes().to_vec(), i.to_be_bytes().to_vec())?;
+                store.commit()?;
+            }
+            store.wait_for_pruning()?;
+            assert_eq!(store.available_versions(), vec![8, 9, 10]);
+            assert_eq!(
+                (db.synced_writes(), db.deferred_writes()),
+                (10, 7),
+                "background {background}"
+            );
+            // A crash now loses at most the prunings no commit covered: the
+            // last one, and in the background the one before it when it was
+            // written after the last commit.
+            let disk: Arc<dyn KvBackend> = Arc::new(db.crash());
+            let mut reopened = Store::open(disk, StoreOptions::default());
+            reopened.mount_store("acc", StoreKind::Iavl)?;
+            reopened.load_latest_version()?;
+            assert_eq!(reopened.version(), 10);
+            assert_eq!(reopened.last_commit_id()?, store.last_commit_id()?);
+            let left = reopened.available_versions();
+            assert!(left.len() <= 5 && left.ends_with(&[8, 9, 10]), "{left:?}");
+        }
+        Ok(())
+    }
+
     /// Commit timings count every commit and charge the backend write to
     /// its own step.
     #[test]
