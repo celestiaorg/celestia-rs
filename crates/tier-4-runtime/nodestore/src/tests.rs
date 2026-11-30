@@ -39,6 +39,8 @@ pub(crate) struct TestApp {
     /// Time FinalizeBlock and Commit take (timing tests).
     pub finalize_delay: std::time::Duration,
     pub commit_delay: std::time::Duration,
+    /// `min-retain-blocks`: Commit asks to keep this many blocks (0: all).
+    pub retain_blocks: i64,
 }
 
 impl TestApp {
@@ -51,6 +53,7 @@ impl TestApp {
             finalized: Arc::new(Mutex::new(Vec::new())),
             finalize_delay: std::time::Duration::ZERO,
             commit_delay: std::time::Duration::ZERO,
+            retain_blocks: 0,
         }
     }
 }
@@ -163,7 +166,14 @@ impl AppConn for TestApp {
         if let Some(p) = self.pending.take() {
             *self.disk.lock().unwrap() = p;
         }
-        Ok(abci::ResponseCommit::default())
+        let height = self.disk.lock().unwrap().height;
+        Ok(abci::ResponseCommit {
+            retain_height: if self.retain_blocks > 0 {
+                (height - self.retain_blocks).max(0)
+            } else {
+                0
+            },
+        })
     }
 }
 
@@ -791,6 +801,89 @@ fn prune_blocks_and_states() {
     assert_eq!(ev_point, 8);
     assert!(node.exec.block_store.load_block_meta(8).unwrap().is_some());
     assert!(node.exec.block_store.load_block(8).unwrap().is_none());
+}
+
+fn pruning_app(disk: &Arc<Mutex<AppDisk>>) -> TestApp {
+    let mut app = TestApp::new(disk.clone());
+    app.retain_blocks = 2;
+    app
+}
+
+fn dump(db: &dyn kvdb::KvBackend) -> Vec<(Vec<u8>, Vec<u8>)> {
+    db.range(None, None, false)
+        .unwrap()
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .unwrap()
+}
+
+/// Pruning at the app's retain height costs no fsync of its own: every
+/// block still makes two durable writes per store (block and tx info;
+/// response and state), and the pruning batches are deferred.
+#[test]
+fn pruning_writes_are_deferred() {
+    let (bdb, sdb) = (
+        Arc::new(kvdb::PowerLossBackend::new()),
+        Arc::new(kvdb::PowerLossBackend::new()),
+    );
+    let disk = Arc::new(Mutex::new(AppDisk::default()));
+    let mut node = open_node(bdb.clone(), sdb.clone(), pruning_app(&disk), 1);
+    for _ in 0..5 {
+        node.produce(Stop::Complete);
+    }
+    let before = (
+        bdb.synced_writes(),
+        bdb.deferred_writes(),
+        sdb.synced_writes(),
+        sdb.deferred_writes(),
+    );
+    node.produce(Stop::Complete);
+    assert_eq!(node.exec.block_store.base(), 4);
+    assert_eq!(
+        (
+            bdb.synced_writes() - before.0,
+            bdb.deferred_writes() - before.1,
+            sdb.synced_writes() - before.2,
+            sdb.deferred_writes() - before.3,
+        ),
+        (2, 1, 2, 1)
+    );
+}
+
+/// Losing power after a block was applied loses at most that block's
+/// pruning. The node restarts from a consistent state with the older base,
+/// and the next block's pruning leaves exactly the databases of a node
+/// that never crashed.
+#[test]
+fn power_loss_after_pruning_restarts_and_prunes_again() {
+    let run = |crash_after: Option<usize>| {
+        let (mut bdb, mut sdb) = (
+            Arc::new(kvdb::PowerLossBackend::new()),
+            Arc::new(kvdb::PowerLossBackend::new()),
+        );
+        let disk = Arc::new(Mutex::new(AppDisk::default()));
+        let mut node = open_node(bdb.clone(), sdb.clone(), pruning_app(&disk), 1);
+        for i in 0..8 {
+            if crash_after == Some(i) {
+                let live_base = node.exec.block_store.base();
+                drop(node);
+                bdb = Arc::new(kvdb::PowerLossBackend::reopen(&bdb.crash()).unwrap());
+                sdb = Arc::new(kvdb::PowerLossBackend::reopen(&sdb.crash()).unwrap());
+                node = open_node(bdb.clone(), sdb.clone(), pruning_app(&disk), 1);
+                assert_eq!(node.state.last_block_height, 6);
+                assert_eq!(node.exec.block_store.height(), 6);
+                // The last pruning was not durable yet.
+                assert_eq!((live_base, node.exec.block_store.base()), (4, 3));
+                assert!(node.exec.block_store.load_block(3).unwrap().is_some());
+            }
+            node.produce(Stop::Complete);
+        }
+        assert_eq!(node.exec.block_store.base(), 6);
+        (dump(bdb.as_ref()), dump(sdb.as_ref()))
+    };
+    let clean = run(None);
+    let crashed = run(Some(6));
+    assert_eq!(crashed.0, clean.0, "block store");
+    assert_eq!(crashed.1, clean.1, "state store");
 }
 
 #[test]

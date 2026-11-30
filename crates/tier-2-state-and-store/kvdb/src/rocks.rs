@@ -146,6 +146,21 @@ impl RocksBackend {
         self.db.property_int_value(name).ok().flatten()
     }
 
+    fn write_with(&self, batch: WriteBatch, sync: bool) -> Result<()> {
+        let mut wb = rocksdb::WriteBatch::default();
+        for op in batch.ops {
+            match op {
+                Op::Put(k, v) => wb.put(k, v),
+                Op::Delete(k) => wb.delete(k),
+            }
+        }
+        let mut wo = WriteOptions::default();
+        wo.set_sync(sync);
+        self.db.write_opt(wb, &wo).map_err(Error::new)?;
+        self.writes.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
     /// Flushes memtables and compacts the whole key space (maintenance).
     pub fn compact(&self) -> Result<()> {
         self.db.flush().map_err(Error::new)?;
@@ -211,18 +226,14 @@ impl KvBackend for RocksBackend {
     }
 
     fn write(&self, batch: WriteBatch) -> Result<()> {
-        let mut wb = rocksdb::WriteBatch::default();
-        for op in batch.ops {
-            match op {
-                Op::Put(k, v) => wb.put(k, v),
-                Op::Delete(k) => wb.delete(k),
-            }
-        }
-        let mut wo = WriteOptions::default();
-        wo.set_sync(self.options.sync_writes);
-        self.db.write_opt(wb, &wo).map_err(Error::new)?;
-        self.writes.fetch_add(1, Ordering::Relaxed);
-        Ok(())
+        self.write_with(batch, self.options.sync_writes)
+    }
+
+    /// The batch goes to the write-ahead log without an fsync. The log is
+    /// replayed in order up to its first lost record, and the fsync of a
+    /// later write covers every earlier record.
+    fn write_deferred(&self, batch: WriteBatch) -> Result<()> {
+        self.write_with(batch, false)
     }
 
     fn sync(&self) -> Result<()> {
