@@ -13,11 +13,18 @@ VMX_TAIL_BYTES=180000
 # One chunk of a published file (base64 text).
 VMX_CHUNK_BYTES=240000
 
+# vmx_data_disk_name VM: the name of the data disk `create --data-gb` makes
+# for VM. Fails when it is longer than a disk name may be (63 characters).
+vmx_data_disk_name() {
+  vmx_valid name "$1-data" || return 1
+  printf '%s-data\n' "$1"
+}
+
 # vmx_valid KIND VALUE: strict format check for every external input.
 vmx_valid() {
   case $1 in
     id) [[ $2 =~ ^[a-z0-9]{6,32}$ ]] ;;
-    name) [[ $2 =~ ^[a-z][a-z0-9-]{0,40}[a-z0-9]$ ]] ;;
+    name) [[ $2 =~ ^[a-z][a-z0-9-]{0,61}[a-z0-9]$ ]] ;;
     job) [[ $2 =~ ^[a-z][a-z0-9-]{0,30}$ ]] ;;
     timeout) [[ $2 =~ ^[1-9][0-9]{0,6}$ ]] ;;
     label) [[ $2 =~ ^[a-z][a-z0-9_-]{0,62}$ ]] ;;
