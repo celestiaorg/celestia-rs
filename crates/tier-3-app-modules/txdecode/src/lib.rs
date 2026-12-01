@@ -335,6 +335,33 @@ pub fn gogo_marshaled(any: &celestia_proto::Any) -> celestia_proto::Any {
     }
 }
 
+/// [`gogo_marshaled`] as gogoproto's wire bytes ([`Mode::Marshal`]): the
+/// struct Go holds after `GetMsgV1Signers` marshaled it once (nil `Int`s
+/// zero), with every nested `Any` keeping its `Value` as received
+/// (`codectypes.Any.Marshal` writes `Value`, not the cached message). This
+/// is what `fmt` prints of that struct, e.g. authz `DispatchActions`'
+/// `failed to execute message; message %v`, which gov stores as a
+/// proposal's `failed_reason`. `any` is returned unchanged when it does not
+/// decode.
+#[must_use]
+pub fn gogo_marshaled_wire(any: &celestia_proto::Any) -> celestia_proto::Any {
+    if enter_v1() {
+        return with_v1(|| gogo_marshaled_wire(any));
+    }
+    if !v1() && !v9() && sdk::version::release(0).v9_registry() {
+        return with_v9(|| gogo_marshaled_wire(any));
+    }
+    let name = any.type_url.rsplit('/').next().unwrap_or_default();
+    let Ok(mut d) = gogo::unmarshal(name, &any.value) else {
+        return any.clone();
+    };
+    gogo::zero_nil_ints(&mut d);
+    celestia_proto::Any {
+        type_url: any.type_url.clone(),
+        value: gogo::marshal(&d, Mode::Marshal),
+    }
+}
+
 /// `codectypes.NewAnyWithValue(msg)` of a message Go holds as a decoded
 /// struct: gogoproto `Marshal(Unmarshal(any.value))`, which is what Go
 /// stores when it re-packs a message (gov `Proposal.Messages`, authz
