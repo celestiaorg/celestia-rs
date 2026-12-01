@@ -66,6 +66,10 @@ pub trait Network: Send + Sync {
     /// needs none): it then dials peers that hold it first and skips those
     /// that pruned it.
     fn want_height(&self, _height: i64) {}
+    /// Tells peer discovery whether block sync lacks peers that hold the
+    /// blocks it needs (fewer than [`MIN_SERVING_PEERS`]), so that it
+    /// looks for peers faster; `false` once block sync stops.
+    fn discovery_starved(&self, _starved: bool) {}
 }
 
 impl Network for WeakSwitch {
@@ -120,6 +124,12 @@ impl Network for WeakSwitch {
     fn want_height(&self, height: i64) {
         if let Some(book) = self.upgrade().and_then(|sw| sw.addr_book()) {
             book.set_wanted_height(height);
+        }
+    }
+
+    fn discovery_starved(&self, starved: bool) {
+        if let Some(sw) = self.upgrade() {
+            sw.set_discovery_starved(starved);
         }
     }
 }
@@ -602,6 +612,7 @@ impl Reactor {
         self.pool.set_height(start_height);
         if let Some(net) = self.net() {
             net.want_height(start_height);
+            net.discovery_starved(self.pool.peer_coverage().serving < MIN_SERVING_PEERS);
         }
         self.pool.start(Instant::now());
         self.syncing.store(true, Ordering::SeqCst);
@@ -642,6 +653,7 @@ impl Reactor {
         let _ = ticker.join();
         if let Some(net) = self.net() {
             net.want_height(0);
+            net.discovery_starved(false);
         }
         self.syncing.store(false, Ordering::SeqCst);
         res
@@ -1063,7 +1075,8 @@ impl Reactor {
 }
 
 /// Replaces peers that cannot serve the pool height while too few peers
-/// can; returns how many were dropped.
+/// can, and tells peer discovery whether too few can; returns how many
+/// were dropped.
 ///
 /// A node far behind the chain mostly meets peers that pruned the blocks it
 /// needs. They hold the outbound slots forever (PEX only dials while a slot
@@ -1072,6 +1085,7 @@ impl Reactor {
 /// address book until enough peers have the blocks.
 fn evict_pruned_peers(pool: &BlockPool, net: &dyn Network) -> usize {
     let coverage = pool.peer_coverage();
+    net.discovery_starved(coverage.serving < MIN_SERVING_PEERS);
     if coverage.serving >= MIN_SERVING_PEERS {
         return 0;
     }
