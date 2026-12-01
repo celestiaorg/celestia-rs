@@ -195,6 +195,10 @@ build() {
     fi
   fi
   bin_sha=$(sha256sum "$bin" 2>/dev/null | cut -d' ' -f1 || echo dry)
+  # Executable size as installed and without symbols (the binary-size comparison).
+  bin_size=$(stat -c %s "$bin" 2>/dev/null || echo dry)
+  bin_stripped=$( { strip -o "$STATE/stripped.bin" "$bin" && stat -c %s "$STATE/stripped.bin"; } 2>/dev/null || echo dry)
+  rm -f "$STATE/stripped.bin"
   [[ $campaign != disk ]] || build_compact_tool "$src" || compact_tool=''
   check_apphash=$src/celestia-rs/packaging/check-apphash.sh
   (($(now) < deadline)) || { reason=deadline_before_start; return 1; }
@@ -967,7 +971,7 @@ finish() {
     --arg last_height "$(awk '$2 ~ /^[0-9]+$/ {h = $2} END {print h}' "$STATE/polls.tsv" 2>/dev/null)" \
     --arg target "$height_target" --arg tip_t "$tip_t" --arg tip_h "$tip_h" --arg snapshot "$snap" \
     --arg rust_commit "$rust_commit" --arg go_commit "$BENCH_GO_COMMIT" --arg node_commit "${node_commit:-}" \
-    --arg bin_sha "${bin_sha:-}" --arg node_sha "${node_sha:-}" --arg toolchain "${toolchain:-}" \
+    --arg bin_sha "${bin_sha:-}" --arg bin_size_B "${bin_size:-}" --arg bin_stripped_B "${bin_stripped:-}" --arg node_sha "${node_sha:-}" --arg toolchain "${toolchain:-}" \
     --arg trust_height "$trust_height" --arg trust_hash "$trust_hash" --arg egress "$EGRESS_CAP" \
     --arg sync_peak_B "${sync_peak:-}" --arg sync_tip_rss_KiB "${sync_rss:-}" \
     --arg slice_peak "$slice_peak" --argjson unit_peaks "$peak" --arg cpu_usec "$cpu" \

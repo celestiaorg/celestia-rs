@@ -491,6 +491,8 @@ for r in rs go; do
   check "dry run disk $r default keeps snapshots off" grep -qx 'snapshot-interval = 0' "$t/dry-disk-default-$r/data/home/config/app.toml"
 done
 check "dry run disk rs halt flag" grep -q -- '--halt-height 16200000' "$t/dry-disk-custom-rs/plan"
+check "dry run disk binary sizes" jq -e '.bin_size_B != null and .bin_stripped_B != null' "$t/dry-disk-custom-go/attrs/summary"
+check "dry run pinned go commit" grep -q "clone -q --depth 1 --branch $BENCH_GO_TAG .*celestia-app" "$t/dry-disk-custom-go/plan"
 check "dry run disk same app config" cmp "$t/dry-disk-custom-rs/data/home/config/app.toml" "$t/dry-disk-custom-go/data/home/config/app.toml"
 disk_dry go nofastnode "$t/dry-disk-nofast" >/dev/null 2>&1 && rc=0 || rc=$?
 eq "dry run disk nofastnode go" 0 "$rc"

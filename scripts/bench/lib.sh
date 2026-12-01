@@ -4,12 +4,14 @@
 # and by test.sh. No function here touches the network or the cloud.
 
 # Fixed comparison inputs. Changing any of them starts a new series.
-BENCH_GO_TAG=v11.0.0
-BENCH_GO_COMMIT=58be8ae90d00518800df5506b3a1e988f009c1c6
+# v11.x with lazy binary extraction and pruning (#8861, #8863); the tag is the
+# corto pre-release name of the same commit, as no mainnet v11.0.1 tag exists yet.
+BENCH_GO_TAG=v11.0.1-corto
+BENCH_GO_COMMIT=474efba06c1b08899ed8b7153ca4e302c17b0ad5
 BENCH_NODE_TAG=v0.36.0 # celestia-node built against celestia-app v11.0.0
 BENCH_NODE_COMMIT=d5dfb21a0885622828e30e8e2daf50e5d1bb72b2
-BENCH_GOLANG=go1.26.10 # go.mod of both Go repositories
-BENCH_GOLANG_SHA256=ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5
+BENCH_GOLANG=go1.26.11 # go.mod of celestia-app v11.x
+BENCH_GOLANG_SHA256=9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec
 BENCH_GENESIS_URL=https://raw.githubusercontent.com/celestiaorg/networks/master/celestia/genesis.json
 BENCH_GENESIS_SHA256=9727aac9bbfb021ce7fc695a92f901986421283a891b89e0af97bc9fad187793
 BENCH_REF_RPCS=(https://rpc.celestia.pops.one https://celestia-rpc.polkachu.com)
