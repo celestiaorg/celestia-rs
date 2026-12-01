@@ -333,6 +333,10 @@ struct Net {
     stopped: Mutex<Vec<(String, String)>>,
     /// Message filter per (from, to) for tampering.
     tamper: Mutex<Option<Box<dyn Fn(&str, Vec<u8>) -> Vec<u8> + Send>>>,
+    /// `(node, peer, base, height)` reported to peer discovery.
+    ranges: Mutex<Vec<(String, String, i64, i64)>>,
+    /// `(node, height)`: the heights block sync said it needs.
+    wanted: Mutex<Vec<(String, i64)>>,
 }
 
 struct Endpoint {
@@ -381,6 +385,20 @@ impl Network for Endpoint {
         if let Some(r) = self.net.reactors.read().unwrap().get(&self.me) {
             r.pool().remove_peer(peer);
         }
+    }
+    fn peer_range(&self, peer: &str, base: i64, height: i64) {
+        self.net
+            .ranges
+            .lock()
+            .unwrap()
+            .push((self.me.clone(), peer.to_owned(), base, height));
+    }
+    fn want_height(&self, height: i64) {
+        self.net
+            .wanted
+            .lock()
+            .unwrap()
+            .push((self.me.clone(), height));
     }
 }
 
@@ -503,6 +521,49 @@ fn syncs_chain_and_switches_to_consensus() {
         server.bs.load_block(30).unwrap().unwrap().header.app_hash
     );
     assert!(net.stopped.lock().unwrap().is_empty());
+}
+
+/// Block sync tells peer discovery what each peer holds and which height it
+/// needs, so that the address book can prefer peers that hold old blocks
+/// (also after a restart); and that it needs nothing once it stops.
+#[test]
+fn reports_peer_ranges_and_the_wanted_height_to_discovery() {
+    let (g, server, _) = chain(30, 0);
+    let mut client = open_node(&g, TestApp::default());
+    let net = Arc::new(Net::default());
+    reactor_for(&server, "server", &net);
+    let rc = reactor_for(&client, "client", &net);
+    connect(&net, "server", "client");
+    let out = sync(&mut client, &rc);
+    assert_eq!(out.state.last_block_height, 29);
+    let ranges = net.ranges.lock().unwrap().clone();
+    assert!(
+        ranges.contains(&("client".into(), "server".into(), 1, 30)),
+        "{ranges:?}"
+    );
+    let wanted: Vec<i64> = net
+        .wanted
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(n, _)| n == "client")
+        .map(|(_, h)| *h)
+        .collect();
+    assert_eq!(wanted.first(), Some(&1), "{wanted:?}");
+    assert_eq!(wanted.last(), Some(&0), "{wanted:?}");
+}
+
+/// A node that will block-sync can tell discovery its height before the
+/// switch starts, so that the first dials after a restart already go to
+/// the peers it found holding those blocks.
+#[test]
+fn announces_the_start_height_before_sync() {
+    let (g, _, _) = chain(3, 0);
+    let client = open_node(&g, TestApp::default());
+    let net = Arc::new(Net::default());
+    let rc = reactor_for(&client, "client", &net);
+    rc.announce_wanted_height();
+    assert_eq!(*net.wanted.lock().unwrap(), [("client".to_owned(), 1)]);
 }
 
 #[test]

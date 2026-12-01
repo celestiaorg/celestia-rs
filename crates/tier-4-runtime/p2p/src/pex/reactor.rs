@@ -251,6 +251,10 @@ impl PexReactor {
         if self.book.is_banned(addr) {
             return Err("address is banned".into());
         }
+        // Likewise for a peer that block sync found pruned meanwhile.
+        if self.book.cannot_serve_wanted(addr) {
+            return Err("peer pruned the blocks block sync needs".into());
+        }
         let (attempts, last) = self.dial_attempts_info(addr);
         if attempts > MAX_ATTEMPTS_TO_DIAL && !sw.is_peer_persistent(addr) {
             self.book
@@ -312,7 +316,9 @@ impl PexReactor {
         if max_out <= out + dial {
             return;
         }
-        let book = self.book.get_selection();
+        // While block-syncing, peers that hold the blocks come first and
+        // those that pruned them are left out.
+        let book = self.book.dial_selection();
         let max_dials = (max_out * 4).min(book.len());
         for addr in book.into_iter().take(max_dials) {
             if sw.is_dialing_or_existing_address(&addr) || sw.is_backing_off(&addr) {
@@ -341,7 +347,7 @@ impl PexReactor {
         // Persistent peers stay in the book even when all of them are offline.
         // Consult seeds on the periodic tick while disconnected.
         if (period_elapsed && out + inbound == 0)
-            || (need_more && self.book.get_selection().is_empty())
+            || (need_more && self.book.dial_selection().is_empty())
         {
             self.dial_seeds(sw).await;
         }

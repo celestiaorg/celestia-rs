@@ -716,6 +716,7 @@ pub fn start(opts: &StartOptions) -> anyhow::Result<()> {
             &pool,
             &local_addr,
             &creactors,
+            !state_sync_mode && opts.block_sync && !only_validator_is_us,
         )?),
     };
     if let Some((sw, _)) = &net {
@@ -1010,6 +1011,7 @@ fn start_network(
     pool: &Arc<mempool::TxPool>,
     local_addr: &[u8],
     consensus: &ConsensusReactors,
+    block_sync_first: bool,
 ) -> anyhow::Result<(p2p::Switch, crate::sync::SyncReactors)> {
     let sw = crate::net::new_switch(home, chain_id, p2p_opts, state.consensus_params.version.app)?;
     sw.add_reactor(consensus.reactor.clone())
@@ -1040,6 +1042,10 @@ fn start_network(
         app,
         Some(local_addr.to_vec()),
     )?;
+    if block_sync_first {
+        // The first dials then go to peers known to hold our next blocks.
+        reactors.blocksync.announce_wanted_height();
+    }
     crate::net::start_switch(&tokio::runtime::Handle::current(), &sw)?;
     Ok((sw, reactors))
 }

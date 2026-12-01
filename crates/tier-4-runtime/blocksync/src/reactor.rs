@@ -42,8 +42,6 @@ pub const MIN_SERVING_PEERS: usize = 4;
 /// keeps most of its connections (and its view of the chain height) while
 /// it looks for peers that have the blocks.
 pub const MAX_EVICTIONS_PER_ROUND: usize = 3;
-/// How long the address book leaves a replaced peer alone.
-pub const PRUNED_PEER_BAN: Duration = Duration::from_secs(3600);
 
 /// What the reactor needs from the p2p layer (implemented for the
 /// [`p2p::Switch`]; tests plug in an in-memory network).
@@ -60,6 +58,14 @@ pub trait Network: Send + Sync {
     fn evict_peer(&self, _peer: &str, _reason: &str) -> bool {
         false
     }
+    /// Records the blocks a peer said it holds (its `StatusResponse`), so
+    /// that peer discovery knows which addresses hold old blocks, also
+    /// after a restart.
+    fn peer_range(&self, _peer: &str, _base: i64, _height: i64) {}
+    /// Tells peer discovery the lowest height block sync needs (0 once it
+    /// needs none): it then dials peers that hold it first and skips those
+    /// that pruned it.
+    fn want_height(&self, _height: i64) {}
 }
 
 impl Network for WeakSwitch {
@@ -97,7 +103,24 @@ impl Network for WeakSwitch {
         sw.peers()
             .into_iter()
             .find(|p| p.id().to_string() == peer)
-            .is_some_and(|p| sw.evict_peer(&p, reason, PRUNED_PEER_BAN))
+            // No ban: the address book keeps the peer's range, and PEX
+            // dials it again once block sync reaches its base.
+            .is_some_and(|p| sw.evict_peer(&p, reason, Duration::ZERO))
+    }
+
+    fn peer_range(&self, peer: &str, base: i64, height: i64) {
+        if let (Some(book), Ok(id)) = (
+            self.upgrade().and_then(|sw| sw.addr_book()),
+            peer.parse::<p2p::NodeId>(),
+        ) {
+            book.set_block_range(&id, base, height);
+        }
+    }
+
+    fn want_height(&self, height: i64) {
+        if let Some(book) = self.upgrade().and_then(|sw| sw.addr_book()) {
+            book.set_wanted_height(height);
+        }
     }
 }
 
@@ -513,6 +536,9 @@ impl Reactor {
                 }
             }
             Some(Sum::StatusResponse(m)) => {
+                if let Some(net) = self.net() {
+                    net.peer_range(peer, m.base, m.height);
+                }
                 self.pool
                     .set_peer_range(peer, m.base, m.height, Instant::now());
             }
@@ -574,6 +600,9 @@ impl Reactor {
             state.last_block_height + 1
         };
         self.pool.set_height(start_height);
+        if let Some(net) = self.net() {
+            net.want_height(start_height);
+        }
         self.pool.start(Instant::now());
         self.syncing.store(true, Ordering::SeqCst);
         let ticker_done = Arc::new(AtomicBool::new(false));
@@ -611,6 +640,9 @@ impl Reactor {
         self.pool.stop();
         ticker_done.store(true, Ordering::SeqCst);
         let _ = ticker.join();
+        if let Some(net) = self.net() {
+            net.want_height(0);
+        }
         self.syncing.store(false, Ordering::SeqCst);
         res
     }
@@ -1011,6 +1043,17 @@ impl Reactor {
         Ok(true)
     }
 
+    /// Tells peer discovery the first height this reactor will sync (see
+    /// [`Network::want_height`]). For a node about to block-sync: called
+    /// before the switch starts, its first dials prefer the peers that it
+    /// found holding these blocks in earlier runs. [`Self::run_sync`] does
+    /// this too, and clears it when it returns.
+    pub fn announce_wanted_height(&self) {
+        if let Some(net) = self.net() {
+            net.want_height(self.pool.height());
+        }
+    }
+
     /// `BroadcastStatusRequest`.
     pub fn broadcast_status_request(&self) {
         if let Some(net) = self.net() {
@@ -1081,6 +1124,7 @@ fn pool_ticker(
         if now >= next_status {
             next_status = now + STATUS_UPDATE_INTERVAL;
             if let Some(n) = net {
+                n.want_height(pool.height());
                 evict_pruned_peers(pool, n);
                 n.broadcast(msgs::status_request());
             }

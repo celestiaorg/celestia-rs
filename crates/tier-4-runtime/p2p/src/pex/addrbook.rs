@@ -110,6 +110,20 @@ pub struct KnownAddress {
     /// Banned until.
     #[serde(with = "gotime::serde_go")]
     pub last_ban_time: Option<SystemTime>,
+    /// The blocks the peer last said it holds (block sync `StatusResponse`;
+    /// not in Go, whose loader ignores the field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_range: Option<BlockRange>,
+}
+
+/// The heights a peer holds, `[base, height]`, as its block sync status
+/// reported them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockRange {
+    /// Lowest height (above 1 when the peer pruned blocks).
+    pub base: i64,
+    /// Highest height.
+    pub height: i64,
 }
 
 fn null_vec<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<usize>, D::Error> {
@@ -135,6 +149,7 @@ impl KnownAddress {
             last_attempt: Some(SystemTime::now()),
             last_success: None,
             last_ban_time: None,
+            block_range: None,
         }
     }
 
@@ -237,6 +252,8 @@ struct Book {
     buckets_old: Vec<HashMap<String, NodeId>>,
     n_new: usize,
     n_old: usize,
+    /// The lowest height block sync needs (0: not block-syncing).
+    wanted_height: i64,
 }
 
 /// The address book. Thread-safe; share as `Arc<AddrBook>`.
@@ -269,6 +286,7 @@ impl AddrBook {
                 buckets_old: vec![HashMap::new(); OLD_BUCKET_COUNT],
                 n_new: 0,
                 n_old: 0,
+                wanted_height: 0,
             }),
             file_path,
             routability_strict,
@@ -465,6 +483,82 @@ impl AddrBook {
         drop(b);
         addrs.shuffle(&mut rand::rng());
         addrs
+    }
+
+    /// Records the blocks a peer said it holds (not in Go). Ignored for an
+    /// address not in the book.
+    pub fn set_block_range(&self, id: &NodeId, base: i64, height: i64) {
+        let mut b = self.lock();
+        let b = &mut *b;
+        if let Some(ka) = b
+            .addr_lookup
+            .get_mut(id)
+            .or_else(|| b.bad_peers.get_mut(id))
+        {
+            ka.block_range = Some(BlockRange { base, height });
+        }
+    }
+
+    /// The last recorded `(base, height)` of a peer.
+    #[must_use]
+    pub fn block_range(&self, id: &NodeId) -> Option<(i64, i64)> {
+        let b = self.lock();
+        b.addr_lookup
+            .get(id)
+            .or_else(|| b.bad_peers.get(id))
+            .and_then(|ka| ka.block_range)
+            .map(|r| (r.base, r.height))
+    }
+
+    /// Sets the lowest height block sync needs; 0 when the node does not
+    /// block-sync (not in Go). See [`Self::dial_selection`].
+    pub fn set_wanted_height(&self, height: i64) {
+        self.lock().wanted_height = height.max(0);
+    }
+
+    /// The height set by [`Self::set_wanted_height`].
+    #[must_use]
+    pub fn wanted_height(&self) -> i64 {
+        self.lock().wanted_height
+    }
+
+    /// Whether `addr` reported a base above the wanted height: it pruned
+    /// the blocks block sync needs, and is not worth a connection slot
+    /// until the node reaches its base.
+    #[must_use]
+    pub fn cannot_serve_wanted(&self, addr: &NetAddress) -> bool {
+        let Some(id) = addr.id else { return false };
+        let b = self.lock();
+        b.wanted_height > 0
+            && b.addr_lookup
+                .get(&id)
+                .and_then(|ka| ka.block_range)
+                .is_some_and(|r| r.base > b.wanted_height)
+    }
+
+    /// The addresses to dial, shuffled (not in Go). While block-syncing:
+    /// first those that hold the wanted height, then those whose range is
+    /// unknown; those that pruned it are left out. Otherwise every address,
+    /// as [`Self::get_selection`].
+    #[must_use]
+    pub fn dial_selection(&self) -> Vec<NetAddress> {
+        let b = self.lock();
+        let wanted = b.wanted_height;
+        let mut first = Vec::new();
+        let mut rest = Vec::new();
+        for ka in b.addr_lookup.values() {
+            match ka.block_range {
+                Some(r) if wanted > 0 && r.base > wanted => {}
+                Some(_) if wanted > 0 => first.push(ka.addr.clone()),
+                _ => rest.push(ka.addr.clone()),
+            }
+        }
+        drop(b);
+        let mut rng = rand::rng();
+        first.shuffle(&mut rng);
+        rest.shuffle(&mut rng);
+        first.extend(rest);
+        first
     }
 
     /// `GetSelectionWithBias`: a random selection biased toward new
@@ -873,6 +967,84 @@ mod tests {
             book.add_address(&addr(5, [5, 5, 5, 5]), &src),
             Err(AddrBookError::SelfAddr(_))
         ));
+    }
+
+    /// The block sync range of a peer is kept with its address, survives a
+    /// restart, and decides which addresses a node that block-syncs from
+    /// `wanted` dials first: those that hold `wanted`, then those never
+    /// asked. Those that pruned it are not dialed until the node reaches
+    /// their base.
+    #[test]
+    fn dial_selection_prefers_peers_that_hold_the_wanted_height() {
+        let dir = std::env::temp_dir().join(format!("p2p-addrbook-ranges-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("addrbook.json");
+        let book = AddrBook::new(Some(path.clone()), true);
+        let src = addr(200, [8, 8, 8, 8]);
+        let archive = addr(1, [1, 2, 3, 1]);
+        let unknown = addr(2, [1, 2, 3, 2]);
+        let pruned = addr(3, [1, 2, 3, 3]);
+        for a in [&archive, &unknown, &pruned] {
+            book.add_address(a, &src).unwrap();
+        }
+        book.set_block_range(&NodeId([1; 20]), 1, 9_000);
+        book.set_block_range(&NodeId([3; 20]), 5_000, 9_000);
+        assert_eq!(book.block_range(&NodeId([3; 20])), Some((5_000, 9_000)));
+        assert_eq!(book.block_range(&NodeId([2; 20])), None);
+
+        // No block sync: every address, as before.
+        assert_eq!(book.dial_selection().len(), 3);
+        assert!(!book.cannot_serve_wanted(&pruned));
+
+        book.set_wanted_height(100);
+        for _ in 0..20 {
+            assert_eq!(
+                book.dial_selection(),
+                vec![archive.clone(), unknown.clone()]
+            );
+        }
+        assert!(book.cannot_serve_wanted(&pruned));
+        assert!(!book.cannot_serve_wanted(&archive));
+        assert!(!book.cannot_serve_wanted(&unknown));
+        // PEX answers still carry every address.
+        assert_eq!(book.get_selection().len(), 3);
+
+        // Near the tip the pruned peer holds the blocks again.
+        book.set_wanted_height(5_000);
+        for _ in 0..20 {
+            let sel = book.dial_selection();
+            assert_eq!(sel.len(), 3);
+            assert_eq!(sel[2], unknown);
+        }
+        assert!(!book.cannot_serve_wanted(&pruned));
+
+        // The ranges survive a restart.
+        book.save();
+        let other = AddrBook::new(None, true);
+        other.load_from_file(&path).unwrap();
+        assert_eq!(other.block_range(&NodeId([1; 20])), Some((1, 9_000)));
+        assert_eq!(other.block_range(&NodeId([3; 20])), Some((5_000, 9_000)));
+        assert_eq!(other.block_range(&NodeId([2; 20])), None);
+        other.set_wanted_height(100);
+        assert_eq!(other.dial_selection(), vec![archive, unknown]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A range is recorded only for an address in the book, and a newer
+    /// report replaces it.
+    #[test]
+    fn block_range_updates() {
+        let book = AddrBook::new(None, true);
+        let src = addr(200, [8, 8, 8, 8]);
+        book.set_block_range(&NodeId([1; 20]), 1, 10);
+        assert_eq!(book.block_range(&NodeId([1; 20])), None);
+        book.add_address(&addr(1, [1, 2, 3, 1]), &src).unwrap();
+        book.set_block_range(&NodeId([1; 20]), 1, 10);
+        book.set_block_range(&NodeId([1; 20]), 7, 20);
+        assert_eq!(book.block_range(&NodeId([1; 20])), Some((7, 20)));
+        // Moving to an old bucket keeps it.
+        book.mark_good(&NodeId([1; 20]));
+        assert_eq!(book.block_range(&NodeId([1; 20])), Some((7, 20)));
     }
 
     #[test]
