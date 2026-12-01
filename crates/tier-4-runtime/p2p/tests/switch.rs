@@ -575,3 +575,47 @@ async fn a_connection_carries_block_sized_messages_at_the_configured_rate() {
     a.stop();
     b.stop();
 }
+
+/// Evicting drops an ordinary outbound peer and bans its address so PEX
+/// dials someone else; persistent and inbound peers are kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn evict_peer_drops_and_bans_only_an_ordinary_outbound_peer() {
+    let (a, _echo_a) = echo_node(31, vec![]);
+    a.start().await.unwrap();
+    let a_addr = a.net_address().unwrap();
+
+    // B dials A as an ordinary (PEX-style) outbound peer.
+    let (b, _echo_b, pex_b) = node(32, vec![]);
+    let book = pex_b.book().clone();
+    b.start().await.unwrap();
+    book.add_address(&a_addr, &a_addr).unwrap();
+    b.dial_peer_with_address(&a_addr).await.unwrap();
+    // C keeps A as a persistent peer.
+    let (c, _echo_c) = echo_node(33, vec![a_addr.to_string()]);
+    c.start().await.unwrap();
+    wait_for(|| a.peers().len() == 2 && b.peers().len() == 1 && c.peers().len() == 1).await;
+
+    let ban = Duration::from_secs(600);
+    let inbound = a.get_peer(&b.node_id()).unwrap();
+    assert!(!a.evict_peer(&inbound, "cannot serve", ban));
+    let persistent = c.get_peer(&a.node_id()).unwrap();
+    assert!(!c.evict_peer(&persistent, "cannot serve", ban));
+    assert_eq!((a.peers().len(), c.peers().len()), (2, 1));
+
+    let outbound = b.get_peer(&a.node_id()).unwrap();
+    assert!(b.evict_peer(&outbound, "cannot serve", ban));
+    assert!(b.peers().is_empty());
+    assert!(book.is_banned(&a_addr));
+    assert!(!book.has_address(&a_addr));
+    // An evicted peer is gone: a second call has nothing to evict.
+    assert!(!b.evict_peer(&outbound, "cannot serve", ban));
+    // An `ensurePeers` round that selected the address before the ban must
+    // not dial it into the slot the eviction just freed.
+    let err = pex_b.dial_peer(&b, &a_addr).await.unwrap_err();
+    assert!(err.contains("banned"), "{err}");
+    assert!(b.peers().is_empty());
+
+    a.stop();
+    b.stop();
+    c.stop();
+}

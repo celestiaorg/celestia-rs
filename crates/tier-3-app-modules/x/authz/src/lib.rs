@@ -330,6 +330,9 @@ pub fn dispatch_actions(
         // `GetMsgV1Signers` marshaled the message: its nil customtypes are
         // zero from here on (authorization and handler alike).
         let marshaled = txdecode::gogo_marshaled(msg);
+        // The handler runs on the prost-compatible form; a failure prints
+        // Go's struct, whose nested `Any`s keep their value bytes.
+        let raw = msg;
         let msg = &marshaled;
         if granter.as_slice() != grantee {
             let key = grant_key(grantee, granter, &msg.type_url);
@@ -369,7 +372,7 @@ pub fn dispatch_actions(
         let resp = router.handle(ctx, msg).map_err(|e| {
             e.wrap(format!(
                 "failed to execute message; message {}",
-                router.msg_text(msg)
+                router.msg_text(&txdecode::gogo_marshaled_wire(raw))
             ))
         })?;
         ctx.events

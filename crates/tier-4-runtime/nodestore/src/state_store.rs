@@ -289,6 +289,10 @@ impl StateStore {
 
     /// `PruneStates`: deletes validator / param / response records in
     /// `[from, to)`, keeping what `to` (and the evidence window) needs.
+    ///
+    /// The batch is not fsynced on its own (Go: `WriteSync`): the next
+    /// saved response makes it durable. A crash before that leaves the
+    /// records in place, as a crash just before this call does.
     pub fn prune_states(&self, from: i64, to: i64, evidence_threshold_height: i64) -> Result<u64> {
         if from <= 0 || to <= 0 {
             return Err(Error::new(format!(
@@ -354,7 +358,7 @@ impl StateStore {
             batch.delete(abci_responses_key(h));
             pruned += 1;
         }
-        self.db.write(batch).map_err(kv_err)?;
+        self.db.write_deferred(batch).map_err(kv_err)?;
         Ok(pruned)
     }
 }

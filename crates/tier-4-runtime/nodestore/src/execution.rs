@@ -18,6 +18,7 @@ use crate::state::{
 };
 use crate::state_store::StateStore;
 use crate::{Error, Result, ctypes_err};
+use std::time::{Duration, Instant};
 
 /// A committed block as handed to [`BlockEventSink::fire_events`] (the
 /// arguments of Go's `fireEvents`).
@@ -183,6 +184,69 @@ pub struct BlockExecutor {
     pub pruned_states: u64,
     event_sink: Option<std::sync::Arc<dyn BlockEventSink>>,
     prune_limit: Option<Box<dyn Fn(i64) -> i64 + Send + Sync>>,
+    timings: ApplyTimings,
+}
+
+/// Wall time of each step of [`BlockExecutor::apply_verified_block`],
+/// summed over the blocks applied by one executor (benchmarks and sync
+/// diagnostics: which step of applying a block the time goes to).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ApplyTimings {
+    /// Blocks applied.
+    pub blocks: u64,
+    /// The whole call.
+    pub total: Duration,
+    /// Loading the last validators and building the commit info and the
+    /// FinalizeBlock request.
+    pub prepare: Duration,
+    /// The app's FinalizeBlock.
+    pub finalize: Duration,
+    /// The caller's hook between FinalizeBlock and the first write (block
+    /// sync waits there for its concurrent block save).
+    pub after_finalize: Duration,
+    /// Block store: per-tx execution info.
+    pub save_tx_info: Duration,
+    /// State store: the FinalizeBlock response.
+    pub save_response: Duration,
+    /// Validator updates and the next state.
+    pub update_state: Duration,
+    /// The app's Commit with the mempool flush and update.
+    pub commit: Duration,
+    /// Evidence pool update.
+    pub evidence: Duration,
+    /// State store: the new state.
+    pub save_state: Duration,
+    /// Block and state pruning at the app's retain height.
+    pub prune: Duration,
+    /// The event sink (event bus, indexers).
+    pub events: Duration,
+}
+
+impl ApplyTimings {
+    /// The steps in the order they run, with their names.
+    #[must_use]
+    pub fn steps(&self) -> [(&'static str, Duration); 11] {
+        [
+            ("prepare", self.prepare),
+            ("finalize", self.finalize),
+            ("after_finalize", self.after_finalize),
+            ("save_tx_info", self.save_tx_info),
+            ("save_response", self.save_response),
+            ("update_state", self.update_state),
+            ("commit", self.commit),
+            ("evidence", self.evidence),
+            ("save_state", self.save_state),
+            ("prune", self.prune),
+            ("events", self.events),
+        ]
+    }
+}
+
+/// Adds the time since `*since` to `step` and restarts the clock.
+fn lap(since: &mut Instant, step: &mut Duration) {
+    let now = Instant::now();
+    *step += now.duration_since(*since);
+    *since = now;
 }
 
 impl std::fmt::Debug for BlockExecutor {
@@ -529,6 +593,7 @@ impl BlockExecutor {
             pruned_states: 0,
             event_sink: None,
             prune_limit: None,
+            timings: ApplyTimings::default(),
         }
     }
 
@@ -541,6 +606,12 @@ impl BlockExecutor {
     /// Limit consensus pruning while an asynchronous consumer retains block data.
     pub fn set_prune_limit(&mut self, limit: impl Fn(i64) -> i64 + Send + Sync + 'static) {
         self.prune_limit = Some(Box::new(limit));
+    }
+
+    /// Step timings of every block applied so far.
+    #[must_use]
+    pub fn apply_timings(&self) -> ApplyTimings {
+        self.timings
     }
 
     /// The application connection.
@@ -710,15 +781,41 @@ impl BlockExecutor {
         block_id: BlockId,
         block: &mut Block,
     ) -> Result<State> {
+        self.apply_verified_block_with(state, block_id, block, &mut || Ok(()))
+    }
+
+    /// [`Self::apply_verified_block`] with a hook that runs once, after
+    /// FinalizeBlock returned and before anything of this block is
+    /// persisted (tx info, the FinalizeBlock response, the app's Commit,
+    /// the state). An error from the hook ends the call there.
+    ///
+    /// Block sync saves the block while FinalizeBlock runs and waits for
+    /// that save in the hook, so the block is in the block store before
+    /// the app or the state can be at its height, which is what the
+    /// handshake needs after a crash (app <= store, state <= store <=
+    /// state + 1).
+    pub fn apply_verified_block_with(
+        &mut self,
+        state: &State,
+        block_id: BlockId,
+        block: &mut Block,
+        after_finalize: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<State> {
+        let started = Instant::now();
+        let mut t = self.timings;
+        let mut at = started;
         let commit_info = if block.header.height == state.initial_height {
             abci::CommitInfo::default()
         } else {
             let last_vals = self.state_store.load_validators(block.header.height - 1)?;
             build_last_commit_info(block, &last_vals, state.initial_height)?
         };
-        let resp = self
-            .app
-            .finalize_block(finalize_request(block, commit_info))?;
+        let req = finalize_request(block, commit_info);
+        lap(&mut at, &mut t.prepare);
+        let resp = self.app.finalize_block(req)?;
+        lap(&mut at, &mut t.finalize);
+        after_finalize()?;
+        lap(&mut at, &mut t.after_finalize);
         if block.data.txs.len() != resp.tx_results.len() {
             return Err(Error::new(format!(
                 "expected tx results length to match size of transactions in block. Expected {}, got {}",
@@ -728,8 +825,10 @@ impl BlockExecutor {
         }
         // Saved before the state for crash recovery, as in Go.
         self.block_store.save_tx_info(block, &resp.tx_results)?;
+        lap(&mut at, &mut t.save_tx_info);
         self.state_store
             .save_finalize_block_response(block.header.height, &resp)?;
+        lap(&mut at, &mut t.save_response);
         validate_validator_updates(&resp.validator_updates, &state.consensus_params.validator)
             .map_err(|e| Error::new(format!("error in validator updates: {e}")))?;
         let validator_updates = validator_updates_from_abci(&resp.validator_updates)?;
@@ -741,15 +840,20 @@ impl BlockExecutor {
             &validator_updates,
         )
         .map_err(|e| Error::new(format!("commit failed for application: {e}")))?;
+        lap(&mut at, &mut t.update_state);
         let retain_height = self.commit(&new_state, block, &resp)?;
+        lap(&mut at, &mut t.commit);
         self.evpool.update(&new_state, &block.evidence.evidence);
+        lap(&mut at, &mut t.evidence);
         new_state.app_hash.clone_from(&resp.app_hash);
         self.state_store.save(&new_state)?;
+        lap(&mut at, &mut t.save_state);
         if retain_height > 0
             && let Err(e) = self.prune_blocks(retain_height, &new_state)
         {
             tracing::error!(retain_height, error = %e, "failed to prune blocks");
         }
+        lap(&mut at, &mut t.prune);
         // Events are fired after everything else.
         if let Some(sink) = &self.event_sink {
             let seen_commit = self
@@ -766,6 +870,10 @@ impl BlockExecutor {
                 seen_commit,
             });
         }
+        lap(&mut at, &mut t.events);
+        t.blocks += 1;
+        t.total += at.duration_since(started);
+        self.timings = t;
         Ok(new_state)
     }
 

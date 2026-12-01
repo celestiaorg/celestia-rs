@@ -538,4 +538,25 @@ mod tests {
             )
         );
     }
+
+    /// A nested `Any` whose `value` holds a present but empty proto3
+    /// string (`0a 00`) prints the raw bytes, as gogoproto does
+    /// (the gov `failed_reason` of a proposal that runs such a message).
+    #[test]
+    fn nested_any_keeps_raw_value() {
+        let url = b"/cosmos.gov.v1beta1.TextProposal";
+        let mut any = vec![0x0a, u8::try_from(url.len()).unwrap()];
+        any.extend_from_slice(url);
+        any.extend_from_slice(&[0x12, 0x02, 0x0a, 0x00]);
+        let mut msg = vec![0x0a, u8::try_from(any.len()).unwrap()];
+        msg.extend_from_slice(&any);
+        msg.extend_from_slice(&[0x1a, 0x01, b'p']);
+        assert_eq!(
+            compact_text("/cosmos.gov.v1beta1.MsgSubmitProposal", &msg, 9).as_deref(),
+            Some(
+                "content:<type_url:\"/cosmos.gov.v1beta1.TextProposal\" value:\"\\n\\000\" > \
+                 proposer:\"p\" "
+            )
+        );
+    }
 }

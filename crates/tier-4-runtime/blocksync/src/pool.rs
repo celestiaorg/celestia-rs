@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc::Sender;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use ctypes::{Block, ExtendedCommit};
@@ -72,6 +72,28 @@ impl std::fmt::Display for PeerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "error with peer {}: {}", self.peer_id, self.err)
     }
+}
+
+/// A peer's reported `[base, height]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerRange {
+    /// Peer.
+    pub id: PeerId,
+    /// Lowest height the peer has.
+    pub base: i64,
+    /// Highest height the peer has.
+    pub height: i64,
+}
+
+/// How the peers' ranges relate to the pool height (not in Go).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PeerCoverage {
+    /// Peers whose range holds the pool height: they can serve the next
+    /// block.
+    pub serving: usize,
+    /// Peers whose base is above the pool height, by ID. They pruned the
+    /// blocks we need and cannot serve us until we reach their base.
+    pub pruned: Vec<PeerRange>,
 }
 
 /// `interpolate`: linear interpolation clamped to `[min_out, max_out]`.
@@ -170,7 +192,9 @@ struct Requester {
     peer_id: Option<PeerId>,
     requested_from: HashSet<PeerId>,
     got_block_from: Option<PeerId>,
-    block: Option<Block>,
+    /// Shared so the reactor can look at it (and verify it ahead of
+    /// execution) without copying; a block received again is a new `Arc`.
+    block: Option<Arc<Block>>,
     ext_commit: Option<ExtendedCommit>,
     /// `gotBlock` in `requestRoutine`.
     got_block: bool,
@@ -255,6 +279,19 @@ struct Inner {
     last_received_blocks: BlockStats,
     num_pending: i32,
     epoch: Instant,
+}
+
+/// The blocks [`BlockPool::peek_shared`] returns.
+#[derive(Debug, Clone, Default)]
+pub struct SharedBlocks {
+    /// The block at the pool height.
+    pub first: Option<Arc<Block>>,
+    /// The block after it (its `LastCommit` verifies `first`).
+    pub second: Option<Arc<Block>>,
+    /// The block after `second`.
+    pub third: Option<Arc<Block>>,
+    /// The extended commit of `first`.
+    pub ext_commit: Option<ExtendedCommit>,
 }
 
 /// The block pool.
@@ -669,10 +706,36 @@ impl BlockPool {
         let h = g.height;
         let first = g.requesters.get(&h);
         (
-            first.and_then(|r| r.block.clone()),
-            g.requesters.get(&(h + 1)).and_then(|r| r.block.clone()),
+            first.and_then(|r| r.block.as_deref().cloned()),
+            g.requesters
+                .get(&(h + 1))
+                .and_then(|r| r.block.as_deref().cloned()),
             first.and_then(|r| r.ext_commit.clone()),
         )
+    }
+
+    /// As [`Self::peek_two_blocks`] plus the block after them, without
+    /// copying the blocks. Two results hold the same `Arc` for a height
+    /// exactly when the pool held the same received block both times.
+    #[must_use]
+    pub fn peek_shared(&self) -> SharedBlocks {
+        let g = self.lock();
+        let h = g.height;
+        let block = |h: i64| g.requesters.get(&h).and_then(|r| r.block.clone());
+        let (first, second) = (block(h), block(h + 1));
+        // Copied only when the pair can be processed: the executor peeks on
+        // every retry while it waits for the successor.
+        let ext_commit = if first.is_some() && second.is_some() {
+            g.requesters.get(&h).and_then(|r| r.ext_commit.clone())
+        } else {
+            None
+        };
+        SharedBlocks {
+            first,
+            second,
+            third: block(h + 2),
+            ext_commit,
+        }
     }
 
     /// Whether both blocks `PeekTwoBlocks` needs are present (cheap check
@@ -732,6 +795,9 @@ impl BlockPool {
     }
 
     /// `AddBlock`: stores the block if it was requested from `peer`.
+    /// `Ok(true)` when the block was stored, `Ok(false)` when the response
+    /// was accepted but changed nothing (a duplicate, or one from a banned
+    /// peer).
     pub fn add_block(
         &self,
         peer: &str,
@@ -739,7 +805,7 @@ impl BlockPool {
         ext_commit: Option<ExtendedCommit>,
         block_size: usize,
         now: Instant,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let (res, remove_peer) = self.add_block_inner(peer, block, ext_commit, block_size, now);
         if remove_peer && let Err(e) = &res {
             self.send_error(e, peer.to_owned());
@@ -754,7 +820,7 @@ impl BlockPool {
         ext_commit: Option<ExtendedCommit>,
         block_size: usize,
         now: Instant,
-    ) -> (Result<(), String>, bool) {
+    ) -> (Result<bool, String>, bool) {
         let mut g = self.lock();
         let height = block.header.height;
         if let Some(ec) = &ext_commit
@@ -793,7 +859,7 @@ impl BlockPool {
             let current = r.peer_id.clone().unwrap_or_default();
             if g.is_peer_banned(peer, now) {
                 tracing::trace!(peer, height, "Ignoring block from recently banned peer");
-                return (Ok(()), false);
+                return (Ok(false), false);
             }
             return (
                 Err(format!(
@@ -808,7 +874,7 @@ impl BlockPool {
         let block_set = if r.block.is_some() {
             false
         } else {
-            r.block = Some(block);
+            r.block = Some(Arc::new(block));
             r.ext_commit = ext_commit;
             r.got_block_from = Some(peer.to_owned());
             r.got_block_signal = true;
@@ -830,7 +896,7 @@ impl BlockPool {
                 "Block added"
             );
         }
-        (Ok(()), false)
+        (Ok(block_set), false)
     }
 
     /// `Height`.
@@ -912,6 +978,27 @@ impl BlockPool {
         let mut g = self.lock();
         g.last_received_blocks.add(size);
         g.recalculate_params();
+    }
+
+    /// Which peers can serve the pool height and which pruned it (not in
+    /// Go; the reactor uses it to replace peers that cannot serve).
+    #[must_use]
+    pub fn peer_coverage(&self) -> PeerCoverage {
+        let g = self.lock();
+        let mut c = PeerCoverage::default();
+        for p in g.peers.values() {
+            if p.base > g.height {
+                c.pruned.push(PeerRange {
+                    id: p.id.clone(),
+                    base: p.base,
+                    height: p.height,
+                });
+            } else if p.height >= g.height && !p.did_timeout {
+                c.serving += 1;
+            }
+        }
+        c.pruned.sort_by(|a, b| a.id.cmp(&b.id));
+        c
     }
 
     /// Number of peers in the pool.

@@ -200,6 +200,8 @@ pub struct ConsensusState {
     /// WAL records replayed by the last [`ConsensusState::start`].
     pub replayed_messages: usize,
     propagator: Arc<dyn Propagator>,
+    /// Height, round, step and whether the proposal's part set exists, as
+    /// of the last [`Self::sync_data`].
     synced_hr: (i64, i32, RoundStep, bool),
     /// Whether the legacy data channel gossips proposals and parts
     /// (`EnableLegacyBlockProp`); a failed `ProposeBlock` aborts the
@@ -526,10 +528,16 @@ impl ConsensusState {
         if self.failure.is_some() {
             return;
         }
-        let mi = MsgInfo {
+        self.handle_peer_msg(MsgInfo {
             msg,
             peer_id: peer_id.to_owned(),
-        };
+        });
+        self.drain_internal();
+    }
+
+    /// `peerMsgQueue`'s case of `receiveRoutine`: writes the message to the
+    /// WAL unless `only_internal_wal`, then handles it.
+    fn handle_peer_msg(&mut self, mi: MsgInfo) {
         if !self.config.only_internal_wal {
             let rec = self.timed(WalMessage::MsgInfo {
                 msg: mi.msg.clone(),
@@ -540,7 +548,6 @@ impl ConsensusState {
             }
         }
         self.handle_msg(mi);
-        self.drain_internal();
     }
 
     /// Fires the pending timeout if it is due at the clock's time.
@@ -587,8 +594,9 @@ impl ConsensusState {
     }
 
     /// Processes own messages (WAL-synced first, as Go's internal queue),
-    /// then hands parts the propagator already holds for a new height or
-    /// round to the state machine (`syncData` on `newHeightOrRoundChan`).
+    /// then hands parts the propagator already holds to the state machine
+    /// ([`Self::sync_data`]), until neither has anything left: parts can
+    /// complete the block and queue own messages (votes).
     fn drain_internal(&mut self) {
         loop {
             self.drain_internal_queue();
@@ -598,9 +606,19 @@ impl ConsensusState {
         }
     }
 
-    /// `syncData`'s new height/round case: queues the parts the propagator
-    /// has for the current height and round. Returns whether any were
-    /// queued.
+    /// Hands the state machine the parts the propagator has for the
+    /// current height and round that it lacks. Returns whether any were
+    /// delivered.
+    ///
+    /// On a height, round or step change this is `syncData`'s
+    /// `newHeightOrRoundChan` case (sent by `updateHeight` and
+    /// `updateRoundStep`): the parts are queued as internal messages,
+    /// WAL-synced. When only the proposal's part set appeared (the proposal
+    /// was accepted), Go has no trigger; it receives these parts from the
+    /// propagator's part channel on `peerMsgQueue` with an empty peer ID.
+    /// They are handled as such peer messages, written to the WAL only
+    /// without `only_internal_wal`, so a full node does not WAL nearly
+    /// every part of every block.
     fn sync_data(&mut self) -> bool {
         let key = (
             self.rs.height,
@@ -611,6 +629,8 @@ impl ConsensusState {
         if key == self.synced_hr {
             return false;
         }
+        let step_changed =
+            (key.0, key.1, key.2) != (self.synced_hr.0, self.synced_hr.1, self.synced_hr.2);
         self.synced_hr = key;
         let hr = (key.0, key.1);
         let Some(current) = self.rs.proposal_block_parts.as_ref() else {
@@ -626,15 +646,26 @@ impl ConsensusState {
             .filter(|&i| partset.has_part(i) && !current.has_part(i))
             .filter_map(|i| partset.get_part(i))
             .collect();
-        let queued = !missing.is_empty();
+        let delivered = !missing.is_empty();
         for part in missing {
-            self.send_internal(ConsensusMessage::BlockPart {
+            let msg = ConsensusMessage::BlockPart {
                 height: hr.0,
                 round: hr.1,
                 part,
-            });
+            };
+            if step_changed {
+                self.send_internal(msg);
+            } else {
+                if self.failure.is_some() {
+                    break;
+                }
+                self.handle_peer_msg(MsgInfo {
+                    msg,
+                    peer_id: String::new(),
+                });
+            }
         }
-        queued
+        delivered
     }
 
     fn drain_internal_queue(&mut self) {

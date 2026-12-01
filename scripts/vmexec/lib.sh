@@ -13,11 +13,18 @@ VMX_TAIL_BYTES=180000
 # One chunk of a published file (base64 text).
 VMX_CHUNK_BYTES=240000
 
+# vmx_data_disk_name VM: the name of the data disk `create --data-gb` makes
+# for VM. Fails when it is longer than a disk name may be (63 characters).
+vmx_data_disk_name() {
+  vmx_valid name "$1-data" || return 1
+  printf '%s-data\n' "$1"
+}
+
 # vmx_valid KIND VALUE: strict format check for every external input.
 vmx_valid() {
   case $1 in
     id) [[ $2 =~ ^[a-z0-9]{6,32}$ ]] ;;
-    name) [[ $2 =~ ^[a-z][a-z0-9-]{0,40}[a-z0-9]$ ]] ;;
+    name) [[ $2 =~ ^[a-z][a-z0-9-]{0,61}[a-z0-9]$ ]] ;;
     job) [[ $2 =~ ^[a-z][a-z0-9-]{0,30}$ ]] ;;
     timeout) [[ $2 =~ ^[1-9][0-9]{0,6}$ ]] ;;
     label) [[ $2 =~ ^[a-z][a-z0-9_-]{0,62}$ ]] ;;
@@ -125,12 +132,18 @@ vmx_new_keys() {
 }
 
 # vmx_job_unit NAME CMD_FILE LOG [RESTART]: a systemd unit file for a job.
-# The command runs through bash so CMD_FILE may be any script.
+# The command runs through bash so CMD_FILE may be any script. The unit must
+# not be ordered after google-startup-scripts.service: on Ubuntu 24.04 that
+# service is itself after multi-user.target, so systemd would drop the job at
+# boot to break the ordering cycle. Instead wait-data holds the command until
+# the startup script has mounted /data. That wait is in ExecStart, not in an
+# ExecStartPre: multi-user.target waits for its units to start, and the
+# startup script waits for multi-user.target.
 vmx_job_unit() {
   cat <<EOF
 [Unit]
 Description=vmexec job $1
-After=network-online.target google-startup-scripts.service
+After=network-online.target
 Wants=network-online.target
 
 [Service]
@@ -138,7 +151,7 @@ Type=simple
 Environment=HOME=/root
 Environment=PATH=/root/.cargo/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 WorkingDirectory=/var/lib/vmexec/jobs/$1
-ExecStart=/bin/bash $2
+ExecStart=/usr/local/lib/vmexec/agent.sh wait-data /bin/bash $2
 StandardOutput=append:$3
 StandardError=append:$3
 Restart=${4:-no}

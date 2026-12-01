@@ -297,26 +297,42 @@ pub fn parse_duration_ms(s: &str) -> Option<u64> {
     Some(total as u64)
 }
 
-/// `app.toml` pruning (`pruning` strategy + custom values).
+/// The named pruning strategies (`default`, `everything`, `nothing`), as
+/// app.toml's `pruning` and `start --pruning` take them; `None` for
+/// `custom` and unknown names.
 ///
-/// `default` maps to the validator-minimal policy of ADR 0001/0002 (keep
-/// 100 recent versions, prune every commit) instead of Go's 362,880
-/// versions: the reference machine has a 512 GB disk. `everything`,
-/// `nothing` and `custom` follow Go.
-pub fn pruning_options(files: &ConfigFiles) -> anyhow::Result<multistore::PruningOptions> {
-    let strategy = files.string(File::App, "pruning");
-    Ok(match strategy.as_str() {
-        "" | "default" => multistore::PruningOptions::validator(),
+/// All three follow Go: `default` keeps the latest 362,880 versions and
+/// prunes every 10 heights, `everything` keeps 2 and prunes every 10,
+/// `nothing` keeps all. The validator-minimal policy of ADR 0002 (keep 100,
+/// prune every commit) is `custom` with `pruning-keep-recent = "100"` and
+/// `pruning-interval = "1"`.
+#[must_use]
+pub fn pruning_preset(strategy: &str) -> Option<multistore::PruningOptions> {
+    Some(match strategy {
+        "default" => multistore::PruningOptions::sdk_default(),
         "everything" => multistore::PruningOptions {
             keep_recent: 2,
             keep_every: 0,
             interval: 10,
         },
-        "nothing" => multistore::PruningOptions {
-            keep_recent: 0,
-            keep_every: 0,
-            interval: 0,
-        },
+        "nothing" => multistore::PruningOptions::nothing(),
+        _ => return None,
+    })
+}
+
+/// `app.toml` pruning (`pruning` strategy + custom values); an empty
+/// `pruning` is `default`. See [`pruning_preset`].
+pub fn pruning_options(files: &ConfigFiles) -> anyhow::Result<multistore::PruningOptions> {
+    let strategy = files.string(File::App, "pruning");
+    let strategy = if strategy.is_empty() {
+        "default"
+    } else {
+        strategy.as_str()
+    };
+    if let Some(preset) = pruning_preset(strategy) {
+        return Ok(preset);
+    }
+    Ok(match strategy {
         "custom" => {
             let keep_recent = u64::try_from(files.int(File::App, "pruning-keep-recent"))
                 .map_err(|_| anyhow!("pruning-keep-recent must not be negative"))?;
@@ -540,6 +556,79 @@ mod tests {
             hex::encode(hash::sha256(go.as_bytes())),
             "edcc567f81b7f2b6882f492366addaadad8a65892cdc322ca06c30e69e6b7094"
         );
+    }
+
+    /// `app.toml` with the given `pruning*` keys set, loaded.
+    fn app_pruning(pairs: &[(&str, &str)]) -> anyhow::Result<multistore::PruningOptions> {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("config")).unwrap();
+        std::fs::write(dir.path().join("config/app.toml"), APP_TEMPLATE).unwrap();
+        for (k, v) in pairs {
+            set(dir.path(), File::App, k, v).unwrap();
+        }
+        pruning_options(&ConfigFiles::load(dir.path()).unwrap())
+    }
+
+    fn keep_and_interval(p: multistore::PruningOptions) -> (u64, u64, u64) {
+        (p.keep_recent, p.keep_every, p.interval)
+    }
+
+    /// Go (cosmos-sdk store `pruning/types/options.go`): `default` keeps
+    /// the last 362,880 versions and prunes every 10 heights, in app.toml
+    /// (also when `pruning` is empty) and on the `start --pruning` flag.
+    #[test]
+    fn pruning_default_is_go_default() {
+        let go = (362_880, 0, 10);
+        assert_eq!(keep_and_interval(app_pruning(&[]).unwrap()), go);
+        assert_eq!(
+            keep_and_interval(app_pruning(&[("pruning", "default")]).unwrap()),
+            go
+        );
+        assert_eq!(
+            keep_and_interval(app_pruning(&[("pruning", "")]).unwrap()),
+            go
+        );
+        assert_eq!(keep_and_interval(pruning_preset("default").unwrap()), go);
+    }
+
+    /// Go: `everything` keeps 2 versions and prunes every 10 heights;
+    /// `nothing` keeps all (interval 0).
+    #[test]
+    fn pruning_everything_and_nothing_are_go() {
+        for p in [
+            app_pruning(&[("pruning", "everything")]).unwrap(),
+            pruning_preset("everything").unwrap(),
+        ] {
+            assert_eq!(keep_and_interval(p), (2, 0, 10));
+        }
+        for p in [
+            app_pruning(&[("pruning", "nothing")]).unwrap(),
+            pruning_preset("nothing").unwrap(),
+        ] {
+            assert_eq!(keep_and_interval(p), (0, 0, 0));
+        }
+        assert!(pruning_preset("custom").is_none());
+        assert!(pruning_preset("bogus").is_none());
+        assert!(app_pruning(&[("pruning", "bogus")]).is_err());
+    }
+
+    /// The minimal profile stays available through `custom`, including
+    /// interval 1 (Go rejects intervals below 10; celestia-rs accepts them).
+    #[test]
+    fn pruning_custom_minimal_profile() {
+        let custom = |keep: &str, interval: &str| {
+            app_pruning(&[
+                ("pruning", "custom"),
+                ("pruning-keep-recent", keep),
+                ("pruning-interval", interval),
+            ])
+        };
+        assert_eq!(keep_and_interval(custom("100", "1").unwrap()), (100, 0, 1));
+        assert_eq!(
+            keep_and_interval(custom("100", "10").unwrap()),
+            (100, 0, 10)
+        );
+        assert!(custom("100", "0").is_err());
     }
 
     #[test]

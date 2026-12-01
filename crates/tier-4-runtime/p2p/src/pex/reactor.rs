@@ -243,7 +243,14 @@ impl PexReactor {
         self.dial_attempts_info(addr).0
     }
 
-    async fn dial_peer(&self, sw: &Switch, addr: &NetAddress) -> Result<(), String> {
+    /// `dialPeer`: one dial attempt to a book address, with the attempt
+    /// limit and back-off.
+    pub async fn dial_peer(&self, sw: &Switch, addr: &NetAddress) -> Result<(), String> {
+        // The address can be banned after `ensurePeers` selected it (an
+        // eviction that frees the very slot this dial would fill).
+        if self.book.is_banned(addr) {
+            return Err("address is banned".into());
+        }
         let (attempts, last) = self.dial_attempts_info(addr);
         if attempts > MAX_ATTEMPTS_TO_DIAL && !sw.is_peer_persistent(addr) {
             self.book

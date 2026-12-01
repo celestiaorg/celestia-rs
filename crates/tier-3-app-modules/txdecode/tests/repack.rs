@@ -147,3 +147,32 @@ fn repeated_std_time_fields_are_replaced_as_gogoproto_does() {
         Some(zero)
     );
 }
+
+/// A nested `Any` keeps its `value` bytes as received: Go's
+/// `codectypes.Any.Marshal` writes `Value`, so a present but empty proto3
+/// string inside it (`0a 00`) survives `NewAnyWithValue`. authz
+/// `DispatchActions` prints the marshaled message into the error, which gov
+/// stores as `failed_reason` (fuzz-exec 2026-11-30, v9-authz-feegrant
+/// seed 90052, h=254).
+#[test]
+fn marshal_keeps_nested_any_value_bytes() {
+    let url = b"/cosmos.gov.v1beta1.TextProposal";
+    let mut content = vec![0x0a, u8::try_from(url.len()).unwrap()];
+    content.extend_from_slice(url);
+    content.extend_from_slice(&[0x12, 0x02, 0x0a, 0x00]);
+    let mut value = vec![0x0a, u8::try_from(content.len()).unwrap()];
+    value.extend_from_slice(&content);
+    value.extend_from_slice(&[0x1a, 0x01, b'p']);
+    let any = celestia_proto::Any {
+        type_url: "/cosmos.gov.v1beta1.MsgSubmitProposal".into(),
+        value: value.clone(),
+    };
+    for v in [9, 10] {
+        sdk::version::set_app_version(v);
+        let marshaled = txdecode::gogo_marshaled_wire(&any).value;
+        let repacked = txdecode::gogo_repack(&any).value;
+        sdk::version::set_app_version(0);
+        assert_eq!(marshaled, value, "gogo_marshaled_wire at v{v}");
+        assert_eq!(repacked, value, "gogo_repack at v{v}");
+    }
+}

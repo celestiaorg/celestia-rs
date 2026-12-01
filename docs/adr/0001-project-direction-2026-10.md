@@ -4,6 +4,8 @@
 [`../specs/2026-05-14-celestia-rs-design.md`](../specs/2026-05-14-celestia-rs-design.md).
 The observation windows and PR workflow below are superseded by
 [`ADR 0009`](0009-three-night-acceptance.md) (2026-10-28).
+The default pruning in the Storage row is superseded on 2026-11-30 (see
+that row).
 
 ## Context
 
@@ -33,7 +35,7 @@ validation works.
 | Differential oracle | A local Go `celestia-appd` devnet (built from module-proxy sources) produces blocks, app hashes and state exports; the Rust app must reproduce them byte-for-byte. Public mainnet RPC data is added when network policy allows. |
 | Rollout | local mixed Rust+Go devnet → Arabica/Mocha full node → Mocha validator → mainnet full node → mainnet validator. |
 | Signing | CometBFT-compatible local `priv_validator_key.json` / `priv_validator_state.json` with persistent double-sign guard. Remote signers are out of scope for now. |
-| Storage | Validator-minimal pruning by default (512 GB SSD budget). No archival mode required. |
+| Storage | Validator-minimal pruning by default (512 GB SSD budget). No archival mode required. **Superseded 2026-11-30:** `pruning = "default"` means what it means in Go (keep the last 362,880 app-state versions, prune every 10 heights), so one `app.toml` gives the same behavior on celestia-rs and Go and benchmarks compare like with like. The validator-minimal policy stays available as `pruning = "custom"`, `pruning-keep-recent = "100"`, `pruning-interval = "1"` (operator guide §7). |
 | Process | Go-generated fixtures and differential tests are **mandatory for consensus-critical code**. Short spec per milestone (no per-crate spec ceremony); coverage is a target, not a hard gate. |
 | Overnight scope (2026-10-15) | If the network allows, go as far as a **Mocha validator** (local key, faucet funds, testnet tokens only; no mainnet keys). On a usage-limit hit, pause and auto-resume at the reset. When blocked on the network, work on performance tuning, release-build hardening (macOS aarch64, packaging, service files) and fuzzing of consensus-critical code. |
 | M13/M14 (2026-10-16) | M13 passes after **24 hours** of clean Mocha validation (shortened from 72 hours the same day by the owner: a longer soak adds little signal) (no app-hash mismatch, no double-sign-guard refusal, missed blocks < 1%). The mainnet full node on the Mac waits until M13 passes (the cloud HTTPS follower covers mainnet execution meanwhile). Mainnet validation (M14) is decided later. Cloud work during the soak: remaining parity gaps, performance, long-run soak/chaos; Mac benchmarks (B1) after the soak. |

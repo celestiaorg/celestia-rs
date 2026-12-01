@@ -32,6 +32,13 @@ pub struct RocksOptions {
     /// Compact an SST file early when half of a window of its entries are
     /// tombstones (for data deleted long after it was written).
     pub compact_on_deletion: bool,
+    /// Write-ahead log files kept for reuse instead of deleted (0 = none).
+    /// A record appended to a new file changes the file's size, so its
+    /// fsync also commits the file system journal; in a reused file the
+    /// blocks are already allocated and written, and the fsync is a single
+    /// device flush (measured 0.33 ms instead of 1.13 ms on a network
+    /// disk). Pebble, which the Go node uses, recycles its WAL files too.
+    pub recycle_wal_files: usize,
 }
 
 impl Default for RocksOptions {
@@ -42,6 +49,7 @@ impl Default for RocksOptions {
             sync_writes: true,
             max_open_files: 512,
             compact_on_deletion: true,
+            recycle_wal_files: 4,
         }
     }
 }
@@ -114,6 +122,10 @@ impl RocksBackend {
             );
         }
         opts.set_keep_log_file_num(4);
+        // Recovery stays point-in-time (the default): a reused file's tail
+        // holds records of its earlier life, which carry the old file
+        // number and end the replay.
+        opts.set_recycle_log_file_num(options.recycle_wal_files);
         opts.set_max_log_file_size(16 << 20);
         let db = Arc::new(DB::open(&opts, &path).map_err(Error::new)?);
         if let Ok(mut open) = OPEN.lock() {
@@ -144,6 +156,21 @@ impl RocksBackend {
     #[must_use]
     pub fn property(&self, name: &str) -> Option<u64> {
         self.db.property_int_value(name).ok().flatten()
+    }
+
+    fn write_with(&self, batch: WriteBatch, sync: bool) -> Result<()> {
+        let mut wb = rocksdb::WriteBatch::default();
+        for op in batch.ops {
+            match op {
+                Op::Put(k, v) => wb.put(k, v),
+                Op::Delete(k) => wb.delete(k),
+            }
+        }
+        let mut wo = WriteOptions::default();
+        wo.set_sync(sync);
+        self.db.write_opt(wb, &wo).map_err(Error::new)?;
+        self.writes.fetch_add(1, Ordering::Relaxed);
+        Ok(())
     }
 
     /// Flushes memtables and compacts the whole key space (maintenance).
@@ -211,18 +238,14 @@ impl KvBackend for RocksBackend {
     }
 
     fn write(&self, batch: WriteBatch) -> Result<()> {
-        let mut wb = rocksdb::WriteBatch::default();
-        for op in batch.ops {
-            match op {
-                Op::Put(k, v) => wb.put(k, v),
-                Op::Delete(k) => wb.delete(k),
-            }
-        }
-        let mut wo = WriteOptions::default();
-        wo.set_sync(self.options.sync_writes);
-        self.db.write_opt(wb, &wo).map_err(Error::new)?;
-        self.writes.fetch_add(1, Ordering::Relaxed);
-        Ok(())
+        self.write_with(batch, self.options.sync_writes)
+    }
+
+    /// The batch goes to the write-ahead log without an fsync. The log is
+    /// replayed in order up to its first lost record, and the fsync of a
+    /// later write covers every earlier record.
+    fn write_deferred(&self, batch: WriteBatch) -> Result<()> {
+        self.write_with(batch, false)
     }
 
     fn sync(&self) -> Result<()> {

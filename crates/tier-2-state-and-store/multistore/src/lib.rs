@@ -200,8 +200,21 @@ impl PruningOptions {
         }
     }
 
-    /// Validator default (ADR 0002): the latest 100 versions, pruned after
-    /// every commit. Pruning every commit spreads the deletes evenly; with
+    /// Go cosmos-sdk's `default` pruning strategy (`pruning = "default"` in
+    /// `app.toml`; store `pruning/types/options.go`): the latest 362,880
+    /// versions (about 3.5 weeks at 6 s blocks), pruned after every tenth
+    /// commit.
+    #[must_use]
+    pub const fn sdk_default() -> Self {
+        Self {
+            keep_recent: 362_880,
+            keep_every: 0,
+            interval: 10,
+        }
+    }
+
+    /// Validator-minimal policy (ADR 0002): the latest 100 versions, pruned
+    /// after every commit. Pruning every commit spreads the deletes evenly; with
     /// the SDK's `interval = 10` each tenth commit deletes ten versions at
     /// once (2–4 s commit spikes at heavy load in the ADR 0002
     /// measurements).
@@ -224,6 +237,18 @@ impl PruningOptions {
         let keep_every = Version::try_from(self.keep_every).unwrap_or(0);
         version >= latest.saturating_sub(keep_recent)
             || (keep_every > 0 && version % keep_every == 0)
+    }
+
+    /// The oldest version that [`Self::retains`] keeps for certain at
+    /// `latest`: every version from it to `latest` survives, so a pruner
+    /// need only look at older ones.
+    #[must_use]
+    pub fn retain_floor(&self, latest: Version) -> Version {
+        if self.interval == 0 {
+            return 1;
+        }
+        let keep_recent = Version::try_from(self.keep_recent).unwrap_or(Version::MAX);
+        latest.saturating_sub(keep_recent).clamp(1, latest.max(1))
     }
 
     /// True when pruning runs after committing `version`.
@@ -312,6 +337,22 @@ pub struct Store {
     background_pruning: bool,
     /// The running background prune, if any.
     pruner: Pruner,
+    timings: CommitTimings,
+}
+
+/// Wall time of the steps of [`Store::commit`] on the committing thread,
+/// summed over the commits of one store (benchmarks).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CommitTimings {
+    /// Commits.
+    pub commits: u64,
+    /// Encoding the new nodes of every store into the commit batch.
+    pub persist: std::time::Duration,
+    /// The backend write of the commit batch.
+    pub write: std::time::Duration,
+    /// Pruning: all of it when synchronous; with background pruning, the
+    /// wait for the previous prune, the plan and the hand-off.
+    pub prune: std::time::Duration,
 }
 
 type Pins = Arc<Mutex<BTreeMap<Version, usize>>>;
@@ -383,6 +424,7 @@ impl Store {
             pins: Pins::default(),
             background_pruning: false,
             pruner: Pruner::default(),
+            timings: CommitTimings::default(),
         }
     }
 
@@ -710,6 +752,7 @@ impl Store {
             });
         }
 
+        let started = std::time::Instant::now();
         let mut batch = WriteBatch::new();
         let mut store_infos = self.memory_store_infos();
         for (name, store) in &mut self.stores {
@@ -728,6 +771,7 @@ impl Store {
             commit_info.timestamp = Some(ts);
         }
         let commit_id = commit_info.commit_id()?;
+        let persisted = std::time::Instant::now();
         if let Some(db) = &self.db {
             batch.put(commit_info_key(next_version), commit_info.to_proto_bytes()?);
             batch.put(LATEST_KEY, next_version.to_be_bytes().to_vec());
@@ -739,6 +783,7 @@ impl Store {
             self.pending_metadata.clear();
             self.history.insert(next_version, commit_info.clone());
         }
+        let written = std::time::Instant::now();
         self.version = next_version;
         self.last_commit_info = Some(commit_info);
         if self.pruning.due(next_version) {
@@ -748,7 +793,17 @@ impl Store {
                 self.prune()?;
             }
         }
+        self.timings.commits += 1;
+        self.timings.persist += persisted.duration_since(started);
+        self.timings.write += written.duration_since(persisted);
+        self.timings.prune += written.elapsed();
         Ok(commit_id)
+    }
+
+    /// Step timings of every commit so far.
+    #[must_use]
+    pub fn commit_timings(&self) -> CommitTimings {
+        self.timings
     }
 
     /// Keeps committed `version` from being pruned until the returned pin
@@ -773,6 +828,11 @@ impl Store {
     /// Delete every version the pruning policy no longer retains, in one
     /// backend batch. Pinned versions ([`Self::pin_version`]) are kept.
     /// Returns the deleted versions.
+    ///
+    /// The batch is a deferred write ([`KvBackend::write_deferred`]): the
+    /// next commit makes it durable. A crash that loses it leaves the
+    /// versions on disk and the next pruning deletes them. Go's IAVL does
+    /// not fsync its batches by default either (`Options.Sync` is false).
     pub fn prune(&mut self) -> Result<Vec<Version>> {
         self.wait_for_pruning()?;
         let (plans, deleted) = self.plan_prune();
@@ -788,7 +848,7 @@ impl Store {
                 batch.delete(commit_info_key(*version));
             }
             if !batch.is_empty() {
-                db.write(batch).map_err(db_err)?;
+                db.write_deferred(batch).map_err(db_err)?;
             }
         }
         Ok(deleted.into_iter().collect())
@@ -806,6 +866,9 @@ impl Store {
             .keys()
             .copied()
             .collect();
+        // Versions from the floor up are retained: planning looks only at
+        // the older ones (a few per prune), not every retained version.
+        let floor = pruning.retain_floor(latest);
         let mut deleted = BTreeSet::new();
         let plans: Vec<(String, iavl::PrunePlan)> = self
             .stores
@@ -813,7 +876,7 @@ impl Store {
             .map(|(name, store)| {
                 let plan = store
                     .tree()
-                    .plan_prune(|v| pruning.retains(v, latest) || pinned.contains(&v));
+                    .plan_prune_below(floor, |v| pruning.retains(v, latest) || pinned.contains(&v));
                 deleted.extend(plan.versions());
                 (name.clone(), plan)
             })
@@ -852,7 +915,7 @@ impl Store {
                 if batch.is_empty() {
                     return Ok(());
                 }
-                db.write(batch).map_err(db_err)
+                db.write_deferred(batch).map_err(db_err)
             })
             .map_err(|e| Error::Db(format!("start the pruning thread: {e}")))?;
         *self.pruner.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(handle);
@@ -963,6 +1026,7 @@ impl Store {
             pins: Pins::default(),
             background_pruning: false,
             pruner: Pruner::default(),
+            timings: CommitTimings::default(),
         })
     }
 
@@ -1570,6 +1634,46 @@ mod tests {
 
     use super::*;
 
+    /// Every version at or above `retain_floor` is retained, so the
+    /// planner need not look at them.
+    #[test]
+    fn retain_floor_bounds_the_retained_window() {
+        let opts = [
+            PruningOptions::sdk_default(),
+            PruningOptions::validator(),
+            PruningOptions {
+                keep_recent: 3,
+                keep_every: 5,
+                interval: 1,
+            },
+            PruningOptions::latest_only(),
+            PruningOptions::nothing(),
+        ];
+        for o in opts {
+            for latest in [1, 50, 400_000] {
+                let floor = o.retain_floor(latest);
+                assert!(floor <= latest + 1);
+                for v in floor..=latest {
+                    assert!(o.retains(v, latest), "{o:?} at {latest} drops {v}");
+                }
+            }
+        }
+        assert_eq!(
+            PruningOptions::sdk_default().retain_floor(400_000),
+            400_000 - 362_880
+        );
+        assert_eq!(PruningOptions::nothing().retain_floor(50), 1);
+    }
+
+    #[test]
+    fn sdk_default_is_go_default() {
+        let p = PruningOptions::sdk_default();
+        assert_eq!((p.keep_recent, p.keep_every, p.interval), (362_880, 0, 10));
+        assert!(p.due(1_000_000) && !p.due(1_000_001));
+        assert!(p.retains(1_000_000 - 362_880, 1_000_000));
+        assert!(!p.retains(1_000_000 - 362_881, 1_000_000));
+    }
+
     #[test]
     fn store_info_lookup_cache_helpers_and_defaults_work() {
         let store_info = StoreInfo {
@@ -1862,6 +1966,109 @@ mod tests {
     }
 
     /// A full database dump.
+    /// Pruning costs no fsync of its own: each commit makes one durable
+    /// write, and the pruning batch is deferred. A crash that loses it
+    /// leaves the pruned versions on disk, as a crash before the pruning
+    /// does (`crash_during_background_pruning_reopens_to_a_superset`).
+    #[test]
+    fn pruning_writes_are_deferred() -> Result<()> {
+        for background in [false, true] {
+            let db = Arc::new(kvdb::PowerLossBackend::new());
+            let mut store = Store::open(
+                db.clone(),
+                StoreOptions {
+                    pruning: PruningOptions {
+                        keep_recent: 2,
+                        keep_every: 0,
+                        interval: 1,
+                    },
+                    node_cache_size: 64,
+                    background_pruning: background,
+                },
+            );
+            store.mount_store("acc", StoreKind::Iavl)?;
+            store.load_latest_version()?;
+            for i in 0u32..10 {
+                store
+                    .get_store_mut("acc")?
+                    .set((i % 3).to_be_bytes().to_vec(), i.to_be_bytes().to_vec())?;
+                store.commit()?;
+            }
+            store.wait_for_pruning()?;
+            assert_eq!(store.available_versions(), vec![8, 9, 10]);
+            assert_eq!(
+                (db.synced_writes(), db.deferred_writes()),
+                (10, 7),
+                "background {background}"
+            );
+            // A crash now loses at most the prunings no commit covered: the
+            // last one, and in the background the one before it when it was
+            // written after the last commit.
+            let disk: Arc<dyn KvBackend> = Arc::new(db.crash());
+            let mut reopened = Store::open(disk, StoreOptions::default());
+            reopened.mount_store("acc", StoreKind::Iavl)?;
+            reopened.load_latest_version()?;
+            assert_eq!(reopened.version(), 10);
+            assert_eq!(reopened.last_commit_id()?, store.last_commit_id()?);
+            let left = reopened.available_versions();
+            assert!(left.len() <= 5 && left.ends_with(&[8, 9, 10]), "{left:?}");
+        }
+        Ok(())
+    }
+
+    /// Commit timings count every commit and charge the backend write to
+    /// its own step.
+    #[test]
+    fn commit_timings_split_persist_write_and_prune() -> Result<()> {
+        #[derive(Debug, Default)]
+        struct Slow(kvdb::MemBackend);
+        impl KvBackend for Slow {
+            fn get(&self, key: &[u8]) -> kvdb::Result<Option<Vec<u8>>> {
+                self.0.get(key)
+            }
+            fn range(
+                &self,
+                start: Option<&[u8]>,
+                end: Option<&[u8]>,
+                reverse: bool,
+            ) -> kvdb::Result<kvdb::KvIter> {
+                self.0.range(start, end, reverse)
+            }
+            fn write(&self, batch: WriteBatch) -> kvdb::Result<()> {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                self.0.write(batch)
+            }
+            fn sync(&self) -> kvdb::Result<()> {
+                Ok(())
+            }
+        }
+        let mut store = Store::open(
+            Arc::new(Slow::default()),
+            StoreOptions {
+                pruning: PruningOptions::nothing(),
+                node_cache_size: 64,
+                background_pruning: false,
+            },
+        );
+        store.mount_store("acc", StoreKind::Iavl)?;
+        store.load_latest_version()?;
+        assert_eq!(store.commit_timings(), CommitTimings::default());
+        let started = std::time::Instant::now();
+        for i in 0u32..3 {
+            store
+                .get_store_mut("acc")?
+                .set(i.to_be_bytes().to_vec(), vec![1; 8])?;
+            store.commit()?;
+        }
+        let wall = started.elapsed();
+        let t = store.commit_timings();
+        assert_eq!(t.commits, 3);
+        assert!(t.write >= std::time::Duration::from_millis(15), "{t:?}");
+        assert!(t.persist < t.write && t.prune < t.write, "{t:?}");
+        assert!(t.persist + t.write + t.prune <= wall, "{t:?}");
+        Ok(())
+    }
+
     type Dump = Vec<(Vec<u8>, Vec<u8>)>;
 
     /// Background pruning leaves the database byte for byte as synchronous

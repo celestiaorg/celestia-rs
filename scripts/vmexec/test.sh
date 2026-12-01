@@ -38,6 +38,12 @@ refute "id injection"        vmx_valid id 'abcdef;rm'
 check  "name ok"             vmx_valid name rs-follow-1
 refute "name trailing dash"  vmx_valid name rs-
 refute "name upper"          vmx_valid name Rs
+# Compute Engine allows 63 characters; owner-session-purpose-date names need them.
+check  "name of 63 chars"    vmx_valid name rootulp-01k7rnxxsuztqtiagizz11zg-genesis-fast-20261130-abcdefgh
+refute "name of 64 chars"    vmx_valid name rootulp-01k7rnxxsuztqtiagizz11zg-genesis-fast-20261130-abcdefghi
+# `create --data-gb` names the disk <name>-data, and a disk name has the same limit.
+check  "data disk of 63"     vmx_data_disk_name rootulp-01k7rnxxsuztqtiagizz11zg-genesis-fast-20261130-abc
+refute "data disk of 64"     vmx_data_disk_name rootulp-01k7rnxxsuztqtiagizz11zg-genesis-fast-20261130-abcd
 check  "job ok"              vmx_valid job follow
 refute "job slash"           vmx_valid job a/b
 check  "timeout ok"          vmx_valid timeout 3600
@@ -91,7 +97,43 @@ printf 'version=1\ntime=%s\n' "$(date -u -d @1800000000 +%FT%TZ)" >"$t/hb"
 check  "heartbeat fresh"     vmx_heartbeat_fresh "$t/hb" 1799999990
 refute "heartbeat stale"     vmx_heartbeat_fresh "$t/hb" 1800000100
 refute "heartbeat missing"   vmx_heartbeat_fresh "$t/nohb" 0
-check  "agent unit after startup script" grep -q 'google-startup-scripts.service' <(sed -n '/^install_agent/,/^}/p' "$here/agent.sh")
+# On Ubuntu 24.04 google-startup-scripts.service is ordered after
+# multi-user.target: a unit wanted by that target and ordered after the
+# startup script is an ordering cycle, and systemd drops it at boot.
+refute "agent unit not ordered after startup script" grep -q '^After=.*google-startup-scripts' "$here/agent.sh"
+refute "job unit not ordered after startup script" grep -q 'google-startup-scripts' <(vmx_job_unit follow /x/cmd /x/log)
+# The wait for /data is part of ExecStart, never an ExecStartPre: multi-user.target
+# waits until its units have started, and the startup script (which mounts
+# /data) runs after that target, so a unit that waits before it counts as
+# started blocks the boot until its start timeout.
+check  "agent unit waits for /data" grep -q '^ExecStart=$SELF wait-data $SELF daemon$' "$here/agent.sh"
+check  "job unit waits for /data" grep -q '^ExecStart=/usr/local/lib/vmexec/agent.sh wait-data /bin/bash /x/cmd$' <(vmx_job_unit follow /x/cmd /x/log)
+refute "agent unit starts without waiting" grep -q '^ExecStartPre=' "$here/agent.sh"
+refute "job unit starts without waiting" grep -q '^ExecStartPre=' <(vmx_job_unit follow /x/cmd /x/log)
+if command -v systemd-analyze >/dev/null; then
+  mkdir -p "$t/units"
+  printf '[Unit]\nAfter=multi-user.target\n[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target\n' >"$t/units/google-startup-scripts.service"
+  vmx_job_unit pc /bin/true /dev/null | sed 's|^ExecStart=.*|ExecStart=/bin/true|; s|^WorkingDirectory=.*|WorkingDirectory=/|' >"$t/units/vmxjob-pc.service"
+  mkdir -p "$t/units/multi-user.target.wants"
+  ln -s ../vmxjob-pc.service ../google-startup-scripts.service "$t/units/multi-user.target.wants/"
+  refute "job unit has no ordering cycle" grep -q 'ordering cycle' <(SYSTEMD_UNIT_PATH="$t/units:" systemd-analyze verify multi-user.target 2>&1)
+fi
+# wait-data COMMAND... (the units' ExecStart): runs COMMAND only when the
+# startup script has finished its /data step in this boot. A fact kept from
+# an earlier boot is not enough: a data disk may have been attached since.
+wd="$t/wd"; mkdir -p "$wd/state"
+refute "wait-data blocks until the startup script is done" env VMX_FAKE="$wd" timeout 1 "$here/agent.sh" wait-data
+(sleep 0.5; touch "$wd/data-ready") &
+check  "wait-data returns once the startup script is done" env VMX_FAKE="$wd" timeout 20 "$here/agent.sh" wait-data
+wait
+eq     "wait-data runs its command" "a b" "$(VMX_FAKE="$wd" "$here/agent.sh" wait-data echo 'a b')"
+rm "$wd/data-ready"
+eq     "wait-data gives up after VMX_WAIT_DATA_S" 1 "$(VMX_FAKE="$wd" VMX_WAIT_DATA_S=1 timeout 20 "$here/agent.sh" wait-data true 2>/dev/null; echo $?)"
+check  "startup script marks /data ready per boot" grep -q 'touch /run/vmexec/data-ready' <(sed -n '/^install_agent/,/^}/p' "$here/agent.sh")
+refute "startup script keeps no data disk fact across boots" grep -q 'ROOT/data-disk' "$here/agent.sh"
+# A hard reset (gcloud compute instances reset) soon after `vmx-job start`
+# must not leave an empty unit file: systemd treats that as a masked unit.
+check  "job start flushes the unit to disk" grep -q 'sync "/etc/systemd/system/$unit.service" "$j/cmd" "$j/interval"' "$here/agent.sh"
 check  "agent mounts a local SSD without a data disk" grep -q 'google-local-nvme-ssd-0' <(sed -n '/^install_agent/,/^}/p' "$here/agent.sh")
 check  "agent restart does not block" grep -q 'systemctl restart --no-block vmexec-agent.service' "$here/agent.sh"
 check  "job unit restart"    grep -q '^Restart=on-failure$' <(vmx_job_unit follow /x/cmd /x/log on-failure)

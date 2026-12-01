@@ -709,14 +709,35 @@ firewall.
 
 | setting | default | notes |
 |---|---|---|
-| `app.toml pruning` | `default` | celestia-rs maps `default` to the validator-minimal policy (keep 100 versions, prune every commit, ADR 0002) instead of Go's 362,880 versions; `nothing`, `everything` and `custom` (`pruning-keep-recent`, `pruning-interval`) follow Go |
+| `app.toml pruning` | `default` | as in Go: `default` keeps the last 362,880 app-state versions and prunes every 10 heights, `everything` keeps 2 and prunes every 10, `nothing` keeps all; `custom` takes `pruning-keep-recent` and `pruning-interval` (unlike Go, intervals below 10 are accepted; 0 is refused) |
 | `app.toml min-retain-blocks` | 3000 | blocks below `height - min-retain-blocks` (and below the state-sync snapshot window) are pruned from the block store via `ResponseCommit.retain_height`; values 1–2999 are raised to 3000 like celestia-app; 0 keeps all blocks |
 | `app.toml state-sync.snapshot-interval` | 1500 | 0 disables snapshots; snapshots are written in the background (§11.13) |
 | `app.toml iavl-cache-size` | 4000000 | decoded IAVL nodes (about 510 B each: about 2.0 GB when full); celestia-app's 781250 is the low-memory setting. Homes from an older `init` or from `migrate` keep 781250 until edited; the node logs a hint at startup |
 | flags | `--pruning`, `--pruning-keep-recent`, `--pruning-interval`, `--min-retain-blocks`, `--db-cache-mib` (512) | override app.toml |
 
-With the defaults a mainnet validator stays well inside the 350 GB/year
-budget of `docs/hardware.md`.
+The same `app.toml` gives the same retention on celestia-rs and on Go
+celestia-app, so benchmarks of the two compare like with like. The
+350 GB/year budget of `docs/hardware.md` was set for the minimal
+app-state profile below, not for `default`; the disk use of `default`
+on celestia-rs has not been measured yet.
+
+**Minimal app-state profile.** On a small disk (the 512 GB Mac mini of
+`docs/hardware.md`), keep only the last 100 app-state versions and prune
+after every commit (what `default` meant before, ADR 0002):
+
+```toml
+# app.toml
+pruning = "custom"
+pruning-keep-recent = "100"
+pruning-interval = "1"
+```
+
+or start with `--pruning custom --pruning-keep-recent 100
+--pruning-interval 1`. `pruning-interval = "10"` (Go's smallest) also
+works. A state query at a height needs that height's version, so this
+profile answers state queries for the last 100 heights only. The node
+prunes on a background thread, so the deletes of a prune do not run
+inside the commit.
 
 **Consensus WAL.** `data/cs.wal/` holds the consensus write-ahead log in
 Go's format and layout: the head file `wal` is rotated into `wal.000`,
@@ -1334,10 +1355,17 @@ even when the state is the same.
 - **Progress.** Every 100 blocks the log line `Block Sync Rate` shows
   `blocks_per_s` and the mean time per block of each phase
   (`block_id_ms`, `verify_commit_ms`, `validate_ms`, `verify_data_ms`,
-  `save_ms`, `apply_ms`; `apply` is execution). `synced block` lines show
-  each height and app hash.
+  `save_ms`, `apply_ms`; `apply` is execution). These are times of the
+  executing thread. A second thread verifies the next block while the
+  current one executes: `window_lookahead_ms` is its time per block, and
+  `window_prepared` and `window_commits_ahead` count the blocks of the
+  last hundred whose part set and commit check came from it. A third
+  thread saves the block while it executes (`window_save_async_ms`;
+  `save_ms` is then the time the executing thread waited for it).
+  `synced block` lines show each height and app hash.
 - **Disk.** With the defaults (`min-retain-blocks = 3000`, `pruning =
-  default`) disk stays bounded while catching up. Set
+  default`) disk stays bounded while catching up; use the minimal
+  app-state profile of §7 on a small disk. Set
   `min-retain-blocks = 0` only for a node meant to serve history.
 - **Speed.** Execution is most of the time. Bigger caches and less
   frequent pruning make catch-up about 30% faster without changing

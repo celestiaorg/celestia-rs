@@ -157,6 +157,16 @@ pub trait KvBackend: Send + Sync + fmt::Debug {
     /// visible or none is.
     fn write(&self, batch: WriteBatch) -> Result<()>;
 
+    /// Applies `batch` atomically and in order like [`Self::write`], but
+    /// may return before it is durable: a crash of the machine can lose it
+    /// together with every later write. It is durable once a later
+    /// [`Self::write`] or [`Self::sync`] on this backend returns. For
+    /// writes a restart repeats, such as pruning: they then cost no fsync
+    /// of their own. Defaults to [`Self::write`].
+    fn write_deferred(&self, batch: WriteBatch) -> Result<()> {
+        self.write(batch)
+    }
+
     /// Makes every completed write durable.
     fn sync(&self) -> Result<()>;
 
@@ -357,6 +367,8 @@ pub struct RedbBackend {
     /// readers see the new state and redb can reclaim freed pages.
     reader: Mutex<Option<ReadTable>>,
     writes: AtomicU64,
+    /// A commit without durability has no durable commit after it yet.
+    unsynced: AtomicBool,
 }
 
 impl fmt::Debug for RedbBackend {
@@ -392,6 +404,7 @@ impl RedbBackend {
             options,
             reader: Mutex::new(None),
             writes: AtomicU64::new(0),
+            unsynced: AtomicBool::new(false),
         })
     }
 
@@ -443,6 +456,41 @@ impl RedbBackend {
     }
 }
 
+impl RedbBackend {
+    /// One write transaction; `sync` picks its durability.
+    fn write_with(&self, batch: WriteBatch, sync: bool) -> Result<()> {
+        let mut txn = self.db.begin_write().map_err(Error::new)?;
+        txn.set_durability(if sync {
+            redb::Durability::Immediate
+        } else {
+            redb::Durability::None
+        });
+        {
+            let mut table = txn.open_table(TABLE).map_err(Error::new)?;
+            for op in &batch.ops {
+                match op {
+                    Op::Put(k, v) => {
+                        table
+                            .insert(k.as_slice(), v.as_slice())
+                            .map_err(Error::new)?;
+                    }
+                    Op::Delete(k) => {
+                        table.remove(k.as_slice()).map_err(Error::new)?;
+                    }
+                }
+            }
+        }
+        txn.commit().map_err(Error::new)?;
+        // A durable commit covers every earlier commit.
+        self.unsynced.store(!sync, Ordering::SeqCst);
+        // A reader can open a snapshot while the write transaction is in flight.
+        // Invalidate it after publication so subsequent reads see the committed batch.
+        *self.reader.lock().map_err(poisoned)? = None;
+        self.writes.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
 impl KvBackend for RedbBackend {
     fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>> {
         self.with_table(|table| {
@@ -471,43 +519,25 @@ impl KvBackend for RedbBackend {
     }
 
     fn write(&self, batch: WriteBatch) -> Result<()> {
-        let mut txn = self.db.begin_write().map_err(Error::new)?;
-        txn.set_durability(if self.options.sync_writes {
-            redb::Durability::Immediate
-        } else {
-            redb::Durability::None
-        });
-        {
-            let mut table = txn.open_table(TABLE).map_err(Error::new)?;
-            for op in &batch.ops {
-                match op {
-                    Op::Put(k, v) => {
-                        table
-                            .insert(k.as_slice(), v.as_slice())
-                            .map_err(Error::new)?;
-                    }
-                    Op::Delete(k) => {
-                        table.remove(k.as_slice()).map_err(Error::new)?;
-                    }
-                }
-            }
-        }
-        txn.commit().map_err(Error::new)?;
-        // A reader can open a snapshot while the write transaction is in flight.
-        // Invalidate it after publication so subsequent reads see the committed batch.
-        *self.reader.lock().map_err(poisoned)? = None;
-        self.writes.fetch_add(1, Ordering::Relaxed);
-        Ok(())
+        self.write_with(batch, self.options.sync_writes)
+    }
+
+    fn write_deferred(&self, batch: WriteBatch) -> Result<()> {
+        self.write_with(batch, false)
     }
 
     fn sync(&self) -> Result<()> {
-        if self.options.sync_writes {
+        // Nothing to do when every commit so far was durable; a deferred
+        // write needs the durable commit even with `sync_writes`.
+        if !self.unsynced.load(Ordering::SeqCst) {
             return Ok(());
         }
         *self.reader.lock().map_err(poisoned)? = None;
         let mut txn = self.db.begin_write().map_err(Error::new)?;
         txn.set_durability(redb::Durability::Immediate);
-        txn.commit().map_err(Error::new)
+        txn.commit().map_err(Error::new)?;
+        self.unsynced.store(false, Ordering::SeqCst);
+        Ok(())
     }
 
     fn disk_size(&self) -> Option<u64> {
@@ -724,6 +754,13 @@ impl KvBackend for FaultyBackend {
         self.inner.write(batch)
     }
 
+    fn write_deferred(&self, batch: WriteBatch) -> Result<()> {
+        if self.fail_writes.load(Ordering::SeqCst) {
+            return Err(Error::new("injected write failure (simulated crash)"));
+        }
+        self.inner.write_deferred(batch)
+    }
+
     fn sync(&self) -> Result<()> {
         self.inner.sync()
     }
@@ -734,6 +771,96 @@ impl KvBackend for FaultyBackend {
 
     fn stats(&self) -> Option<StorageStats> {
         self.inner.stats()
+    }
+}
+
+/// Models losing power: a [`KvBackend::write_deferred`] batch is lost in a
+/// crash unless a later [`KvBackend::write`] or [`KvBackend::sync`] made it
+/// durable (crash-consistency tests).
+#[derive(Debug, Default)]
+pub struct PowerLossBackend {
+    live: MemBackend,
+    durable: MemBackend,
+    pending: Mutex<Vec<WriteBatch>>,
+    synced: AtomicU64,
+    deferred: AtomicU64,
+}
+
+impl PowerLossBackend {
+    /// An empty backend.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A backend whose durable content is that of `disk` (a reopen).
+    pub fn reopen(disk: &MemBackend) -> Result<Self> {
+        let db = Self::default();
+        let mut batch = WriteBatch::new();
+        for item in disk.range(None, None, false)? {
+            let (k, v) = item?;
+            batch.put(k, v);
+        }
+        db.write(batch)?;
+        db.synced.store(0, Ordering::SeqCst);
+        Ok(db)
+    }
+
+    /// What a crash now leaves on disk.
+    #[must_use]
+    pub fn crash(&self) -> MemBackend {
+        let disk = MemBackend::new();
+        if let (Ok(from), Ok(mut to)) = (self.durable.map.read(), disk.map.write()) {
+            to.clone_from(&from);
+        }
+        disk
+    }
+
+    /// Number of [`KvBackend::write`] calls.
+    #[must_use]
+    pub fn synced_writes(&self) -> u64 {
+        self.synced.load(Ordering::SeqCst)
+    }
+
+    /// Number of [`KvBackend::write_deferred`] calls.
+    #[must_use]
+    pub fn deferred_writes(&self) -> u64 {
+        self.deferred.load(Ordering::SeqCst)
+    }
+
+    fn make_durable(&self) -> Result<()> {
+        let pending = std::mem::take(&mut *self.pending.lock().map_err(poisoned)?);
+        for batch in pending {
+            self.durable.write(batch)?;
+        }
+        Ok(())
+    }
+}
+
+impl KvBackend for PowerLossBackend {
+    fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.live.get(key)
+    }
+
+    fn range(&self, start: Option<&[u8]>, end: Option<&[u8]>, reverse: bool) -> Result<KvIter> {
+        self.live.range(start, end, reverse)
+    }
+
+    fn write(&self, batch: WriteBatch) -> Result<()> {
+        self.write_deferred(batch)?;
+        self.deferred.fetch_sub(1, Ordering::SeqCst);
+        self.synced.fetch_add(1, Ordering::SeqCst);
+        self.make_durable()
+    }
+
+    fn write_deferred(&self, batch: WriteBatch) -> Result<()> {
+        self.pending.lock().map_err(poisoned)?.push(batch.clone());
+        self.deferred.fetch_add(1, Ordering::SeqCst);
+        self.live.write(batch)
+    }
+
+    fn sync(&self) -> Result<()> {
+        self.make_durable()
     }
 }
 
@@ -903,6 +1030,35 @@ mod tests {
         .unwrap();
         exercise(&db);
         db.sync().unwrap();
+    }
+
+    #[test]
+    fn redb_sync_makes_a_deferred_write_durable() {
+        // A copy of the file is what a power loss would leave: a commit
+        // that is not durable is not in it.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.redb");
+        let db = RedbBackend::open(&path, RedbOptions::default()).unwrap();
+        let reopened_has = |key: &[u8], name: &str| {
+            let copy = dir.path().join(name);
+            std::fs::copy(&path, &copy).unwrap();
+            let db = RedbBackend::open(&copy, RedbOptions::default()).unwrap();
+            db.get(key).unwrap().is_some()
+        };
+        let put = |key: &[u8]| {
+            let mut batch = WriteBatch::default();
+            batch.put(key.to_vec(), b"v".to_vec());
+            batch
+        };
+        db.write_deferred(put(b"deferred")).unwrap();
+        assert!(db.get(b"deferred").unwrap().is_some());
+        assert!(!reopened_has(b"deferred", "before-sync.redb"));
+        db.sync().unwrap();
+        assert!(reopened_has(b"deferred", "after-sync.redb"));
+        // A later fsynced write covers a deferred one too.
+        db.write_deferred(put(b"deferred2")).unwrap();
+        db.write(put(b"synced")).unwrap();
+        assert!(reopened_has(b"deferred2", "after-write.redb"));
     }
 
     #[test]
@@ -1102,6 +1258,210 @@ mod tests {
         assert!(faulty.write(batch).is_err());
         assert_eq!(inner.get(b"b").unwrap(), None);
         assert_eq!(faulty.get(b"a").unwrap(), Some(b"1".to_vec()));
+    }
+
+    fn put(k: &[u8]) -> WriteBatch {
+        let mut b = WriteBatch::new();
+        b.put(k.to_vec(), b"1".to_vec());
+        b
+    }
+
+    /// A deferred write is visible at once on every backend, and survives
+    /// a reopen once a later write or sync made it durable.
+    #[test]
+    fn deferred_writes_are_visible_and_ordered() {
+        let dir = tempfile::tempdir().unwrap();
+        let mem = MemBackend::new();
+        mem.write_deferred(put(b"a")).unwrap();
+        assert_eq!(mem.get(b"a").unwrap(), Some(b"1".to_vec()));
+        let path = dir.path().join("db.redb");
+        {
+            let db = RedbBackend::open(&path, RedbOptions::default()).unwrap();
+            db.write_deferred(put(b"a")).unwrap();
+            assert_eq!(db.get(b"a").unwrap(), Some(b"1".to_vec()));
+            db.write(put(b"b")).unwrap();
+            assert_eq!(db.write_count(), 2);
+        }
+        let db = RedbBackend::open(&path, RedbOptions::default()).unwrap();
+        assert_eq!(db.get(b"a").unwrap(), Some(b"1".to_vec()));
+        #[cfg(feature = "rocksdb")]
+        {
+            let path = dir.path().join("rocks");
+            {
+                let db = RocksBackend::open(&path, RocksOptions::default()).unwrap();
+                db.write_deferred(put(b"a")).unwrap();
+                assert_eq!(db.get(b"a").unwrap(), Some(b"1".to_vec()));
+                db.write(put(b"b")).unwrap();
+                assert_eq!(db.write_count(), 2);
+            }
+            let db = RocksBackend::open(&path, RocksOptions::default()).unwrap();
+            assert_eq!(db.get(b"a").unwrap(), Some(b"1".to_vec()));
+        }
+    }
+
+    /// The power-loss model: a deferred write is lost in a crash unless a
+    /// later write or sync on the same backend made it durable; the order
+    /// of writes is kept.
+    #[test]
+    fn power_loss_backend_keeps_what_was_made_durable() {
+        let db = PowerLossBackend::new();
+        db.write(put(b"a")).unwrap();
+        db.write_deferred(put(b"b")).unwrap();
+        assert_eq!(db.get(b"b").unwrap(), Some(b"1".to_vec()));
+        let lost = db.crash();
+        assert_eq!(lost.get(b"a").unwrap(), Some(b"1".to_vec()));
+        assert_eq!(lost.get(b"b").unwrap(), None);
+        let mut del = WriteBatch::new();
+        del.delete(b"a".to_vec());
+        db.write_deferred(del).unwrap();
+        db.write(put(b"c")).unwrap();
+        let kept = db.crash();
+        assert_eq!(kept.get(b"a").unwrap(), None);
+        assert_eq!(kept.get(b"b").unwrap(), Some(b"1".to_vec()));
+        assert_eq!(kept.get(b"c").unwrap(), Some(b"1".to_vec()));
+        db.write_deferred(put(b"d")).unwrap();
+        db.sync().unwrap();
+        assert_eq!(db.crash().get(b"d").unwrap(), Some(b"1".to_vec()));
+        assert_eq!((db.synced_writes(), db.deferred_writes()), (2, 3));
+    }
+
+    /// WAL files are recycled (the option survives RocksDB's sanitizing,
+    /// which drops it for some recovery modes).
+    #[cfg(feature = "rocksdb")]
+    #[test]
+    fn rocks_recycles_wal_files() {
+        assert_eq!(RocksOptions::default().recycle_wal_files, 4);
+        let dir = tempfile::tempdir().unwrap();
+        let db = RocksBackend::open(dir.path(), RocksOptions::default()).unwrap();
+        db.write(put(b"a")).unwrap();
+        let log = std::fs::read_to_string(dir.path().join("LOG")).unwrap();
+        assert!(log.contains("Options.recycle_log_file_num: 4"), "{log}");
+        assert!(
+            log.contains("Options.wal_recovery_mode: 2"),
+            "point-in-time recovery"
+        );
+    }
+
+    const CRASH_DIR: &str = "KVDB_RECYCLED_WAL_CRASH_DIR";
+    #[cfg(feature = "rocksdb")]
+    const CRASH_ACK_PATH: &str = "KVDB_RECYCLED_WAL_CRASH_ACK_PATH";
+    /// Keys alive at any time in the crash test.
+    const CRASH_WINDOW: u64 = 50;
+
+    #[cfg(feature = "rocksdb")]
+    fn crash_options() -> RocksOptions {
+        RocksOptions {
+            // A new WAL file every few hundred batches.
+            write_buffer_size: 256 << 10,
+            ..RocksOptions::default()
+        }
+    }
+
+    fn crash_key(i: u64) -> Vec<u8> {
+        [b"k".as_slice(), &i.to_be_bytes()].concat()
+    }
+
+    /// The writer of `recycled_wal_recovers_what_was_written_after_a_kill`
+    /// (does nothing in a normal test run). Batch `i` sets `cur = i`, adds
+    /// key `i` and deletes key `i - CRASH_WINDOW`, then reports `i`.
+    #[cfg(feature = "rocksdb")]
+    #[test]
+    fn recycled_wal_crash_writer() {
+        use std::io::Write as _;
+        let Some(dir) = std::env::var_os(CRASH_DIR) else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        let db = RocksBackend::open(dir.join("db"), crash_options()).unwrap();
+        let mut i = db
+            .get(b"cur")
+            .unwrap()
+            .map_or(0, |v| u64::from_be_bytes(v.try_into().unwrap()));
+        let mut acked =
+            std::fs::File::create_new(std::env::var_os(CRASH_ACK_PATH).unwrap()).unwrap();
+        loop {
+            i += 1;
+            let mut batch = WriteBatch::new();
+            batch.put(b"cur".to_vec(), i.to_be_bytes().to_vec());
+            batch.put(crash_key(i), vec![u8::try_from(i % 251).unwrap(); 1024]);
+            if i > CRASH_WINDOW {
+                batch.delete(crash_key(i - CRASH_WINDOW));
+            }
+            if i.is_multiple_of(3) {
+                db.write_deferred(batch).unwrap();
+            } else {
+                db.write(batch).unwrap();
+                writeln!(acked, "{i}").unwrap();
+            }
+        }
+    }
+
+    /// A process killed while it writes leaves WAL files whose tails hold
+    /// records of the files' earlier lives (recycling). Reopening recovers
+    /// every acknowledged batch and nothing stale: `cur` is the last batch,
+    /// and exactly the last `CRASH_WINDOW` keys exist, with their values.
+    #[cfg(feature = "rocksdb")]
+    #[test]
+    fn recycled_wal_recovers_what_was_written_after_a_kill() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut last = 0;
+        for round in 0..4 {
+            // A kill can interrupt writeln!. Keep the next writer from
+            // appending to a partial record and count only complete lines.
+            let acked_path = dir.path().join(format!("acked-{round}"));
+            let acked = || -> u64 {
+                std::fs::read_to_string(&acked_path)
+                    .unwrap_or_default()
+                    .split_inclusive('\n')
+                    .filter_map(|line| line.strip_suffix('\n')?.parse().ok())
+                    .max()
+                    .unwrap_or(0)
+            };
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::recycled_wal_crash_writer", "--nocapture"])
+                .env(CRASH_DIR, dir.path())
+                .env(CRASH_ACK_PATH, &acked_path)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            // Enough batches for several WAL files per round.
+            let target = last + 1_500;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+            while acked() < target {
+                assert!(
+                    child.try_wait().unwrap().is_none(),
+                    "writer exited in round {round}"
+                );
+                assert!(std::time::Instant::now() < deadline, "writer too slow");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            child.kill().unwrap();
+            child.wait().unwrap();
+            let acknowledged = acked();
+            let db = RocksBackend::open(dir.path().join("db"), crash_options()).unwrap();
+            let cur = u64::from_be_bytes(db.get(b"cur").unwrap().unwrap().try_into().unwrap());
+            assert!(cur >= acknowledged, "round {round}: {cur} < {acknowledged}");
+            let keys = collect(db.prefix_range(b"k", false).unwrap());
+            let want: Vec<KvPair> = (cur - CRASH_WINDOW + 1..=cur)
+                .map(|i| (crash_key(i), vec![u8::try_from(i % 251).unwrap(); 1024]))
+                .collect();
+            assert_eq!(keys.len(), want.len(), "round {round}, cur {cur}");
+            assert!(
+                keys == want,
+                "round {round}, cur {cur}: stale or missing keys"
+            );
+            last = cur;
+        }
+        // The writers' messages are in the archived logs (every open starts
+        // a new `LOG`). The option line alone would not show a reuse.
+        let reused = std::fs::read_dir(dir.path().join("db"))
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("LOG"))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .any(|log| log.contains("reusing log"));
+        assert!(reused, "no WAL file was reused");
     }
 
     #[test]
