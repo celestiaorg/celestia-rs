@@ -586,3 +586,101 @@ fn add_block_reports_whether_the_block_was_stored() {
         Ok(false)
     );
 }
+
+/// A simulated peer that sends its requested blocks one after another at
+/// `rate` bytes/s, after a one-way `latency`.
+struct SimPeer {
+    id: &'static str,
+    rate: f64,
+    latency: Duration,
+    /// Requested heights in arrival order.
+    queue: std::collections::VecDeque<i64>,
+    /// When the block at the head of the queue has been sent.
+    busy_until: Option<Instant>,
+    served: u64,
+}
+
+/// Syncs `blocks` blocks of `size` bytes from `peers` with an executor
+/// that takes `exec` per block; returns the simulated time taken and the
+/// blocks each peer served.
+fn simulate_sync(
+    peers: &mut [SimPeer],
+    blocks: i64,
+    size: usize,
+    exec: Duration,
+) -> (Duration, Vec<(&'static str, u64)>) {
+    let start = 1;
+    let mut h = Harness::new(start);
+    for p in peers.iter() {
+        h.pool.set_peer_range(p.id, 1, 1_000_000, h.now);
+    }
+    let t0 = h.now;
+    let mut exec_until = h.now;
+    #[allow(clippy::cast_precision_loss)]
+    let send_time = |p: &SimPeer| Duration::from_secs_f64(size as f64 / p.rate);
+    while h.pool.height() < start + blocks {
+        h.advance(REQUEST_INTERVAL);
+        for r in h.requests() {
+            let p = peers.iter_mut().find(|p| p.id == r.peer_id).unwrap();
+            p.queue.push_back(r.height);
+        }
+        for p in peers.iter_mut() {
+            loop {
+                let Some(&height) = p.queue.front() else {
+                    p.busy_until = None;
+                    break;
+                };
+                let first = h.now + p.latency + send_time(p);
+                let done = *p.busy_until.get_or_insert(first);
+                if done > h.now {
+                    break;
+                }
+                p.queue.pop_front();
+                p.served += 1;
+                p.busy_until = Some(done + send_time(p));
+                let _ = h.pool.add_block(p.id, block(height), None, size, h.now);
+            }
+        }
+        if h.now >= exec_until && h.pool.has_two_blocks() {
+            h.pool.pop_request();
+            exec_until = h.now + exec;
+        }
+    }
+    (h.now - t0, peers.iter().map(|p| (p.id, p.served)).collect())
+}
+
+fn sim_peer(id: &'static str, mib_per_s: f64, latency_ms: u64) -> SimPeer {
+    SimPeer {
+        id,
+        rate: mib_per_s * 1_048_576.0,
+        latency: Duration::from_millis(latency_ms),
+        queue: std::collections::VecDeque::new(),
+        busy_until: None,
+        served: 0,
+    }
+}
+
+#[test]
+fn a_fast_peer_serves_most_blocks_beside_slow_ones() {
+    // One in-zone archive (200 MiB/s, 0.5 ms away) and three remote
+    // archives (12 MiB/s, 50 ms away), 4 MiB blocks, 25 ms of execution
+    // per block: the fast peer alone could keep the executor busy.
+    let mut peers = [
+        sim_peer("slow1", 12.0, 50),
+        sim_peer("slow2", 12.0, 50),
+        sim_peer("slow3", 12.0, 50),
+        sim_peer("fast", 200.0, 0),
+    ];
+    let (took, served) = simulate_sync(&mut peers, 2000, 4 << 20, Duration::from_millis(25));
+    let fast = served.iter().find(|s| s.0 == "fast").unwrap().1;
+    let total: u64 = served.iter().map(|s| s.1).sum();
+    assert!(
+        fast * 10 >= total * 8,
+        "the fast peer served {fast} of {total} blocks: {served:?}"
+    );
+    // Execution-bound: within 25% of 2000 x 25 ms.
+    assert!(
+        took < Duration::from_millis(2000 * 25 * 5 / 4),
+        "took {took:?}"
+    );
+}
