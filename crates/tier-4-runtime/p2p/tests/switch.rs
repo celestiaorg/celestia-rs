@@ -866,8 +866,7 @@ async fn ensure_peers_skips_addresses_that_failed_moments_ago() {
     let pex = PexReactor::new(
         book.clone(),
         PexConfig {
-            ensure_peers_period: Duration::from_secs(60),
-            starved_ensure_peers_period: Duration::from_millis(50),
+            ensure_peers_period: Duration::from_millis(50),
             ..PexConfig::default()
         },
     );
@@ -890,7 +889,6 @@ async fn ensure_peers_skips_addresses_that_failed_moments_ago() {
     for a in &dead {
         book.add_address(a, a).unwrap();
     }
-    client.set_discovery_starved(true);
     client.start().await.unwrap();
     wait_for(|| dead.iter().all(|a| pex.attempts_to_dial(a) == 1)).await;
 
@@ -903,4 +901,85 @@ async fn ensure_peers_skips_addresses_that_failed_moments_ago() {
 
     client.stop();
     live.stop();
+}
+
+/// A starved node keeps many more dials in flight than the regular round
+/// budget (4 x max outbound): on mainnet about one address in a hundred
+/// answers, and fewer hold old blocks, so the dial rate decides how soon
+/// block sync finds a peer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_starved_node_keeps_more_dials_in_flight() {
+    // Listeners that accept and never answer the handshake: each dial
+    // stays in flight for the handshake timeout (3 s).
+    let mut silent = Vec::new();
+    let mut addrs = Vec::new();
+    for i in 0..40u8 {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let mut key = [91; 32];
+        key[0] = i;
+        let id = NodeKey::from_seed(&key).id();
+        addrs.push(p2p::NetAddress::with_id(id, [127, 0, 0, 1].into(), port));
+        silent.push(tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((s, _)) = l.accept().await {
+                held.push(s);
+            }
+        }));
+    }
+    let mut most = Vec::new();
+    for (seed, starved) in [(92u8, false), (93u8, true)] {
+        let key = NodeKey::from_seed(&[seed; 32]);
+        let info = NodeInfo {
+            protocol_version: ProtocolVersion {
+                p2p: 8,
+                block: 11,
+                app: 0,
+            },
+            network: "test-chain".into(),
+            version: "0.38.17".into(),
+            moniker: format!("node{seed}"),
+            ..NodeInfo::default()
+        };
+        let client = Switch::new(
+            SwitchConfig {
+                listen_address: Some("tcp://127.0.0.1:0".into()),
+                allow_duplicate_ip: true,
+                max_num_outbound_peers: 2,
+                ..SwitchConfig::default()
+            },
+            key,
+            info,
+        )
+        .unwrap();
+        client.add_reactor(Arc::new(Echo::default())).unwrap();
+        let book = Arc::new(AddrBook::new(None, false));
+        for a in &addrs {
+            book.add_address(a, a).unwrap();
+        }
+        let pex = PexReactor::new(
+            book.clone(),
+            PexConfig {
+                ensure_peers_period: Duration::from_millis(100),
+                starved_ensure_peers_period: Duration::from_millis(100),
+                ..PexConfig::default()
+            },
+        );
+        client.set_addr_book(book);
+        client.add_reactor(pex).unwrap();
+        client.set_discovery_starved(starved);
+        client.start().await.unwrap();
+        let mut peak = 0;
+        for _ in 0..20 {
+            peak = peak.max(client.num_peers().2);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        most.push(peak);
+        client.stop();
+    }
+    assert!(most[0] <= 8, "{most:?}");
+    assert!(most[1] >= 32, "{most:?}");
+    for s in silent {
+        s.abort();
+    }
 }

@@ -38,6 +38,10 @@ const BIAS_TO_SELECT_NEW_PEERS: usize = 30;
 /// Ban duration for misbehaving peers.
 pub const DEFAULT_BAN_TIME: Duration = Duration::from_secs(24 * 3600);
 const MIN_TIME_BETWEEN_DIALS: Duration = Duration::from_secs(30);
+/// Dials a starved node keeps in flight (not in Go). Most mainnet
+/// addresses do not answer: a dial to one costs a 1 s timeout, so this is
+/// about how many addresses a starved node tries per second.
+const STARVED_MAX_DIALING: usize = 64;
 /// Reactor queue size (`ReactorIncomingMessageQueueSize`).
 pub const REACTOR_INCOMING_MESSAGE_QUEUE_SIZE: usize = 10;
 const NAME: &str = "PEX";
@@ -321,9 +325,20 @@ impl PexReactor {
     async fn ensure_peers(self: &Arc<Self>, sw: &Switch, period_elapsed: bool) {
         let (out, inbound, dial) = sw.num_peers();
         let max_out = sw.max_num_outbound_peers();
-        if max_out <= out + dial {
-            return;
-        }
+        // A starved node dials more addresses at once, and keeps dialing
+        // up to twice the outbound limit: block sync replaces the peers
+        // that cannot serve it.
+        let budget = if sw.discovery_starved() {
+            if out >= 2 * max_out {
+                return;
+            }
+            STARVED_MAX_DIALING.saturating_sub(dial)
+        } else {
+            if max_out <= out + dial {
+                return;
+            }
+            max_out * 4
+        };
         // While block-syncing, peers that hold the blocks come first and
         // those that pruned them are left out. The round's budget goes to
         // addresses it may dial now: not those connected or being dialed,
@@ -340,7 +355,7 @@ impl PexReactor {
                         .1
                         .is_none_or(|t| t.elapsed() >= MIN_TIME_BETWEEN_DIALS)
             })
-            .take(max_out * 4)
+            .take(budget)
             .collect();
         let dialed = candidates.len();
         for addr in candidates {
@@ -357,7 +372,7 @@ impl PexReactor {
         // moments ago): look for addresses however full the book is (not in
         // Go). The seeds are consulted on the regular period only, not on
         // the short rounds of a starved node.
-        let nothing_to_dial = dialed == 0 && self.book.wanted_height() > 0;
+        let nothing_to_dial = budget > 0 && dialed == 0 && self.book.wanted_height() > 0;
         if self.book.need_more_addrs() {
             self.book.reinstate_bad_peers();
         }
