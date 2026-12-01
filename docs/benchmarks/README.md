@@ -13,6 +13,10 @@ These runs compare celestia-rs with Go celestia-app v11.0.0 on paired cloud VMs.
 
 See the [summary charts](https://celestiaorg.github.io/celestia-rs/#benchmarks) and [hardware requirements](../hardware.md) for operator-facing results.
 
+## Block sync from genesis
+
+- [Total time, December 2026](genesis-sync-time-2026-12.md) measures one node syncing mainnet from genesis over P2P and projects the time to the tip.
+
 ## Replay, storage, and memory
 
 - [Replay and full-node benchmarks](replay-and-node-benchmarks.md) covers the Mac Mini M4 comparisons, Linux reruns, application-state disk usage, and proposal pipeline tuning. It includes [reproduction commands](replay-and-node-benchmarks.md#reproduce-mac-mini-or-any-machine).
