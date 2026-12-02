@@ -2,10 +2,11 @@
 
 ## Mainnet operator benchmarks
 
-These runs compare celestia-rs with Go celestia-app v11.0.0 on paired cloud VMs. The DA bridge runs also use Go celestia-node v0.36.0.
+These runs compare celestia-rs with Go celestia-app v11 on paired cloud VMs. The DA bridge runs also use Go celestia-node v0.36.0.
 
 | Report | What it measures |
 | --- | --- |
+| [Disk usage by component, December 2](operator-disk-2026-12-02.md) | Node-home disk use at three common heights, by component, with identical and with default pruning, plus executable sizes. |
 | [State sync and DA bridge, November 26](operator-sync-2026-11-26.md) | Time to a verified tip, plus memory, CPU, and disk with both bridges serving the same reads. |
 | [1,000-block consensus runs, November 26](operator-block-range-2026-11-26.md) | Snapshot discovery and restore, peak memory, and final node-home size on 32-vCPU VMs. |
 | [First operator sync runs, November 25](operator-sync-2026-11-25.md) | Earlier sync and DA pairs, including failed attempts and the reasons they were excluded. |
