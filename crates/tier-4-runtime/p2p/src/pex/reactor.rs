@@ -28,6 +28,9 @@ const MAX_ADDRESS_SIZE: usize = 256;
 pub const MAX_MSG_SIZE: usize = MAX_ADDRESS_SIZE * MAX_GET_SELECTION;
 /// Default `ensurePeers` period.
 pub const DEFAULT_ENSURE_PEERS_PERIOD: Duration = Duration::from_secs(10);
+/// Default `ensurePeers` period while a reactor lacks useful peers (not in
+/// Go; see [`Switch::set_discovery_starved`]).
+pub const DEFAULT_STARVED_ENSURE_PEERS_PERIOD: Duration = Duration::from_secs(2);
 const MIN_TIME_BETWEEN_CRAWLS: Duration = Duration::from_secs(120);
 const CRAWL_PEER_PERIOD: Duration = Duration::from_secs(30);
 const MAX_ATTEMPTS_TO_DIAL: usize = 8;
@@ -35,6 +38,10 @@ const BIAS_TO_SELECT_NEW_PEERS: usize = 30;
 /// Ban duration for misbehaving peers.
 pub const DEFAULT_BAN_TIME: Duration = Duration::from_secs(24 * 3600);
 const MIN_TIME_BETWEEN_DIALS: Duration = Duration::from_secs(30);
+/// Dials a starved node keeps in flight (not in Go). Most mainnet
+/// addresses do not answer: a dial to one costs a 1 s timeout, so this is
+/// about how many addresses a starved node tries per second.
+const STARVED_MAX_DIALING: usize = 64;
 /// Reactor queue size (`ReactorIncomingMessageQueueSize`).
 pub const REACTOR_INCOMING_MESSAGE_QUEUE_SIZE: usize = 10;
 const NAME: &str = "PEX";
@@ -50,6 +57,10 @@ pub struct PexConfig {
     pub seeds: Vec<String>,
     /// `ensurePeers` period (tests shorten it).
     pub ensure_peers_period: Duration,
+    /// `ensurePeers` period while the switch reports that a reactor lacks
+    /// useful peers. These extra rounds dial only; address requests keep
+    /// the regular period, which Go peers enforce.
+    pub starved_ensure_peers_period: Duration,
 }
 
 impl Default for PexConfig {
@@ -59,6 +70,7 @@ impl Default for PexConfig {
             seed_disconnect_wait_period: Duration::from_secs(28 * 3600),
             seeds: Vec::new(),
             ensure_peers_period: DEFAULT_ENSURE_PEERS_PERIOD,
+            starved_ensure_peers_period: DEFAULT_STARVED_ENSURE_PEERS_PERIOD,
         }
     }
 }
@@ -96,6 +108,9 @@ pub struct PexReactor {
     stats: Mutex<PexStats>,
     ensure_peers: Notify,
     quit: watch::Sender<bool>,
+    /// Serializes the outbound-limit check after a successful dial, so
+    /// that dials completing together trim only the excess.
+    outbound_check: Mutex<()>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -113,6 +128,7 @@ impl PexReactor {
             state: Mutex::new(State::default()),
             stats: Mutex::new(PexStats::default()),
             ensure_peers: Notify::new(),
+            outbound_check: Mutex::new(()),
             quit: watch::channel(false).0,
         })
     }
@@ -273,6 +289,7 @@ impl PexReactor {
                 lock(&self.state)
                     .attempts_to_dial
                     .remove(&addr.dial_string());
+                self.enforce_outbound_ceiling(sw, addr);
                 Ok(())
             }
             Err(SwitchError::CurrentlyDialingOrExistingAddress(a)) => {
@@ -291,6 +308,20 @@ impl PexReactor {
                     .insert(addr.dial_string(), (attempts + 1, Instant::now()));
                 Err(format!("dialing failed (attempts: {}): {e}", attempts + 1))
             }
+        }
+    }
+
+    /// Drops the peer just dialed at `addr` if the node now has more than
+    /// twice its outbound limit (not in Go). A starved node keeps many
+    /// dials in flight at once because most addresses do not answer; if
+    /// more of them succeed than the limit allows, the excess goes.
+    fn enforce_outbound_ceiling(&self, sw: &Switch, addr: &NetAddress) {
+        let _serial = lock(&self.outbound_check);
+        if sw.num_peers().0 <= 2 * sw.max_num_outbound_peers() {
+            return;
+        }
+        if let Some(peer) = addr.id.and_then(|id| sw.get_peer(&id)) {
+            sw.evict_peer(&peer, "above the outbound peer limit", Duration::ZERO);
         }
     }
 
@@ -313,20 +344,40 @@ impl PexReactor {
     async fn ensure_peers(self: &Arc<Self>, sw: &Switch, period_elapsed: bool) {
         let (out, inbound, dial) = sw.num_peers();
         let max_out = sw.max_num_outbound_peers();
-        if max_out <= out + dial {
-            return;
-        }
-        // While block-syncing, peers that hold the blocks come first and
-        // those that pruned them are left out.
-        let book = self.book.dial_selection();
-        let book_empty = book.is_empty();
-        let max_dials = (max_out * 4).min(book.len());
-        let mut dialed = 0usize;
-        for addr in book.into_iter().take(max_dials) {
-            if sw.is_dialing_or_existing_address(&addr) || sw.is_backing_off(&addr) {
-                continue;
+        // A starved node dials more addresses at once, and keeps dialing
+        // up to twice the outbound limit: block sync replaces the peers
+        // that cannot serve it.
+        let budget = if sw.discovery_starved() {
+            if out >= 2 * max_out {
+                return;
             }
-            dialed += 1;
+            STARVED_MAX_DIALING.saturating_sub(dial)
+        } else {
+            if max_out <= out + dial {
+                return;
+            }
+            max_out * 4
+        };
+        // While block-syncing, peers that hold the blocks come first and
+        // those that pruned them are left out. The round's budget goes to
+        // addresses it may dial now: not those connected or being dialed,
+        // nor those that failed moments ago.
+        let selection = self.book.dial_selection();
+        let book_empty = selection.is_empty();
+        let candidates: Vec<NetAddress> = selection
+            .into_iter()
+            .filter(|a| {
+                !sw.is_dialing_or_existing_address(a)
+                    && !sw.is_backing_off(a)
+                    && self
+                        .dial_attempts_info(a)
+                        .1
+                        .is_none_or(|t| t.elapsed() >= MIN_TIME_BETWEEN_DIALS)
+            })
+            .take(budget)
+            .collect();
+        let dialed = candidates.len();
+        for addr in candidates {
             let me = self.clone();
             let sw = sw.clone();
             tokio::spawn(async move {
@@ -335,14 +386,16 @@ impl PexReactor {
                 }
             });
         }
-        // Block-syncing with nothing new to dial (for example, every known
-        // peer that is not connected pruned the blocks it needs): look for
-        // addresses however full the book is (not in Go).
-        let starved = dialed == 0 && self.book.wanted_height() > 0;
+        // Block-syncing with nothing to dial now (for example, every known
+        // peer that is not connected pruned the blocks it needs, or failed
+        // moments ago): look for addresses however full the book is (not in
+        // Go). The seeds are consulted on the regular period only, not on
+        // the short rounds of a starved node.
+        let nothing_to_dial = budget > 0 && dialed == 0 && self.book.wanted_height() > 0;
         if self.book.need_more_addrs() {
             self.book.reinstate_bad_peers();
         }
-        let need_more = self.book.need_more_addrs() || starved;
+        let need_more = self.book.need_more_addrs() || nothing_to_dial;
         if need_more {
             let peers = sw.peers();
             if !peers.is_empty() && period_elapsed {
@@ -355,7 +408,7 @@ impl PexReactor {
         // Consult seeds on the periodic tick while disconnected.
         if (period_elapsed && out + inbound == 0)
             || (self.book.need_more_addrs() && book_empty)
-            || starved
+            || (period_elapsed && nothing_to_dial)
         {
             self.dial_seeds(sw).await;
         }
@@ -374,17 +427,22 @@ impl PexReactor {
                 _ = quit.changed() => return,
             }
         }
+        let starved_notify = sw.discovery_starved_notify();
         drop(sw);
         let mut tick = tokio::time::interval_at(Instant::now() + period, period);
+        let short = self.config.starved_ensure_peers_period.min(period);
         let mut first = true;
         loop {
             let elapsed = if first {
                 first = false;
                 true
             } else {
+                let starved = self.switch().is_some_and(|sw| sw.discovery_starved());
                 tokio::select! {
                     _ = tick.tick() => true,
                     () = self.ensure_peers.notified() => false,
+                    () = tokio::time::sleep(short), if starved => false,
+                    () = starved_notify.notified() => false,
                     _ = quit.changed() => return,
                 }
             };
@@ -519,7 +577,10 @@ impl Reactor for PexReactor {
 
     fn add_peer(&self, peer: &Arc<Peer>) {
         if peer.is_outbound() {
-            if self.book.need_more_addrs() {
+            // A starved node asks anyway: a full book may hold no address
+            // worth dialing.
+            if self.book.need_more_addrs() || self.switch().is_some_and(|sw| sw.discovery_starved())
+            {
                 self.request_addrs(peer);
             }
         } else {

@@ -170,6 +170,9 @@ struct Inner {
     quit: watch::Sender<bool>,
     our_addr: RwLock<Option<NetAddress>>,
     peer_filters: RwLock<Vec<PeerFilter>>,
+    /// A reactor lacks useful peers (see [`Switch::set_discovery_starved`]).
+    discovery_starved: AtomicBool,
+    starved_notify: Arc<tokio::sync::Notify>,
 }
 
 /// A peer filter run before a peer is added (Go's `PeerFilterFunc`).
@@ -298,6 +301,8 @@ impl Switch {
                 quit: watch::channel(false).0,
                 our_addr: RwLock::new(None),
                 peer_filters: RwLock::new(Vec::new()),
+                discovery_starved: AtomicBool::new(false),
+                starved_notify: Arc::new(tokio::sync::Notify::new()),
             }),
         })
     }
@@ -1043,6 +1048,29 @@ impl Switch {
         }
         tracing::debug!(%addr, "Failed to reconnect to peer. Giving up");
         done(self);
+    }
+
+    /// Tells peer discovery whether a reactor lacks peers it can use (not
+    /// in Go): block sync sets it while too few peers hold the blocks it
+    /// needs. PEX then looks for peers on its short period and asks new
+    /// peers for addresses even when its book is full.
+    pub fn set_discovery_starved(&self, starved: bool) {
+        let was = self.inner.discovery_starved.swap(starved, Ordering::SeqCst);
+        if starved && !was {
+            self.inner.starved_notify.notify_one();
+        }
+    }
+
+    /// See [`Self::set_discovery_starved`].
+    #[must_use]
+    pub fn discovery_starved(&self) -> bool {
+        self.inner.discovery_starved.load(Ordering::SeqCst)
+    }
+
+    /// Notified when [`Self::discovery_starved`] becomes true.
+    #[must_use]
+    pub fn discovery_starved_notify(&self) -> Arc<tokio::sync::Notify> {
+        self.inner.starved_notify.clone()
     }
 
     /// Mark a peer good in the address book (`MarkPeerAsGood`).

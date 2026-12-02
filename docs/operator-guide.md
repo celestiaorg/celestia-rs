@@ -1248,9 +1248,13 @@ celestia-rs init genesis-sync --network mainnet --home "$H"
 celestia-rs start --home "$H"
 ```
 
-At least one connected peer must retain the next block. If discovery finds
-only pruned peers, pass `--p2p.persistent_peers "$ARCHIVE_PEERS"` to `start`,
-with `ARCHIVE_PEERS` set to a comma-separated list of archive peers in
+At least one connected peer must retain the next block. Few public
+mainnet peers keep old blocks. While fewer than four connected peers hold
+the next block, the node replaces the peers that pruned it, keeps up to 64
+dials in flight, and asks each new peer for addresses. If no block
+arrives for several minutes, pass
+`--p2p.persistent_peers "$ARCHIVE_PEERS"` to `start`, with
+`ARCHIVE_PEERS` set to a comma-separated list of archive peers in
 `id@host:port` format. To resume, run `start` again with the same home.
 For a bounded check, add `--stop-at-height 120000`. Header 120,000 commits
 the application's result for block 119,999.

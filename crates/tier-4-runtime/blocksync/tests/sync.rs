@@ -337,6 +337,8 @@ struct Net {
     ranges: Mutex<Vec<(String, String, i64, i64)>>,
     /// `(node, height)`: the heights block sync said it needs.
     wanted: Mutex<Vec<(String, i64)>>,
+    /// `(node, starved)` reported to peer discovery.
+    starved: Mutex<Vec<(String, bool)>>,
 }
 
 struct Endpoint {
@@ -399,6 +401,13 @@ impl Network for Endpoint {
             .lock()
             .unwrap()
             .push((self.me.clone(), height));
+    }
+    fn discovery_starved(&self, starved: bool) {
+        self.net
+            .starved
+            .lock()
+            .unwrap()
+            .push((self.me.clone(), starved));
     }
 }
 
@@ -1053,4 +1062,29 @@ fn phase_timings_cover_every_synced_block() {
     assert!(t.apply > std::time::Duration::ZERO);
     assert!(t.verify_commit > std::time::Duration::ZERO);
     assert!(t.total() >= t.apply);
+}
+
+/// Block sync tells peer discovery that it lacks serving peers (here it
+/// has one, below `MIN_SERVING_PEERS`), and that it needs none once it
+/// stops.
+#[test]
+fn reports_a_lack_of_serving_peers_to_discovery() {
+    let (g, server, _) = chain(30, 0);
+    let mut client = open_node(&g, TestApp::default());
+    let net = Arc::new(Net::default());
+    reactor_for(&server, "server", &net);
+    let rc = reactor_for(&client, "client", &net);
+    connect(&net, "server", "client");
+    let out = sync(&mut client, &rc);
+    assert_eq!(out.state.last_block_height, 29);
+    let starved: Vec<bool> = net
+        .starved
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(n, _)| n == "client")
+        .map(|(_, s)| *s)
+        .collect();
+    assert_eq!(starved.first(), Some(&true), "{starved:?}");
+    assert_eq!(starved.last(), Some(&false), "{starved:?}");
 }
