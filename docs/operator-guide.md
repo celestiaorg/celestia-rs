@@ -1255,6 +1255,15 @@ with `ARCHIVE_PEERS` set to a comma-separated list of archive peers in
 For a bounded check, add `--stop-at-height 120000`. Header 120,000 commits
 the application's result for block 119,999.
 
+The address book (`config/addrbook.json`) records the block range that
+each peer reports. While the node block-syncs, it dials the peers that
+hold its next block first. It does not dial peers that pruned that block
+until it reaches their base, so near the tip the pruned peers serve
+again. A restart thus goes back to the archive peers that the node found
+before. On 2026-12-01 a restarted home got its first block in 6 s with
+this record, and in 86 s without it. Keep `addrbook.json` when you
+restart a node that is still catching up.
+
 On a VM, `scripts/mainnet-genesis-blocksync.sh [stop-height]` initializes
 the home on its first run and uses its configured peers. Set `ARCHIVE_PEERS`
 to override its persistent peers. To retain every block for other nodes,
