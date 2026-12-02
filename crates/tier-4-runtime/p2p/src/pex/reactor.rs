@@ -108,6 +108,9 @@ pub struct PexReactor {
     stats: Mutex<PexStats>,
     ensure_peers: Notify,
     quit: watch::Sender<bool>,
+    /// Serializes the outbound-limit check after a successful dial, so
+    /// that dials completing together trim only the excess.
+    outbound_check: Mutex<()>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -125,6 +128,7 @@ impl PexReactor {
             state: Mutex::new(State::default()),
             stats: Mutex::new(PexStats::default()),
             ensure_peers: Notify::new(),
+            outbound_check: Mutex::new(()),
             quit: watch::channel(false).0,
         })
     }
@@ -285,6 +289,7 @@ impl PexReactor {
                 lock(&self.state)
                     .attempts_to_dial
                     .remove(&addr.dial_string());
+                self.enforce_outbound_ceiling(sw, addr);
                 Ok(())
             }
             Err(SwitchError::CurrentlyDialingOrExistingAddress(a)) => {
@@ -303,6 +308,20 @@ impl PexReactor {
                     .insert(addr.dial_string(), (attempts + 1, Instant::now()));
                 Err(format!("dialing failed (attempts: {}): {e}", attempts + 1))
             }
+        }
+    }
+
+    /// Drops the peer just dialed at `addr` if the node now has more than
+    /// twice its outbound limit (not in Go). A starved node keeps many
+    /// dials in flight at once because most addresses do not answer; if
+    /// more of them succeed than the limit allows, the excess goes.
+    fn enforce_outbound_ceiling(&self, sw: &Switch, addr: &NetAddress) {
+        let _serial = lock(&self.outbound_check);
+        if sw.num_peers().0 <= 2 * sw.max_num_outbound_peers() {
+            return;
+        }
+        if let Some(peer) = addr.id.and_then(|id| sw.get_peer(&id)) {
+            sw.evict_peer(&peer, "above the outbound peer limit", Duration::ZERO);
         }
     }
 

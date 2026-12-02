@@ -907,6 +907,69 @@ async fn ensure_peers_skips_addresses_that_failed_moments_ago() {
 /// budget (4 x max outbound): on mainnet about one address in a hundred
 /// answers, and fewer hold old blocks, so the dial rate decides how soon
 /// block sync finds a peer.
+/// The extra dials of a starved node do not leave it with more outbound
+/// peers than twice the limit, even when every dial succeeds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_starved_node_keeps_at_most_twice_the_outbound_limit() {
+    let mut peers = Vec::new();
+    for i in 0..12u8 {
+        let (sw, _) = echo_node(110 + i, vec![]);
+        sw.start().await.unwrap();
+        peers.push(sw);
+    }
+    let key = NodeKey::from_seed(&[109; 32]);
+    let info = NodeInfo {
+        protocol_version: ProtocolVersion {
+            p2p: 8,
+            block: 11,
+            app: 0,
+        },
+        network: "test-chain".into(),
+        version: "0.38.17".into(),
+        moniker: "node109".into(),
+        ..NodeInfo::default()
+    };
+    let client = Switch::new(
+        SwitchConfig {
+            listen_address: Some("tcp://127.0.0.1:0".into()),
+            allow_duplicate_ip: true,
+            max_num_outbound_peers: 2,
+            ..SwitchConfig::default()
+        },
+        key,
+        info,
+    )
+    .unwrap();
+    client.add_reactor(Arc::new(Echo::default())).unwrap();
+    let book = Arc::new(AddrBook::new(None, false));
+    for p in &peers {
+        let a = p.net_address().unwrap();
+        book.add_address(&a, &a).unwrap();
+    }
+    let pex = PexReactor::new(
+        book.clone(),
+        PexConfig {
+            ensure_peers_period: Duration::from_millis(100),
+            starved_ensure_peers_period: Duration::from_millis(100),
+            ..PexConfig::default()
+        },
+    );
+    client.set_addr_book(book);
+    client.add_reactor(pex).unwrap();
+    client.set_discovery_starved(true);
+    client.start().await.unwrap();
+    wait_for(|| client.num_peers().0 >= 4).await;
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let out = client.num_peers().0;
+        assert!(out <= 4, "{out} outbound peers, limit 2 (4 while starved)");
+    }
+    client.stop();
+    for p in &peers {
+        p.stop();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_starved_node_keeps_more_dials_in_flight() {
     // Listeners that accept and never answer the handshake: each dial
