@@ -251,7 +251,9 @@ impl Out {
             Self::Plain(w) => w,
             Self::Zstd(w) => w.finish()?,
         };
-        w.into_inner().map_err(std::io::IntoInnerError::into_error)?.sync_all()?;
+        w.into_inner()
+            .map_err(std::io::IntoInnerError::into_error)?
+            .sync_all()?;
         Ok(())
     }
 }
