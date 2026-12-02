@@ -134,9 +134,10 @@ impl Network for WeakSwitch {
 /// the committed data root.
 ///
 /// The check must depend on the block alone. Block sync may run it on
-/// another thread ahead of the state checks of that block (for a block
-/// whose commit verified with the expected validator set), and uses the
-/// result only when every check before it has passed.
+/// another thread ahead of the state checks of that block, also before
+/// the block's commit is verified, and uses the result only when every
+/// check before it has passed. A peer can thus make a node run one check
+/// for a block with a bad commit, after which the peer is banned.
 pub trait CommittedDataCheck: Send + Sync + std::fmt::Debug {
     /// The data check of `block`, or `None` to ask the app.
     fn check(&self, block: &Block) -> Option<Result<(), String>>;
