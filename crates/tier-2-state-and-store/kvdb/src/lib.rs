@@ -35,7 +35,7 @@ use redb::TableDefinition;
 #[cfg(feature = "rocksdb")]
 mod rocks;
 #[cfg(feature = "rocksdb")]
-pub use rocks::{RocksBackend, RocksOptions};
+pub use rocks::{MIN_BLOB_SIZE, RocksBackend, RocksOptions};
 
 /// Flushes every RocksDB still open and waits for its background work to stop
 /// before process exit (see `rocks::close_all`); 0 without the `rocksdb` feature.
@@ -673,6 +673,16 @@ fn rocks_options(name: &str, options: &DbOptions) -> RocksOptions {
             compact_on_deletion: false,
             ..rocks
         }
+    } else if name == "blockstore" {
+        // Block parts (64 KiB) are most of the bytes, and every block is
+        // deleted by pruning some `min-retain-blocks` later. In the LSM
+        // tree each part was rewritten at every level on its way down:
+        // a write/prune soak of 3.8 MiB blocks with 3,000 kept wrote
+        // 6.5 bytes per byte saved. In blob files it is written once.
+        RocksOptions {
+            blob_files: true,
+            ..rocks
+        }
     } else {
         rocks
     }
@@ -874,6 +884,81 @@ mod tests {
         iter.map(Result::unwrap).collect()
     }
 
+    fn blob_files(dir: &std::path::Path) -> usize {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|x| x == "blob")
+            })
+            .count()
+    }
+
+    #[cfg(feature = "rocksdb")]
+    #[test]
+    fn block_store_keeps_large_values_in_blob_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = DbOptions::default();
+        assert!(rocks_options("blockstore", &opts).blob_files);
+        for name in ["application", "state", "evidence"] {
+            assert!(!rocks_options(name, &opts).blob_files, "{name}");
+        }
+        let path = BackendKind::RocksDb.db_path(dir.path(), "blockstore");
+        let db = RocksBackend::open(&path, rocks_options("blockstore", &opts)).unwrap();
+        let mut batch = WriteBatch::new();
+        batch.put(b"P:1:0".to_vec(), vec![7; 64 << 10]);
+        batch.put(b"H:1".to_vec(), vec![1; 100]);
+        db.write(batch).unwrap();
+        db.compact().unwrap();
+        assert!(blob_files(&path) > 0, "no blob file");
+        assert_eq!(db.get(b"P:1:0").unwrap(), Some(vec![7; 64 << 10]));
+        drop(db);
+        // a binary without blob files configured reads them (downgrade)
+        let db = RocksBackend::open(&path, RocksOptions::default()).unwrap();
+        assert_eq!(db.get(b"P:1:0").unwrap(), Some(vec![7; 64 << 10]));
+        assert_eq!(db.get(b"H:1").unwrap(), Some(vec![1; 100]));
+    }
+
+    #[cfg(feature = "rocksdb")]
+    #[test]
+    fn blob_files_of_deleted_values_are_removed() {
+        // Pruning deletes the oldest heights; once compaction drops their
+        // keys, blob files holding only deleted values go away.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bs");
+        let db =
+            RocksBackend::open(&path, rocks_options("blockstore", &DbOptions::default())).unwrap();
+        for h in 0..8u32 {
+            let mut batch = WriteBatch::new();
+            for i in 0..16u32 {
+                batch.put(
+                    format!("P:{h}:{i}").into_bytes(),
+                    vec![u8::try_from(h).unwrap(); 64 << 10],
+                );
+            }
+            db.write(batch).unwrap();
+            db.compact().unwrap();
+        }
+        let before = blob_files(&path);
+        let mut batch = WriteBatch::new();
+        for h in 0..7u32 {
+            for i in 0..16u32 {
+                batch.delete(format!("P:{h}:{i}").into_bytes());
+            }
+        }
+        db.write(batch).unwrap();
+        db.compact().unwrap();
+        assert!(
+            blob_files(&path) < before,
+            "{} of {before} blob files left",
+            blob_files(&path)
+        );
+        assert_eq!(db.get(b"P:7:15").unwrap(), Some(vec![7; 64 << 10]));
+    }
+
     fn exercise(backend: &dyn KvBackend) {
         let mut batch = WriteBatch::new();
         for k in [b"a1", b"a2", b"b1", b"b2", b"c1"] {
@@ -929,13 +1014,15 @@ mod tests {
         assert!(!app.compact_on_deletion);
         assert_eq!(app.block_cache_size, 64 << 20);
         assert!(app.sync_writes);
-        // The other databases keep the defaults.
+        // The other databases keep the defaults, but for the block
+        // store's blob files.
         for name in ["state", "blockstore", "evidence"] {
             let rocks = super::rocks_options(name, &options);
             assert_eq!(
                 rocks,
                 RocksOptions {
                     block_cache_size: 64 << 20,
+                    blob_files: name == "blockstore",
                     ..RocksOptions::default()
                 },
                 "{name}"
