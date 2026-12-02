@@ -14,6 +14,7 @@ pub mod fibre;
 pub mod follow;
 mod follow_receipts;
 pub mod genesis;
+pub mod hybrid;
 pub mod init;
 pub mod keys;
 pub mod local;

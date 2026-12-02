@@ -1234,6 +1234,7 @@ dependencies = [
  "celestia-grpc",
  "celestia-proto 0.0.1",
  "celestia-types",
+ "changeset",
  "clap",
  "consensus",
  "crypto",
@@ -1310,6 +1311,7 @@ dependencies = [
  "x-valaddr",
  "x509-parser 0.18.1",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
@@ -1418,6 +1420,17 @@ name = "chacha8rand"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6cdfe312a490977049cd14af9af1e893bbc1bd94b489265801564921dd04f92d"
+
+[[package]]
+name = "changeset"
+version = "0.0.1"
+dependencies = [
+ "crc",
+ "hex",
+ "multistore",
+ "tempfile",
+ "zstd",
+]
 
 [[package]]
 name = "chrono"

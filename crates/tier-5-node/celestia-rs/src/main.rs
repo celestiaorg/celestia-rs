@@ -235,6 +235,98 @@ enum Cmd {
     /// CometBFT helpers.
     #[command(subcommand, alias = "tendermint")]
     Comet(CometCmd),
+    /// Genesis sync from verified changesets (celestia-app ADR 034):
+    /// verify headers, replay a changeset bundle into the application
+    /// database, then bootstrap CometBFT at its height.
+    #[command(subcommand)]
+    HybridSync(HybridCmd),
+}
+
+#[derive(Subcommand, Debug)]
+enum HybridCmd {
+    /// Verify the header chain down from one trusted header and write
+    /// expected.tsv (the trusted app hash after each height).
+    Headers {
+        /// RPC servers to read headers from (comma-separated or repeated;
+        /// none is trusted).
+        #[arg(long, required = true)]
+        rpc: Vec<String>,
+        /// First row: the state after this height.
+        #[arg(long, default_value_t = 1)]
+        from: i64,
+        /// Last row: the state after this height.
+        #[arg(long)]
+        to: i64,
+        /// Output file (`.zst` is compressed).
+        #[arg(long)]
+        out: PathBuf,
+        /// Height of the trusted header the walk starts from (above
+        /// `--to`; e.g. your state sync trust height).
+        #[arg(long)]
+        trust_height: i64,
+        /// Hash of that header (hex), from sources you trust. It is the
+        /// only trusted input.
+        #[arg(long)]
+        trust_hash: String,
+        /// Heights verified per temporary file.
+        #[arg(long, default_value_t = 100_000)]
+        window: i64,
+        /// Concurrent RPC requests.
+        #[arg(long, default_value_t = 16)]
+        parallel: usize,
+    },
+    /// Replay a changeset bundle into the application database, checking
+    /// every height's app hash against expected.tsv. Resumes from the
+    /// database's height.
+    Apply {
+        /// Changeset bundle directory (`cs-<height>.bin[.zst]` files).
+        #[arg(long)]
+        changesets: PathBuf,
+        /// expected.tsv verified for this home's chain (`hybrid-sync
+        /// headers` or celestia-app's `fshdr`). Produce it yourself; never
+        /// download one.
+        #[arg(long)]
+        expected: PathBuf,
+        /// Last height to apply (0: as far as the bundle and expected.tsv go).
+        #[arg(long, default_value_t = 0)]
+        to: i64,
+        /// Delete old versions after every this many heights (0: keep all).
+        #[arg(long, default_value_t = 1000)]
+        prune_interval: u64,
+        /// Log progress every this many heights.
+        #[arg(long, default_value_t = 10_000)]
+        progress: i64,
+        /// DANGEROUS: apply heights without a trusted app hash, checked
+        /// against the recorded hash only (synthetic input). The result is
+        /// not verified.
+        #[arg(long)]
+        allow_unverified: bool,
+    },
+    /// Write the CometBFT state and seen commit at the application's
+    /// height from light-client-verified data, as state sync does.
+    /// `celestia-rs start` then block syncs from the next height.
+    Bootstrap {
+        /// RPC servers for the light client (default: config.toml
+        /// `statesync.rpc_servers`; none is trusted).
+        #[arg(long)]
+        rpc: Vec<String>,
+        /// Take the trust root at the application's height from the
+        /// expected.tsv that `apply` used (no trusting period applies).
+        #[arg(long, conflicts_with_all = ["trust_height", "trust_hash"])]
+        expected: Option<PathBuf>,
+        /// Light client trusted height (default: config.toml
+        /// `statesync.trust_height`).
+        #[arg(long)]
+        trust_height: Option<i64>,
+        /// Light client trusted header hash, hex (default: config.toml
+        /// `statesync.trust_hash`).
+        #[arg(long)]
+        trust_hash: Option<String>,
+        /// Trusting period in hours (default: config.toml
+        /// `statesync.trust_period`).
+        #[arg(long)]
+        trust_period_hours: Option<i64>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -1286,6 +1378,122 @@ async fn dispatch(cli: Cli, home: PathBuf) -> anyhow::Result<()> {
             Ok(())
         }
         Cmd::Comet(cmd) => comet_cmd(&home, cmd),
+        Cmd::HybridSync(cmd) => hybrid_cmd(&home, cmd),
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn hybrid_cmd(home: &Path, cmd: HybridCmd) -> anyhow::Result<()> {
+    use celestia_rs::hybrid;
+    let hex_arg = |name: &str, s: &str| ::hex::decode(s.trim()).map_err(|e| anyhow!("{name}: {e}"));
+    match cmd {
+        HybridCmd::Headers {
+            rpc,
+            from,
+            to,
+            out,
+            trust_height,
+            trust_hash,
+            window,
+            parallel,
+        } => {
+            let chain_id = celestia_rs::node::load_genesis(home)?.chain_id;
+            let anchor = hybrid::Anchor {
+                height: trust_height,
+                hash: hex_arg("--trust-hash", &trust_hash)?,
+            };
+            hybrid::headers(&hybrid::HeadersOptions {
+                chain_id,
+                rpc: hybrid::split_servers(&rpc),
+                anchor,
+                from,
+                to,
+                out,
+                window,
+                parallel,
+            })
+        }
+        HybridCmd::Apply {
+            changesets,
+            expected,
+            to,
+            prune_interval,
+            progress,
+            allow_unverified,
+        } => {
+            let s = hybrid::apply(
+                &hybrid::ApplyOptions {
+                    home: home.to_path_buf(),
+                    changesets,
+                    expected,
+                    to,
+                    prune_interval,
+                    allow_unverified,
+                    progress,
+                },
+                &app_options(home, None)?,
+            )?;
+            util::out(format!(
+                "application database at height {}: applied {} heights, verified against trusted headers: {}, recorded hash only: {}",
+                s.height, s.stats.applied, s.stats.verified, s.stats.recorded_only
+            ));
+            Ok(())
+        }
+        HybridCmd::Bootstrap {
+            rpc,
+            expected,
+            trust_height,
+            trust_hash,
+            trust_period_hours,
+        } => {
+            let files = ConfigFiles::load(home)?;
+            let mut servers = hybrid::split_servers(&rpc);
+            if servers.is_empty() {
+                servers = files.list(File::Config, "statesync.rpc_servers");
+            }
+            if servers.is_empty() {
+                bail!("need --rpc or config.toml statesync.rpc_servers");
+            }
+            let trust = if let Some(path) = expected {
+                hybrid::BootstrapTrust::Expected(path)
+            } else {
+                let height = trust_height
+                    .unwrap_or_else(|| files.int(File::Config, "statesync.trust_height"));
+                let hash = trust_hash
+                    .unwrap_or_else(|| files.string(File::Config, "statesync.trust_hash"));
+                if height <= 0 || hash.is_empty() {
+                    bail!(
+                        "need --expected, or --trust-height and --trust-hash (or config.toml [statesync])"
+                    );
+                }
+                let period = match trust_period_hours {
+                    Some(h) => h * 3600 * 1_000_000_000,
+                    None => {
+                        i64::try_from(files.duration_ms(File::Config, "statesync.trust_period"))
+                            .unwrap_or(i64::MAX / 1_000_000)
+                            * 1_000_000
+                    }
+                };
+                hybrid::BootstrapTrust::LightClient {
+                    height,
+                    hash: hex_arg("--trust-hash", &hash)?,
+                    period,
+                }
+            };
+            let height = hybrid::bootstrap(
+                &hybrid::BootstrapOptions {
+                    home: home.to_path_buf(),
+                    rpc: servers,
+                    trust,
+                },
+                app_options(home, None)?,
+            )?;
+            util::out(format!(
+                "bootstrapped CometBFT at height {height}; start the node to block sync from {}",
+                height + 1
+            ));
+            Ok(())
+        }
     }
 }
 

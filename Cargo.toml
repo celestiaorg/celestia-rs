@@ -21,6 +21,7 @@ members = [
     "crates/tier-1-protocol-types/shares",
     "crates/tier-1-protocol-types/square",
     "crates/tier-1-protocol-types/tendermint-types",
+    "crates/tier-2-state-and-store/changeset",
     "crates/tier-2-state-and-store/iavl",
     "crates/tier-2-state-and-store/ics23-proofs",
     "crates/tier-2-state-and-store/kvdb",
