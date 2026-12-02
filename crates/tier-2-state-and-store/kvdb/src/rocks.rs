@@ -18,6 +18,8 @@ use rocksdb::{
 use crate::{Error, KvBackend, KvIter, KvPair, Op, Result, StorageStats, WriteBatch, empty_range};
 
 /// Options for [`RocksBackend`].
+// Independent switches of RocksDB features.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RocksOptions {
     /// Shared LRU block cache in bytes (data, index and filter blocks).
@@ -43,6 +45,10 @@ pub struct RocksOptions {
     /// (RocksDB's integrated BlobDB): written once, not rewritten by every
     /// compaction; a blob file is deleted when none of its values is live.
     pub blob_files: bool,
+    /// Write flushed and compacted files with direct I/O (`O_DIRECT`),
+    /// where the directory supports it ([`direct_io_supported`]). The
+    /// write-ahead log keeps buffered I/O.
+    pub direct_io_for_flush_and_compaction: bool,
 }
 
 /// Smallest value [`RocksOptions::blob_files`] moves to a blob file.
@@ -58,6 +64,7 @@ impl Default for RocksOptions {
             compact_on_deletion: true,
             recycle_wal_files: 4,
             blob_files: false,
+            direct_io_for_flush_and_compaction: false,
         }
     }
 }
@@ -76,6 +83,7 @@ pub struct RocksBackend {
     path: PathBuf,
     options: RocksOptions,
     writes: AtomicU64,
+    direct_io: bool,
 }
 
 impl fmt::Debug for RocksBackend {
@@ -90,8 +98,19 @@ impl fmt::Debug for RocksBackend {
 impl RocksBackend {
     /// Opens (or creates) the database directory at `path`.
     pub fn open(path: impl AsRef<Path>, options: RocksOptions) -> Result<Self> {
+        Self::open_with_probe(path, options, direct_io_supported)
+    }
+
+    /// [`Self::open`] with `probe` deciding whether the database directory
+    /// supports direct I/O.
+    pub fn open_with_probe(
+        path: impl AsRef<Path>,
+        options: RocksOptions,
+        probe: impl FnOnce(&Path) -> bool,
+    ) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         std::fs::create_dir_all(&path).map_err(Error::new)?;
+        let direct_io = options.direct_io_for_flush_and_compaction && probe(&path);
         let cache = Cache::new_lru_cache(options.block_cache_size);
         let mut table = BlockBasedOptions::default();
         table.set_block_cache(&cache);
@@ -141,6 +160,7 @@ impl RocksBackend {
             // block data (blobs, signatures) does not compress
             opts.set_blob_compression_type(DBCompressionType::None);
         }
+        opts.set_use_direct_io_for_flush_and_compaction(direct_io);
         let db = Arc::new(DB::open(&opts, &path).map_err(Error::new)?);
         if let Ok(mut open) = OPEN.lock() {
             open.retain(|d| d.strong_count() > 0);
@@ -151,6 +171,7 @@ impl RocksBackend {
             path,
             options,
             writes: AtomicU64::new(0),
+            direct_io,
         })
     }
 
@@ -158,6 +179,12 @@ impl RocksBackend {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether flushes and compactions write with direct I/O.
+    #[must_use]
+    pub fn direct_io(&self) -> bool {
+        self.direct_io
     }
 
     /// Number of write batches committed through this handle.
@@ -364,5 +391,49 @@ impl Iterator for ChunkedRange {
             return Some(Err(e));
         }
         self.buf.pop_front().map(Ok)
+    }
+}
+
+/// Whether files in `dir` can be written with `O_DIRECT`: writes one
+/// aligned block to a probe file there and removes it. False where the
+/// file system refuses it (tmpfs before Linux 6.6, some overlay and network
+/// file systems) and on other systems than Linux.
+#[must_use]
+pub fn direct_io_supported(dir: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        const BLOCK: usize = 4096;
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        // A name of its own, created only if nothing is there, so the probe
+        // never truncates or removes a file it did not create.
+        let probe = dir.join(format!(
+            ".direct-io-probe-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let Ok(mut f) = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .custom_flags(libc::O_DIRECT)
+            .open(&probe)
+        else {
+            return false;
+        };
+        // an aligned block inside a larger buffer
+        let buf = vec![0u8; 2 * BLOCK];
+        let at = buf.as_ptr().align_offset(BLOCK);
+        let res = f
+            .write_all(&buf[at..at + BLOCK])
+            .and_then(|()| f.sync_all());
+        drop(f);
+        let _ = std::fs::remove_file(&probe);
+        res.is_ok()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = dir;
+        false
     }
 }

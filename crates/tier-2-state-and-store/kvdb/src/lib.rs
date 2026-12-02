@@ -35,7 +35,7 @@ use redb::TableDefinition;
 #[cfg(feature = "rocksdb")]
 mod rocks;
 #[cfg(feature = "rocksdb")]
-pub use rocks::{MIN_BLOB_SIZE, RocksBackend, RocksOptions};
+pub use rocks::{MIN_BLOB_SIZE, RocksBackend, RocksOptions, direct_io_supported};
 
 /// Flushes every RocksDB still open and waits for its background work to stop
 /// before process exit (see `rocks::close_all`); 0 without the `rocksdb` feature.
@@ -679,8 +679,16 @@ fn rocks_options(name: &str, options: &DbOptions) -> RocksOptions {
         // tree each part was rewritten at every level on its way down:
         // a write/prune soak of 3.8 MiB blocks with 3,000 kept wrote
         // 6.5 bytes per byte saved. In blob files it is written once.
+        //
+        // Through the page cache, flushing and compacting these files left
+        // dirty pages that each small fsync on the same file system (tx
+        // info, ABCI responses, state) then waited for: at mainnet height
+        // 4.15M (3.8 MiB blocks) those writes took 2.5-3.5 ms instead of
+        // under 1 ms. Direct I/O writes the files without dirtying the
+        // page cache. Reads stay buffered.
         RocksOptions {
             blob_files: true,
+            direct_io_for_flush_and_compaction: true,
             ..rocks
         }
     } else {
@@ -884,6 +892,83 @@ mod tests {
         iter.map(Result::unwrap).collect()
     }
 
+    /// Writes and compacts enough data for flushes and compactions to run,
+    /// then reads it back.
+    #[cfg(feature = "rocksdb")]
+    fn flush_and_compact(db: &RocksBackend) {
+        for round in 0..4u8 {
+            let mut batch = WriteBatch::new();
+            for i in 0..64u32 {
+                batch.put(format!("P:{round}:{i}").into_bytes(), vec![round; 64 << 10]);
+            }
+            db.write(batch).unwrap();
+            db.compact().unwrap();
+        }
+        assert_eq!(db.get(b"P:3:63").unwrap(), Some(vec![3; 64 << 10]));
+    }
+
+    #[cfg(feature = "rocksdb")]
+    #[test]
+    fn block_store_writes_its_files_with_direct_io_where_supported() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = DbOptions::default();
+        let bs = open_backend(dir.path(), "blockstore", &opts).unwrap();
+        drop(bs);
+        let path = BackendKind::RocksDb.db_path(dir.path(), "blockstore");
+        let db = RocksBackend::open(&path, rocks_options("blockstore", &opts)).unwrap();
+        assert_eq!(db.direct_io(), rocks::direct_io_supported(&path));
+        flush_and_compact(&db);
+        // the other databases keep buffered I/O (the app reads its
+        // compaction output through the page cache)
+        let app = RocksBackend::open(dir.path().join("app"), rocks_options("application", &opts))
+            .unwrap();
+        assert!(!app.direct_io());
+    }
+
+    #[cfg(all(feature = "rocksdb", target_os = "linux"))]
+    #[test]
+    fn direct_io_probe_reports_unusable_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!rocks::direct_io_supported(&dir.path().join("missing")));
+        // the probe leaves nothing behind
+        let _ = rocks::direct_io_supported(dir.path());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        // and does not touch a file that was there
+        let kept = dir.path().join(".direct-io-probe");
+        std::fs::write(&kept, b"keep").unwrap();
+        let _ = rocks::direct_io_supported(dir.path());
+        assert_eq!(std::fs::read(&kept).unwrap(), b"keep");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(feature = "rocksdb")]
+    #[test]
+    fn database_works_where_direct_io_is_not_supported() {
+        // Where O_DIRECT fails (tmpfs before Linux 6.6, some overlay and
+        // network file systems) the database opens with buffered I/O.
+        let dir = tempfile::tempdir().unwrap();
+        let opts = RocksOptions {
+            direct_io_for_flush_and_compaction: true,
+            ..RocksOptions::default()
+        };
+        let db = RocksBackend::open_with_probe(dir.path().join("db"), opts, |_| false).unwrap();
+        assert!(!db.direct_io());
+        flush_and_compact(&db);
+        // /dev/shm is tmpfs: whatever the probe finds there, the database
+        // works
+        let shm = std::path::Path::new("/dev/shm");
+        if shm.is_dir()
+            && let Ok(tmp) = tempfile::tempdir_in(shm)
+        {
+            let db = RocksBackend::open(tmp.path().join("db"), opts).unwrap();
+            assert_eq!(
+                db.direct_io(),
+                rocks::direct_io_supported(&tmp.path().join("db"))
+            );
+            flush_and_compact(&db);
+        }
+    }
+
     fn blob_files(dir: &std::path::Path) -> usize {
         std::fs::read_dir(dir)
             .unwrap()
@@ -1030,6 +1115,7 @@ mod tests {
                 RocksOptions {
                     block_cache_size: 64 << 20,
                     blob_files: name == "blockstore",
+                    direct_io_for_flush_and_compaction: name == "blockstore",
                     ..RocksOptions::default()
                 },
                 "{name}"
