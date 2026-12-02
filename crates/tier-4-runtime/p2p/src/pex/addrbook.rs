@@ -549,7 +549,9 @@ impl AddrBook {
         for ka in b.addr_lookup.values() {
             match ka.block_range {
                 Some(r) if wanted > 0 && r.base > wanted => {}
-                Some(_) if wanted > 0 => first.push(ka.addr.clone()),
+                // A peer that last reported a height below `wanted` may
+                // have caught up since: dial it with the unknown ones.
+                Some(r) if wanted > 0 && r.height >= wanted => first.push(ka.addr.clone()),
                 _ => rest.push(ka.addr.clone()),
             }
         }
@@ -1028,6 +1030,30 @@ mod tests {
         other.set_wanted_height(100);
         assert_eq!(other.dial_selection(), vec![archive, unknown]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A peer whose recorded range ends below the wanted height (it lagged
+    /// when it last answered) is not put first: it is dialed with the
+    /// addresses whose range is unknown.
+    #[test]
+    fn dial_selection_does_not_prefer_peers_below_the_wanted_height() {
+        let book = AddrBook::new(None, true);
+        let src = addr(200, [8, 8, 8, 8]);
+        let archive = addr(1, [1, 2, 3, 1]);
+        let lagging = addr(2, [1, 2, 3, 2]);
+        for a in [&archive, &lagging] {
+            book.add_address(a, &src).unwrap();
+        }
+        book.set_block_range(&NodeId([1; 20]), 1, 9_000);
+        book.set_block_range(&NodeId([2; 20]), 1, 50);
+        book.set_wanted_height(100);
+        for _ in 0..20 {
+            assert_eq!(
+                book.dial_selection(),
+                vec![archive.clone(), lagging.clone()]
+            );
+        }
+        assert!(!book.cannot_serve_wanted(&lagging));
     }
 
     /// A range is recorded only for an address in the book, and a newer

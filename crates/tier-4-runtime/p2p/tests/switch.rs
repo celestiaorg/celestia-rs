@@ -299,6 +299,14 @@ async fn messages_before_a_close_reach_reactors_before_remove_peer() {
 
 /// A switch with a PEX reactor of `config` and its address book.
 fn pex_node(seed: u8, config: PexConfig) -> (Switch, Arc<AddrBook>, Arc<PexReactor>) {
+    pex_node_on(seed, config, "tcp://127.0.0.1:0")
+}
+
+fn pex_node_on(
+    seed: u8,
+    config: PexConfig,
+    listen: &str,
+) -> (Switch, Arc<AddrBook>, Arc<PexReactor>) {
     let key = NodeKey::from_seed(&[seed; 32]);
     let info = NodeInfo {
         protocol_version: ProtocolVersion {
@@ -312,7 +320,7 @@ fn pex_node(seed: u8, config: PexConfig) -> (Switch, Arc<AddrBook>, Arc<PexReact
         ..NodeInfo::default()
     };
     let cfg = SwitchConfig {
-        listen_address: Some("tcp://127.0.0.1:0".into()),
+        listen_address: Some(listen.into()),
         allow_duplicate_ip: true,
         ..SwitchConfig::default()
     };
@@ -384,6 +392,58 @@ async fn a_disconnected_node_consults_seeds_with_an_unreachable_persistent_peer(
     client.start().await.unwrap();
     wait_for(|| client.get_peer(&seed.node_id()).is_some()).await;
     client.stop();
+    seed.stop();
+}
+
+/// A node that block-syncs and has a full book in which every address
+/// pruned the height it needs keeps looking: it consults the seeds even
+/// while it has a peer, instead of dialing nothing for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_block_syncing_node_with_only_pruned_addresses_consults_seeds() {
+    // The seed starts only once the node has a peer, so the node's first
+    // seed round (while it has none) cannot reach it.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let (seed, _, _) = pex_node_on(26, PexConfig::default(), &format!("tcp://127.0.0.1:{port}"));
+    let seed_addr = format!("{}@127.0.0.1:{port}", NodeKey::from_seed(&[26; 32]).id());
+    let (other, _, _) = pex_node(27, PexConfig::default());
+    other.start().await.unwrap();
+    let (client, book, _) = pex_node(
+        28,
+        PexConfig {
+            seeds: vec![seed_addr],
+            ensure_peers_period: Duration::from_millis(300),
+            ..PexConfig::default()
+        },
+    );
+    // Distinct /16 groups, each its own source, so the book keeps them.
+    let mut i = 0u64;
+    while book.need_more_addrs() {
+        let mut b = [0xA0; 20];
+        b[..8].copy_from_slice(&i.to_be_bytes());
+        let id = p2p::NodeId(b);
+        let [_, _, _, _, _, _, hi, lo] = i.to_be_bytes();
+        let addr = p2p::NetAddress::with_id(id, [11 + hi, lo, 1, 1].into(), 26656);
+        book.add_address(&addr, &addr).unwrap();
+        book.set_block_range(&id, 5_000, 9_000);
+        i += 1;
+        assert!(i < 5_000, "the book does not fill");
+    }
+    assert!(!book.need_more_addrs());
+    book.set_wanted_height(100);
+    client
+        .add_persistent_peers(&[other.net_address().unwrap().to_string()])
+        .unwrap();
+    client.start().await.unwrap();
+    wait_for(|| client.get_peer(&other.node_id()).is_some()).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    seed.start().await.unwrap();
+    wait_for(|| client.get_peer(&seed.node_id()).is_some()).await;
+    client.stop();
+    other.stop();
     seed.stop();
 }
 
