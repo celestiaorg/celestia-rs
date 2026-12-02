@@ -13,8 +13,6 @@ mod webtransport;
 pub(crate) use admin::Control;
 mod flood;
 mod inbound;
-#[cfg(feature = "da-light")]
-pub(crate) mod light;
 mod nat_pmp;
 mod network;
 mod ping;

@@ -312,9 +312,6 @@ fn features() -> Vec<&'static str> {
     if cfg!(feature = "bridge") {
         f.push("bridge");
     }
-    if cfg!(feature = "da-light") {
-        f.push("da-light");
-    }
     if cfg!(feature = "da-fibre") {
         f.push("da-fibre");
     }

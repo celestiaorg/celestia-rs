@@ -489,3 +489,17 @@ fn every_version_output_reports_the_release_version() {
         "version --long"
     );
 }
+
+#[test]
+fn removed_da_light_command_points_to_lumina() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_celestia-rs"))
+        .args(["da-light", "--network", "celestia"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("https://github.com/celestiaorg/lumina"),
+        "stderr: {stderr}"
+    );
+}

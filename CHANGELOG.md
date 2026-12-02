@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Removed
+
+- The stand-alone DA light node (`celestia-rs da-light`) is removed. Run
+  [Lumina](https://github.com/celestiaorg/lumina) for a Rust light node. The
+  `da-light` command now exits with an error that points to Lumina. The
+  `da-light` Cargo feature is kept as an alias for `bridge-p2p`, so existing
+  `--features da-light` builds still compile.
+
 ## v0.1.0 (2026-11-27)
 
 ### Added

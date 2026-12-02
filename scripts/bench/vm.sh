@@ -173,7 +173,7 @@ build() {
     run curl -fsSL --retry 5 --retry-all-errors --proto =https https://sh.rustup.rs -o /tmp/rustup-init.sh
     run sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain none
     # rust-toolchain.toml applies to the working directory.
-    run env -C "$src/celestia-rs" cargo build -q --release --locked -p celestia-rs --features da-light
+    run env -C "$src/celestia-rs" cargo build -q --release --locked -p celestia-rs --features bridge-p2p
     run install -m 755 "$src/celestia-rs/target/release/celestia-rs" /usr/local/bin/celestia-rs
     bin=/usr/local/bin/celestia-rs
     toolchain=$(env -C "$src/celestia-rs" rustc -V 2>/dev/null || echo dry)

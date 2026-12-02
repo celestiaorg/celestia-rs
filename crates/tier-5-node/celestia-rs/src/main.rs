@@ -99,9 +99,12 @@ enum Cmd {
     /// Run a node: Rust consensus, P2P, mempool and RPC on top of the
     /// in-process state machine.
     Start(Box<StartArgs>),
-    /// Follow a trusted DA checkpoint and sample shares over the DA network.
-    #[cfg(feature = "da-light")]
-    DaLight(celestia_rs::LightArgs),
+    /// Removed: the stand-alone DA light node. Use Lumina instead.
+    #[command(hide = true)]
+    DaLight {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        args: Vec<String>,
+    },
     /// Create a token for the DA JSON-RPC listener using this node home.
     #[cfg(feature = "bridge")]
     DaAuth {
@@ -1043,8 +1046,6 @@ fn main() -> anyhow::Result<()> {
                     .as_ref()
                     .is_some_and(|files| files.value(File::App, "da-bridge.rpc-listen").is_some())
         }
-        #[cfg(feature = "da-light")]
-        Cmd::DaLight(_) => true,
         _ => false,
     };
     #[cfg(feature = "bridge")]
@@ -1120,8 +1121,10 @@ async fn dispatch(cli: Cli, home: PathBuf) -> anyhow::Result<()> {
             ));
             Ok(())
         }
-        #[cfg(feature = "da-light")]
-        Cmd::DaLight(args) => Box::pin(celestia_rs::run_light(&home, args)).await,
+        Cmd::DaLight { .. } => bail!(
+            "the stand-alone DA light node was removed from celestia-rs; \
+             run Lumina instead: https://github.com/celestiaorg/lumina"
+        ),
         #[cfg(feature = "bridge")]
         Cmd::DaAuth { level, ttl_seconds } => {
             util::out(celestia_rs::operator_token(&home, &level, ttl_seconds)?);
