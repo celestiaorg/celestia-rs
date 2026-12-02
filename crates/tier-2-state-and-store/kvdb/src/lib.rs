@@ -933,6 +933,12 @@ mod tests {
         // the probe leaves nothing behind
         let _ = rocks::direct_io_supported(dir.path());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        // and does not touch a file that was there
+        let kept = dir.path().join(".direct-io-probe");
+        std::fs::write(&kept, b"keep").unwrap();
+        let _ = rocks::direct_io_supported(dir.path());
+        assert_eq!(std::fs::read(&kept).unwrap(), b"keep");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[cfg(feature = "rocksdb")]

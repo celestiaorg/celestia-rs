@@ -405,20 +405,29 @@ pub fn direct_io_supported(dir: &Path) -> bool {
         use std::io::Write as _;
         use std::os::unix::fs::OpenOptionsExt as _;
         const BLOCK: usize = 4096;
-        let probe = dir.join(".direct-io-probe");
-        let res = std::fs::OpenOptions::new()
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        // A name of its own, created only if nothing is there, so the probe
+        // never truncates or removes a file it did not create.
+        let probe = dir.join(format!(
+            ".direct-io-probe-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let Ok(mut f) = std::fs::OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .custom_flags(libc::O_DIRECT)
             .open(&probe)
-            .and_then(|mut f| {
-                // an aligned block inside a larger buffer
-                let buf = vec![0u8; 2 * BLOCK];
-                let at = buf.as_ptr().align_offset(BLOCK);
-                f.write_all(&buf[at..at + BLOCK])?;
-                f.sync_all()
-            });
+        else {
+            return false;
+        };
+        // an aligned block inside a larger buffer
+        let buf = vec![0u8; 2 * BLOCK];
+        let at = buf.as_ptr().align_offset(BLOCK);
+        let res = f
+            .write_all(&buf[at..at + BLOCK])
+            .and_then(|()| f.sync_all());
+        drop(f);
         let _ = std::fs::remove_file(&probe);
         res.is_ok()
     }
