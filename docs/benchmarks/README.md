@@ -17,6 +17,8 @@ See the [summary charts](https://celestiaorg.github.io/celestia-rs/#benchmarks) 
 
 - [Total time, December 2026](genesis-sync-time-2026-12.md) measures one node syncing mainnet from genesis over P2P and projects the time to the tip.
 
+- [Block sync benchmark](sync-bench.md) syncs a fixed window of mainnet blocks over p2p through the whole sync path (download, verification, block saving, execution), with reproduction commands.
+
 ## Replay, storage, and memory
 
 - [Replay and full-node benchmarks](replay-and-node-benchmarks.md) covers the Mac Mini M4 comparisons, Linux reruns, application-state disk usage, and proposal pipeline tuning. It includes [reproduction commands](replay-and-node-benchmarks.md#reproduce-mac-mini-or-any-machine).
