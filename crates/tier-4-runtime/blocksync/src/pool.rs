@@ -49,6 +49,11 @@ pub const DEFAULT_MAX_REQUESTERS: usize = 40;
 pub const PEER_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long a banned peer stays banned.
 pub const BAN_DURATION: Duration = Duration::from_secs(60);
+/// Weight of the newest sample in a peer's smoothed throughput (1/8).
+const THROUGHPUT_SMOOTHING: f64 = 8.0;
+/// How much more the peer that sent the previous height must be expected
+/// to take than another peer before the other peer is asked instead.
+const PREV_PEER_PENALTY: f64 = 4.0;
 
 /// `BlockRequest`: ask `peer_id` for the block at `height`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,6 +137,16 @@ struct BpPeer {
     recv_monitor: Option<Monitor>,
     /// The pending `peerTimeout` timer.
     timeout_at: Option<Instant>,
+    /// Smoothed bytes/s while the peer has requests pending (0: no block
+    /// yet). Not in Go: it picks peers by `cur_rate`, which restarts at
+    /// zero whenever the peer has nothing pending, and stays zero until a
+    /// whole second of transfer was sampled. A peer that answers faster
+    /// than that, such as an archive next to us, then ranks below every
+    /// slow peer and gets requests only when they are all full.
+    throughput: f64,
+    /// When the transfer of the next block began: the request that made
+    /// the peer busy, or the previous block received while busy.
+    busy_since: Option<Instant>,
 }
 
 impl BpPeer {
@@ -145,7 +160,24 @@ impl BpPeer {
             id,
             recv_monitor: None,
             timeout_at: None,
+            throughput: 0.0,
+            busy_since: None,
         }
+    }
+
+    /// The time one more request to this peer is expected to take, in
+    /// seconds per byte: its pending requests plus this one, at its
+    /// throughput. A peer without a measured throughput is assumed to
+    /// send at [`MIN_RECV_RATE`], so it is tried when the measured peers
+    /// are full (and measured then).
+    fn expected_cost(&self) -> f64 {
+        #[allow(clippy::cast_precision_loss)]
+        let rate = if self.throughput > 0.0 {
+            self.throughput
+        } else {
+            MIN_RECV_RATE as f64
+        };
+        f64::from(self.num_pending.max(0) + 1) / rate
     }
 
     fn reset_monitor(&mut self, epoch: Instant, now: Instant) {
@@ -159,12 +191,28 @@ impl BpPeer {
         if self.num_pending == 0 {
             self.reset_monitor(epoch, now);
             self.timeout_at = Some(now + PEER_TIMEOUT);
+            self.busy_since = Some(now);
         }
         self.num_pending += 1;
     }
 
     fn decr_pending(&mut self, recv_size: usize, now: Instant) {
+        if let Some(since) = self.busy_since {
+            // At least 1 ms: the pool ticks every 2 ms.
+            let secs = now
+                .saturating_duration_since(since)
+                .max(Duration::from_millis(1))
+                .as_secs_f64();
+            #[allow(clippy::cast_precision_loss)]
+            let sample = recv_size as f64 / secs;
+            self.throughput = if self.throughput > 0.0 {
+                self.throughput + (sample - self.throughput) / THROUGHPUT_SMOOTHING
+            } else {
+                sample
+            };
+        }
         self.num_pending -= 1;
+        self.busy_since = (self.num_pending > 0).then_some(now);
         if self.num_pending == 0 {
             self.timeout_at = None;
         } else {
@@ -385,7 +433,18 @@ impl Inner {
         self.sorted_peers = v;
     }
 
-    /// `pickIncrAvailablePeer`.
+    /// `pickIncrAvailablePeer`, choosing by expected time: of the peers
+    /// that can take the request, the one with the lowest
+    /// [`BpPeer::expected_cost`] (the first in `sorted_peers` on a tie).
+    /// `prev`, the peer that sent the previous height, counts
+    /// [`PREV_PEER_PENALTY`] times its cost, so similar peers alternate
+    /// as in Go.
+    ///
+    /// Go walks the peers by `cur_rate` and takes the first one with room,
+    /// skipping `prev` unless no other peer has room ("diversity"). With
+    /// one fast peer and slow ones, that sends every other height (and, as
+    /// the fast peer's `cur_rate` reads zero, most heights) to a slow
+    /// peer, and block sync waits for it.
     fn pick_incr_available_peer(
         &mut self,
         height: i64,
@@ -394,9 +453,8 @@ impl Inner {
         now: Instant,
     ) -> Option<PeerId> {
         let max_pending = self.req_limit;
-        let mut fallback: Option<PeerId> = None;
         let mut timed_out = Vec::new();
-        let mut chosen = None;
+        let mut best: Option<(f64, &PeerId)> = None;
         for id in &self.sorted_peers {
             if Some(id.as_str()) == ignore {
                 continue;
@@ -414,19 +472,19 @@ impl Inner {
             if height < p.base || height > p.height {
                 continue;
             }
+            let mut cost = p.expected_cost();
             if Some(id.as_str()) == prev {
-                if fallback.is_none() {
-                    fallback = Some(id.clone());
-                }
-                continue;
+                cost *= PREV_PEER_PENALTY;
             }
-            chosen = Some(id.clone());
-            break;
+            if best.is_none_or(|(c, _)| cost < c) {
+                best = Some((cost, id));
+            }
         }
+        let pick = best.map(|(_, id)| id.clone());
         for id in timed_out {
             self.remove_peer(&id);
         }
-        let pick = chosen.or(fallback)?;
+        let pick = pick?;
         let epoch = self.epoch;
         self.peers.get_mut(&pick)?.incr_pending(epoch, now);
         Some(pick)
