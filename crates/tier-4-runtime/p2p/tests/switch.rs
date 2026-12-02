@@ -299,6 +299,14 @@ async fn messages_before_a_close_reach_reactors_before_remove_peer() {
 
 /// A switch with a PEX reactor of `config` and its address book.
 fn pex_node(seed: u8, config: PexConfig) -> (Switch, Arc<AddrBook>, Arc<PexReactor>) {
+    pex_node_on(seed, config, "tcp://127.0.0.1:0")
+}
+
+fn pex_node_on(
+    seed: u8,
+    config: PexConfig,
+    listen: &str,
+) -> (Switch, Arc<AddrBook>, Arc<PexReactor>) {
     let key = NodeKey::from_seed(&[seed; 32]);
     let info = NodeInfo {
         protocol_version: ProtocolVersion {
@@ -312,7 +320,7 @@ fn pex_node(seed: u8, config: PexConfig) -> (Switch, Arc<AddrBook>, Arc<PexReact
         ..NodeInfo::default()
     };
     let cfg = SwitchConfig {
-        listen_address: Some("tcp://127.0.0.1:0".into()),
+        listen_address: Some(listen.into()),
         allow_duplicate_ip: true,
         ..SwitchConfig::default()
     };
@@ -384,6 +392,58 @@ async fn a_disconnected_node_consults_seeds_with_an_unreachable_persistent_peer(
     client.start().await.unwrap();
     wait_for(|| client.get_peer(&seed.node_id()).is_some()).await;
     client.stop();
+    seed.stop();
+}
+
+/// A node that block-syncs and has a full book in which every address
+/// pruned the height it needs keeps looking: it consults the seeds even
+/// while it has a peer, instead of dialing nothing for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_block_syncing_node_with_only_pruned_addresses_consults_seeds() {
+    // The seed starts only once the node has a peer, so the node's first
+    // seed round (while it has none) cannot reach it.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let (seed, _, _) = pex_node_on(26, PexConfig::default(), &format!("tcp://127.0.0.1:{port}"));
+    let seed_addr = format!("{}@127.0.0.1:{port}", NodeKey::from_seed(&[26; 32]).id());
+    let (other, _, _) = pex_node(27, PexConfig::default());
+    other.start().await.unwrap();
+    let (client, book, _) = pex_node(
+        28,
+        PexConfig {
+            seeds: vec![seed_addr],
+            ensure_peers_period: Duration::from_millis(300),
+            ..PexConfig::default()
+        },
+    );
+    // Distinct /16 groups, each its own source, so the book keeps them.
+    let mut i = 0u64;
+    while book.need_more_addrs() {
+        let mut b = [0xA0; 20];
+        b[..8].copy_from_slice(&i.to_be_bytes());
+        let id = p2p::NodeId(b);
+        let [_, _, _, _, _, _, hi, lo] = i.to_be_bytes();
+        let addr = p2p::NetAddress::with_id(id, [11 + hi, lo, 1, 1].into(), 26656);
+        book.add_address(&addr, &addr).unwrap();
+        book.set_block_range(&id, 5_000, 9_000);
+        i += 1;
+        assert!(i < 5_000, "the book does not fill");
+    }
+    assert!(!book.need_more_addrs());
+    book.set_wanted_height(100);
+    client
+        .add_persistent_peers(&[other.net_address().unwrap().to_string()])
+        .unwrap();
+    client.start().await.unwrap();
+    wait_for(|| client.get_peer(&other.node_id()).is_some()).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    seed.start().await.unwrap();
+    wait_for(|| client.get_peer(&seed.node_id()).is_some()).await;
+    client.stop();
+    other.stop();
     seed.stop();
 }
 
@@ -618,4 +678,67 @@ async fn evict_peer_drops_and_bans_only_an_ordinary_outbound_peer() {
     a.stop();
     b.stop();
     c.stop();
+}
+
+/// Evicting without a ban drops the peer but keeps its address in the
+/// book: block sync relies on the peer's recorded range instead, which
+/// lets PEX dial it again once the node reaches its base.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn evict_peer_without_a_ban_keeps_the_address() {
+    let (a, _echo_a) = echo_node(41, vec![]);
+    a.start().await.unwrap();
+    let a_addr = a.net_address().unwrap();
+    let (b, _echo_b, pex_b) = node(42, vec![]);
+    let book = pex_b.book().clone();
+    b.start().await.unwrap();
+    book.add_address(&a_addr, &a_addr).unwrap();
+    b.dial_peer_with_address(&a_addr).await.unwrap();
+    wait_for(|| b.peers().len() == 1).await;
+
+    let outbound = b.get_peer(&a.node_id()).unwrap();
+    assert!(b.evict_peer(&outbound, "cannot serve", Duration::ZERO));
+    assert!(b.peers().is_empty());
+    assert!(!book.is_banned(&a_addr));
+    assert!(book.has_address(&a_addr));
+
+    a.stop();
+    b.stop();
+}
+
+/// While the node block-syncs from a height, PEX dials only addresses that
+/// hold it or whose range is unknown. A peer known to have pruned it gets
+/// no slot until the node reaches its base, and no ban: near the tip it
+/// is a useful peer again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pex_skips_peers_that_pruned_the_wanted_height_until_the_node_reaches_their_base() {
+    let (pruned, _) = echo_node(51, vec![]);
+    pruned.start().await.unwrap();
+    let (unknown, _) = echo_node(52, vec![]);
+    unknown.start().await.unwrap();
+    let (client, _echo, pex) = node(53, vec![]);
+    let book = pex.book().clone();
+    let pruned_addr = pruned.net_address().unwrap();
+    let unknown_addr = unknown.net_address().unwrap();
+    book.add_address(&pruned_addr, &pruned_addr).unwrap();
+    book.add_address(&unknown_addr, &unknown_addr).unwrap();
+    book.set_block_range(&pruned.node_id(), 5_000, 9_000);
+    book.set_wanted_height(100);
+
+    client.start().await.unwrap();
+    wait_for(|| client.get_peer(&unknown.node_id()).is_some()).await;
+    // Several ensurePeers rounds (300 ms each) leave the pruned peer alone,
+    // and a dial chosen before the range was known is refused.
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(client.get_peer(&pruned.node_id()).is_none());
+    let err = pex.dial_peer(&client, &pruned_addr).await.unwrap_err();
+    assert!(err.contains("pruned"), "{err}");
+    assert!(!book.is_banned(&pruned_addr));
+
+    // The node reached the peer's base: PEX dials it.
+    book.set_wanted_height(5_000);
+    wait_for(|| client.get_peer(&pruned.node_id()).is_some()).await;
+
+    client.stop();
+    pruned.stop();
+    unknown.stop();
 }

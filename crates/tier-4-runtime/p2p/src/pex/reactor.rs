@@ -251,6 +251,10 @@ impl PexReactor {
         if self.book.is_banned(addr) {
             return Err("address is banned".into());
         }
+        // Likewise for a peer that block sync found pruned meanwhile.
+        if self.book.cannot_serve_wanted(addr) {
+            return Err("peer pruned the blocks block sync needs".into());
+        }
         let (attempts, last) = self.dial_attempts_info(addr);
         if attempts > MAX_ATTEMPTS_TO_DIAL && !sw.is_peer_persistent(addr) {
             self.book
@@ -312,12 +316,17 @@ impl PexReactor {
         if max_out <= out + dial {
             return;
         }
-        let book = self.book.get_selection();
+        // While block-syncing, peers that hold the blocks come first and
+        // those that pruned them are left out.
+        let book = self.book.dial_selection();
+        let book_empty = book.is_empty();
         let max_dials = (max_out * 4).min(book.len());
+        let mut dialed = 0usize;
         for addr in book.into_iter().take(max_dials) {
             if sw.is_dialing_or_existing_address(&addr) || sw.is_backing_off(&addr) {
                 continue;
             }
+            dialed += 1;
             let me = self.clone();
             let sw = sw.clone();
             tokio::spawn(async move {
@@ -326,10 +335,14 @@ impl PexReactor {
                 }
             });
         }
+        // Block-syncing with nothing new to dial (for example, every known
+        // peer that is not connected pruned the blocks it needs): look for
+        // addresses however full the book is (not in Go).
+        let starved = dialed == 0 && self.book.wanted_height() > 0;
         if self.book.need_more_addrs() {
             self.book.reinstate_bad_peers();
         }
-        let need_more = self.book.need_more_addrs();
+        let need_more = self.book.need_more_addrs() || starved;
         if need_more {
             let peers = sw.peers();
             if !peers.is_empty() && period_elapsed {
@@ -341,7 +354,8 @@ impl PexReactor {
         // Persistent peers stay in the book even when all of them are offline.
         // Consult seeds on the periodic tick while disconnected.
         if (period_elapsed && out + inbound == 0)
-            || (need_more && self.book.get_selection().is_empty())
+            || (self.book.need_more_addrs() && book_empty)
+            || starved
         {
             self.dial_seeds(sw).await;
         }

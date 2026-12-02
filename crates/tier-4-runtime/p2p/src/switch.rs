@@ -921,8 +921,8 @@ impl Switch {
     }
 
     /// Disconnect a healthy peer a reactor has no use for, and keep PEX
-    /// from redialing it for `ban`, so another address gets its outbound
-    /// slot. Returns whether the peer was dropped: persistent,
+    /// from redialing it for `ban` (none if zero), so another address gets
+    /// its outbound slot. Returns whether the peer was dropped: persistent,
     /// unconditional and inbound peers are kept (not in Go).
     pub fn evict_peer(&self, peer: &Arc<Peer>, reason: &str, ban: Duration) -> bool {
         if !peer.is_outbound() || peer.is_persistent() || self.is_peer_unconditional(&peer.id()) {
@@ -936,7 +936,9 @@ impl Switch {
         }
         tracing::info!(peer = %peer, reason, "Evicting peer");
         // Ban first: the slot must not open while PEX may still dial the peer.
-        if let Some(book) = self.addr_book() {
+        if !ban.is_zero()
+            && let Some(book) = self.addr_book()
+        {
             book.mark_bad(peer.socket_addr(), ban, reason);
         }
         self.stop_and_remove_peer(peer, Some(reason));
