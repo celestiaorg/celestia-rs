@@ -284,7 +284,10 @@ impl KvBackend for RocksBackend {
     fn stats(&self) -> Option<StorageStats> {
         Some(StorageStats {
             file_bytes: self.disk_size()?,
+            // Blob files hold the large values (`RocksOptions::blob_files`);
+            // 0 for a database without them.
             allocated_bytes: self.property("rocksdb.total-sst-files-size")?
+                + self.property("rocksdb.live-blob-file-size").unwrap_or(0)
                 + self.property("rocksdb.cur-size-all-mem-tables")?,
             cache_bytes: self.property("rocksdb.block-cache-usage")?
                 + self.property("rocksdb.cur-size-all-mem-tables")?,

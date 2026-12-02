@@ -199,8 +199,8 @@ pub trait KvBackend: Send + Sync + fmt::Debug {
 pub struct StorageStats {
     /// Bytes of the database file(s) on disk.
     pub file_bytes: u64,
-    /// Bytes holding data: redb allocated pages; RocksDB SST files plus
-    /// memtables.
+    /// Bytes holding data: redb allocated pages; RocksDB SST files, live
+    /// blob files and memtables.
     pub allocated_bytes: u64,
     /// Bytes of backend caches in memory (RocksDB block cache and memtables;
     /// redb reports 0, its cache is bounded by `RedbOptions::cache_size`).
@@ -915,6 +915,13 @@ mod tests {
         db.compact().unwrap();
         assert!(blob_files(&path) > 0, "no blob file");
         assert_eq!(db.get(b"P:1:0").unwrap(), Some(vec![7; 64 << 10]));
+        // the data-size accounting counts the blob files
+        let stats = db.stats().unwrap();
+        assert!(
+            stats.allocated_bytes >= 64 << 10,
+            "allocated {} bytes",
+            stats.allocated_bytes
+        );
         drop(db);
         // a binary without blob files configured reads them (downgrade)
         let db = RocksBackend::open(&path, RocksOptions::default()).unwrap();
