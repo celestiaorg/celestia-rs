@@ -1063,3 +1063,146 @@ type Mutation = Box<dyn Fn(&mut ctypes::Block)>;
 fn validate_block_ok(state: &State, b: &mut ctypes::Block, now: Time) {
     execution::validate_block(state, b, now).unwrap();
 }
+
+/// A backend that counts reads of block parts.
+#[derive(Debug)]
+struct CountsPartReads {
+    inner: MemBackend,
+    part_reads: std::sync::atomic::AtomicUsize,
+}
+
+impl kvdb::KvBackend for CountsPartReads {
+    fn get(&self, key: &[u8]) -> kvdb::Result<Option<Vec<u8>>> {
+        if key.starts_with(b"P:") {
+            self.part_reads
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.inner.get(key)
+    }
+    fn range(
+        &self,
+        start: Option<&[u8]>,
+        end: Option<&[u8]>,
+        reverse: bool,
+    ) -> kvdb::Result<kvdb::KvIter> {
+        self.inner.range(start, end, reverse)
+    }
+    fn write(&self, batch: WriteBatch) -> kvdb::Result<()> {
+        self.inner.write(batch)
+    }
+    fn sync(&self) -> kvdb::Result<()> {
+        self.inner.sync()
+    }
+}
+
+/// Saves block `h` with `txs` and its tx info, as block execution does.
+fn save_with_tx_info(bs: &BlockStore, h: i64, txs: &[&[u8]]) {
+    let data = ctypes::Data {
+        txs: txs.iter().map(|t| ctypes::Tx(t.to_vec())).collect(),
+        ..ctypes::Data::default()
+    };
+    // a well-formed commit, so the stored block decodes again
+    let last_commit = if h > 1 {
+        Commit {
+            height: h - 1,
+            block_id: ctypes::BlockId {
+                hash: vec![1; 32],
+                part_set_header: ctypes::PartSetHeader {
+                    total: 1,
+                    hash: vec![1; 32],
+                },
+            },
+            signatures: vec![ctypes::CommitSig::absent()],
+            ..Commit::default()
+        }
+    } else {
+        Commit::default()
+    };
+    let mut block = ctypes::Block::make(h, data, Some(last_commit), Vec::new());
+    block.header.version.block = ctypes::header::BLOCK_PROTOCOL;
+    block.header.chain_id = "c".into();
+    block.header.proposer_address = vec![1; 20];
+    let parts = block.make_part_set(ctypes::BLOCK_PART_SIZE_BYTES).unwrap();
+    let seen = Commit {
+        height: h,
+        ..Commit::default()
+    };
+    bs.save_block(&mut block, &parts, &seen).unwrap();
+    let results = vec![abci::ExecTxResult::default(); txs.len()];
+    bs.save_tx_info(&block, &results).unwrap();
+}
+
+#[test]
+fn pruning_deletes_tx_info_without_reading_the_blocks() {
+    let db = Arc::new(CountsPartReads {
+        inner: MemBackend::new(),
+        part_reads: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let bs = BlockStore::new(db.clone()).unwrap();
+    let txs: Vec<Vec<u8>> = (0..6u8).map(|i| vec![i; 100_000]).collect();
+    for h in 1..=6 {
+        let i = usize::try_from(h - 1).unwrap();
+        save_with_tx_info(&bs, h, &[&txs[i], b"small"]);
+    }
+    let hash = |t: &[u8]| ctypes::Tx(t.to_vec()).hash();
+    assert!(bs.load_tx_info(&hash(&txs[0])).unwrap().is_some());
+    let mut st = crate::state::make_genesis_state(&genesis(1)).unwrap();
+    st.last_block_height = 6;
+    db.part_reads.store(0, std::sync::atomic::Ordering::SeqCst);
+    let (pruned, _) = bs.prune_blocks(4, &st).unwrap();
+    assert_eq!(pruned, 3);
+    assert_eq!(
+        db.part_reads.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "pruning read block parts"
+    );
+    for (i, tx) in txs.iter().enumerate() {
+        let kept = bs.load_tx_info(&hash(tx)).unwrap().is_some();
+        assert_eq!(kept, i >= 3, "tx info of block {}", i + 1);
+    }
+    // "small" is in every block: its info (last written by block 6) is
+    // deleted with block 1, as Go does
+    assert!(bs.load_tx_info(&hash(b"small")).unwrap().is_none());
+    // nothing of the pruned heights is left but what pruning keeps
+    let left: Vec<String> = dump(&db.inner)
+        .into_iter()
+        .map(|(k, _)| String::from_utf8_lossy(&k).into_owned())
+        .filter(|k| matches!(k.split(':').nth(1), Some("1" | "2" | "3")))
+        .collect();
+    assert!(
+        left.iter()
+            .all(|k| k.starts_with("H:") || k.starts_with("C:")),
+        "{left:?}"
+    );
+}
+
+#[test]
+fn pruning_blocks_saved_without_a_tx_hash_list_reads_them() {
+    // A store written before the tx hash list existed: pruning falls back
+    // to the block's txs.
+    let db = Arc::new(MemBackend::new());
+    let bs = BlockStore::new(db.clone()).unwrap();
+    for h in 1..=3 {
+        save_with_tx_info(&bs, h, &[format!("tx{h}").as_bytes()]);
+    }
+    let lists: Vec<Vec<u8>> = dump(&*db)
+        .into_iter()
+        .map(|(k, _)| k)
+        .filter(|k| k.starts_with(b"TXS:"))
+        .collect();
+    assert_eq!(lists.len(), 3);
+    let mut b = WriteBatch::new();
+    for k in lists {
+        b.delete(k);
+    }
+    kvdb::KvBackend::write(&*db, b).unwrap();
+    let mut st = crate::state::make_genesis_state(&genesis(1)).unwrap();
+    st.last_block_height = 3;
+    bs.prune_blocks(3, &st).unwrap();
+    for h in 1..=2 {
+        let hash = ctypes::Tx(format!("tx{h}").into_bytes()).hash();
+        assert!(bs.load_tx_info(&hash).unwrap().is_none(), "block {h}");
+    }
+    let hash = ctypes::Tx(b"tx3".to_vec()).hash();
+    assert!(bs.load_tx_info(&hash).unwrap().is_some());
+}
