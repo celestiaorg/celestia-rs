@@ -575,6 +575,8 @@ disk_fixture stuck >"$t/stuck.out" 2>&1 && rc=0 || rc=$?
 eq "disk retries a stalled state sync" 0 "$rc"
 check "disk retry wipes the data" grep -q 'init' "$t/disk-stuck/home/data/priv_validator_state.json"
 check "disk retry is recorded" jq -e '.sync_attempts == 2 and (.checkpoints | length == 3)' "$t/disk-stuck/disk.json"
+# The start-skew check compares the attempt that produced checkpoint a.
+check "disk retry start is recorded" jq -e '(.attempt_starts | length == 2) and .attempt_starts[0] < .attempt_starts[1] and .node_start_epoch == .attempt_starts[1]' "$t/disk-stuck/disk.json"
 check "disk first attempt recorded" jq -e '.sync_attempts == 1' "$t/disk-matched/disk.json"
 disk_fixture dead >"$t/dead.out" 2>&1 && rc=0 || rc=$?
 check "disk gives up after six attempts" grep -q 'reason=stalled' "$t/dead.out"

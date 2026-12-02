@@ -848,11 +848,12 @@ disk_compact() { # full manual compaction of every database directory, then du a
 disk_json() { # disk.json: schedule, start, every completed checkpoint with its verification
   local inside=false
   [[ ! -d $HOMEDIR/bin ]] || inside=true
-  jq -n --arg arm "$arm" --argjson start_at "$start_at" --arg started "${node_start_epoch:-}" \
+  jq -n --arg arm "$arm" --argjson start_at "$start_at" --arg started "${node_start_epoch:-}" --arg starts "${attempt_starts:-}" \
     --argjson b "$((range_start + disk_b_blocks))" --argjson c "$((range_start + disk_blocks))" --argjson inside "$inside" --argjson attempts "${sync_attempts:-0}" \
     --slurpfile cps <(cat "$STATE/disk-checkpoints.jsonl" 2>/dev/null) --slurpfile ver <(cat "$STATE/disk-verify.jsonl" 2>/dev/null) \
     --slurpfile compacted <(cat "$STATE/disk-compacted.json" 2>/dev/null) '
     {arm: $arm, start_at: $start_at, node_start_epoch: ($started | tonumber? // null),
+     attempt_starts: ($starts | [splits(" +") | select(. != "") | tonumber]),
      schedule: {a: "restore", b: $b, c: $c}, bin_inside_home: $inside, sync_attempts: $attempts,
      checkpoints: [$cps[] | . as $cp | ($ver | map(select(.name == $cp.name))[0] // {verified: false}) as $v
        | $cp + ($v | del(.name))
@@ -865,7 +866,7 @@ run_disk() {
   local i
   phase=wait-start; t0=$(mono); poll_s=5
   unit_props=(-p RemainAfterExit=yes) # a clean halt leaves the unit active (exited), not gone
-  past_units=() verify_h='' verify_name='' verify_tries=0 last_sample=-300 node_start_epoch='' sync_attempts=0
+  past_units=() verify_h='' verify_name='' verify_tries=0 last_sample=-300 node_start_epoch='' attempt_starts='' sync_attempts=0
   : >"$STATE/disk-checkpoints.jsonl"
   : >"$STATE/disk-verify.jsonl"
   rm -f "$STATE/disk-compacted.json"
@@ -880,7 +881,7 @@ run_disk() {
   (($(now) <= start_at)) || { reason=missed_start_time; return 1; }
   status wait-start force
   while (($(now) < start_at)); do sleep 1; done
-  node_start_epoch=$(now)
+  node_start_epoch=$(now) attempt_starts=$node_start_epoch
   for i in 0 1 2; do
     disk_set_halt "${halts[i]}"
     units=(); phase=to-${names[i]}
@@ -896,6 +897,8 @@ run_disk() {
         past_units+=("${units[0]}")
         rm -rf "$HOMEDIR/data" && cp -a "$DATA/data.init" "$HOMEDIR/data"
         units=()
+        # The start-skew check compares the attempt that produces checkpoint a.
+        node_start_epoch=$(now) attempt_starts+=" $node_start_epoch"
         start_unit "node-a$sync_attempts" "${node_cmd[@]}" || { reason=start_failed; return 1; }
       done
     else
