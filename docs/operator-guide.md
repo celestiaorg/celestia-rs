@@ -1427,9 +1427,9 @@ H=~/.celestia-rs/mainnet-hybrid
 celestia-rs init hybrid --network mainnet --home "$H"
 TO=16000000   # target height
 
-# 1. Verify the header chain and write the trusted app hashes. The light
-#    client verifies header TO+1 from a recent trust root. Headers come
-#    from RPC servers in pages of 20.
+# 1. Verify the header chain down from a header you trust (for example
+#    your state sync trust root) and write the trusted app hashes.
+#    Headers come from archive RPC servers in pages of 20.
 celestia-rs hybrid-sync headers --home "$H" --rpc "$RPC_A,$RPC_B" \
   --trust-height "$TRUST_HEIGHT" --trust-hash "$TRUST_HASH" \
   --to "$TO" --out "$H/expected.tsv.zst"
@@ -1439,10 +1439,11 @@ celestia-rs hybrid-sync headers --home "$H" --rpc "$RPC_A,$RPC_B" \
 celestia-rs hybrid-sync apply --home "$H" --changesets /srv/changesets \
   --expected "$H/expected.tsv.zst" --to "$TO"
 
-# 3. Write the CometBFT state at TO from light-client-verified data, then
-#    block sync from TO+1.
+# 3. Write the CometBFT state at TO. The light client takes header TO's
+#    hash from expected.tsv and verifies the validator sets and commit
+#    from the RPC servers. Then block sync from TO+1.
 celestia-rs hybrid-sync bootstrap --home "$H" --rpc "$RPC_A,$RPC_B" \
-  --trust-height "$TRUST_HEIGHT" --trust-hash "$TRUST_HASH"
+  --expected "$H/expected.tsv.zst"
 celestia-rs start --home "$H"
 ```
 
@@ -1456,7 +1457,11 @@ celestia-rs start --home "$H"
   `expected.tsv`. A mismatch prints `APP HASH MISMATCH` with the stores
   that differ; the database stays at the last verified height.
 - `bootstrap` needs empty CometBFT stores. It refuses an application
-  whose app hash or app version differs from the verified state.
+  whose app hash or app version differs from the verified state. Instead
+  of `--expected` it also takes a light-client trust root
+  (`--trust-height`, `--trust-hash`, or config.toml `[statesync]`); then
+  the light client walks back one header at a time from the trust height,
+  so pick one near `TO`.
 
 ## 11. Running a Mocha validator on a Mac (M13)
 

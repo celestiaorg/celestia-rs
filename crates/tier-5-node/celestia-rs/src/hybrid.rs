@@ -44,28 +44,15 @@ const PAGE: i64 = 20;
 
 // ---- headers ------------------------------------------------------------------
 
-/// Where `headers` anchors the hash chain.
+/// The trusted header `headers` walks down from.
 #[derive(Debug, Clone)]
-pub enum Anchor {
-    /// A header hash the operator obtained from sources they trust.
-    Hash {
-        /// Header height.
-        height: i64,
-        /// Header hash.
-        hash: Vec<u8>,
-    },
-    /// The light client verifies header `height` from a trust root inside
-    /// the trusting period (the `[statesync]` trust options).
-    LightClient {
-        /// Header height to verify.
-        height: i64,
-        /// Trusted height.
-        trust_height: i64,
-        /// Trusted header hash.
-        trust_hash: Vec<u8>,
-        /// Trusting period (ns).
-        trust_period: i64,
-    },
+pub struct Anchor {
+    /// Header height.
+    pub height: i64,
+    /// Header hash: a light-client trust root (as state sync takes it) or
+    /// a hash from sources the operator trusts. It is the only trusted
+    /// input.
+    pub hash: Vec<u8>,
 }
 
 /// `hybrid-sync headers` options.
@@ -221,50 +208,6 @@ fn fetch_range(
     Ok(out)
 }
 
-/// Verifies the anchor and returns its height and hash.
-fn resolve_anchor(opts: &HeadersOptions) -> anyhow::Result<(i64, Vec<u8>)> {
-    match &opts.anchor {
-        Anchor::Hash { height, hash } => {
-            tracing::warn!(
-                height,
-                hash = %hex::encode_upper(hash),
-                "anchoring at an operator-supplied header hash; it is the trust root"
-            );
-            Ok((*height, hash.clone()))
-        }
-        Anchor::LightClient {
-            height,
-            trust_height,
-            trust_hash,
-            trust_period,
-        } => {
-            let servers = witnesses(&opts.rpc);
-            let sp = statesync::LightClientStateProvider::new(
-                &opts.chain_id,
-                ctypes::Consensus::default(),
-                1,
-                &servers,
-                &light::TrustOptions {
-                    period: *trust_period,
-                    height: *trust_height,
-                    hash: trust_hash.clone(),
-                },
-            )
-            .map_err(|e| anyhow!("light client: {e}"))?;
-            // The commit of `height` is part of its verified light block.
-            let commit = sp
-                .commit(u64::try_from(*height)?)
-                .map_err(|e| anyhow!("light client: header {height}: {e}"))?;
-            tracing::info!(
-                height,
-                hash = %hex::encode_upper(&commit.block_id.hash),
-                "anchor header verified by the light client"
-            );
-            Ok((*height, commit.block_id.hash))
-        }
-    }
-}
-
 /// The light client needs a primary and a witness; a lone server
 /// witnesses itself (state sync's rule).
 fn witnesses(rpc: &[String]) -> Vec<String> {
@@ -295,7 +238,13 @@ pub fn headers(opts: &HeadersOptions) -> anyhow::Result<()> {
     if opts.rpc.is_empty() {
         bail!("need at least one --rpc server");
     }
-    let (anchor_height, anchor_hash) = resolve_anchor(opts)?;
+    let (anchor_height, anchor_hash) = (opts.anchor.height, opts.anchor.hash.clone());
+    if anchor_hash.len() != 32 {
+        bail!(
+            "the anchor hash must be 32 bytes, got {}",
+            anchor_hash.len()
+        );
+    }
     if anchor_height <= opts.to {
         bail!(
             "the anchor height {anchor_height} must be above --to {}",
@@ -344,18 +293,10 @@ pub fn headers(opts: &HeadersOptions) -> anyhow::Result<()> {
         top = bottom - 1;
     }
     let mut out = create_out(&opts.out)?;
-    let root = match &opts.anchor {
-        Anchor::Hash { height, hash } => format!("anchor={height}:{}", hex::encode_upper(hash)),
-        Anchor::LightClient {
-            height,
-            trust_height,
-            trust_hash,
-            ..
-        } => format!(
-            "anchor={height} light-client trust={trust_height}:{}",
-            hex::encode_upper(trust_hash)
-        ),
-    };
+    let root = format!(
+        "anchor={anchor_height}:{}",
+        hex::encode_upper(&opts.anchor.hash)
+    );
     writeln!(
         out,
         "{}",
@@ -552,19 +493,78 @@ pub fn apply(opts: &ApplyOptions, app: &app::AppOptions) -> anyhow::Result<Apply
 
 // ---- bootstrap ------------------------------------------------------------------
 
+/// How `bootstrap` trusts the header at the application's height.
+#[derive(Debug, Clone)]
+pub enum BootstrapTrust {
+    /// A light-client trust root inside the trusting period (state sync's
+    /// `[statesync]` options). The light client verifies the target height
+    /// from it, backwards one header at a time when it is lower, so use a
+    /// trust root near the target.
+    LightClient {
+        /// Trusted height.
+        height: i64,
+        /// Trusted header hash.
+        hash: Vec<u8>,
+        /// Trusting period (ns).
+        period: i64,
+    },
+    /// The `expected.tsv` that `apply` checked against: its hash-chain
+    /// verified hash of header `H` is the trust root at the application's
+    /// height `H`, so no trusting period applies (celestia-app's `fsboot`).
+    Expected(PathBuf),
+}
+
 /// `hybrid-sync bootstrap` options.
 #[derive(Debug, Clone)]
 pub struct BootstrapOptions {
     /// Node home.
     pub home: PathBuf,
-    /// RPC servers for the light client (primary first).
+    /// RPC servers for the light client (primary first; none is trusted).
     pub rpc: Vec<String>,
-    /// Trusted height (inside the trusting period).
-    pub trust_height: i64,
-    /// Trusted header hash.
-    pub trust_hash: Vec<u8>,
-    /// Trusting period (ns).
-    pub trust_period: i64,
+    /// The trust root.
+    pub trust: BootstrapTrust,
+}
+
+/// A light client trusting period for a trust root the hash chain
+/// authenticates: 100 years.
+const NO_TRUSTING_PERIOD: i64 = 100 * 365 * 24 * 3600 * 1_000_000_000;
+
+/// The trust root at `height` from a verified `expected.tsv` (row
+/// `height - 1` holds the hash of header `height`), after checking the
+/// application's app hash against row `height`.
+fn expected_trust(
+    path: &Path,
+    chain_id: &str,
+    height: i64,
+    app_hash: &[u8],
+) -> anyhow::Result<light::TrustOptions> {
+    let mut r =
+        expected::Reader::open(path, chain_id).with_context(|| format!("{}", path.display()))?;
+    let hash = r
+        .row(height - 1)?
+        .ok_or_else(|| anyhow!("expected.tsv has no row {}", height - 1))?
+        .next_header_hash
+        .clone();
+    let want = r.app_hash(height)?.ok_or_else(|| {
+        anyhow!("expected.tsv has no row {height}: it does not cover the application's height")
+    })?;
+    if want != app_hash {
+        bail!(
+            "the application's app hash at {height} is {}, but expected.tsv says {}",
+            hex::encode_upper(app_hash),
+            hex::encode_upper(&want)
+        );
+    }
+    tracing::info!(
+        height,
+        hash = %hex::encode_upper(&hash),
+        "trust root: header {height} from expected.tsv"
+    );
+    Ok(light::TrustOptions {
+        period: NO_TRUSTING_PERIOD,
+        height,
+        hash,
+    })
 }
 
 /// `hybrid-sync bootstrap`: checks the application's height and app hash
@@ -594,6 +594,20 @@ pub fn bootstrap(opts: &BootstrapOptions, app_opts: app::AppOptions) -> anyhow::
     if height <= 0 {
         bail!("the application database is empty: run hybrid-sync apply first");
     }
+    let trust = match &opts.trust {
+        BootstrapTrust::LightClient {
+            height,
+            hash,
+            period,
+        } => light::TrustOptions {
+            period: *period,
+            height: *height,
+            hash: hash.clone(),
+        },
+        BootstrapTrust::Expected(path) => {
+            expected_trust(path, &genesis.chain_id, height, &info.last_block_app_hash)?
+        }
+    };
     let genesis_state = ss
         .load_from_db_or_genesis(&genesis)
         .map_err(|e| anyhow!("genesis state: {e}"))?;
@@ -602,11 +616,7 @@ pub fn bootstrap(opts: &BootstrapOptions, app_opts: app::AppOptions) -> anyhow::
         genesis_state.version,
         genesis_state.initial_height,
         &witnesses(&opts.rpc),
-        &light::TrustOptions {
-            period: opts.trust_period,
-            height: opts.trust_height,
-            hash: opts.trust_hash.clone(),
-        },
+        &trust,
     )
     .map_err(|e| anyhow!("light client: {e}"))?;
     let h = u64::try_from(height)?;

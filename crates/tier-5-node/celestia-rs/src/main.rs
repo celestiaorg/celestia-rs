@@ -257,24 +257,14 @@ enum HybridCmd {
         /// Output file (`.zst` is compressed).
         #[arg(long)]
         out: PathBuf,
-        /// Height of the trusted header the walk starts from (default:
-        /// `--to` + 1). Must be above `--to`.
+        /// Height of the trusted header the walk starts from (above
+        /// `--to`; e.g. your state sync trust height).
         #[arg(long)]
-        anchor_height: Option<i64>,
-        /// Hash of the anchor header from sources you trust (hex). Without
-        /// it the light client verifies the anchor from `--trust-height`
-        /// and `--trust-hash`.
-        #[arg(long)]
-        anchor_hash: Option<String>,
-        /// Light client trusted height (inside the trusting period).
-        #[arg(long, default_value_t = 0)]
         trust_height: i64,
-        /// Light client trusted header hash (hex).
-        #[arg(long, default_value = "")]
+        /// Hash of that header (hex), from sources you trust. It is the
+        /// only trusted input.
+        #[arg(long)]
         trust_hash: String,
-        /// Light client trusting period in hours.
-        #[arg(long, default_value_t = 336)]
-        trust_period_hours: i64,
         /// Heights verified per temporary file.
         #[arg(long, default_value_t = 100_000)]
         window: i64,
@@ -314,13 +304,18 @@ enum HybridCmd {
     /// `celestia-rs start` then block syncs from the next height.
     Bootstrap {
         /// RPC servers for the light client (default: config.toml
-        /// `statesync.rpc_servers`).
+        /// `statesync.rpc_servers`; none is trusted).
         #[arg(long)]
         rpc: Vec<String>,
-        /// Trusted height (default: config.toml `statesync.trust_height`).
+        /// Take the trust root at the application's height from the
+        /// expected.tsv that `apply` used (no trusting period applies).
+        #[arg(long, conflicts_with_all = ["trust_height", "trust_hash"])]
+        expected: Option<PathBuf>,
+        /// Light client trusted height (default: config.toml
+        /// `statesync.trust_height`).
         #[arg(long)]
         trust_height: Option<i64>,
-        /// Trusted header hash, hex (default: config.toml
+        /// Light client trusted header hash, hex (default: config.toml
         /// `statesync.trust_hash`).
         #[arg(long)]
         trust_hash: Option<String>,
@@ -1394,31 +1389,15 @@ fn hybrid_cmd(home: &Path, cmd: HybridCmd) -> anyhow::Result<()> {
             from,
             to,
             out,
-            anchor_height,
-            anchor_hash,
             trust_height,
             trust_hash,
-            trust_period_hours,
             window,
             parallel,
         } => {
             let chain_id = celestia_rs::node::load_genesis(home)?.chain_id;
-            let height = anchor_height.unwrap_or(to + 1);
-            let anchor = if let Some(h) = anchor_hash {
-                hybrid::Anchor::Hash {
-                    height,
-                    hash: hex_arg("--anchor-hash", &h)?,
-                }
-            } else {
-                if trust_height <= 0 || trust_hash.is_empty() {
-                    bail!("need --anchor-hash, or --trust-height and --trust-hash");
-                }
-                hybrid::Anchor::LightClient {
-                    height,
-                    trust_height,
-                    trust_hash: hex_arg("--trust-hash", &trust_hash)?,
-                    trust_period: trust_period_hours * 3600 * 1_000_000_000,
-                }
+            let anchor = hybrid::Anchor {
+                height: trust_height,
+                hash: hex_arg("--trust-hash", &trust_hash)?,
             };
             hybrid::headers(&hybrid::HeadersOptions {
                 chain_id,
@@ -1459,6 +1438,7 @@ fn hybrid_cmd(home: &Path, cmd: HybridCmd) -> anyhow::Result<()> {
         }
         HybridCmd::Bootstrap {
             rpc,
+            expected,
             trust_height,
             trust_hash,
             trust_period_hours,
@@ -1471,28 +1451,37 @@ fn hybrid_cmd(home: &Path, cmd: HybridCmd) -> anyhow::Result<()> {
             if servers.is_empty() {
                 bail!("need --rpc or config.toml statesync.rpc_servers");
             }
-            let trust_height =
-                trust_height.unwrap_or_else(|| files.int(File::Config, "statesync.trust_height"));
-            let trust_hash =
-                trust_hash.unwrap_or_else(|| files.string(File::Config, "statesync.trust_hash"));
-            if trust_height <= 0 || trust_hash.is_empty() {
-                bail!("need --trust-height and --trust-hash (or config.toml [statesync])");
-            }
-            let trust_period = match trust_period_hours {
-                Some(h) => h * 3600 * 1_000_000_000,
-                None => {
-                    i64::try_from(files.duration_ms(File::Config, "statesync.trust_period"))
-                        .unwrap_or(i64::MAX / 1_000_000)
-                        * 1_000_000
+            let trust = if let Some(path) = expected {
+                hybrid::BootstrapTrust::Expected(path)
+            } else {
+                let height = trust_height
+                    .unwrap_or_else(|| files.int(File::Config, "statesync.trust_height"));
+                let hash = trust_hash
+                    .unwrap_or_else(|| files.string(File::Config, "statesync.trust_hash"));
+                if height <= 0 || hash.is_empty() {
+                    bail!(
+                        "need --expected, or --trust-height and --trust-hash (or config.toml [statesync])"
+                    );
+                }
+                let period = match trust_period_hours {
+                    Some(h) => h * 3600 * 1_000_000_000,
+                    None => {
+                        i64::try_from(files.duration_ms(File::Config, "statesync.trust_period"))
+                            .unwrap_or(i64::MAX / 1_000_000)
+                            * 1_000_000
+                    }
+                };
+                hybrid::BootstrapTrust::LightClient {
+                    height,
+                    hash: hex_arg("--trust-hash", &hash)?,
+                    period,
                 }
             };
             let height = hybrid::bootstrap(
                 &hybrid::BootstrapOptions {
                     home: home.to_path_buf(),
                     rpc: servers,
-                    trust_height,
-                    trust_hash: hex_arg("--trust-hash", &trust_hash)?,
-                    trust_period,
+                    trust,
                 },
                 app_options(home, None)?,
             )?;
