@@ -486,6 +486,9 @@ pub fn apply(opts: &ApplyOptions, app: &app::AppOptions) -> anyhow::Result<Apply
         recorded_only = stats.recorded_only,
         ops = stats.ops,
         secs = started.elapsed().as_secs(),
+        ops_secs = stats.ops_time.as_secs(),
+        hash_secs = stats.hash_time.as_secs(),
+        commit_secs = stats.commit_time.as_secs(),
         "done"
     );
     Ok(ApplySummary { height, stats })
