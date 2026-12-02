@@ -4,12 +4,14 @@
 # and by test.sh. No function here touches the network or the cloud.
 
 # Fixed comparison inputs. Changing any of them starts a new series.
-BENCH_GO_TAG=v11.0.0
-BENCH_GO_COMMIT=58be8ae90d00518800df5506b3a1e988f009c1c6
+# v11.x with lazy binary extraction and pruning (#8861, #8863); the tag is the
+# corto pre-release name of the same commit, as no mainnet v11.0.1 tag exists yet.
+BENCH_GO_TAG=v11.0.1-corto
+BENCH_GO_COMMIT=474efba06c1b08899ed8b7153ca4e302c17b0ad5
 BENCH_NODE_TAG=v0.36.0 # celestia-node built against celestia-app v11.0.0
 BENCH_NODE_COMMIT=d5dfb21a0885622828e30e8e2daf50e5d1bb72b2
-BENCH_GOLANG=go1.26.10 # go.mod of both Go repositories
-BENCH_GOLANG_SHA256=ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5
+BENCH_GOLANG=go1.26.11 # go.mod of celestia-app v11.x
+BENCH_GOLANG_SHA256=9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec
 BENCH_GENESIS_URL=https://raw.githubusercontent.com/celestiaorg/networks/master/celestia/genesis.json
 BENCH_GENESIS_SHA256=9727aac9bbfb021ce7fc695a92f901986421283a891b89e0af97bc9fad187793
 BENCH_REF_RPCS=(https://rpc.celestia.pops.one https://celestia-rpc.polkachu.com)
@@ -27,15 +29,17 @@ bench_claim_driver() { mkdir "$1/started" 2>/dev/null; }
 bench_valid() {
   local peer='[0-9a-f]{40}@[A-Za-z0-9.-]{1,253}:[0-9]{1,5}'
   case $1 in
-    campaign) [[ $2 =~ ^(genesis-prefix|state-sync|bridge|block-range)$ ]] ;;
+    campaign) [[ $2 =~ ^(genesis-prefix|state-sync|bridge|block-range|disk)$ ]] ;;
+    arm) [[ $2 =~ ^(custom|default|nofastnode)$ ]] ;;
     blocks) [[ $2 =~ ^[1-9][0-9]{0,3}$ ]] ;;
+    long_blocks) [[ $2 =~ ^[1-9][0-9]{0,4}$ ]] ;;
     disk) [[ $2 =~ ^(pd|nvme)$ ]] ;;
     role) [[ $2 =~ ^(rs|go)$ ]] ;;
     height | trust_height) [[ $2 =~ ^[1-9][0-9]{0,7}$ ]] ;;
     pairs) [[ $2 =~ ^[1-3]$ ]] ;;
     minutes) [[ $2 =~ ^[1-9][0-9]{0,2}$ ]] ;;
     commit) [[ $2 =~ ^[0-9a-f]{40}$ ]] ;;
-    run_id | deadline) [[ $2 =~ ^[0-9]{1,20}$ ]] ;;
+    run_id | deadline | epoch) [[ $2 =~ ^[0-9]{1,20}$ ]] ;;
     trust_hash) [[ $2 =~ ^[0-9A-F]{64}$ ]] ;;
     peers) [[ -z $2 || ($2 =~ ^$peer(,$peer){0,31}$) ]] ;;
     *) return 1 ;;
@@ -207,4 +211,59 @@ bench_range_stats() {
        mem_peak_B: (map(.[2]) | max), mem_median_B: (map(.[2]) | median),
        rss_peak_KiB: (map(.[3]) | max), rss_median_KiB: (map(.[3]) | median),
        disk_used_peak_B: (map(.[7]) | max)}' "$1" | grep .
+}
+
+# bench_du_json FILE: lines "allocated_bytes apparent_bytes path" as a JSON array.
+bench_du_json() {
+  jq -Rnc '[inputs | split("\t") | select(length == 3 and (.[0] | test("^[0-9]+$")) and (.[1] | test("^[0-9]+$")))
+    | {path: .[2], alloc_B: (.[0] | tonumber), apparent_B: (.[1] | tonumber)}]' "$1"
+}
+
+# bench_disk_verdict RUST_SUMMARY GO_SUMMARY: one verdict for each checkpoint
+# of the disk campaign, "a=... b=... c=...". A checkpoint is valid when both
+# nodes started within 10 s of each other, both verified it and both stopped
+# at the same height. Runs before the header-based check left the block ID
+# of the restored snapshot height empty; checkpoint a then counts as verified
+# by the app hash in header a+1. While a block store still holds blocks from its restore
+# point, the two nodes must also have restored the same snapshot. Fails
+# unless every checkpoint is valid.
+bench_disk_verdict() {
+  local summary role=rs verdict
+  for summary in "$1" "$2"; do
+    if ! jq -se --arg role "$role" 'length == 1 and (.[0] | .role == $role and .campaign == "disk" and (.disk | type == "object"))' \
+      "$summary" >/dev/null 2>&1; then
+      echo discard:missing_or_invalid_summary; return 1
+    fi
+    role=go
+  done
+  verdict=$(jq -nr --slurpfile rs "$1" --slurpfile go "$2" '
+    def snap: .snapshot | tostring | if test("^[1-9][0-9]*$") then tonumber else null end;
+    ($rs[0].disk.node_start_epoch) as $ra | ($go[0].disk.node_start_epoch) as $ga |
+    ([$rs[0], $go[0]] | map(snap)) as $snaps |
+    [("a", "b", "c") as $n |
+      ($rs[0].disk.checkpoints | map(select(.name == $n))[0]) as $r |
+      ($go[0].disk.checkpoints | map(select(.name == $n))[0]) as $g |
+      $n + "=" + (
+        if ($ra | type) != "number" or ($ga | type) != "number" then "discard:missing_start_time"
+        elif (($ra - $ga) | fabs) > 10 then "discard:start_skew:\(($ra - $ga) | fabs | floor)s"
+        elif $r == null or $g == null then "discard:missing"
+        elif ($r.height | type) != "number" or ($g.height | type) != "number" then "discard:missing"
+        elif ([$r, $g] | all(.verified == true or
+              ($n == "a" and (.app_hash_next | type == "string" and length > 0) and .app_hash_next == .reference_app_hash_next)) | not)
+          then "discard:unverified"
+        elif $r.height != $g.height then "discard:different_heights:rs=\($r.height),go=\($g.height)"
+        elif $snaps[0] == $snaps[1] and $snaps[0] != null then "valid"
+        elif ($snaps | all(. != null)) and ([$r.earliest_block, $g.earliest_block] | all(type == "number" and . > ($snaps | max) + 1)) then "valid"
+        else "discard:different_snapshots" end)] | join(" ")') || { echo discard:missing_or_invalid_summary; return 1; }
+  echo "$verdict"
+  [[ $verdict == "a=valid b=valid c=valid" ]]
+}
+
+# bench_name_parts NAME: "role arm" of an instance name
+# ...-p<N>[-<arm>]-<role>[-<YYYYMMDD>]. The arm is empty outside the disk campaign.
+bench_name_parts() {
+  local n=${1%-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]} role arm
+  role=${n##*-}; arm=${n%-*}; arm=${arm##*-}
+  [[ $arm =~ ^(custom|default|nofastnode)$ ]] || arm=''
+  echo "$role $arm"
 }

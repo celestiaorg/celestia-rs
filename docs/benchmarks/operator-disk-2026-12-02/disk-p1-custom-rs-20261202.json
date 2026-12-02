@@ -1,0 +1,380 @@
+{
+  "run": "20261202004155",
+  "role": "rs",
+  "campaign": "disk",
+  "outcome": "ok",
+  "reason": "",
+  "snapshot": "16417500",
+  "trust_height": "16417181",
+  "rust_commit": "df2fecb08a1d85a6cab04d67c8dd50f7a68b599a",
+  "go_commit": "474efba06c1b08899ed8b7153ca4e302c17b0ad5",
+  "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "bin_sha": "6627b6fe95145610f0f89949e2d597d6d46beb6bc54f63627f76566ee9c23e01",
+  "bin_size_B": "109410680",
+  "bin_stripped_B": "80754560",
+  "host": {
+    "cpu_model": "Intel(R) Xeon(R) CPU @ 2.60GHz",
+    "vcpus": "32",
+    "mem_KiB": "32849960",
+    "machine_type": "n2-highcpu-32",
+    "disk_layout": "nvme-raid0:4",
+    "data_fs_B": "1583647821824",
+    "gfni": true,
+    "sha_ni": true,
+    "avx512f": true,
+    "vaes": true
+  },
+  "disk": {
+    "arm": "custom",
+    "start_at": 1796175419,
+    "node_start_epoch": 1796175419,
+    "schedule": {
+      "a": "restore",
+      "b": 16419815,
+      "c": 16421815
+    },
+    "bin_inside_home": false,
+    "sync_attempts": 1,
+    "checkpoints": [
+      {
+        "name": "a",
+        "height": 16417500,
+        "halt_height": 16417181,
+        "measured_at": 1796175555,
+        "unit_result": "Result=success ExecMainStatus=0 ",
+        "earliest_block": 16417501,
+        "fs_used_B": 2312630272,
+        "du": [
+          {
+            "path": "home",
+            "alloc_B": 2224590848,
+            "apparent_B": 2224364810
+          },
+          {
+            "path": "home/config",
+            "alloc_B": 88907776,
+            "apparent_B": 88881532
+          },
+          {
+            "path": "home/data",
+            "alloc_B": 2135678976,
+            "apparent_B": 2135483278
+          },
+          {
+            "path": "home/data/application.rocksdb",
+            "alloc_B": 2135277568,
+            "apparent_B": 2135164508
+          },
+          {
+            "path": "home/data/blockstore.rocksdb",
+            "alloc_B": 188416,
+            "apparent_B": 170940
+          },
+          {
+            "path": "home/data/cs.wal",
+            "alloc_B": 8192,
+            "apparent_B": 72
+          },
+          {
+            "path": "home/data/evidence.rocksdb",
+            "alloc_B": 57344,
+            "apparent_B": 40540
+          },
+          {
+            "path": "home/data/priv_validator_state.json",
+            "alloc_B": 4096,
+            "apparent_B": 46
+          },
+          {
+            "path": "home/data/snapshots",
+            "alloc_B": 4096,
+            "apparent_B": 0
+          },
+          {
+            "path": "home/data/state.rocksdb",
+            "alloc_B": 126976,
+            "apparent_B": 107172
+          },
+          {
+            "path": "home/data/statesync-tmp",
+            "alloc_B": 4096,
+            "apparent_B": 0
+          },
+          {
+            "path": "home/data/tx-inbox",
+            "alloc_B": 4096,
+            "apparent_B": 0
+          }
+        ],
+        "block_id": "1B36CEC4AA98552BE6FC0C6E595E6FC5DFA4ED5CDAB53ECC43BF1C65AC75DB3B",
+        "reference_block_id": "1B36CEC4AA98552BE6FC0C6E595E6FC5DFA4ED5CDAB53ECC43BF1C65AC75DB3B",
+        "app_hash_next": "E3A96E6D5D35519B8B3523C13245D6BEE9413A7D4BF7BD497C21A4D353888F59",
+        "reference_app_hash_next": "E3A96E6D5D35519B8B3523C13245D6BEE9413A7D4BF7BD497C21A4D353888F59",
+        "verified": true,
+        "after_restart": {
+          "earliest_block": 16417501,
+          "latest_block": 16417502,
+          "app_versions": {
+            "earliest": 16417500,
+            "latest": 16417502
+          }
+        },
+        "app_versions": {
+          "earliest": 16417500,
+          "latest": 16417502
+        },
+        "compacted": null
+      },
+      {
+        "name": "b",
+        "height": 16419815,
+        "halt_height": 16419816,
+        "measured_at": 1796179458,
+        "unit_result": "Result=success ExecMainStatus=0 ",
+        "earliest_block": 16417501,
+        "fs_used_B": 2159984640,
+        "du": [
+          {
+            "path": "home",
+            "alloc_B": 2071945216,
+            "apparent_B": 2071683839
+          },
+          {
+            "path": "home/config",
+            "alloc_B": 88911872,
+            "apparent_B": 88882535
+          },
+          {
+            "path": "home/data",
+            "alloc_B": 1983029248,
+            "apparent_B": 1982801304
+          },
+          {
+            "path": "home/data/application.rocksdb",
+            "alloc_B": 1657688064,
+            "apparent_B": 1657586796
+          },
+          {
+            "path": "home/data/blockstore.rocksdb",
+            "alloc_B": 251293696,
+            "apparent_B": 251253129
+          },
+          {
+            "path": "home/data/cs.wal",
+            "alloc_B": 442368,
+            "apparent_B": 432599
+          },
+          {
+            "path": "home/data/evidence.rocksdb",
+            "alloc_B": 110592,
+            "apparent_B": 91353
+          },
+          {
+            "path": "home/data/priv_validator_state.json",
+            "alloc_B": 4096,
+            "apparent_B": 46
+          },
+          {
+            "path": "home/data/snapshots",
+            "alloc_B": 4096,
+            "apparent_B": 0
+          },
+          {
+            "path": "home/data/state.rocksdb",
+            "alloc_B": 73474048,
+            "apparent_B": 73437381
+          },
+          {
+            "path": "home/data/statesync-tmp",
+            "alloc_B": 4096,
+            "apparent_B": 0
+          },
+          {
+            "path": "home/data/tx-inbox",
+            "alloc_B": 4096,
+            "apparent_B": 0
+          }
+        ],
+        "block_id": "0EB320FA45F624F35FC4A4F9054D8EA2D2BFFBE195A02FAF06BBE85FD664E46A",
+        "reference_block_id": "0EB320FA45F624F35FC4A4F9054D8EA2D2BFFBE195A02FAF06BBE85FD664E46A",
+        "app_hash_next": "7AE87DBA4750FB327CF74453A9CE172D9C7368A96CB699CE57CFF8B9A6473F37",
+        "reference_app_hash_next": "7AE87DBA4750FB327CF74453A9CE172D9C7368A96CB699CE57CFF8B9A6473F37",
+        "verified": true,
+        "after_restart": {
+          "earliest_block": 16417501,
+          "latest_block": 16419820,
+          "app_versions": {
+            "earliest": 16419720,
+            "latest": 16419820
+          }
+        },
+        "app_versions": {
+          "earliest": 16419720,
+          "latest": 16419820
+        },
+        "compacted": null
+      },
+      {
+        "name": "c",
+        "height": 16421815,
+        "halt_height": 16421816,
+        "measured_at": 1796185133,
+        "unit_result": "Result=success ExecMainStatus=0 ",
+        "earliest_block": 16418815,
+        "fs_used_B": 2392846336,
+        "du": [
+          {
+            "path": "home",
+            "alloc_B": 2304806912,
+            "apparent_B": 2304522952
+          },
+          {
+            "path": "home/config",
+            "alloc_B": 88911872,
+            "apparent_B": 88882561
+          },
+          {
+            "path": "home/data",
+            "alloc_B": 2215890944,
+            "apparent_B": 2215640391
+          },
+          {
+            "path": "home/data/application.rocksdb",
+            "alloc_B": 1825177600,
+            "apparent_B": 1825075562
+          },
+          {
+            "path": "home/data/blockstore.rocksdb",
+            "alloc_B": 269217792,
+            "apparent_B": 269171638
+          },
+          {
+            "path": "home/data/cs.wal",
+            "alloc_B": 1077248,
+            "apparent_B": 1067074
+          },
+          {
+            "path": "home/data/evidence.rocksdb",
+            "alloc_B": 159744,
+            "apparent_B": 136888
+          },
+          {
+            "path": "home/data/priv_validator_state.json",
+            "alloc_B": 4096,
+            "apparent_B": 46
+          },
+          {
+            "path": "home/data/snapshots",
+            "alloc_B": 4096,
+            "apparent_B": 0
+          },
+          {
+            "path": "home/data/state.rocksdb",
+            "alloc_B": 120238080,
+            "apparent_B": 120189183
+          },
+          {
+            "path": "home/data/statesync-tmp",
+            "alloc_B": 4096,
+            "apparent_B": 0
+          },
+          {
+            "path": "home/data/tx-inbox",
+            "alloc_B": 4096,
+            "apparent_B": 0
+          }
+        ],
+        "block_id": "B3857F049C606A32FC90518EF32B4970F0D1461180F1290893569989255F3936",
+        "reference_block_id": "B3857F049C606A32FC90518EF32B4970F0D1461180F1290893569989255F3936",
+        "app_hash_next": "B002C70367DD100D3D3BC4484D69CE72EFFF38CF1BF495CBF509A2EA7EA5FE9F",
+        "reference_app_hash_next": "B002C70367DD100D3D3BC4484D69CE72EFFF38CF1BF495CBF509A2EA7EA5FE9F",
+        "verified": true,
+        "after_restart": {
+          "earliest_block": 16418819,
+          "latest_block": 16421819,
+          "app_versions": {
+            "earliest": 16421730,
+            "latest": 16421819
+          }
+        },
+        "app_versions": {
+          "earliest": 16421730,
+          "latest": 16421819
+        },
+        "compacted": {
+          "ok": true,
+          "seconds": 15,
+          "databases": [
+            "home/data/application.rocksdb",
+            "home/data/blockstore.rocksdb",
+            "home/data/evidence.rocksdb",
+            "home/data/state.rocksdb"
+          ],
+          "fs_used_B": 1867534336,
+          "du": [
+            {
+              "path": "home",
+              "alloc_B": 1779494912,
+              "apparent_B": 1779263715
+            },
+            {
+              "path": "home/config",
+              "alloc_B": 88911872,
+              "apparent_B": 88882561
+            },
+            {
+              "path": "home/data",
+              "alloc_B": 1690578944,
+              "apparent_B": 1690381154
+            },
+            {
+              "path": "home/data/application.rocksdb",
+              "alloc_B": 1498660864,
+              "apparent_B": 1498583755
+            },
+            {
+              "path": "home/data/blockstore.rocksdb",
+              "alloc_B": 190255104,
+              "apparent_B": 190220845
+            },
+            {
+              "path": "home/data/cs.wal",
+              "alloc_B": 1077248,
+              "apparent_B": 1067074
+            },
+            {
+              "path": "home/data/evidence.rocksdb",
+              "alloc_B": 192512,
+              "apparent_B": 167301
+            },
+            {
+              "path": "home/data/priv_validator_state.json",
+              "alloc_B": 4096,
+              "apparent_B": 46
+            },
+            {
+              "path": "home/data/snapshots",
+              "alloc_B": 4096,
+              "apparent_B": 0
+            },
+            {
+              "path": "home/data/state.rocksdb",
+              "alloc_B": 372736,
+              "apparent_B": 342133
+            },
+            {
+              "path": "home/data/statesync-tmp",
+              "alloc_B": 4096,
+              "apparent_B": 0
+            },
+            {
+              "path": "home/data/tx-inbox",
+              "alloc_B": 4096,
+              "apparent_B": 0
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

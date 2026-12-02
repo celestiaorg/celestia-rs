@@ -9,6 +9,13 @@
 #   cloud.sh collect --run-id ID [--out DIR]  decode results and judge each pair
 #   cloud.sh delete  --run-id ID              delete this run's VMs and leftover disks
 #
+# The disk campaign (--campaign disk) measures the node home at three
+# checkpoints: after the state-sync restore, at --b-blocks and at --blocks
+# after the scheduled height. --arms selects the configurations of each pair:
+# custom (the harness pruning), default (each implementation's own pruning)
+# and nofastnode (Go only, custom with iavl-disable-fastnode). Both nodes of a
+# pair start at the same time, --start-lead-min after provisioning.
+#
 # Every VM and disk is labelled owner=claude-blog-bench,bench-run=ID,campaign=C.
 # status and delete match only instances that carry both owner and bench-run.
 # Each VM deletes itself, with its disks, at --max-hours.
@@ -58,12 +65,14 @@ cmd=${1:-}
 shift
 project=fibreda zone=us-central1-a campaign=block-range pairs=1 machine=n2-highcpu-32
 cpu_platform="Intel Ice Lake" local_ssds=4 data_gb='' data_type=pd-balanced rust_commit=''
+name_prefix='' name_date='' arms='' b_blocks=1000 start_lead_min=45 blocks_set=''
 blocks=1000 lead_min=60 lead_set='' max_hours=4 run_id='' max_usd=40 out='' dry=0 machine_usd_h=''
 while (($#)); do
   case $1 in
     --dry-run) dry=1; shift; continue ;;
     --project | --zone | --campaign | --pairs | --machine-type | --min-cpu-platform | --local-ssds | --data-disk-gb | \
-      --data-disk-type | --rust-commit | --blocks | --lead-min | --max-hours | --run-id | --max-usd | --out | --machine-usd-hour)
+      --data-disk-type | --rust-commit | --blocks | --lead-min | --max-hours | --run-id | --max-usd | --out | --machine-usd-hour | \
+      --arms | --b-blocks | --start-lead-min | --name-prefix | --name-date)
       (($# >= 2)) || die "$1 needs a value" ;;
     *) die "unknown flag $1" ;;
   esac
@@ -71,15 +80,23 @@ while (($#)); do
     --project) project=$2 ;; --zone) zone=$2 ;; --campaign) campaign=$2 ;; --pairs) pairs=$2 ;;
     --machine-type) machine=$2 ;; --min-cpu-platform) cpu_platform=$2 ;; --local-ssds) local_ssds=$2 ;;
     --data-disk-gb) data_gb=$2 ;; --data-disk-type) data_type=$2 ;; --rust-commit) rust_commit=$2 ;;
-    --blocks) blocks=$2 ;; --lead-min) lead_min=$2 lead_set=1 ;; --max-hours) max_hours=$2 ;;
+    --blocks) blocks=$2 blocks_set=1 ;; --lead-min) lead_min=$2 lead_set=1 ;; --max-hours) max_hours=$2 ;;
     --run-id) run_id=$2 ;; --max-usd) max_usd=$2 ;; --out) out=$2 ;; --machine-usd-hour) machine_usd_h=$2 ;;
+    --arms) arms=$2 ;; --b-blocks) b_blocks=$2 ;; --start-lead-min) start_lead_min=$2 ;; --name-prefix) name_prefix=$2 ;; --name-date) name_date=$2 ;;
   esac
   shift 2
 done
 
 [[ $project =~ ^[a-z][a-z0-9-]{4,29}$ ]] || die "invalid --project"
 [[ $zone =~ ^[a-z]+-[a-z]+[0-9]-[a-z]$ ]] || die "invalid --zone"
-[[ $campaign =~ ^(state-sync|bridge|block-range)$ ]] || die "--campaign must be state-sync, bridge or block-range"
+[[ $campaign =~ ^(state-sync|bridge|block-range|disk)$ ]] || die "--campaign must be state-sync, bridge, block-range or disk"
+[[ -z $arms || $campaign == disk ]] || die "--arms needs --campaign disk"
+arm_list=()
+if [[ $campaign == disk ]]; then
+  IFS=, read -r -a arm_list <<<"${arms:-custom}"
+  for a in "${arm_list[@]}"; do bench_valid arm "$a" || die "--arms must be a comma-separated list of custom, default, nofastnode"; done
+  [[ $(printf '%s\n' "${arm_list[@]}" | sort | uniq -d) == "" ]] || die "--arms repeats an arm"
+fi
 bench_valid pairs "$pairs" || die "--pairs must be 1-3"
 if [[ $cmd == provision ]]; then
   run_id=${run_id:-$(date -u +%Y%m%d%H%M%S)}
@@ -89,10 +106,31 @@ fi
 bench_valid run_id "$run_id" || die "--run-id must be digits"
 filter="labels.bench-run=$run_id AND labels.owner=$OWNER"
 labels="owner=$OWNER,bench-run=$run_id,campaign=$campaign"
+# --name-prefix P names the VMs P-<campaign>-p<N>[-<arm>]-<role>-<YYYYMMDD>
+# (--name-date, default today in UTC) instead of bench-<campaign>-<run>-....
+stem="bench-$campaign-$run_id" suffix=''
+if [[ -n $name_prefix ]]; then
+  [[ $name_prefix =~ ^[a-z][a-z0-9-]{0,40}[a-z0-9]$ ]] || die "invalid --name-prefix"
+  name_date=${name_date:-$(jq -nr --argjson t "${CLOUD_NOW:-$(date +%s)}" '$t | strftime("%Y%m%d")')}
+  [[ $name_date =~ ^[0-9]{8}$ ]] || die "--name-date must be YYYYMMDD"
+  stem="$name_prefix-$campaign" suffix="-$name_date"
+fi
 names=()
-for ((p = 1; p <= pairs; p++)); do names+=("bench-$campaign-$run_id-p$p-rs" "bench-$campaign-$run_id-p$p-go"); done
-own_vm="^bench-(state-sync|bridge|block-range)-$run_id-p[1-3]-(rs|go)$"
-own_disk="^bench-(state-sync|bridge|block-range)-$run_id-p[1-3]-(rs|go)(-data)?$"
+for ((p = 1; p <= pairs; p++)); do
+  if [[ $campaign == disk ]]; then
+    for a in "${arm_list[@]}"; do
+      [[ $a == nofastnode ]] || names+=("$stem-p$p-$a-rs$suffix") # the fast-node index exists only in Go
+      names+=("$stem-p$p-$a-go$suffix")
+    done
+  else
+    names+=("$stem-p$p-rs$suffix" "$stem-p$p-go$suffix")
+  fi
+done
+for a in "${names[@]}"; do ((${#a} <= 63)) || die "instance name $a is longer than 63 characters"; done
+own="bench-(state-sync|bridge|block-range|disk)-$run_id"
+[[ -z $name_prefix ]] || own="$name_prefix-(state-sync|bridge|block-range|disk)"
+own_vm="^$own-p[1-3](-(custom|default|nofastnode))?-(rs|go)$suffix$"
+own_disk="^$own-p[1-3](-(custom|default|nofastnode))?-(rs|go)$suffix(-data)?$"
 
 shell_quote() { # one argument, single-quoted unless it is plainly safe (same on bash 3.2 and 5)
   if [[ $1 =~ ^[A-Za-z0-9_=,./:@+-]+$ ]]; then printf '%s' "$1"; else printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; fi
@@ -120,7 +158,14 @@ block_time() { ref_get 0 "/block?height=$1" | jq -er '.result.block.header.time 
 provision() {
   [[ -n $rust_commit ]] || rust_commit=$(git -C "$here" rev-parse HEAD)
   bench_valid commit "$rust_commit" || die "--rust-commit must be a full lowercase commit hash"
-  bench_valid blocks "$blocks" || die "--blocks must be 1-9999"
+  if [[ $campaign == disk ]]; then
+    [[ -n $blocks_set ]] || blocks=10000
+    bench_valid long_blocks "$blocks" || die "--blocks must be 1-99999"
+    if ! bench_valid long_blocks "$b_blocks" || ((b_blocks >= blocks)); then die "--b-blocks must be below --blocks"; fi
+    bench_valid minutes "$start_lead_min" || die "invalid --start-lead-min"
+  else
+    bench_valid blocks "$blocks" || die "--blocks must be 1-9999"
+  fi
   [[ $lead_min =~ ^[1-9][0-9]{0,2}$ ]] || die "invalid --lead-min"
   if [[ ! $max_hours =~ ^[1-9][0-9]?$ ]] || ((max_hours > 24)); then die "--max-hours must be 1-24"; fi
   [[ $max_usd =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "invalid --max-usd"
@@ -152,6 +197,9 @@ provision() {
   local latest trust_height trust_hash other span range_start='' bridge_start='' deadline now
   latest=$(ref_get 0 /status | jq -er '.result.sync_info.latest_block_height | tonumber')
   trust_height=$(((latest - 3000) / 1000 * 1000))
+  # The disk campaign compares nodes that restored the same snapshot. A trust
+  # height just below the tip leaves only the newest snapshots usable.
+  [[ $campaign != disk ]] || trust_height=$((latest - 50))
   trust_hash=$(ref_get 0 "/block?height=$trust_height" | jq -er .result.block_id.hash)
   other=$(ref_get 1 "/block?height=$trust_height" | jq -er .result.block_id.hash)
   if ! { bench_valid trust_height "$trust_height" && bench_valid trust_hash "$trust_hash"; }; then die "invalid trust inputs"; fi
@@ -162,10 +210,12 @@ provision() {
     local ahead=$((latest + lead_min * 6000 / span))
     bench_valid height "$ahead" || die "invalid scheduled height"
     if [[ $campaign == bridge ]]; then bridge_start=$ahead; else range_start=$ahead; fi
-    if [[ $campaign == block-range ]]; then
+    if [[ $campaign == block-range || $campaign == disk ]]; then
       # Lead time, the window and 15 minutes to halt, measure and publish
-      # must end before the VM's publishing deadline.
+      # must end before the VM's publishing deadline. The disk campaign adds
+      # 30 minutes for its checkpoint stops, compaction and verification.
       local need=$((lead_min * 60 + blocks * span / 100 + 900)) have=$((max_hours * 3600 - 2400))
+      [[ $campaign != disk ]] || need=$((need + 1800))
       ((need <= have)) || die "window needs ~$((need / 60)) min but VMs publish after $((have / 60)) min: raise --max-hours or lower --blocks/--lead-min"
       echo "range: start $range_start (~$lead_min min ahead), $blocks blocks (~$((blocks * span / 6000)) min at $(awk -v s="$span" 'BEGIN { printf "%.2f", s / 100 }') s/block)"
     fi
@@ -178,6 +228,7 @@ provision() {
   bench_valid peers "$peers" || die "invalid peers"
   printf '%s' "$peers" >"$tmp/peers"
   now=${CLOUD_NOW:-$(date +%s)}
+  [[ $campaign != disk ]] || ((start_lead_min < lead_min)) || die "--start-lead-min must be below --lead-min"
   deadline=$((now + max_hours * 3600 - 2400)) # publishing starts 40 minutes before deletion
   { echo '#!/usr/bin/env bash'; cat "$here/lib.sh" "$here/vm.sh"; } >"$tmp/startup.sh"
   (($(wc -c <"$tmp/startup.sh") < 262144)) || die "startup script exceeds the 256 KiB metadata limit"
@@ -185,7 +236,11 @@ provision() {
   local md="block-project-ssh-keys=TRUE,enable-guest-attributes=TRUE,bench-campaign=$campaign,bench-height=10"
   md+=",bench-rust-commit=$rust_commit,bench-trust-height=$trust_height,bench-trust-hash=$trust_hash"
   [[ -z $bridge_start ]] || md+=",bench-bridge-start=$bridge_start"
-  [[ -z $range_start ]] || md+=",bench-range-start=$range_start,bench-range-blocks=$blocks"
+  if [[ $campaign == disk ]]; then
+    md+=",bench-range-start=$range_start,bench-disk-b-blocks=$b_blocks,bench-disk-blocks=$blocks,bench-start-at=$((now + start_lead_min * 60))"
+  elif [[ -n $range_start ]]; then
+    md+=",bench-range-start=$range_start,bench-range-blocks=$blocks"
+  fi
   md+=",bench-disk=$disk,bench-deadline=$deadline"
   local -a common=(--project="$project" --zone="$zone" --machine-type="$machine" --network-tier=STANDARD
     --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud
@@ -213,6 +268,8 @@ provision() {
       echo "warning: could not label disk $vm (it is deleted with its VM)" >&2
   done
   local args="--run-id $run_id --campaign $campaign --pairs $pairs"
+  [[ $campaign != disk ]] || args+=" --arms $(IFS=,; echo "${arm_list[*]}")"
+  [[ -z $name_prefix ]] || args+=" --name-prefix $name_prefix --name-date $name_date"
   [[ $project == fibreda && $zone == us-central1-a ]] || args+=" --project $project --zone $zone"
   cat <<EOF
 Run $run_id: $campaign, $pairs pair(s), celestia-rs $rust_commit.
@@ -254,6 +311,7 @@ collect_cmd() {
     attr() { jq -r --arg k "$1" '.[] | select(.key == $k) | .value' "$d/attributes.json"; }
     attr status >"$d/status"
     attr summary >"$d/summary.json"
+    [[ $campaign != disk ]] || attr disk >"$d/disk.json" # checkpoints published before the run ended
     n=$(attr raw-count)
     if [[ $n =~ ^[1-8]$ ]]; then
       for ((i = 0; i < n; i++)); do attr "raw-$i" >"$d/raw.$i"; done
@@ -263,8 +321,21 @@ collect_cmd() {
   done
   ((dry == 0)) || return 0
   : >"$out/pairs.txt"
+  if [[ $campaign == disk ]]; then
+    local a
+    for ((p = 1; p <= pairs; p++)); do
+      for a in "${arm_list[@]}"; do
+        if [[ $a == nofastnode ]]; then verdict="go only"; else
+          verdict=$(bench_disk_verdict "$out/$stem-p$p-$a-rs$suffix/summary.json" "$out/$stem-p$p-$a-go$suffix/summary.json" || true)
+        fi
+        echo "pair p$p $a: $verdict" | tee -a "$out/pairs.txt"
+      done
+    done
+    echo "results in $out"
+    return 0
+  fi
   for ((p = 1; p <= pairs; p++)); do
-    rs=$out/bench-$campaign-$run_id-p$p-rs/summary.json go=$out/bench-$campaign-$run_id-p$p-go/summary.json
+    rs=$out/$stem-p$p-rs$suffix/summary.json go=$out/$stem-p$p-go$suffix/summary.json
     verdict=$(bench_pair_verdict "$campaign" "$rs" "$go" || true)
     if [[ $verdict == discard:incomplete_run ]]; then
       reasons=$(jq -sr 'map("\(.role): \(.outcome) \(.reason // "")") | join("; ")' "$rs" "$go" 2>/dev/null || true)

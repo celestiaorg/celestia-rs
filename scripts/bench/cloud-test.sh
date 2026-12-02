@@ -22,6 +22,7 @@ for i in 0 1; do
   printf '{"result":{"block_id":{"hash":"%s"},"block":{"header":{"time":"2026-11-26T10:00:00.5Z"}}}}\n' "$hash" >"$fx/ref$i-block-16204900"
   printf '{"result":{"block_id":{"hash":"%s"}}}\n' "$hash" >"$fx/ref$i-block-16202000"
 done
+for i in 0 1; do printf '{"result":{"block_id":{"hash":"%s"}}}\n' "${hash/B/C}" >"$fx/ref$i-block-16204950"; done
 cat >"$fx/ref0-net_info" <<'EOF'
 {"result":{"peers":[{"node_info":{"id":"0cd6b8188957d18e8326559ee59e86fad4bbc2c0","listen_addr":"tcp://0.0.0.0:26656"},"remote_ip":"170.101.101.70"}]}}
 EOF
@@ -145,6 +146,74 @@ check  "collect reports height gap" grep -qx 'pair p1: discard:different_final_h
 rm "$t/gc/bench-block-range-7-p1-go.json"
 cloud collect --run-id 7 --out "$t/out3" >/dev/null 2>&1 || true
 check  "collect missing VM"         grep -q 'pair p1: discard:missing_or_invalid_summary' "$t/out3/pairs.txt"
+
+# --- disk campaign: arms, checkpoints and a common start time ---------------------
+disk() { cloud provision --dry-run --run-id 7 --rust-commit "$commit" --campaign disk --max-hours 20 --max-usd 100 "$@"; }
+disk --arms custom,nofastnode --blocks 10000 >"$t/disk.out" 2>&1 && rc=0 || rc=$?
+check  "disk dry run"               test "$rc" -eq 0
+[[ $rc == 0 ]] || sed 's/^/     | /' "$t/disk.out"
+check  "disk VMs by arm"            grep -q 'instances create bench-disk-7-p1-custom-rs bench-disk-7-p1-custom-go bench-disk-7-p1-nofastnode-go ' "$t/disk.out"
+refute "disk nofastnode is go only" grep -q 'nofastnode-rs' "$t/disk.out"
+check  "disk schedule metadata"     grep -q 'bench-range-start=16205600,bench-disk-b-blocks=1000,bench-disk-blocks=10000,bench-start-at='"$((1795000000 + 45 * 60))" "$t/disk.out"
+# A trust height 50 blocks below the tip leaves only the newest snapshots usable.
+check  "disk recent trust height"   grep -q "bench-trust-height=16204950,bench-trust-hash=${hash/B/C}" "$t/disk.out"
+check  "disk campaign label"        grep -q -- '--labels=owner=claude-blog-bench,bench-run=7,campaign=disk' "$t/disk.out"
+check  "disk cost for three VMs"    grep -q 'upper-bound cost: [$]88[.][0-9][0-9] for 3 VM' "$t/disk.out"
+disk --blocks 10000 --pairs 2 --arms custom,default --start-lead-min 30 --b-blocks 500 --max-usd 300 >"$t/disk2.out" 2>&1 && rc=0 || rc=$?
+check  "disk two pairs two arms"    test "$rc" -eq 0
+check  "disk eight VMs"             grep -q 'bench-disk-7-p2-default-go ' "$t/disk2.out"
+check  "disk start lead and b"      grep -q 'bench-disk-b-blocks=500,bench-disk-blocks=10000,bench-start-at='"$((1795000000 + 30 * 60))" "$t/disk2.out"
+refute "disk bad arm"               disk --arms custom,fast --blocks 10000
+refute "disk repeated arm"          disk --arms custom,custom --blocks 10000
+refute "disk b not below blocks"    disk --blocks 1000 --b-blocks 1000
+refute "disk window over lifetime"  disk --blocks 30000
+refute "disk over budget"           disk --blocks 10000 --pairs 3 --arms custom,default
+refute "arms need the disk campaign" cloud provision --dry-run --run-id 7 --rust-commit "$commit" --arms default
+
+printf '%s\n' bench-disk-7-p1-custom-rs bench-disk-7-p1-nofastnode-go bench-disk-77-p1-custom-rs >"$t/gc/list"
+: >"$t/gc/disks"
+: >"$t/gcloud.log"
+cloud delete --run-id 7 --campaign disk >/dev/null 2>&1
+check  "delete disk campaign VMs"   grep -q 'instances delete bench-disk-7-p1-custom-rs bench-disk-7-p1-nofastnode-go ' "$t/gcloud.log"
+
+mk_disk() { # mk_disk VM ROLE C_HEIGHT
+  jq -n --arg role "$2" --argjson c "$3" '{role:$role, campaign:"disk", outcome:"ok", snapshot:"16202000",
+    disk:{arm:"custom", node_start_epoch:100, checkpoints:[
+      {name:"a", height:16202000, verified:true, earliest_block:16202001},
+      {name:"b", height:16206600, verified:true, earliest_block:16203600},
+      {name:"c", height:$c, verified:true, earliest_block:16212600}]}}' >"$t/disk-summary.json"
+  jq -n --rawfile s "$t/disk-summary.json" '[{key:"status", value:"x done-ok height=1"}, {key:"summary", value:$s}, {key:"disk", value:"{\"partial\":1}"}]' >"$t/gc/$1.json"
+}
+mk_disk bench-disk-7-p1-custom-rs rs 16215600
+mk_disk bench-disk-7-p1-custom-go go 16215600
+mk_disk bench-disk-7-p1-nofastnode-go go 16215600
+cloud collect --run-id 7 --campaign disk --arms custom,nofastnode --out "$t/dout" >"$t/dc.out" 2>&1 && rc=0 || rc=$?
+check  "disk collect succeeds"      test "$rc" -eq 0
+check  "disk collect verdict"       grep -qx 'pair p1 custom: a=valid b=valid c=valid' "$t/dout/pairs.txt"
+check  "disk collect go-only arm"   grep -qx 'pair p1 nofastnode: go only' "$t/dout/pairs.txt"
+check  "disk collect partial data"  jq -e '.partial == 1' "$t/dout/bench-disk-7-p1-custom-go/disk.json"
+check  "disk collect summary"       jq -e '.disk.arm == "custom"' "$t/dout/bench-disk-7-p1-custom-go/summary.json"
+mk_disk bench-disk-7-p1-custom-go go 16215601
+cloud collect --run-id 7 --campaign disk --out "$t/dout2" >/dev/null 2>&1 || true
+check  "disk collect height gap"    grep -qx 'pair p1 custom: a=valid b=valid c=discard:different_heights:rs=16215600,go=16215601' "$t/dout2/pairs.txt"
+
+# --- --name-prefix: <prefix>-<purpose>-<YYYYMMDD> instance names ------------------
+day=$(jq -nr '1795000000 | strftime("%Y%m%d")')
+disk --arms custom,nofastnode --blocks 10000 --name-prefix rootulp-01k7abc >"$t/np.out" 2>&1 && rc=0 || rc=$?
+check  "name prefix dry run"        test "$rc" -eq 0
+check  "name prefix VM names"       grep -q "instances create rootulp-01k7abc-disk-p1-custom-rs-$day rootulp-01k7abc-disk-p1-custom-go-$day rootulp-01k7abc-disk-p1-nofastnode-go-$day " "$t/np.out"
+check  "name prefix in next steps"  grep -q -- "--name-prefix rootulp-01k7abc --name-date $day" "$t/np.out"
+refute "name prefix invalid"        disk --blocks 10000 --name-prefix 'Bad_Prefix'
+refute "name too long"              disk --blocks 10000 --arms nofastnode --name-prefix rootulp-0123456789012345678901234
+printf '%s\n' "rootulp-01k7abc-disk-p1-custom-rs-$day" "rootulp-other-disk-p1-custom-rs-$day" bench-disk-7-p1-custom-go >"$t/gc/list"
+: >"$t/gcloud.log"
+cloud delete --run-id 7 --campaign disk --name-prefix rootulp-01k7abc --name-date "$day" >/dev/null 2>&1
+check  "delete prefixed VMs only"   grep -qx "compute instances delete rootulp-01k7abc-disk-p1-custom-rs-$day --project=fibreda --zone=us-central1-a --quiet" "$t/gcloud.log"
+mk_disk "rootulp-01k7abc-disk-p1-custom-rs-$day" rs 16215600
+mk_disk "rootulp-01k7abc-disk-p1-custom-go-$day" go 16215600
+sed -i.bak 's/bench-\*) vm=\$a ;;/bench-*|rootulp-*) vm=$a ;;/' "$t/bin/gcloud"
+cloud collect --run-id 7 --campaign disk --name-prefix rootulp-01k7abc --name-date "$day" --out "$t/npout" >/dev/null 2>&1 || true
+check  "collect prefixed pair"      grep -qx 'pair p1 custom: a=valid b=valid c=valid' "$t/npout/pairs.txt"
 
 [[ $fails == 0 ]] || { echo "cloud: $fails failed"; exit 1; }
 echo "cloud: all passed"

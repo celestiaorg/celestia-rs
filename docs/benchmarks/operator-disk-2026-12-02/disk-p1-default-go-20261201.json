@@ -1,0 +1,401 @@
+{
+  "run": "20261201223716",
+  "role": "go",
+  "campaign": "disk",
+  "outcome": "ok",
+  "reason": "",
+  "snapshot": "16414500",
+  "trust_height": "16414549",
+  "rust_commit": "df2fecb08a1d85a6cab04d67c8dd50f7a68b599a",
+  "go_commit": "474efba06c1b08899ed8b7153ca4e302c17b0ad5",
+  "toolchain": "go1.26.11",
+  "bin_sha": "5bbdccdb27cc1aa3375988d9be49f79bdaeff3b39c4fd2c774aa2b30330024df",
+  "bin_size_B": "563385336",
+  "bin_stripped_B": "504244344",
+  "host": {
+    "cpu_model": "Intel(R) Xeon(R) CPU @ 2.60GHz",
+    "vcpus": "32",
+    "mem_KiB": "32849960",
+    "machine_type": "n2-highcpu-32",
+    "disk_layout": "nvme-raid0:4",
+    "data_fs_B": "1583647821824",
+    "gfni": true,
+    "sha_ni": true,
+    "avx512f": true,
+    "vaes": true
+  },
+  "disk": {
+    "arm": "default",
+    "start_at": 1796167941,
+    "node_start_epoch": 1796167941,
+    "schedule": {
+      "a": "restore",
+      "b": 16417189,
+      "c": 16419189
+    },
+    "bin_inside_home": true,
+    "sync_attempts": 1,
+    "checkpoints": [
+      {
+        "name": "a",
+        "height": 16414500,
+        "halt_height": 16414549,
+        "measured_at": 1796168951,
+        "unit_result": "Result=exit-code ExecMainStatus=2 ",
+        "earliest_block": 16414501,
+        "fs_used_B": 3963052032,
+        "du": [
+          {
+            "path": "home",
+            "alloc_B": 3875012608,
+            "apparent_B": 3842830428
+          },
+          {
+            "path": "home/bin",
+            "alloc_B": 103575552,
+            "apparent_B": 103560753
+          },
+          {
+            "path": "home/config",
+            "alloc_B": 89210880,
+            "apparent_B": 89184501
+          },
+          {
+            "path": "home/data",
+            "alloc_B": 3682222080,
+            "apparent_B": 3650085174
+          },
+          {
+            "path": "home/data/application.db",
+            "alloc_B": 2947506176,
+            "apparent_B": 2941341839
+          },
+          {
+            "path": "home/data/blockstore.db",
+            "alloc_B": 16220160,
+            "apparent_B": 6023757
+          },
+          {
+            "path": "home/data/evidence.db",
+            "alloc_B": 16384,
+            "apparent_B": 1239
+          },
+          {
+            "path": "home/data/priv_validator_state.json",
+            "alloc_B": 4096,
+            "apparent_B": 46
+          },
+          {
+            "path": "home/data/snapshots",
+            "alloc_B": 683483136,
+            "apparent_B": 683279777
+          },
+          {
+            "path": "home/data/state.db",
+            "alloc_B": 34988032,
+            "apparent_B": 19438516
+          },
+          {
+            "path": "home/data/snapshots/16414500",
+            "alloc_B": 683450368,
+            "apparent_B": 683275692
+          },
+          {
+            "path": "home/data/snapshots/metadata.db",
+            "alloc_B": 28672,
+            "apparent_B": 4085
+          },
+          {
+            "path": "home/bin/v3.13.0",
+            "alloc_B": 103571456,
+            "apparent_B": 103560753
+          }
+        ],
+        "block_id": "A5195436FC1321C16F2D930DCA5738E85A11F357B849C2A5839691FE97FADA07",
+        "reference_block_id": "A5195436FC1321C16F2D930DCA5738E85A11F357B849C2A5839691FE97FADA07",
+        "app_hash_next": "2590B6F1658FE9271FE6B083E163AE65D0853544AD5DF60A8F7B9B918DFAE8B2",
+        "reference_app_hash_next": "2590B6F1658FE9271FE6B083E163AE65D0853544AD5DF60A8F7B9B918DFAE8B2",
+        "verified": true,
+        "after_restart": {
+          "earliest_block": 16414501,
+          "latest_block": 16414549,
+          "app_versions": {
+            "earliest": 16414500,
+            "latest": 16414549
+          }
+        },
+        "app_versions": {
+          "earliest": 16414500,
+          "latest": 16414549
+        },
+        "compacted": null
+      },
+      {
+        "name": "b",
+        "height": 16417189,
+        "halt_height": 16417190,
+        "measured_at": 1796172006,
+        "unit_result": "Result=exit-code ExecMainStatus=1 ",
+        "earliest_block": 16414501,
+        "fs_used_B": 4140957696,
+        "du": [
+          {
+            "path": "home",
+            "alloc_B": 4052918272,
+            "apparent_B": 4043973021
+          },
+          {
+            "path": "home/bin",
+            "alloc_B": 4096,
+            "apparent_B": 0
+          },
+          {
+            "path": "home/config",
+            "alloc_B": 89214976,
+            "apparent_B": 89185946
+          },
+          {
+            "path": "home/data",
+            "alloc_B": 3963695104,
+            "apparent_B": 3954787075
+          },
+          {
+            "path": "home/data/application.db",
+            "alloc_B": 3032100864,
+            "apparent_B": 3026624183
+          },
+          {
+            "path": "home/data/blockstore.db",
+            "alloc_B": 212545536,
+            "apparent_B": 211111114
+          },
+          {
+            "path": "home/data/cs.wal",
+            "alloc_B": 348160,
+            "apparent_B": 336242
+          },
+          {
+            "path": "home/data/evidence.db",
+            "alloc_B": 24576,
+            "apparent_B": 1304
+          },
+          {
+            "path": "home/data/priv_validator_state.json",
+            "alloc_B": 4096,
+            "apparent_B": 46
+          },
+          {
+            "path": "home/data/snapshots",
+            "alloc_B": 683483136,
+            "apparent_B": 683280583
+          },
+          {
+            "path": "home/data/state.db",
+            "alloc_B": 35184640,
+            "apparent_B": 33433603
+          },
+          {
+            "path": "home/data/snapshots/16414500",
+            "alloc_B": 683450368,
+            "apparent_B": 683275692
+          },
+          {
+            "path": "home/data/snapshots/metadata.db",
+            "alloc_B": 28672,
+            "apparent_B": 4891
+          }
+        ],
+        "block_id": "C1103DC11B1F1B6DFFD5D4C4B46BB21D075E5302575664E91E6A6E63796268D0",
+        "reference_block_id": "C1103DC11B1F1B6DFFD5D4C4B46BB21D075E5302575664E91E6A6E63796268D0",
+        "app_hash_next": "4B7AAD3E298B8B3E1756C35FF3C2233163772C68026F00DA84FF4663126D6BEC",
+        "reference_app_hash_next": "4B7AAD3E298B8B3E1756C35FF3C2233163772C68026F00DA84FF4663126D6BEC",
+        "verified": true,
+        "after_restart": {
+          "earliest_block": 16414501,
+          "latest_block": 16417190,
+          "app_versions": {
+            "earliest": 16414500,
+            "latest": 16417190
+          }
+        },
+        "app_versions": {
+          "earliest": 16414500,
+          "latest": 16417190
+        },
+        "compacted": null
+      },
+      {
+        "name": "c",
+        "height": 16419189,
+        "halt_height": 16419190,
+        "measured_at": 1796177682,
+        "unit_result": "Result=exit-code ExecMainStatus=1 ",
+        "earliest_block": 16416189,
+        "fs_used_B": 4601810944,
+        "du": [
+          {
+            "path": "home",
+            "alloc_B": 4513771520,
+            "apparent_B": 4503384727
+          },
+          {
+            "path": "home/bin",
+            "alloc_B": 4096,
+            "apparent_B": 0
+          },
+          {
+            "path": "home/config",
+            "alloc_B": 89214976,
+            "apparent_B": 89186079
+          },
+          {
+            "path": "home/data",
+            "alloc_B": 4424548352,
+            "apparent_B": 4414198648
+          },
+          {
+            "path": "home/data/application.db",
+            "alloc_B": 3362271232,
+            "apparent_B": 3355406303
+          },
+          {
+            "path": "home/data/blockstore.db",
+            "alloc_B": 342507520,
+            "apparent_B": 341032649
+          },
+          {
+            "path": "home/data/cs.wal",
+            "alloc_B": 978944,
+            "apparent_B": 970319
+          },
+          {
+            "path": "home/data/evidence.db",
+            "alloc_B": 24576,
+            "apparent_B": 1306
+          },
+          {
+            "path": "home/data/priv_validator_state.json",
+            "alloc_B": 4096,
+            "apparent_B": 46
+          },
+          {
+            "path": "home/data/snapshots",
+            "alloc_B": 683483136,
+            "apparent_B": 683280642
+          },
+          {
+            "path": "home/data/state.db",
+            "alloc_B": 35274752,
+            "apparent_B": 33507383
+          },
+          {
+            "path": "home/data/snapshots/16414500",
+            "alloc_B": 683450368,
+            "apparent_B": 683275692
+          },
+          {
+            "path": "home/data/snapshots/metadata.db",
+            "alloc_B": 28672,
+            "apparent_B": 4950
+          }
+        ],
+        "block_id": "602A29BC4D1F1E5B0EB3CD75933C4F92BE73B87546BFE26C8AE9672CE33964D2",
+        "reference_block_id": "602A29BC4D1F1E5B0EB3CD75933C4F92BE73B87546BFE26C8AE9672CE33964D2",
+        "app_hash_next": "21503A4F354223403ABB6B94140F73031150215B2AB3D067C7DDE7275CE4595B",
+        "reference_app_hash_next": "21503A4F354223403ABB6B94140F73031150215B2AB3D067C7DDE7275CE4595B",
+        "verified": true,
+        "after_restart": {
+          "earliest_block": 16416190,
+          "latest_block": 16419190,
+          "app_versions": {
+            "earliest": 16414500,
+            "latest": 16419190
+          }
+        },
+        "app_versions": {
+          "earliest": 16414500,
+          "latest": 16419190
+        },
+        "compacted": {
+          "ok": true,
+          "seconds": 25,
+          "databases": [
+            "home/data/application.db",
+            "home/data/blockstore.db",
+            "home/data/evidence.db",
+            "home/data/state.db",
+            "home/data/snapshots/metadata.db"
+          ],
+          "fs_used_B": 4363304960,
+          "du": [
+            {
+              "path": "home",
+              "alloc_B": 4275265536,
+              "apparent_B": 4274186059
+            },
+            {
+              "path": "home/bin",
+              "alloc_B": 4096,
+              "apparent_B": 0
+            },
+            {
+              "path": "home/config",
+              "alloc_B": 89214976,
+              "apparent_B": 89186079
+            },
+            {
+              "path": "home/data",
+              "alloc_B": 4186042368,
+              "apparent_B": 4184999980
+            },
+            {
+              "path": "home/data/application.db",
+              "alloc_B": 3258097664,
+              "apparent_B": 3257430198
+            },
+            {
+              "path": "home/data/blockstore.db",
+              "alloc_B": 226656256,
+              "apparent_B": 226559484
+            },
+            {
+              "path": "home/data/cs.wal",
+              "alloc_B": 978944,
+              "apparent_B": 970319
+            },
+            {
+              "path": "home/data/evidence.db",
+              "alloc_B": 24576,
+              "apparent_B": 1306
+            },
+            {
+              "path": "home/data/priv_validator_state.json",
+              "alloc_B": 4096,
+              "apparent_B": 46
+            },
+            {
+              "path": "home/data/snapshots",
+              "alloc_B": 683491328,
+              "apparent_B": 683280750
+            },
+            {
+              "path": "home/data/state.db",
+              "alloc_B": 16785408,
+              "apparent_B": 16757877
+            },
+            {
+              "path": "home/data/snapshots/16414500",
+              "alloc_B": 683450368,
+              "apparent_B": 683275692
+            },
+            {
+              "path": "home/data/snapshots/metadata.db",
+              "alloc_B": 36864,
+              "apparent_B": 5058
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

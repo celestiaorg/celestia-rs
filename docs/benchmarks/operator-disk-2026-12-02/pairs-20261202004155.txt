@@ -1,0 +1,1 @@
+pair p1 custom: a=valid b=valid c=valid

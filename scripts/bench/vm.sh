@@ -48,8 +48,9 @@ status() { # status PHASE [force]: progress line, published at most every 5 minu
 read_inputs() {
   campaign=$(meta campaign); height_target=$(meta height); rust_commit=$(meta rust-commit)
   trust_height=$(meta trust-height); trust_hash=$(meta trust-hash); peers=$(meta peers); deadline=$(meta deadline)
-  if [[ -n $DRY ]]; then role=$(meta role); name=bench-dry-$role; else
-    name=$(curl -fsS -m 10 -H Metadata-Flavor:Google "$MD/name"); role=${name##*-}
+  if [[ -n $DRY ]]; then role=$(meta role); arm=$(meta arm); name=bench-dry-${arm:+$arm-}$role; else
+    name=$(curl -fsS -m 10 -H Metadata-Flavor:Google "$MD/name")
+    read -r role arm < <(bench_name_parts "$name")
   fi
   if ! { bench_valid campaign "$campaign" && bench_valid role "$role" && bench_valid height "$height_target" &&
     bench_valid commit "$rust_commit" && bench_valid peers "$peers" && bench_valid deadline "$deadline"; }; then
@@ -74,6 +75,17 @@ read_inputs() {
     # celestia-rs --halt-height. The last committed height is range_end_h.
     halt_height=$((range_end_h + 1))
     window_min='' # defined in blocks
+  fi
+  if [[ $campaign == disk ]]; then
+    range_start=$(meta range-start); disk_b_blocks=$(meta disk-b-blocks); disk_blocks=$(meta disk-blocks); start_at=$(meta start-at)
+    if ! { bench_valid arm "$arm" && bench_valid height "$range_start" && bench_valid long_blocks "$disk_b_blocks" &&
+      bench_valid long_blocks "$disk_blocks" && bench_valid epoch "$start_at"; } ||
+      ((range_start <= trust_height || disk_b_blocks >= disk_blocks)) || [[ $arm == nofastnode && $role != go ]]; then
+      echo "invalid disk campaign inputs" >&2; return 1
+    fi
+    window_min='' # defined in blocks
+  else
+    arm=''
   fi
   disk_layout=$(meta disk)
   disk_layout=${disk_layout:-pd}
@@ -158,7 +170,7 @@ build() {
   local src=/opt/src
   fetch_commit https://github.com/celestiaorg/celestia-rs "$rust_commit" "$src/celestia-rs"
   if [[ $role == rs ]]; then
-    run curl -fsSL --proto =https https://sh.rustup.rs -o /tmp/rustup-init.sh
+    run curl -fsSL --retry 5 --retry-all-errors --proto =https https://sh.rustup.rs -o /tmp/rustup-init.sh
     run sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain none
     # rust-toolchain.toml applies to the working directory.
     run env -C "$src/celestia-rs" cargo build -q --release --locked -p celestia-rs --features da-light
@@ -166,7 +178,7 @@ build() {
     bin=/usr/local/bin/celestia-rs
     toolchain=$(env -C "$src/celestia-rs" rustc -V 2>/dev/null || echo dry)
   else
-    run curl -fsSLo /tmp/go.tgz "https://go.dev/dl/$BENCH_GOLANG.linux-amd64.tar.gz"
+    run curl -fsSL --retry 5 --retry-all-errors -o /tmp/go.tgz "https://go.dev/dl/$BENCH_GOLANG.linux-amd64.tar.gz"
     [[ -n $DRY ]] || echo "$BENCH_GOLANG_SHA256  /tmp/go.tgz" | sha256sum -c --quiet
     run tar -C /usr/local -xzf /tmp/go.tgz
     fetch_tag https://github.com/celestiaorg/celestia-app "$BENCH_GO_TAG" "$BENCH_GO_COMMIT" "$src/celestia-app"
@@ -183,14 +195,108 @@ build() {
     fi
   fi
   bin_sha=$(sha256sum "$bin" 2>/dev/null | cut -d' ' -f1 || echo dry)
+  # Executable size as installed and without symbols (the binary-size comparison).
+  bin_size=$(stat -c %s "$bin" 2>/dev/null || echo dry)
+  bin_stripped=$( { strip -o "$STATE/stripped.bin" "$bin" && stat -c %s "$STATE/stripped.bin"; } 2>/dev/null || echo dry)
+  rm -f "$STATE/stripped.bin"
+  [[ $campaign != disk ]] || build_compact_tool "$src" || compact_tool=''
   check_apphash=$src/celestia-rs/packaging/check-apphash.sh
   (($(now) < deadline)) || { reason=deadline_before_start; return 1; }
+}
+
+# build_compact_tool SRC: bench-compact DIR..., a full manual compaction of
+# each database directory with the node's own storage library. Neither node
+# has a command that compacts its application database. Not fatal: without
+# the tool the run records no compacted measurement.
+build_compact_tool() {
+  local d
+  compact_tool=/usr/local/bin/bench-compact
+  if [[ $role == rs ]]; then
+    d=$1/bench-compact
+    mkdir -p "$d/src"
+    cat >"$d/Cargo.toml" <<EOF
+[package]
+name = "bench-compact"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+kvdb = { path = "$1/celestia-rs/crates/tier-2-state-and-store/kvdb", features = ["rocksdb"] }
+
+[workspace]
+EOF
+    cat >"$d/src/main.rs" <<'EOF'
+use kvdb::{RocksBackend, RocksOptions};
+
+fn main() {
+    for dir in std::env::args().skip(1) {
+        let db = RocksBackend::open(&dir, RocksOptions::default()).expect("open");
+        db.compact().expect("compact");
+        println!("compacted {dir}");
+    }
+}
+EOF
+    # The node's lock file and toolchain, and its target directory to reuse the RocksDB build.
+    run cp "$1/celestia-rs/Cargo.lock" "$1/celestia-rs/rust-toolchain.toml" "$d/" || return 1
+    run env -C "$d" CARGO_TARGET_DIR="$1/celestia-rs/target" cargo build -q --release || return 1
+    run install -m 755 "$1/celestia-rs/target/release/bench-compact" "$compact_tool"
+  else
+    d=$1/celestia-app/tools/bench-compact # inside the module: the pebble version of the node
+    mkdir -p "$d"
+    cat >"$d/main.go" <<'EOF'
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/cockroachdb/pebble"
+)
+
+func compact(dir string) error {
+	db, err := pebble.Open(dir, &pebble.Options{})
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	it, err := db.NewIter(nil)
+	if err != nil {
+		return err
+	}
+	if !it.First() {
+		return it.Close()
+	}
+	first := append([]byte{}, it.Key()...)
+	it.Last()
+	last := append(append([]byte{}, it.Key()...), 0)
+	if err := it.Close(); err != nil {
+		return err
+	}
+	if err := db.Flush(); err != nil {
+		return err
+	}
+	return db.Compact(first, last, true)
+}
+
+func main() {
+	for _, dir := range os.Args[1:] {
+		if err := compact(dir); err != nil {
+			fmt.Fprintln(os.Stderr, dir, err)
+			os.Exit(1)
+		}
+		fmt.Println("compacted", dir)
+	}
+}
+EOF
+    run env -C "$1/celestia-app" go build -o "$d/bench-compact" ./tools/bench-compact || return 1
+    run install -m 755 "$d/bench-compact" "$compact_tool"
+  fi
 }
 
 # --- node configuration (identical on both sides) --------------------------
 configure() {
   status configure force
-  run curl -fsSLo "$DATA/genesis.json" "$BENCH_GENESIS_URL"
+  run curl -fsSL --retry 5 --retry-all-errors -o "$DATA/genesis.json" "$BENCH_GENESIS_URL"
   [[ -n $DRY ]] || echo "$BENCH_GENESIS_SHA256  $DATA/genesis.json" | sha256sum -c --quiet
   if [[ $role == rs ]]; then
     as_bench celestia-rs init bench --network mainnet --no-download --home "$HOMEDIR"
@@ -204,10 +310,13 @@ configure() {
   bench_toml_set "$c" p2p seeds "\"$BENCH_SEEDS\""
   bench_toml_set "$c" p2p persistent_peers "\"$all_peers\""
   bench_toml_set "$c" tx_index indexer "\"${indexer:-null}\""
-  bench_toml_set "$a" "" pruning '"custom"'
-  bench_toml_set "$a" "" pruning-keep-recent '"100"'
-  bench_toml_set "$a" "" pruning-interval '"10"'
-  bench_toml_set "$a" "" min-retain-blocks 3000
+  if [[ $arm != default ]]; then # the default arm keeps each implementation's own pruning and block retention
+    bench_toml_set "$a" "" pruning '"custom"'
+    bench_toml_set "$a" "" pruning-keep-recent '"100"'
+    bench_toml_set "$a" "" pruning-interval '"10"'
+    bench_toml_set "$a" "" min-retain-blocks 3000
+  fi
+  [[ $arm != nofastnode ]] || bench_toml_set "$a" "" iavl-disable-fastnode true
   bench_toml_set "$a" state-sync snapshot-interval 0
   bench_toml_set "$a" grpc enable true # celestia-node reads blocks over gRPC
   bench_toml_set "$a" grpc address '"127.0.0.1:9090"'
@@ -230,6 +339,8 @@ configure() {
   else
     node_cmd=(/usr/local/bin/celestia-appd start --home "$HOMEDIR")
   fi
+  node_base=("${node_cmd[@]}")
+  [[ $campaign != disk ]] || disk_set_halt "$trust_height"
   run cp "$c" "$a" "$STATE/"
 }
 
@@ -574,6 +685,236 @@ range_json() { # range.json: the scheduled window, its statistics and the end st
     >"$STATE/range.json"
 }
 
+# --- disk campaign ------------------------------------------------------------
+# Both nodes start at a common wall-clock time and stop at three checkpoints:
+# a, right after the state-sync restore (halt-height is the trust height,
+# below every snapshot, so the first block after the restore halts the node);
+# b, at range_start + disk_b_blocks; c, at range_start + disk_blocks. At each
+# stop the runner measures the node home with du. After c it also compacts
+# every database offline and measures again. Both implementations exit at a
+# halt, so each checkpoint is verified after the next start: the local block
+# ID at the checkpoint height X and the app hash in header X+1 must match the
+# reference RPC. A node commits X+1 only after it checked that app hash
+# against its own state after X.
+disk_set_halt() { # disk_set_halt N: the node refuses to execute N (0 = no halt)
+  halt_height=$1
+  bench_toml_set "$HOMEDIR/config/app.toml" "" halt-height "$1"
+  node_cmd=("${node_base[@]}")
+  [[ $role != rs || $1 == 0 ]] || node_cmd+=(--halt-height "$1")
+}
+disk_unit_running() { [[ $(systemctl show -p SubState --value "${units[0]}" 2>/dev/null) == running ]]; }
+# disk_halt_log_height: N from "halt per configuration height N" (cosmos-sdk
+# and celestia-rs) or "halting node per configuration at height N" (the Go
+# multiplexer) in the current unit's log.
+disk_halt_log_height() {
+  journalctl -u "${units[0]}" --no-pager -g 'per configuration' 2>/dev/null |
+    sed -n 's/.*per configuration \(at \)\{0,1\}height \([0-9][0-9]*\).*/\2/p' | tail -1
+}
+disk_snapshot_log_height() { # the height of "Snapshot restored" in the current unit's log
+  journalctl -u "${units[0]}" --no-pager -g 'Snapshot restored' 2>/dev/null |
+    sed -n 's/.*Snapshot restored.*height[=: "]*\([0-9][0-9]*\).*/\1/p' | tail -1
+}
+disk_du() { # disk_du OUT: allocated and apparent bytes of the home, its entries, data/* and the multiplexer bin directories
+  local p
+  : >"$1"
+  for p in "$HOMEDIR" "$HOMEDIR"/* "$HOMEDIR"/data/* "$HOMEDIR"/data/snapshots/* "$HOMEDIR"/bin/* "$DATA/userhome/.celestia-app/bin"; do
+    [[ -e $p ]] || continue
+    printf '%s\t%s\t%s\n' "$(du -sB1 "$p" 2>/dev/null | cut -f1)" "$(du -sB1 --apparent-size "$p" 2>/dev/null | cut -f1)" "${p#"$DATA"/}" >>"$1"
+  done
+}
+disk_fs_used() { df -B1 --output=used "$DATA" 2>/dev/null | tail -1 | tr -d ' '; }
+disk_sample() { # one row per entry: epoch height path allocated_bytes
+  local sampled_at
+  sampled_at=$(now)
+  disk_du "$STATE/disk-sample.tmp"
+  {
+    awk -F'\t' -v t="$sampled_at" -v h="${height:--}" '{ print t, h, $3, $1 }' "$STATE/disk-sample.tmp"
+    echo "$sampled_at ${height:--} filesystem $(disk_fs_used)"
+  } >>"$STATE/disk-samples.tsv"
+}
+disk_has_version() { # disk_has_version H: the app state of version H answers a query
+  rpc "$LOCAL/abci_query?path=%22/cosmos.bank.v1beta1.Query/Params%22&height=$1" | jq -e '.result.response.code == 0' >/dev/null 2>&1
+}
+# disk_app_versions TOP: JSON {earliest, latest} of the queryable app-state
+# versions, by bisection below TOP. Retained versions are taken as one range.
+disk_app_versions() {
+  local lo=1 hi=$1 mid
+  disk_has_version "$hi" || return 1
+  while ((lo < hi)); do
+    mid=$(((lo + hi) / 2))
+    if disk_has_version "$mid"; then hi=$mid; else lo=$((mid + 1)); fi
+  done
+  jq -nc --argjson e "$lo" --argjson l "$1" '{earliest: $e, latest: $l}'
+}
+# disk_verify: once the restarted node is past the pending checkpoint height,
+# compare it with the reference RPC and record the retained ranges.
+disk_verify() {
+  local x=$verify_h st ours theirs='' our_app their_app='' r versions earliest
+  [[ $height =~ ^[0-9]+$ ]] && ((height > x)) || return 1
+  st=$(rpc "$LOCAL/status") || return 1
+  # Header X+1 holds the ID of block X and the app hash after X. A
+  # state-synced store starts at X+1 for the restored snapshot X.
+  read -r ours our_app < <(rpc "$LOCAL/block?height=$((x + 1))" |
+    jq -r '[.result.block.header.last_block_id.hash // "", .result.block.header.app_hash // ""] | join(" ")') || ours='' our_app=''
+  for r in "${BENCH_REF_RPCS[@]}"; do
+    theirs=$(rpc "$r/block?height=$x" | jq -r '.result.block_id.hash // empty') || theirs=''
+    their_app=$(rpc "$r/block?height=$((x + 1))" | jq -r '.result.block.header.app_hash // empty') || their_app=''
+    [[ -z $theirs || -z $their_app ]] || break
+  done
+  # An unanswered request is tried again on the next poll, at most 60 times.
+  if [[ -z $ours || -z $our_app || -z $theirs || -z $their_app ]] && ((++verify_tries < 60)); then return 1; fi
+  versions=$(disk_app_versions "$height") || versions=null
+  earliest=$(jq -r '.result.sync_info.earliest_block_height // empty' <<<"$st")
+  jq -nc --arg name "$verify_name" --arg o "$ours" --arg t "$theirs" --arg oa "$our_app" --arg ta "$their_app" \
+    --arg e "$earliest" --arg l "$height" --argjson versions "$versions" '
+    {name: $name, block_id: $o, reference_block_id: $t, app_hash_next: $oa, reference_app_hash_next: $ta,
+     verified: ($o != "" and $o == $t and $oa != "" and $oa == $ta),
+     after_restart: {earliest_block: ($e | tonumber? // null), latest_block: ($l | tonumber), app_versions: $versions}}' \
+    >>"$STATE/disk-verify.jsonl"
+  verify_h=''
+}
+# disk_loop STALL_S: poll until the node halts at its halt height or, without
+# one, until the pending checkpoint is verified. Samples du every 5 minutes.
+# Progress is a higher height or, during a restore, 64 MiB more on the disk.
+disk_loop() {
+  local best=0 since h used mark=0
+  since=$(now)
+  while :; do
+    poll
+    status "$phase"
+    if (($(now) - last_sample >= 300)); then last_sample=$(now); disk_sample || true; fi
+    if [[ $height =~ ^[0-9]+$ ]] && ((height > best)); then best=$height since=$(now); fi
+    used=$(disk_fs_used) || used=''
+    if [[ $used =~ ^[0-9]+$ ]] && ((used - mark >= 67108864)); then mark=$used since=$(now); fi
+    [[ -z $verify_h ]] || disk_verify || true
+    if ((halt_height == 0)); then
+      [[ -n $verify_h ]] || return 0
+    elif h=$(disk_halt_log_height) && [[ $h =~ ^[0-9]+$ ]]; then
+      halt_logged=$h
+      return 0
+    fi
+    disk_unit_running || { reason=service_exited; return 1; }
+    (($(now) < deadline)) || { reason=deadline; return 1; }
+    (($(now) - since < $1)) || { reason=stalled; return 1; }
+    if ((halt_height != 0)) && [[ $height =~ ^[0-9]+$ ]] && ((height >= halt_height - 4)); then sleep 1; else sleep 5; fi
+  done
+}
+# disk_checkpoint NAME: stop the halted node and measure. The committed
+# height is one below the halt height. At checkpoint a the halt height is
+# below the snapshot and the node executed no block, so the committed height
+# is the restored snapshot height.
+disk_checkpoint() {
+  local u h=$((halt_logged - 1)) last earliest='' i result
+  if [[ $1 == a ]]; then
+    h=$(disk_snapshot_log_height) || h=''
+    [[ $h =~ ^[0-9]+$ ]] || { reason=no_snapshot_height; return 1; }
+  fi
+  for ((i = 0; i < 60; i++)); do
+    disk_unit_running || break
+    sleep 1
+  done
+  result=$(systemctl show -p Result -p ExecMainStatus "${units[0]}" 2>/dev/null | tr '\n' ' ' || true)
+  for u in "${units[@]}"; do run systemctl stop "$u" || true; done
+  past_units+=("${units[@]}")
+  sync || true
+  last=$(awk -v h="$h" '$2 ~ /^[0-9]+$/ && $2 <= h + 1 && $9 ~ /^[0-9]+$/ {l = $9} END {print l}' "$STATE/polls.tsv" 2>/dev/null || true)
+  [[ $1 == a ]] || earliest=$last
+  disk_du "$STATE/disk-du-$1.tsv"
+  jq -nc --arg name "$1" --argjson height "$h" --argjson halt "$halt_height" --arg earliest "$earliest" \
+    --arg exit "$result" --arg fs "$(disk_fs_used)" --arg at "$(now)" --argjson du "$(bench_du_json "$STATE/disk-du-$1.tsv")" '
+    {name: $name, height: $height, halt_height: $halt, measured_at: ($at | tonumber), unit_result: $exit,
+     earliest_block: ($earliest | tonumber? // null), fs_used_B: ($fs | tonumber? // null), du: $du}' >>"$STATE/disk-checkpoints.jsonl"
+  verify_h=$h verify_name=$1 verify_tries=0
+  disk_json
+  put disk "$STATE/disk.json" # completed checkpoints survive a later failure of the run or the VM
+}
+disk_compact() { # full manual compaction of every database directory, then du again
+  local -a dirs=()
+  local f t=$SECONDS ok=true
+  [[ -n ${compact_tool:-} ]] || return 0
+  for f in "$HOMEDIR"/data/*/CURRENT "$HOMEDIR"/data/*/*/CURRENT; do
+    [[ ! -e $f ]] || dirs+=("${f%/CURRENT}")
+  done
+  ((${#dirs[@]})) || return 0
+  as_bench "$compact_tool" "${dirs[@]}" >"$STATE/disk-compact.log" 2>&1 || ok=false
+  sync || true
+  disk_du "$STATE/disk-du-c-compacted.tsv"
+  jq -nc --argjson ok "$ok" --argjson s "$((SECONDS - t))" --arg fs "$(disk_fs_used)" --argjson du "$(bench_du_json "$STATE/disk-du-c-compacted.tsv")" \
+    --arg dirs "$(printf '%s\n' "${dirs[@]#"$DATA"/}")" \
+    '{ok: $ok, seconds: $s, databases: ($dirs | split("\n")), fs_used_B: ($fs | tonumber? // null), du: $du}' >"$STATE/disk-compacted.json"
+  disk_json
+  put disk "$STATE/disk.json"
+}
+disk_json() { # disk.json: schedule, start, every completed checkpoint with its verification
+  local inside=false
+  [[ ! -d $HOMEDIR/bin ]] || inside=true
+  jq -n --arg arm "$arm" --argjson start_at "$start_at" --arg started "${node_start_epoch:-}" \
+    --argjson b "$((range_start + disk_b_blocks))" --argjson c "$((range_start + disk_blocks))" --argjson inside "$inside" --argjson attempts "${sync_attempts:-0}" \
+    --slurpfile cps <(cat "$STATE/disk-checkpoints.jsonl" 2>/dev/null) --slurpfile ver <(cat "$STATE/disk-verify.jsonl" 2>/dev/null) \
+    --slurpfile compacted <(cat "$STATE/disk-compacted.json" 2>/dev/null) '
+    {arm: $arm, start_at: $start_at, node_start_epoch: ($started | tonumber? // null),
+     schedule: {a: "restore", b: $b, c: $c}, bin_inside_home: $inside, sync_attempts: $attempts,
+     checkpoints: [$cps[] | . as $cp | ($ver | map(select(.name == $cp.name))[0] // {verified: false}) as $v
+       | $cp + ($v | del(.name))
+       | .earliest_block //= $v.after_restart.earliest_block
+       | .app_versions = $v.after_restart.app_versions
+       | .compacted = (if $cp.name == "c" then $compacted[0] else null end)]}' >"$STATE/disk.json"
+}
+run_disk() {
+  local -a names=(a b c) halts=("$trust_height" "$((range_start + disk_b_blocks + 1))" "$((range_start + disk_blocks + 1))")
+  local i
+  phase=wait-start; t0=$(mono); poll_s=5
+  unit_props=(-p RemainAfterExit=yes) # a clean halt leaves the unit active (exited), not gone
+  past_units=() verify_h='' verify_name='' verify_tries=0 last_sample=-300 node_start_epoch='' sync_attempts=0
+  : >"$STATE/disk-checkpoints.jsonl"
+  : >"$STATE/disk-verify.jsonl"
+  rm -f "$STATE/disk-compacted.json"
+  if [[ -n $DRY ]]; then
+    start_unit node-a "${node_cmd[@]}"
+    disk_json
+    return 0
+  fi
+  disk_json
+  cp -a "$HOMEDIR/data" "$DATA/data.init" # the initialised data directory, for a state-sync retry
+  # Both nodes of a pair start at the same second, whichever built first.
+  (($(now) <= start_at)) || { reason=missed_start_time; return 1; }
+  status wait-start force
+  while (($(now) < start_at)); do sleep 1; done
+  node_start_epoch=$(now)
+  for i in 0 1 2; do
+    disk_set_halt "${halts[i]}"
+    units=(); phase=to-${names[i]}
+    start_unit "node-${names[i]}" "${node_cmd[@]}" || { reason=start_failed; return 1; }
+    if ((i == 0)); then
+      # A state sync without progress (no snapshot offered, a stalled chunk
+      # fetch) is wiped and started again: at most six attempts.
+      sync_attempts=1
+      until disk_loop "${DISK_SYNC_STALL_S:-900}"; do
+        if [[ $reason != stalled ]] || ((sync_attempts >= 6)); then disk_json; return 1; fi
+        sync_attempts=$((sync_attempts + 1)) reason=''
+        run systemctl stop "${units[0]}" || true
+        past_units+=("${units[0]}")
+        rm -rf "$HOMEDIR/data" && cp -a "$DATA/data.init" "$HOMEDIR/data"
+        units=()
+        start_unit "node-a$sync_attempts" "${node_cmd[@]}" || { reason=start_failed; return 1; }
+      done
+    else
+      disk_loop 900 || { disk_json; return 1; }
+    fi
+    phase=checkpoint-${names[i]}; status "$phase" force
+    disk_checkpoint "${names[i]}" || { disk_json; return 1; }
+    if [[ ${names[i]} == c ]]; then
+      phase=compact; status "$phase" force
+      disk_compact
+    fi
+  done
+  disk_set_halt 0
+  units=(); phase=verify-c
+  start_unit node-verify "${node_cmd[@]}" || { reason=start_failed; return 1; }
+  disk_loop 900 || { disk_json; return 1; }
+  disk_json
+}
+
 verify_block_id() { # chain ID and block ID at the local height against the reference
   local h ours theirs chain
   h=$(rpc "$LOCAL/status" | jq -r .result.sync_info.latest_block_height)
@@ -605,7 +946,7 @@ finish() {
   local slice_peak cpu
   slice_peak=$(cat "$SLICE/memory.peak" 2>/dev/null || true)
   cpu=$(awk '/^usage_usec/ {print $2}' "$SLICE/cpu.stat" 2>/dev/null || true)
-  local -a log_units=("${units[@]}")
+  local -a log_units=("${units[@]}" ${past_units[@]+"${past_units[@]}"})
   if [[ -n ${sync_unit_peak:-} ]]; then
     log_units+=(bench-node)
     peak=$(jq -c --arg v "$sync_unit_peak" '. + {"bench-node":$v}' <<<"$peak")
@@ -630,7 +971,7 @@ finish() {
     --arg last_height "$(awk '$2 ~ /^[0-9]+$/ {h = $2} END {print h}' "$STATE/polls.tsv" 2>/dev/null)" \
     --arg target "$height_target" --arg tip_t "$tip_t" --arg tip_h "$tip_h" --arg snapshot "$snap" \
     --arg rust_commit "$rust_commit" --arg go_commit "$BENCH_GO_COMMIT" --arg node_commit "${node_commit:-}" \
-    --arg bin_sha "${bin_sha:-}" --arg node_sha "${node_sha:-}" --arg toolchain "${toolchain:-}" \
+    --arg bin_sha "${bin_sha:-}" --arg bin_size_B "${bin_size:-}" --arg bin_stripped_B "${bin_stripped:-}" --arg node_sha "${node_sha:-}" --arg toolchain "${toolchain:-}" \
     --arg trust_height "$trust_height" --arg trust_hash "$trust_hash" --arg egress "$EGRESS_CAP" \
     --arg sync_peak_B "${sync_peak:-}" --arg sync_tip_rss_KiB "${sync_rss:-}" \
     --arg slice_peak "$slice_peak" --argjson unit_peaks "$peak" --arg cpu_usec "$cpu" \
@@ -644,8 +985,9 @@ finish() {
     --slurpfile verify <(cat "$STATE"/verify-*.json 2>/dev/null) \
     --arg poll_columns "$POLL_COLUMNS" --arg poll_interval_s "$poll_s" --arg timings "$(timings)" \
     --slurpfile range <(cat "$STATE/range.json" 2>/dev/null) --slurpfile host <(cat "$STATE/host.json" 2>/dev/null) \
+    --slurpfile disk <(cat "$STATE/disk.json" 2>/dev/null) --arg arm "${arm:-}" \
     --arg mem_peak_polled "$(bench_max "$STATE/polls.tsv" 10 2>/dev/null)" \
-    '$ARGS.named + {verify: $verify, bridge: $bridge[0], range: $range[0], host: $host[0]}' \
+    '$ARGS.named + {verify: $verify, bridge: $bridge[0], range: $range[0], host: $host[0], disk: $disk[0]}' \
     >"$STATE/summary.json"
   # Guest attributes kept only about 500 KB for each VM in the 2026-11-25
   # runs: chunks after the second were dropped. Two chunks is the budget.
@@ -664,7 +1006,7 @@ finish() {
   } || {
     tail -c 1000000 "$STATE/polls.tsv" >"$STATE/polls.tail.tsv"
     local evidence=(polls.tail.tsv summary.json)
-    for f in da-reads.tsv da-memory.tsv da-boundaries.tsv bridge-config.toml range-memory.tsv range.json range-du.txt; do [[ ! -f $STATE/$f ]] || evidence+=("$f"); done
+    for f in da-reads.tsv da-memory.tsv da-boundaries.tsv bridge-config.toml range-memory.tsv range.json range-du.txt disk.json disk-samples.tsv disk-compact.log; do [[ ! -f $STATE/$f ]] || evidence+=("$f"); done
     tar -C "$STATE" -cf "$STATE/raw.tar" "${evidence[@]}"
     n=$(bench_chunk "$STATE/raw.tar" "$STATE/raw" 196608 "$RAW_MAX_CHUNKS")
   }
