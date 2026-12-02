@@ -724,12 +724,12 @@ disk_du() { # disk_du OUT: allocated and apparent bytes of the home, its entries
 }
 disk_fs_used() { df -B1 --output=used "$DATA" 2>/dev/null | tail -1 | tr -d ' '; }
 disk_sample() { # one row per entry: epoch height path allocated_bytes
-  local at
-  at=$(now)
+  local sampled_at
+  sampled_at=$(now)
   disk_du "$STATE/disk-sample.tmp"
   {
-    awk -F'\t' -v t="$at" -v h="${height:--}" '{ print t, h, $3, $1 }' "$STATE/disk-sample.tmp"
-    echo "$at ${height:--} filesystem $(disk_fs_used)"
+    awk -F'\t' -v t="$sampled_at" -v h="${height:--}" '{ print t, h, $3, $1 }' "$STATE/disk-sample.tmp"
+    echo "$sampled_at ${height:--} filesystem $(disk_fs_used)"
   } >>"$STATE/disk-samples.tsv"
 }
 disk_has_version() { # disk_has_version H: the app state of version H answers a query
