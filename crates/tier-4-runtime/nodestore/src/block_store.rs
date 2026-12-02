@@ -40,6 +40,14 @@ fn hash_key(hash: &[u8]) -> Vec<u8> {
 fn tx_hash_key(hash: &[u8]) -> Vec<u8> {
     format!("TH:{}", hex::encode(hash)).into_bytes()
 }
+/// The hashes of block `h`'s txs, concatenated (not in Go). Written with
+/// the tx info so that pruning finds the tx info keys without loading the
+/// block; a block saved before this key existed is loaded instead.
+fn tx_hashes_key(h: i64) -> Vec<u8> {
+    format!("TXS:{h}").into_bytes()
+}
+/// Length of a tx hash (SHA-256).
+const TX_HASH_SIZE: usize = 32;
 
 #[derive(Debug, Default, Clone, Copy)]
 struct BaseHeight {
@@ -249,6 +257,7 @@ impl BlockStore {
             ));
         }
         let mut batch = WriteBatch::new();
+        let mut hashes = Vec::with_capacity(block.data.txs.len() * TX_HASH_SIZE);
         for (i, (tx, r)) in block.data.txs.iter().zip(results).enumerate() {
             let info = pbstore::TxInfo {
                 height: block.header.height,
@@ -264,8 +273,11 @@ impl BlockStore {
                 gas_used: r.gas_used,
                 signers: r.signers.clone(),
             };
-            batch.put(tx_hash_key(&tx.hash()), info.encode_to_vec());
+            let hash = tx.hash();
+            batch.put(tx_hash_key(&hash), info.encode_to_vec());
+            hashes.extend_from_slice(&hash);
         }
+        batch.put(tx_hashes_key(block.header.height), hashes);
         self.db.write(batch).map_err(kv_err)
     }
 
@@ -451,9 +463,21 @@ impl BlockStore {
             let Some(meta) = self.load_block_meta(h)? else {
                 continue;
             };
-            if let Ok(Some(block)) = self.load_block(h) {
-                for tx in &block.data.txs {
-                    batch.delete(tx_hash_key(&tx.hash()));
+            match self.get(&tx_hashes_key(h))? {
+                Some(hashes) if hashes.len() % TX_HASH_SIZE == 0 => {
+                    for hash in hashes.chunks(TX_HASH_SIZE) {
+                        batch.delete(tx_hash_key(hash));
+                    }
+                    batch.delete(tx_hashes_key(h));
+                }
+                // saved before the list existed (or without tx info)
+                _ => {
+                    if let Ok(Some(block)) = self.load_block(h) {
+                        for tx in &block.data.txs {
+                            batch.delete(tx_hash_key(&tx.hash()));
+                        }
+                    }
+                    batch.delete(tx_hashes_key(h));
                 }
             }
             if evidence_point == height
