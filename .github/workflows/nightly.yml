@@ -121,6 +121,12 @@ jobs:
           name: devnet-bin
           path: target/devnet-bin
       - run: chmod -R +x target/devnet-bin
+      # soak.sh's default offset (19000) puts the node and proxy ports at
+      # 45656-46300, inside Linux's ephemeral range (32768-60999): an outgoing
+      # connection can hold one as its source port, and the node then fails
+      # to bind it ("address already in use"; nightly 2026-12-02, node 5).
+      - name: reserve soak ports
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=45600-46399
       - name: soak
         env:
           DEVNET_BIN: ${{ github.workspace }}/target/devnet-bin
@@ -137,6 +143,12 @@ jobs:
             ${{ runner.temp }}/soak/*.csv
             ${{ runner.temp }}/soak/events.log
           retention-days: 14
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: soak-node-logs
+          path: ${{ runner.temp }}/soak/n*/node.log
+          retention-days: 7
 
   # Differential fuzzing against the pinned Go implementations
   # (crates/fuzz-diff vs conformance/fuzzoracle: celestia-app v10.6.0 and
