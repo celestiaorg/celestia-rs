@@ -144,9 +144,42 @@ node waits 35 ms per block for downloads.
   sources' runtime has 4 worker threads.
 - Slow sources model bandwidth only, not latency or loss.
 - With `--min-retain-blocks 0` (the default here), blocks are not pruned.
-  With N below the retention, a pruned node would not prune in the window
-  either. The block store's long-term compaction load is not reproduced:
-  on the live node its RocksDB wrote 11 TB in compaction for 2.1 TB
-  ingested.
+  Pass a retention below N (for example `--min-retain-blocks 500`; the
+  bench does not raise it to 3,000 as `start` does) to time pruning too.
+- The block store's long-term compaction load is not reproduced in 2,000
+  blocks: on the live node its RocksDB wrote 11 TB in compaction for 2.1
+  TB ingested. Use the soak below.
 - The synced node has no consensus, mempool or RPC services running beside
   block sync.
+
+## Block store soak
+
+`crates/tier-5-node/celestia-rs/examples/blockstore_soak.rs` reproduces
+that load without the rest of the node. It opens a block store as
+`celestia-rs start` does and saves synthetic blocks of `--mib` MiB of
+incompressible data at consecutive heights: block, parts and seen commit,
+then tx info. After every block it prunes below `height - --retain`. It
+reports the bytes the process wrote to disk per byte saved (write
+amplification) and the database size.
+
+```sh
+cargo build --release --locked -p celestia-rs --example blockstore_soak
+target/release/examples/blockstore_soak --dir /data/soak --blocks 20000 \
+  --mib 3.8 --retain 3000 --report-every 4000
+```
+
+20,000 blocks of 3.8 MiB with 3,000 kept, on `c3-standard-8-lssd` (one
+local NVMe disk). The variants are block store RocksDB settings:
+
+| Block store | Write amplification | Blocks/s | Database size |
+| --- | ---: | ---: | ---: |
+| Default (until December 2026) | 6.49 | 14.9 | 11.6 GiB |
+| Direct I/O for flush and compaction | 6.01 | 11.9 | up to 45 GiB |
+| Blob files with blob GC | 4.23 | 21.1 | 15.6 GiB |
+| Blob files with blob GC, direct I/O | 2.87 | 28.7 | 18.9 GiB |
+| Blob files, no blob GC | 2.06 | 36.2 | 11.35 GiB |
+| Blob files, no blob GC, direct I/O | 2.06 | 38.0 | 11.35 GiB |
+
+A write amplification of 2 is the write-ahead log plus the blob file. The
+logs are in the benchmark bucket at
+`sync-perf/sync-bench/soak-logs-20261202.txt`.

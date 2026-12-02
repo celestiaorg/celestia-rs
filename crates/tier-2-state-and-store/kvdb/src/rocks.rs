@@ -39,7 +39,14 @@ pub struct RocksOptions {
     /// device flush (measured 0.33 ms instead of 1.13 ms on a network
     /// disk). Pebble, which the Go node uses, recycles its WAL files too.
     pub recycle_wal_files: usize,
+    /// Keep values of at least [`MIN_BLOB_SIZE`] bytes in blob files
+    /// (RocksDB's integrated BlobDB): written once, not rewritten by every
+    /// compaction; a blob file is deleted when none of its values is live.
+    pub blob_files: bool,
 }
+
+/// Smallest value [`RocksOptions::blob_files`] moves to a blob file.
+pub const MIN_BLOB_SIZE: u64 = 4096;
 
 impl Default for RocksOptions {
     fn default() -> Self {
@@ -50,6 +57,7 @@ impl Default for RocksOptions {
             max_open_files: 512,
             compact_on_deletion: true,
             recycle_wal_files: 4,
+            blob_files: false,
         }
     }
 }
@@ -127,6 +135,12 @@ impl RocksBackend {
         // number and end the replay.
         opts.set_recycle_log_file_num(options.recycle_wal_files);
         opts.set_max_log_file_size(16 << 20);
+        if options.blob_files {
+            opts.set_enable_blob_files(true);
+            opts.set_min_blob_size(MIN_BLOB_SIZE);
+            // block data (blobs, signatures) does not compress
+            opts.set_blob_compression_type(DBCompressionType::None);
+        }
         let db = Arc::new(DB::open(&opts, &path).map_err(Error::new)?);
         if let Ok(mut open) = OPEN.lock() {
             open.retain(|d| d.strong_count() > 0);
@@ -270,7 +284,10 @@ impl KvBackend for RocksBackend {
     fn stats(&self) -> Option<StorageStats> {
         Some(StorageStats {
             file_bytes: self.disk_size()?,
+            // Blob files hold the large values (`RocksOptions::blob_files`);
+            // 0 for a database without them.
             allocated_bytes: self.property("rocksdb.total-sst-files-size")?
+                + self.property("rocksdb.live-blob-file-size").unwrap_or(0)
                 + self.property("rocksdb.cur-size-all-mem-tables")?,
             cache_bytes: self.property("rocksdb.block-cache-usage")?
                 + self.property("rocksdb.cur-size-all-mem-tables")?,
