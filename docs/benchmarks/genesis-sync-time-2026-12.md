@@ -20,10 +20,8 @@ and joined the segments at signed checkpoints.
 
 The low end assumes the remaining blocks cost about 20 ms each, as blocks
 2,000,000 to 3,000,000 did. The high end assumes they stay at the 37 to
-44 ms measured from 3,850,000 to 4,600,000. Public RPC samples show 2 to 9
-transactions per block above 4.6 million, against 4 to 8 below it, so
-transaction count alone does not predict the cost. See
-[Open questions](#open-questions).
+44 ms measured from 3,850,000 to 4,600,000. The cost follows block size,
+not transaction count; see [Why blocks got slower](#why-blocks-got-slower).
 
 ## Setup
 
@@ -82,16 +80,28 @@ transaction count from public RPC samples:
 | 4,100,000 | 4.4 | 43.7 |
 | 4,350,000 | 4.1 | 37.2 |
 
-## Open questions
+## Why blocks got slower
 
-- From 3,850,000 the time per block roughly doubled while transactions per
-  block fell. The node spent only 2 to 15 ms per 5-minute window waiting for
-  blocks, so peers were not the limit. The node's own `apply` timing
-  (15 to 33 ms) also stays below the wall time per block, so part of the
-  cost is outside block execution.
-- The [replay benchmark](block-execution-2026-11.md) reported 17 ms per
-  block at 8.2 million on a smaller VM. If that holds on this VM, the
-  projection moves toward the low end.
+From 3,850,000 the time per block roughly doubled while transactions per
+block fell. The [block sync benchmark](sync-bench.md) found two causes:
+
+- **Blocks got larger.** The mean block grew from 0.2 MiB at 2,850,000 to
+  3.8 MiB at 4,150,000 and 6.5 MiB at 4,400,000. Waiting for blocks,
+  look-ahead verification, block saving and execution all grow with block
+  bytes.
+- **Block sync asked slow peers for most blocks.** The node received 14 GB
+  from the in-zone archive peer and 590 to 930 GB from each of three remote
+  peers. The pool ranked peers by a transfer rate that reads zero for a
+  peer that answers in less than a second, so the fast archive peer ranked
+  last. With one fast and three slow sources, the benchmark took 74.1 ms per
+  block at 4,150,000, against 41.8 ms with the fast source only.
+
+An earlier version of this report read the progress log's wait column as
+proof that peers were not the limit. That was wrong.
+
+The [replay benchmark](block-execution-2026-11.md) reported 17 ms per block
+at 8.2 million on a smaller VM. Blocks there are smaller, so the projection
+may move toward the low end.
 
 ## Reproduce
 
