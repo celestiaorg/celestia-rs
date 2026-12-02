@@ -432,7 +432,11 @@ impl AddrBook {
     pub fn mark_attempt(&self, addr: &NetAddress) {
         let Some(id) = addr.id else { return };
         if let Some(ka) = self.lock().addr_lookup.get_mut(&id) {
-            ka.mark_attempt();
+            // Only the address that was dialed (not in Go): a stored
+            // address may have replaced it while the dial was in flight.
+            if ka.addr.dial_string() == addr.dial_string() {
+                ka.mark_attempt();
+            }
         }
     }
 
@@ -702,6 +706,18 @@ impl AddrBook {
                 if ka.is_old() {
                     return Ok(());
                 }
+                // Not in Go: a stored address that failed and never worked
+                // gives way to a different one heard for the same peer
+                // (it moved, or the first source had it wrong). Go keeps
+                // the first address for good, and the peer stays
+                // unreachable while every other node reaches it.
+                if ka.attempts > 0
+                    && ka.last_success.is_none()
+                    && ka.addr.dial_string() != addr.dial_string()
+                {
+                    Self::replace_address(b, id, addr, src);
+                    return Ok(());
+                }
                 if ka.buckets.len() == MAX_NEW_BUCKETS_PER_ADDRESS {
                     return Ok(());
                 }
@@ -715,6 +731,28 @@ impl AddrBook {
         };
         let bucket = self.calc_new_bucket(b, addr, src);
         Self::add_to_new_bucket(b, ka, bucket)
+    }
+
+    /// Points the new-bucket entry of peer `id` at `addr`, with a clean
+    /// dial record.
+    fn replace_address(b: &mut Book, id: NodeId, addr: &NetAddress, src: &NetAddress) {
+        let Some(ka) = b.addr_lookup.get_mut(&id) else {
+            return;
+        };
+        let old = ka.addr.to_string();
+        tracing::debug!(%old, new = %addr, "Replacing failing address");
+        ka.addr = addr.clone();
+        ka.src = src.clone();
+        ka.attempts = 0;
+        ka.last_attempt = Some(SystemTime::now());
+        let buckets = ka.buckets.clone();
+        let new = addr.to_string();
+        for idx in buckets {
+            if let Some(m) = b.buckets_new.get_mut(idx) {
+                m.remove(&old);
+                m.insert(new.clone(), id);
+            }
+        }
     }
 
     /// Insert or update `ka` in new bucket `idx`. `ka` is the current
@@ -1071,6 +1109,55 @@ mod tests {
         // Moving to an old bucket keeps it.
         book.mark_good(&NodeId([1; 20]));
         assert_eq!(book.block_range(&NodeId([1; 20])), Some((7, 20)));
+    }
+
+    /// An address heard again for a known peer replaces the stored one
+    /// when the stored one failed and never worked: the peer moved, or
+    /// the first source had it wrong. A working or untried address stays,
+    /// as in Go (a peer cannot redirect a known good ID).
+    #[test]
+    fn a_failing_address_is_replaced_by_a_new_one_for_the_same_peer() {
+        let book = AddrBook::new(None, true);
+        let src = addr(200, [8, 8, 8, 8]);
+        let id = NodeId([1; 20]);
+        let first = addr(1, [1, 2, 3, 1]);
+        let moved = addr(1, [1, 2, 3, 9]);
+        book.add_address(&first, &src).unwrap();
+        // Untried: kept.
+        book.add_address(&moved, &src).unwrap();
+        assert_eq!(book.get_selection(), vec![first.clone()]);
+        // Failed and never worked: replaced, with a clean record.
+        book.mark_attempt(&first);
+        book.add_address(&moved, &src).unwrap();
+        assert_eq!(book.get_selection(), vec![moved.clone()]);
+        assert_eq!(book.size(), 1);
+        let ka = book.known_addresses().pop().unwrap();
+        assert_eq!(ka.attempts, 0);
+        // Worked once (old bucket): kept.
+        book.mark_good(&id);
+        book.mark_attempt(&moved);
+        book.add_address(&first, &src).unwrap();
+        assert_eq!(book.get_selection(), vec![moved]);
+    }
+
+    /// A failed dial of a replaced address does not count against the
+    /// address that replaced it: the replacement stays untried, so the
+    /// next address heard for the peer does not replace it at once.
+    #[test]
+    fn a_failed_dial_of_a_replaced_address_does_not_mark_the_new_one() {
+        let book = AddrBook::new(None, true);
+        let src = addr(200, [8, 8, 8, 8]);
+        let first = addr(1, [1, 2, 3, 1]);
+        let moved = addr(1, [1, 2, 3, 9]);
+        let again = addr(1, [1, 2, 3, 7]);
+        book.add_address(&first, &src).unwrap();
+        book.mark_attempt(&first);
+        book.add_address(&moved, &src).unwrap();
+        // A dial of `first` that was in flight fails now.
+        book.mark_attempt(&first);
+        assert_eq!(book.known_addresses().pop().unwrap().attempts, 0);
+        book.add_address(&again, &src).unwrap();
+        assert_eq!(book.get_selection(), vec![moved]);
     }
 
     #[test]
