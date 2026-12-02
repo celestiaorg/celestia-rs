@@ -74,6 +74,7 @@ blocksync = { path = "../../tier-4-runtime/blocksync" }
 celestia-proto = { path = "../../tier-1-protocol-types/celestia-proto" }
 consensus = { path = "../../tier-4-runtime/consensus" }
 crypto = { path = "../../tier-0-primitives/crypto" }
+changeset = { path = "../../tier-2-state-and-store/changeset" }
 ctypes = { path = "../../tier-1-protocol-types/ctypes" }
 encoding = { path = "../../tier-0-primitives/encoding" }
 evidence = { path = "../../tier-4-runtime/evidence" }
@@ -112,6 +113,8 @@ x-consensus = { path = "../../tier-3-app-modules/x/consensus" }
 x-valaddr = { path = "../../tier-3-app-modules/x/valaddr" }
 # Wipes the validator key buffers the Fibre signer reads.
 zeroize = "1"
+# expected.tsv.zst (hybrid-sync headers).
+zstd = "0.14"
 tracing = "0.1"
 clap = { workspace = true, features = ["env"] }
 math = { path = "../../tier-0-primitives/math" }

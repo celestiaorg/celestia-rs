@@ -1402,6 +1402,62 @@ even when the state is the same.
   (flags in its header) replays cached mainnet blocks through the block
   executor and checks every app hash.
 
+### Hybrid sync from genesis (verified changesets)
+
+> **Experimental.** This is celestia-app's hybrid path
+> ([ADR 034](https://github.com/celestiaorg/celestia-app/blob/main/docs/architecture/adr-034-fast-genesis-sync.md)).
+> No changeset bundle is published yet.
+
+Instead of executing every block, the node writes the store changes that a
+recording full node saved for each block (a *changeset bundle*). It accepts
+a height only when the resulting app hash equals the app hash of the next
+header, and that header is authenticated by a hash chain from one header
+you trust. Then CometBFT is bootstrapped at the target height and block
+sync continues with full execution.
+
+What you trust: one header (a light-client trust height and hash inside
+the trusting period, or a header hash from sources you trust) and the
+`celestia-rs` binary. You do not trust the bundle, its host or the RPC
+servers. The node does not execute the transitions below the target
+height, so it would not find an execution bug that more than 2/3 of the
+validators share. The node keeps no blocks below the target height.
+
+```sh
+H=~/.celestia-rs/mainnet-hybrid
+celestia-rs init hybrid --network mainnet --home "$H"
+TO=16000000   # target height
+
+# 1. Verify the header chain and write the trusted app hashes. The light
+#    client verifies header TO+1 from a recent trust root. Headers come
+#    from RPC servers in pages of 20.
+celestia-rs hybrid-sync headers --home "$H" --rpc "$RPC_A,$RPC_B" \
+  --trust-height "$TRUST_HEIGHT" --trust-hash "$TRUST_HASH" \
+  --to "$TO" --out "$H/expected.tsv.zst"
+
+# 2. Replay the bundle. Every height must match expected.tsv; a height
+#    that does not match is not written. Run it again to resume.
+celestia-rs hybrid-sync apply --home "$H" --changesets /srv/changesets \
+  --expected "$H/expected.tsv.zst" --to "$TO"
+
+# 3. Write the CometBFT state at TO from light-client-verified data, then
+#    block sync from TO+1.
+celestia-rs hybrid-sync bootstrap --home "$H" --rpc "$RPC_A,$RPC_B" \
+  --trust-height "$TRUST_HEIGHT" --trust-hash "$TRUST_HASH"
+celestia-rs start --home "$H"
+```
+
+- `expected.tsv` uses the format of celestia-app's `fshdr`, so a file that
+  `fshdr verify` or `fshdr forward` wrote works too. Make it yourself:
+  never download one.
+- The bundle is a directory of `cs-<height>[-<n>].bin[.zst]` files, as
+  `CELESTIA_CHANGESET_OUT` writes them. Directories that overlap are
+  fine; a missing height stops the run.
+- `apply` stops cleanly at the first height without a row in
+  `expected.tsv`. A mismatch prints `APP HASH MISMATCH` with the stores
+  that differ; the database stays at the last verified height.
+- `bootstrap` needs empty CometBFT stores. It refuses an application
+  whose app hash or app version differs from the verified state.
+
 ## 11. Running a Mocha validator on a Mac (M13)
 
 Exact steps for an Apple silicon Mac (macOS)

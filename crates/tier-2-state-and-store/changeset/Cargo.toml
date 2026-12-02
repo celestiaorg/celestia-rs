@@ -1,0 +1,26 @@
+[package]
+name = "changeset"
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Reads celestia-app changeset bundles and replays them into a multi-store, checking every app hash (hybrid genesis sync)."
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+crc = "3"
+hex = "0.4"
+multistore = { path = "../multistore" }
+zstd = "0.14"
+
+[dev-dependencies]
+tempfile = "3"
+
+[features]
+# The RocksDB backend for the ignored real-bundle test (`--features rocksdb`).
+rocksdb = ["multistore/rocksdb"]
