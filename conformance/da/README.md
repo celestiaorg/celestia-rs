@@ -84,7 +84,6 @@ releases. Private networks have an empty default bootstrap list. Repeat
 For a node behind NAT, repeat `--bridge-announce <multiaddress>` with its
 reachable addresses. Both Identify and the DA admin API also report active listeners.
 Repeat `--bridge-no-announce` to replace the release’s default exclusions with exact listener multiaddresses.
-The standalone light role accepts `--announce` and `--no-announce` for the same purpose.
 
 The opt-in P2P bridge publishes signed non-empty EDS announcements on the release's FloodSub topic `<chain>/eds-sub/v0.2.0`. This stream runs independently of header GossipSub. The peer fixture subscribes with the released Go SHREX library before paying for its blob, checks the publisher identity, then fetches the signed header to verify the announced height and data hash. The Rust publisher signs locally verified commitments once their headers are readable. A separate pair of Go hosts verifies relay through Rust, including the original author signature. The relay validates signatures, network topic and notification shape, deduplicates messages, and preserves the original publisher.
 
@@ -92,86 +91,16 @@ The opt-in P2P bridge publishes signed non-empty EDS announcements on the releas
 
 The Mainnet and Mocha-5 matrix regenerates `inventory/release.tsv` from each pinned Go checkout. Each row records the client method, required permission, call or subscription, ordered OpenRPC parameter names and Go function signature. Run `go run /path/to/conformance/da/inventory/reference.go -openrpc` in that checkout to export the full upstream document with JSON schemas and examples. The inventory describes the Go API. Passing mixed-node probes establish Rust behavior for the individual roles.
 
-## Standalone Rust DA light mode
+## Light nodes
 
-Build the same executable with `--features da-light`. A fresh
-`da-light --network celestia` or `da-light --network mocha-5` requests signed
-heads concurrently from the release's trusted bootstrap peers. The node uses
-the go-header v0.8.10 agreement threshold and falls back to the highest valid
-trusted response if the peers do not reach agreement. Both modes persist the
-initial trust anchor across restarts.
+celestia-rs no longer ships a stand-alone DA light node. To run a Rust light
+node, use [Lumina](https://github.com/celestiaorg/lumina). The bridge fixtures
+in this directory read from the Rust bridge with stock Go light and bridge
+clients.
 
-The light node also queries the network-scoped Kademlia DHT for providers
-advertising the Go `/full/v0.1.0` topic. It dials up to 16 discovered peers
-for header exchange and SHREX. Only configured trusted peers participate in
-initial checkpoint selection. Every fetched header and sample is verified
-against the stored trust chain before it advances the light head.
+## Fibre
 
-To use an external checkpoint and an explicit peer on a private chain, run
-the following command with a fresh light home. Repeat `--peer` for additional
-trusted peers.
-
-```sh
-celestia-rs da-light --home ./light-home --network "$CHAIN_ID" \
-  --peer "$BRIDGE_MULTIADDR" --trusted-hash "$HEADER_HASH"
-```
-
-The process verifies the checkpoint, follows adjacent signed headers and
-samples up to 16 unique random cells per height. It accepts row and column
-proofs, including parity cells. Its separate light database records the
-coordinates before sampling and advances the head after every proof passes.
-Rerunning the command with the original trust inputs resumes from its last
-sampled height. If that head has expired, the node waits for a fresh signed
-head from its configured trusted peers. It authenticates parents by hash,
-resumes sampling at the earliest reachable height inside the seven-day
-window, and publishes the new head after its shares verify. A gap beyond
-that window moves the retained tail forward. Use `--until HEIGHT` for a bounded run.
-
-Add `--rpc-listen 127.0.0.1:26658` to `da-light` to read the sampled head,
-tail, or headers by height and hash over HTTP JSON-RPC. Create a read token
-with `celestia-rs da-auth read --home "$LIGHT_HOME"`. The light store indexes
-a header after verifying its selected shares, and retains headers for the Go
-storage window of seven days plus one hour, measured from the sampled head.
-A home created by an earlier light build starts its history at its saved head.
-
-The same light RPC listener supports authenticated Go WebSocket clients.
-Header subscriptions advance as the node verifies and samples each height.
-Historical blob subscriptions start at a retained sampled header and verify
-the square from a DA provider before delivering the namespace's blobs.
-The private fixture replays its paid blob, cancels the subscription and
-checks the next two live headers through the released Go client.
-
-The light peer serves retained sampled headers through the chain's
-go-header exchange. To accept incoming connections, repeat `--p2p-listen` with TCP, WebSocket or QUIC v1 multiaddresses.
-The private fixture disconnects the Go bridge, connects a fresh Go
-exchange client directly to the Rust light peer and verifies the paid
-checkpoint by height and hash, its next two signed headers and the head.
-
-For proof-verified light balance reads, supply the Go core gRPC endpoint with
-`--core.ip HOST` and optionally `--core.port PORT` (default 9090).
-Use `--core.tls` to verify the server with the system trust store. A protected
-TLS endpoint can receive its X-Token from `--core.xtoken.path DIRECTORY`.
-A read token permits `state.BalanceForAddress` to query the utia balance
-at the height preceding the sampled head. The node checks the bank proof and
-multistore proof against that head's app hash before returning the amount.
-The private fixture checks a funded account, a proven absent account and
-rejection of a changed core response over an authenticated TLS connection.
-
-Build the same executable with `--features da-fibre` to expose
-`fibre.Download` on the authenticated light RPC listener. Configure a
-Fibre-capable core with the light role's `--core.ip` flags. The client uses
-the configured core for validator and provider discovery, verifies the
-provider's rows, and reconstructs the blob for the requested commitment.
-The provider must retain the blob. The request accepts the Go JSON encoding
-of a blob ID and returns the recovered bytes in the Go result's `data` field.
-
-To exercise the complete read path privately, pass the pinned celestia-node
-checkout, `--rust-node`, and the absolute path of the feature-enabled executable
-to `conformance/da/fibre/test-go-provider.sh`. Its Go node service uploads
-random bytes to a registered local FSP. A released Go RPC client reads them
-from the Rust light listener and checks missing and malformed commitments.
-
-In bridge mode the same Fibre client discovers providers through the node's
+The bridge runs a Fibre client that discovers providers through the node's
 own application gRPC listener. Build with `--features da-fibre`, enable app
 gRPC and supply `--bridge-rpc-listen` at startup. The bridge admits one Fibre
 download at a time. Run `conformance/da/fibre/test-bridge-download.sh` with
@@ -194,25 +123,8 @@ successful commitment and includes its height and transaction hash. The wallet
 holds the account sequence until settlement completes. The fixture uses the
 Go service to recover each Rust upload and checks the exact escrow debit.
 
-With a selected light key, a core endpoint and a write token, the light wallet
-signs transactions locally. The core supplies account sequence and fee
-estimates, broadcasts the signed bytes and reports inclusion. The node checks
-the transaction hash and execution code before returning a receipt. The
-private Go fixture funds a separate light key, uses both estimated and
-explicit fees, and reads the committed balance and paid blobs through the
-same light listener after sampling catches up.
-To expose a selected light account through `state.AccountAddress` and
-`state.Balance`, create the account in the light home with `celestia-rs keys`
-and pass `--keyring.keyname NAME` with the configured core endpoint.
-`--keyring.backend` selects its backend. The light node uses the same sampled
-bank proofs for the selected account and for address-specific reads.
-
 The private Go provider workflow publishes a JSON control for each release pin.
 Set `DA_FIBRE_CONTROL` to an output file when running `fibre/test-go-provider.sh` to capture one locally. Each control includes the original payload, versioned blob ID, one provider row and its Merkle siblings, the RLC vector, the signed payment promise, and the validator set at the payment height. It also includes the signed transaction whose SHA-256 matches the receipt at the committed height. Binary values use base64 except the blob ID and transaction hash, which use hex.
-
-To exercise light Fibre settlement, run `conformance/da/fibre/test-bridge-download.sh /path/to/celestia-rs /path/to/pinned-celestia-node --light` with a `da-fibre` build. The fixture funds a fresh light key, registers a Go storage provider on a local Rust consensus chain, and checks the synchronous receipt, asynchronous settlement, returned bytes and escrow debits through the released Go client.
-
-The private light test also creates a second Go validator and funds a separate light wallet. Its released clients exercise delegation, unbonding and cancellation, redelegation, reward withdrawal, fee grants, escrow deposits and pending withdrawals. The light node uses native Cosmos gRPC module queries against the selected core for these reads. Account balances continue to use proofs checked against a locally sampled header.
 
 ## Validator load qualification
 
@@ -228,12 +140,10 @@ DA interoperability workflow accepts `validator_seconds` for both release pins.
 
 ### Private non-validating bridge qualification
 
-Run `conformance/da/light/test-go-bridge.sh RUST_BINARY GO_APP_TREE GO_NODE_TREE` on an isolated host using a Rust build with `--no-default-features --features da-light`. The fixture checks the Go revisions before startup. A fresh Rust consensus peer receives the Go genesis, syncs from the sole validator, and serves paid data over authenticated RPC and SHREX with zero voting power.
+Run `conformance/da/qualification/test-go-bridge.sh RUST_BINARY GO_APP_TREE GO_NODE_TREE` on an isolated host using a Rust build with `--no-default-features --features bridge-p2p`. The fixture checks the Go revisions before startup. A fresh Rust consensus peer receives the Go genesis, syncs from the sole validator, and serves paid data over authenticated RPC and SHREX with zero voting power.
 
 On Linux the fixture also prints a JSON receipt for concurrent verified reads of the same paid data through both bridges. It records consensus height before and after the workload, completed read suites per bridge, maximum sampled lag, process CPU time during the workload, process lifetime peak RSS, and final allocated home sizes. Go runs a validator and a separate bridge process. Rust runs a non-validating consensus peer and its bridge in one process. These short private runs exercise progress under reads. Hardware, build profiles and process roles affect the resource figures.
 
 Set `DA_QUALIFICATION_SECONDS` to extend the paired read workload beyond the ten-second smoke test. Its receipt includes the longest observed interval between changes in the validator's committed height. The fixture then closes the observer's sole consensus connection while both nodes run, waits for the validator to advance at least three blocks, restores the connection, checks the recovered block hash, and repeats the paid SHREX read from the same Rust peer.
 
 Pass `--provider-loss` to the bridge Fibre fixture to stop the minority provider before the first download. The fixture derives each validator's shard assignment at the payment height and checks that the surviving provider holds an incomplete set of original rows. Both the released Go client and the Rust bridge must reconstruct the paid blob, then settle another upload while the minority provider is offline.
-
-Run `conformance/da/light/test-go-bridge.sh /path/to/celestia-rs /path/to/pinned-celestia-app /path/to/pinned-celestia-node --sampling-recovery-only` to check a light node's durable sampling schedule. A private peer first withholds the requested cell and then returns a genuine proof for another coordinate. After restart the node must request the original cell again and authenticate every sampled share before advancing its checkpoint.

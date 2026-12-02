@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# Non-validating Rust bridge qualification against a pinned Go validator and bridge.
+# Run on an isolated host after the RPC test has exited.
+set -euo pipefail
+rust=$(realpath "${1:?path to a bridge-p2p build}")
+app_src=$(realpath "${2:?pinned Go app checkout}")
+node_src=$(realpath "${3:?pinned Go node checkout}")
+[[ $(git -C "$app_src" rev-parse HEAD) == 58be8ae90d00518800df5506b3a1e988f009c1c6 ]]
+case "$(git -C "$node_src" rev-parse HEAD)" in
+    d5dfb21a0885622828e30e8e2daf50e5d1bb72b2|af9897bb471959660a4179048656694f3013b2f5) ;;
+    *) exit 1 ;;
+esac
+work=$(mktemp -d)
+app="$work/app"
+da="$work/da"
+consensus=
+bridge=
+follower=
+link=
+cleanup() {
+    local status=$?
+    for pid in "$link" "$follower" "$bridge" "$consensus"; do
+        if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi
+    done
+    if (( status != 0 )); then
+        # Initialization logs contain generated key material. Only report daemon errors.
+        for log in "$work/app.log" "$work/bridge.log" "$work/follower.log"; do
+            if [[ -f "$log" ]]; then grep -Ei '(^Error:|panicked at|panic:|disk space|address already in use)' "$log" | tail -10 || true; fi
+        done
+        df -h "$work"
+    fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+(cd "$app_src" && go build -o "$app" ./cmd/celestia-appd)
+(cd "$node_src" && go build -o "$da" ./cmd/celestia)
+home_arg=(--home "$work/consensus")
+key_arg=(--keyring-backend test "${home_arg[@]}")
+chain=da-oracle
+{
+    "$app" init oracle --chain-id "$chain" "${home_arg[@]}"
+    "$app" keys add validator "${key_arg[@]}"
+    address=$("$app" keys show validator -a "${key_arg[@]}")
+    "$app" genesis add-genesis-account "$address" 1000000000000000utia "${home_arg[@]}"
+    "$app" genesis gentx validator 5000000000utia --chain-id "$chain" --fees 500utia \
+        --commission-rate 0.05 --commission-max-rate 1 --commission-max-change-rate 1 "${key_arg[@]}"
+    "$app" genesis collect-gentxs "${home_arg[@]}"
+} >"$work/init.log" 2>&1
+# The pinned bridge uses the app gRPC socket below. Keep unrelated Go consensus
+# gRPC listeners from occupying the standard operator ports in the control run.
+sed -i -E 's/^pex = .*/pex = false/; s/^external_address = .*/external_address = "127.0.0.1:38656"/' "$work/consensus/config/config.toml"
+sed -i -E 's/^(priv_validator_grpc_laddr|grpc_laddr) = .*/\1 = ""/' "$work/consensus/config/config.toml"
+
+"$app" start --force-no-bbr "${home_arg[@]}" --p2p.laddr tcp://127.0.0.1:36656 --rpc.laddr tcp://127.0.0.1:36657 \
+    --grpc.enable --grpc.address 127.0.0.1:39090 --grpc-web.enable=false --minimum-gas-prices 0.002utia >"$work/app.log" 2>&1 &
+consensus=$!
+rpc=http://127.0.0.1:36657
+block() { curl -fsS --max-time 3 "$rpc/block?height=$1" 2>/dev/null; }
+for attempt in {1..120}; do
+    kill -0 "$consensus"
+    if hash=$(block 1 | jq -er '.result.block_id.hash'); then break; fi
+    sleep 1
+done
+export CELESTIA_CUSTOM="$chain:${hash:?no genesis block}"
+"$da" bridge init --node.store "$work/bridge" --core.ip 127.0.0.1 --core.port 39090 >"$work/bridge-init.log" 2>&1
+# Keep the private Go bridge off the standard DA ports.
+sed -i -E 's@/(tcp|udp)/2121([/",])@/\1/39221\2@g; s@/tcp/2122/@/tcp/39222/@g' "$work/bridge/config.toml"
+start_bridge() {
+    "$da" bridge start --node.store "$work/bridge" --core.ip 127.0.0.1 --core.port 39090 >"$work/bridge.log" 2>&1 &
+    bridge=$!
+}
+start_bridge
+for attempt in {1..120}; do
+    kill -0 "$bridge"
+    peer=$(sed -n 's@.*/ip4/[0-9.]*\(/tcp/[0-9]*/p2p/[[:alnum:]]*\).*@/ip4/127.0.0.1\1@p' "$work/bridge.log" | head -1)
+    if [[ -n "$peer" ]]; then break; fi
+    sleep 1
+done
+: "${peer:?missing private Go bridge address}"
+before=$(curl -fsS "$rpc/status" | jq -er '.result.sync_info.latest_block_height | tonumber')
+data_hex=$(python3 -c 'print("c0ffee" * 4000)')
+"$app" tx blob pay-for-blob 0x00000000000000000103 "0x$data_hex" \
+    --from validator "${key_arg[@]}" --fees 50000utia --gas 500000 --chain-id "$chain" \
+    --node tcp://127.0.0.1:36657 --output json --yes | jq -e '.code == 0' >/dev/null
+height=$((before+1))
+for attempt in {1..120}; do
+    kill -0 "$consensus"
+    if data=$(block "$height" | jq -ec '.result | select(.block != null)'); then
+        if jq -e '.block.data.txs | length > 0' <<<"$data" >/dev/null; then break; fi
+        height=$((height+1))
+    fi
+    sleep 1
+done
+# A new Rust consensus peer joins with its own identity and zero voting power.
+# Copy only the public genesis from the validator.
+follower_home="$work/follower"
+"$rust" init observer --home "$follower_home" --chain-id "$chain" >"$work/follower-init.log" 2>&1
+cp "$work/consensus/config/genesis.json" "$follower_home/config/genesis.json"
+"$rust" config set config rpc.laddr tcp://127.0.0.1:37657 --home "$follower_home"
+"$rust" config set app grpc.address 127.0.0.1:37990 --home "$follower_home"
+"$rust" config set config rpc.grpc_laddr tcp://127.0.0.1:37998 --home "$follower_home"
+validator_id=$("$app" comet show-node-id "${home_arg[@]}")
+start_link() {
+    rm -f "$work/link.ready"
+    python3 "$(dirname "$0")/consensus_link.py" "$work/link.ready" >"$work/link.log" 2>&1 &
+    link=$!
+    for attempt in {1..50}; do
+        kill -0 "$link"
+        if [[ -e "$work/link.ready" ]]; then return; fi
+        sleep 0.1
+    done
+    return 1
+}
+start_link
+RUST_LOG=celestia_rs::bridge::peer=info "$rust" start --home "$follower_home" \
+    --p2p.laddr 127.0.0.1:37656 --p2p.persistent_peers "$validator_id@127.0.0.1:38656" \
+    --bridge-rpc-listen 127.0.0.1:37658 --bridge-p2p-listen 127.0.0.1:37221 \
+    >"$work/follower.log" 2>&1 &
+follower=$!
+# Compare the non-validator's committed history directly with the sole validator.
+kill -0 "$follower"
+follower_rpc=http://127.0.0.1:37657
+for attempt in {1..120}; do
+    kill -0 "$follower"
+    if curl -fsS --max-time 2 "$follower_rpc/block?height=$((height+1))" 2>/dev/null | jq -e '.result.block' >/dev/null; then break; fi
+    if [[ "$attempt" == 120 ]]; then echo 'Rust observer did not sync the paid block' >&2; exit 1; fi
+    sleep 1
+done
+curl -fsS "$follower_rpc/status" | jq -e '(.result.validator_info.voting_power | tonumber) == 0' >/dev/null
+for h in "$height" "$((height+1))"; do
+    expected=$(block "$h" | jq -cer '[.result.block_id.hash,.result.block.header.app_hash]')
+    observed=$(curl -fsS "$follower_rpc/block?height=$h" | jq -cer '[.result.block_id.hash,.result.block.header.app_hash]')
+    [[ "$observed" == "$expected" ]]
+done
+DA_TEST_READ_TOKEN=$("$rust" da-auth read --home "$follower_home")
+export DA_TEST_READ_TOKEN
+data_probe=$(realpath "$(dirname "$0")/../read_bridge.go")
+(cd "$node_src" && go run "$data_probe" http://127.0.0.1:37658 "$height" 0103 "$data_hex")
+follower_id=$(sed -n 's/.*DA peer listening.*peer=\([[:alnum:]]*\).*/\1/p' "$work/follower.log" | head -1)
+: "${follower_id:?missing Rust observer DA identity}"
+peer_probe=$(realpath "$(dirname "$0")/../peer/read_peer.go")
+(cd "$node_src" && go run "$peer_probe" "$chain" "/ip4/127.0.0.1/tcp/37221/p2p/$follower_id" "$height" 0103 "$data_hex")
+echo "Go validator and non-validating Rust bridge matched block and app hashes at $height and $((height+1))"
+if [[ -r /proc/self/stat ]]; then
+    (cd "$node_src" && go build -o "$work/read-bridge" "$data_probe")
+    GO_READ_TOKEN=$("$da" bridge auth read --node.store "$work/bridge" | tail -1)
+    export GO_READ_TOKEN
+    python3 "$(dirname "$0")/measure_observer.py" "$work/read-bridge" "$height" "$data_hex" \
+        "$work" "$consensus" "$bridge" "$follower"
+fi
+
+# Break only the observer's consensus link while both Rust roles and the Go validator run.
+kill "$link"
+wait "$link" || true
+link=
+consensus_height() { curl -fsS --max-time 3 "$1/status" | jq -er '.result.sync_info.latest_block_height | tonumber'; }
+disconnected_from=$(consensus_height "$rpc")
+for attempt in {1..90}; do
+    validator_head=$(consensus_height "$rpc")
+    observer_head=$(consensus_height "$follower_rpc")
+    if (( validator_head >= disconnected_from + 3 && validator_head - observer_head >= 2 )); then break; fi
+    if [[ "$attempt" == 90 ]]; then echo 'observer did not fall behind during the partition' >&2; exit 1; fi
+    sleep 1
+done
+start_link
+for attempt in {1..120}; do
+    kill -0 "$follower"
+    if [[ $(consensus_height "$follower_rpc") -ge "$validator_head" ]]; then break; fi
+    if [[ "$attempt" == 120 ]]; then echo 'observer failed to recover from the partition' >&2; exit 1; fi
+    sleep 1
+done
+expected=$(block "$validator_head" | jq -er '.result.block_id.hash')
+observed=$(curl -fsS "$follower_rpc/block?height=$validator_head" | jq -er '.result.block_id.hash')
+[[ "$observed" == "$expected" ]]
+(cd "$node_src" && go run "$peer_probe" "$chain" "/ip4/127.0.0.1/tcp/37221/p2p/$follower_id" "$height" 0103 "$data_hex")
+echo "Rust observer rejoined the Go validator at height $validator_head after falling behind at $observer_head"

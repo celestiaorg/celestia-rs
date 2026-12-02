@@ -10,9 +10,7 @@ esac
 source_file=$(realpath "$(dirname "$0")/bridge_download.go")
 work=$(mktemp -d)
 pid=
-light=
 cleanup() {
-    if [[ -n "$light" ]]; then kill "$light" 2>/dev/null || true; wait "$light" 2>/dev/null || true; fi
     if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
     rm -rf -- "$work"
 }
@@ -22,14 +20,10 @@ endpoint=http://127.0.0.1:32658
 DA_TEST_READ_TOKEN=$("$binary" da-auth read --home "$work/node")
 DA_TEST_WRITE_TOKEN=$("$binary" da-auth write --home "$work/node")
 export DA_TEST_READ_TOKEN DA_TEST_WRITE_TOKEN
-active_home="$work/node"
-if [[ ${3:-} == --light ]]; then active_home="$work/light"; fi
-"$binary" keys add da-secondary --home "$active_home" --no-backup --keyring-backend test >/dev/null 2>&1
-DA_TEST_SECOND_SIGNER=$("$binary" keys show da-secondary -a --home "$active_home" --keyring-backend test)
+"$binary" keys add da-secondary --home "$work/node" --no-backup --keyring-backend test >/dev/null 2>&1
+DA_TEST_SECOND_SIGNER=$("$binary" keys show da-secondary -a --home "$work/node" --keyring-backend test)
 export DA_TEST_SECOND_SIGNER
-extra=()
-if [[ $active_home == "$work/node" ]]; then extra=(--bridge-signer da-secondary); fi
-"$binary" start --network local --home "$work/node" --bridge-signer validator "${extra[@]}" --bridge-rpc-listen 127.0.0.1:32658 >"$work/node.log" 2>&1 &
+"$binary" start --network local --home "$work/node" --bridge-signer validator --bridge-signer da-secondary --bridge-rpc-listen 127.0.0.1:32658 >"$work/node.log" 2>&1 &
 pid=$!
 for attempt in {1..90}; do
     kill -0 "$pid"
@@ -41,27 +35,6 @@ for attempt in {1..90}; do
 done
 "$binary" tx bank send validator "$DA_TEST_SECOND_SIGNER" 100000000utia --home "$work/node" --keyring-backend test \
     --chain-id celestia-rs-local --node tcp://127.0.0.1:26657 --fees 20000utia --wait | jq -e '.code == 0' >/dev/null
-if [[ ${3:-} == --light ]]; then
-    home="$work/light"
-    "$binary" keys add light --home "$home" --no-backup --keyring-backend test >/dev/null 2>&1
-    addr=$("$binary" keys show light -a --home "$home" --keyring-backend test)
-    "$binary" tx bank send validator "$addr" 100000000utia --home "$work/node" --keyring-backend test \
-        --chain-id celestia-rs-local --node tcp://127.0.0.1:26657 --fees 20000utia | jq -e '.code == 0' >/dev/null
-    for attempt in {1..60}; do
-        if "$binary" query bank balances "$addr" --node tcp://127.0.0.1:26657 --home "$work/node" |
-            jq -e '.balances[] | select(.denom == "utia" and .amount == "100000000")' >/dev/null; then break; fi
-        if [[ "$attempt" == 60 ]]; then echo 'light account was not funded' >&2; exit 1; fi
-        sleep 1
-    done
-    endpoint=http://127.0.0.1:39659
-    DA_TEST_READ_TOKEN=$("$binary" da-auth read --home "$home")
-    DA_TEST_WRITE_TOKEN=$("$binary" da-auth write --home "$home")
-    "$binary" da-light --home "$home" --network celestia-rs-local \
-        --peer /ip4/127.0.0.1/tcp/1/p2p/12D3KooWLiGKA7tFRoMSfcztssRgUzthfpJP1cAm16Fhztkn46rk \
-        --core.ip 127.0.0.1 --core.port 9090 --keyring.keyname light --keyring.keyname da-secondary --keyring.backend test \
-        --rpc-listen 127.0.0.1:39659 >"$work/light.log" 2>&1 &
-    light=$!
-fi
 provider_args=()
 if [[ ${3:-} == --provider-loss ]]; then
     "$binary" init provider --chain-id celestia-rs-local --home "$work/provider" >/dev/null 2>&1

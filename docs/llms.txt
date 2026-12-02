@@ -1,6 +1,6 @@
 # celestia-rs
 
-> celestia-rs is an open-source Rust implementation of a Celestia consensus node. One binary runs a consensus full node or validator, an optional data availability (DA) bridge, and a standalone DA light node. It is wire- and consensus-compatible with Go celestia-app and celestia-core, and its DA roles interoperate with Go celestia-node. The project is experimental: expect breaking changes.
+> celestia-rs is an open-source Rust implementation of a Celestia consensus node. One binary runs a consensus full node or validator, and an optional data availability (DA) bridge. It has no stand-alone light node; use Lumina (https://github.com/celestiaorg/lumina) for that. It is wire- and consensus-compatible with Go celestia-app and celestia-core, and its DA roles interoperate with Go celestia-node. The project is experimental: expect breaking changes.
 
 This file follows https://llmstxt.org. The Markdown files below are served as plain Markdown. Release binaries run on Apple silicon macOS and on x86-64 or ARM64 Linux.
 
@@ -9,12 +9,11 @@ This file follows https://llmstxt.org. The Markdown files below are served as pl
 - Run a non-validating Celestia consensus node on Mainnet or Mocha, without a wallet, TIA or stake. Install with `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/celestiaorg/celestia-rs/main/scripts/install.sh | sh -s -- --channel mainnet`, then `celestia-rs start`.
 - Run a consensus node and a DA bridge in one process. The operator overview includes the Mocha start command with `--bridge-rpc-listen` and `--bridge-p2p-listen`.
 - Bootstrap a node from a state-sync snapshot, or verify application execution against a trusted RPC with `celestia-rs follow`.
-- Run a DA light node that samples data availability with `celestia-rs da-light`.
 - Migrate a Go `celestia-appd` validator to Rust with Go-compatible keyrings, genesis and `priv_validator_state.json`.
 - Compare the Rust and Go nodes: sync time, memory and disk benchmarks, and how many public nodes run each implementation.
 - Collect a bug report archive with `celestia-rs debug-bundle`.
 
-Do not use celestia-rs when you need a production-grade, supported node today, or a client library to submit blobs from an application. For those jobs, use the Go celestia-app and celestia-node and their documentation at https://docs.celestia.org.
+Do not use celestia-rs to run a light node: use Lumina at https://github.com/celestiaorg/lumina. Do not use celestia-rs when you need a production-grade, supported node today, or a client library to submit blobs from an application. For those jobs, use the Go celestia-app and celestia-node and their documentation at https://docs.celestia.org.
 
 ## Docs
 

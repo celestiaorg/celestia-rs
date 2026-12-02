@@ -14,7 +14,7 @@
 #   1. Fetch the release's exact tag into $SRC. Unreleased main commits are
 #      never deployed. Skip the release if its nodes already run it, the
 #      commit failed a deploy before, or its CI is not green yet.
-#   2. Build it (`cargo build --release --locked --features da-light`) and check that the
+#   2. Build it (`cargo build --release --locked --features bridge-p2p`) and check that the
 #      binary reports that commit.
 #   3. For each node in NODES order (Mocha first): keep the running binary
 #      as <bin>.prev, swap the new one in atomically, restart the
@@ -331,7 +331,7 @@ log "building"
 crate_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$SRC/crates/tier-5-node/celestia-rs/Cargo.toml" | head -n 1)
 release_version=""
 [[ ${TAG#v} != "$crate_version" ]] && release_version=${TAG#v}
-(cd "$SRC" && CELESTIA_RS_RELEASE_VERSION=$release_version nice -n 10 cargo build --quiet --release --locked -j "$BUILD_JOBS" -p celestia-rs --features da-light) ||
+(cd "$SRC" && CELESTIA_RS_RELEASE_VERSION=$release_version nice -n 10 cargo build --quiet --release --locked -j "$BUILD_JOBS" -p celestia-rs --features bridge-p2p) ||
   die "build of ${SHA:0:7} failed"
 NEW=$SRC/target/release/celestia-rs
 [[ $(binary_commit "$NEW") == "$SHA" ]] || die "built binary does not report ${SHA:0:7}"

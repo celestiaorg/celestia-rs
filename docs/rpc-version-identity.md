@@ -29,8 +29,8 @@ when called through the Rust library. A standalone `app` library without a
 node registration reports that library's package version and leaves binary
 build details empty.
 
-The DA bridge and DA light node send an explicit libp2p identify agent
-instead of rust-libp2p's default, so a DA-network crawler can tell them from
+The DA bridge sends an explicit libp2p identify agent
+instead of rust-libp2p's default, so a DA-network crawler can tell it from
 Go celestia-node and from other rust-libp2p peers such as Lumina. The format
 follows Go's `celestia-node/<network>/<type>/<version>/<commit>`: `<network>`
 is the DA network name (for example `celestia` or `mocha-4`), the role is

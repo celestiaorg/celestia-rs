@@ -97,7 +97,7 @@ impl Behaviour {
         .map_err(anyhow::Error::msg)?;
         gossip.subscribe(&header_topic(network))?;
         // The gateway can only map IPv4 listeners. Avoid IGD discovery for
-        // loopback fixtures and for light nodes with no inbound listeners.
+        // loopback fixtures and for nodes with no inbound listeners.
         let map_ports = listeners.iter().any(|addr| {
             matches!(addr.iter().next(),
             Some(libp2p::multiaddr::Protocol::Ip4(ip)) if ip.is_private() || ip.is_unspecified())

@@ -6,7 +6,6 @@ on:
       - 'conformance/da/fibre/**'
       - 'crates/tier-5-node/celestia-rs/src/bridge/fibre.rs'
       - 'crates/tier-5-node/celestia-rs/src/bridge/submit/fibre.rs'
-      - 'crates/tier-5-node/celestia-rs/src/bridge/peer/light/wallet.rs'
       - '.github/workflows/da-fibre-interop.yml'
 
 permissions:
@@ -47,8 +46,8 @@ jobs:
         run: cargo build --locked -p celestia-rs --no-default-features --features da-fibre
         env:
           CARGO_PROFILE_DEV_DEBUG: '0'
-      - name: Read a Go payment through the Rust light RPC
-        run: conformance/da/fibre/test-go-provider.sh go-node --rust-node target/debug/celestia-rs
+      - name: Record a Go payment control
+        run: conformance/da/fibre/test-go-provider.sh go-node
         env:
           DA_FIBRE_CONTROL: ${{ runner.temp }}/paid-fibre-control.json
       - uses: actions/upload-artifact@v7
@@ -58,7 +57,5 @@ jobs:
           if-no-files-found: error
       - name: Settle uploads through the Rust bridge
         run: conformance/da/fibre/test-bridge-download.sh target/debug/celestia-rs go-node
-      - name: Settle uploads through a separately funded Rust light wallet
-        run: conformance/da/fibre/test-bridge-download.sh target/debug/celestia-rs go-node --light
       - name: Reconstruct after a registered minority provider stops
         run: conformance/da/fibre/test-bridge-download.sh target/debug/celestia-rs go-node --provider-loss

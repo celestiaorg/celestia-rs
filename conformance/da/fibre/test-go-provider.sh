@@ -26,13 +26,6 @@ TOML
     cargo build --manifest-path "$work/probe/Cargo.toml" --target-dir "${CARGO_TARGET_DIR:-$work/target}"
     export RUST_FIBRE_PROBE
     RUST_FIBRE_PROBE=$(realpath "${CARGO_TARGET_DIR:-$work/target}/debug/fibre-download-control")
-elif [[ ${2:-} == --rust-node ]]; then
-    export DA_FIBRE_NODE DA_FIBRE_GO_CLIENT RUST_FIBRE_PROBE
-    DA_FIBRE_NODE=$(realpath "${3:?path to celestia-rs built with da-fibre}")
-    DA_FIBRE_GO_CLIENT="$work/go-download-client"
-    RUST_FIBRE_PROBE=$(realpath "$(dirname "$0")/test-light-download.sh")
-    client=$(realpath "$(dirname "$0")/node_download.go")
-    (cd "$node" && go build -o "$DA_FIBRE_GO_CLIENT" "$client")
 fi
 control_source=$(realpath "$(dirname "$0")/paid_control_test.go")
 export DA_FIBRE_NODE_REVISION="$revision"

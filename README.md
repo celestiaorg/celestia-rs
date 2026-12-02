@@ -1,8 +1,8 @@
 # celestia-rs
 
-One Rust binary runs a Celestia consensus full node or validator, serves data
-availability (DA) requests as an integrated bridge, or samples shares as a
-standalone light node. Rust validators sign alongside Go validators on
+One Rust binary runs a Celestia consensus full node or validator and serves
+data availability (DA) requests as an integrated bridge. To run a light node,
+use [Lumina](https://github.com/celestiaorg/lumina). Rust validators sign alongside Go validators on
 [Mainnet](https://celenium.io/validator/1499834894?tab=proposed+blocks) and
 [Mocha](https://mocha.celenium.io/validator/122597103?tab=proposed+blocks).
 
@@ -32,7 +32,7 @@ After 24 hours on Corto, a release becomes eligible for Mocha. After another
 | Consensus full node | `celestia-rs start --network mocha` initializes a home and joins Mocha. [Quick starts](docs/operator-guide.md#3-quick-starts) |
 | Validator | The consensus node votes with a local signing key and persistent double-sign protection. [Validator setup](docs/operator-guide.md#4-setting-up-a-validator-from-scratch) |
 | Experimental DA bridge | Configure DA listeners on the consensus node to serve verified headers and shares. [Bridge setup](docs/operator-guide.md#experimental-da-bridge-on-a-private-network) |
-| Experimental DA light node | Run `celestia-rs da-light` in its own home to verify signed headers and sample shares. [Light node setup](docs/operator-guide.md#standalone-da-light-node) |
+| Light node | celestia-rs has no stand-alone light node. Run [Lumina](https://github.com/celestiaorg/lumina) instead. |
 
 A pruned node or validator targets **8 CPU cores, 16 GB RAM and 500 GB of NVMe
 storage**. Track commits, peers, mempool load and validator signing in Grafana.
@@ -54,7 +54,7 @@ ranged from 18.6 vs 4.4 minutes to 16.9 vs 17.7 minutes (Go vs Rust).
 ## Development
 
 ```sh
-cargo build --locked --release -p celestia-rs --features da-light
+cargo build --locked --release -p celestia-rs --features bridge-p2p
 cargo test --workspace
 cargo xtask repo-health --offline
 ```

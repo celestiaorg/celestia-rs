@@ -9,8 +9,8 @@ uses the same home directory layout and file formats as Go `celestia-appd`,
 so an operator can switch between the two binaries.
 
 The same executable can serve DA from its consensus blockstore through an
-integrated bridge, or run a standalone DA light node that samples shares
-over DA P2P. See the [node architecture](../README.md#architecture).
+integrated bridge. To run a light node, use
+[Lumina](https://github.com/celestiaorg/lumina). See the [node architecture](../README.md#architecture).
 
 This guide targets a machine with **8 CPU cores, 16 GB RAM and a 500 GB
 NVMe SSD** ([target hardware](hardware.md)). The examples use macOS; Linux
@@ -124,9 +124,9 @@ celestia-rs start --network mocha --home ~/.celestia-rs/mocha
 
 ### Experimental DA bridge on a private network
 
-Release binaries include the DA peer, authenticated JSON-RPC service and
-standalone DA light node starting with v0.1.0-rc.8. For a source build, use
-`cargo build --locked --release -p celestia-rs --features da-light`.
+Release binaries include the DA peer and authenticated JSON-RPC service
+starting with v0.1.0-rc.8. For a source build, use
+`cargo build --locked --release -p celestia-rs --features bridge-p2p`.
 Use `target/release/celestia-rs` in place of `celestia-rs` below if you built
 from source. Either DA listener enables the bridge in the consensus process.
 A private canary can exercise both on loopback. Set `DA_HOME` to a fresh
@@ -151,11 +151,11 @@ p2p-listen = ["127.0.0.1:32121"]
 
 To accept QUIC v1 peers on that host, also pass `--bridge-p2p-listen /ip4/127.0.0.1/udp/32121/quic-v1`. Expose the selected UDP port to the peers that should reach it. For WebSocket peers, supply a separate TCP listener ending in `/ws` or `/tls/ws`. For TLS, set `CELESTIA_TLS_PATH` to a directory containing the PEM certificate chain in `cert.pem` and its private key in `key.pem`.
 
-For WebRTC direct, add the optional Cargo feature `da-webrtc` and a listener such as `--bridge-p2p-listen /ip4/0.0.0.0/udp/32124/webrtc-direct`. Use a separate UDP port from QUIC. The node adds its DTLS certificate hash to the advertised address and stores the certificate beside its DA peer key. Standalone light mode uses the same transport with `--p2p-listen`. Configure a WebRTC listener when dialing a WebRTC-only peer so the transport has a local UDP socket.
+For WebRTC direct, add the optional Cargo feature `da-webrtc` and a listener such as `--bridge-p2p-listen /ip4/0.0.0.0/udp/32124/webrtc-direct`. Use a separate UDP port from QUIC. The node adds its DTLS certificate hash to the advertised address and stores the certificate beside its DA peer key. Configure a WebRTC listener when dialing a WebRTC-only peer so the transport has a local UDP socket.
 
-For native and browser WebTransport, build with Rust 1.95 or later and the optional `da-webtransport` feature. Use a separate UDP port, for example `--bridge-p2p-listen /ip4/0.0.0.0/udp/32126/quic-v1/webtransport`, or `--p2p-listen` for a standalone light node. Copy the full address from `p2p.Info`, including both certificate hashes. Keep the DA key directory across restarts so clients can continue using their saved addresses during certificate rotation.
+For native and browser WebTransport, build with Rust 1.95 or later and the optional `da-webtransport` feature. Use a separate UDP port, for example `--bridge-p2p-listen /ip4/0.0.0.0/udp/32126/quic-v1/webtransport`. Copy the full address from `p2p.Info`, including both certificate hashes. Keep the DA key directory across restarts so clients can continue using their saved addresses during certificate rotation.
 
-Private IPv4 DA listeners can request port mappings from the local router using IGD or NAT-PMP. Use `--bridge-announce` and `--bridge-no-announce` on a bridge or `--announce` and `--no-announce` on a light node to control advertised addresses.
+Private IPv4 DA listeners can request port mappings from the local router using IGD or NAT-PMP. Use `--bridge-announce` and `--bridge-no-announce` to control advertised addresses.
 
 The bridge creates its own DA peer identity. In a second shell, set the
 same `DA_HOME`, mint a read token and wait for height 3 to be indexed.
@@ -204,61 +204,21 @@ indexing lag.
 
 The first start with an older `index.redb` imports the retained headers and any required squares whose blocks are already gone. It leaves the legacy file available for rollback. After verifying the new index, remove the legacy file when it is no longer needed to reclaim its space. Redb reuses pages freed by normal pruning, so the allocated size can reflect a past peak.
 
-### Standalone DA light node
+### Light nodes
 
-Start `da-light` in a separate process with its own home. For an explicit
-checkpoint, supply the consensus chain ID (`mocha-5` for Mocha, `celestia`
-for Mainnet), a trusted DA peer multiaddress and a recent block hash from
-an independent trusted source on that chain. Repeat `--peer` to configure
-additional trusted peers. On Mainnet and Mocha, omitting `--peer` uses the
-built-in bootstrap peers. A fresh home without `--trusted-hash` selects a
-signed head from its trusted peers.
-
-To run against the local bridge above, set `LIGHT_HOME` to a fresh directory,
-`CHAIN_ID` to `celestia-rs-local`, and `BLOCK_HASH` to the height 3 consensus
-block ID. Set `TRUSTED_PEER` to `/ip4/127.0.0.1/tcp/32121/p2p/<peer-id>`,
-using the DA peer ID from the bridge startup log. You can also query
-`p2p.Info` with a bridge admin token and read the `ID` field.
-The light RPC uses a different port so both processes can run on one host.
-
-```sh
-celestia-rs da-light --home "$LIGHT_HOME" --network "$CHAIN_ID" \
-  --peer "$TRUSTED_PEER" --trusted-hash "$BLOCK_HASH" --rpc-listen 127.0.0.1:32659
-```
-
-The light node saves its random sample coordinates before requesting shares
-and verifies up to 16 distinct cells per height before publishing that
-header. The store in `da-light/light.redb` keeps pending coordinates and
-sampled headers. Restart with the same home and trust inputs to resume.
-Use `das.SamplingStats` to observe progress and retries.
-
-```sh
-token=$(celestia-rs da-auth read --home "$LIGHT_HOME")
-curl -fsS http://127.0.0.1:32659 -H "Authorization: Bearer $token" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"das.SamplingStats","params":[]}' | jq -e '.result'
-unset token
-```
-
-Repeat `--p2p-listen` with TCP, WebSocket or QUIC v1 multiaddresses to accept
-inbound DA connections. The light node serves retained sampled headers to
-peers through header exchange. See the bridge section above for optional
-WebRTC and WebTransport.
-
-After more than seven days offline, the last sampled header can fall outside the trusting period. The node uses its configured trusted peers to select a fresh signed head, including when the original home was initialized with an explicit block hash. Keep those peer identities current. While a fresh head is unavailable, the node waits and keeps its previous sampled head. Once it authenticates the new chain and completes sampling, check `header.Tail` and `header.LocalHead` for the new retained interval. Heights skipped outside the sampling window have no local availability receipt.
+celestia-rs no longer includes a stand-alone DA light node. The
+`celestia-rs da-light` command was removed. To verify headers and sample
+shares from a light node, run [Lumina](https://github.com/celestiaorg/lumina).
+A Lumina node can use a celestia-rs bridge as a DA peer.
 
 ### DA wallet and Fibre
 
-For light wallet reads, configure the consensus gRPC endpoint with
-`--core.ip` and, if needed, `--core.port` (default 9090). Use `--core.tls`
-for TLS and `--core.xtoken.path` for a core that requires an authentication
-token. For signing, select a funded account with `--keyring.keyname` and
-`--keyring.backend`. A bridge selects a local account with
-`--bridge-signer`. Mint a write token for signing clients with
+A bridge selects a local signing account with `--bridge-signer`. Mint a write token for signing clients with
 `celestia-rs da-auth write --home <home>`. Fibre downloads and payment
 promises require a source build with `--features da-fibre` and registered
 storage providers on the chain.
 
-Repeat `--bridge-signer` or the light node's `--keyring.keyname` to authorize additional DA accounts. The first account supplies `state.AccountAddress` and signs requests with default transaction options. Go clients can select another authorized account using `WithKeyName` or `WithSignerAddress`. A supplied address takes precedence over the key name. A write token can spend funds from every account listed for that service. Keep unrelated operator accounts outside the list.
+Repeat `--bridge-signer` to authorize additional DA accounts. The first account supplies `state.AccountAddress` and signs requests with default transaction options. Go clients can select another authorized account using `WithKeyName` or `WithSignerAddress`. A supplied address takes precedence over the key name. A write token can spend funds from every account listed for that service. Keep unrelated operator accounts outside the list.
 
 ### Mocha 5 non-validating bridge canary
 

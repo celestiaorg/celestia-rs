@@ -230,7 +230,7 @@ jobs:
           CELESTIA_RS_BUILD_PROFILE: dist
           # Empty except for automatic releases (see the header).
           CELESTIA_RS_RELEASE_VERSION: ${{ needs.plan.outputs.release_version }}
-        run: cargo build --profile dist --locked -p celestia-rs --features da-light --target ${{ matrix.target }}
+        run: cargo build --profile dist --locked -p celestia-rs --features bridge-p2p --target ${{ matrix.target }}
       - name: Smoke test
         shell: bash
         env:
@@ -251,7 +251,7 @@ jobs:
           [[ "$("$@" "$bin" --version)" == "celestia-rs $VERSION" ]]
           [[ "$("$@" "$bin" version)" == "$VERSION" ]]
           "$@" "$bin" start --help | grep -- --bridge-p2p-listen
-          "$@" "$bin" da-light --help >/dev/null
+          "$@" "$bin" da-auth --help >/dev/null
       - name: Smoke test on Fedora
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         env:

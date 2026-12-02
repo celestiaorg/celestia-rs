@@ -312,8 +312,8 @@ fn features() -> Vec<&'static str> {
     if cfg!(feature = "bridge") {
         f.push("bridge");
     }
-    if cfg!(feature = "da-light") {
-        f.push("da-light");
+    if cfg!(feature = "bridge-p2p") {
+        f.push("bridge-p2p");
     }
     if cfg!(feature = "da-fibre") {
         f.push("da-fibre");
@@ -864,6 +864,7 @@ mod tests {
         for (name, enabled) in [
             ("mimalloc", cfg!(feature = "mimalloc")),
             ("jemalloc", cfg!(feature = "jemalloc")),
+            ("bridge-p2p", cfg!(feature = "bridge-p2p")),
         ] {
             assert_eq!(features.iter().any(|f| f == name), enabled, "{name}");
         }

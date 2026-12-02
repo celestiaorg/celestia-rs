@@ -24,8 +24,8 @@ enabled, `celestia-rs start` performs both jobs.
   libp2p listeners are opt-in.
 - **State and recovery:** block sync, state sync from a trusted snapshot, and
   `celestia-rs follow` to verify application execution over HTTPS RPC.
-- **Light node and sampling:** `celestia-rs da-light` samples data
-  availability from a trusted DA peer.
+- **Light node:** not included. Use
+  [Lumina](https://github.com/celestiaorg/lumina) to run a light node.
 - **Application compatibility:** Go replay fixtures check app hashes across
   the application modules. Nightly differential fuzzing complements
   mixed-validator devnets.
