@@ -218,14 +218,41 @@ fn witnesses(rpc: &[String]) -> Vec<String> {
     s
 }
 
-fn create_out(path: &Path) -> anyhow::Result<Box<dyn Write>> {
-    let f = File::create(path).with_context(|| format!("create {}", path.display()))?;
-    if path.extension().is_some_and(|e| e == "zst") {
-        Ok(Box::new(
-            zstd::stream::write::Encoder::new(BufWriter::new(f), 3)?.auto_finish(),
-        ))
-    } else {
-        Ok(Box::new(BufWriter::with_capacity(1 << 20, f)))
+/// The `expected.tsv` writer: plain or zstd, finished explicitly so a
+/// failed final write is reported.
+enum Out {
+    Plain(BufWriter<File>),
+    Zstd(zstd::stream::write::Encoder<'static, BufWriter<File>>),
+}
+
+impl Out {
+    fn create(path: &Path) -> anyhow::Result<Self> {
+        let f = File::create(path).with_context(|| format!("create {}", path.display()))?;
+        if path.extension().is_some_and(|e| e == "zst") {
+            Ok(Self::Zstd(zstd::stream::write::Encoder::new(
+                BufWriter::new(f),
+                3,
+            )?))
+        } else {
+            Ok(Self::Plain(BufWriter::with_capacity(1 << 20, f)))
+        }
+    }
+
+    fn writer(&mut self) -> &mut dyn Write {
+        match self {
+            Self::Plain(w) => w,
+            Self::Zstd(w) => w,
+        }
+    }
+
+    /// Writes the zstd trailer, flushes and syncs the file.
+    fn finish(self) -> anyhow::Result<()> {
+        let w = match self {
+            Self::Plain(w) => w,
+            Self::Zstd(w) => w.finish()?,
+        };
+        w.into_inner().map_err(std::io::IntoInnerError::into_error)?.sync_all()?;
+        Ok(())
     }
 }
 
@@ -292,22 +319,21 @@ pub fn headers(opts: &HeadersOptions) -> anyhow::Result<()> {
         );
         top = bottom - 1;
     }
-    let mut out = create_out(&opts.out)?;
+    let mut out = Out::create(&opts.out)?;
     let root = format!(
         "anchor={anchor_height}:{}",
         hex::encode_upper(&opts.anchor.hash)
     );
     writeln!(
-        out,
+        out.writer(),
         "{}",
         expected::header_line("verify", &opts.chain_id, &root)
     )?;
     for p in parts.iter().rev() {
         let mut r = BufReader::new(File::open(p)?);
-        std::io::copy(&mut r, &mut out)?;
+        std::io::copy(&mut r, out.writer())?;
     }
-    out.flush()?;
-    drop(out);
+    out.finish()?;
     std::fs::remove_dir_all(&tmp).with_context(|| format!("remove {}", tmp.display()))?;
     tracing::info!(
         out = %opts.out.display(),
@@ -473,12 +499,6 @@ pub fn apply(opts: &ApplyOptions, app: &app::AppOptions) -> anyhow::Result<Apply
     let height = a.latest();
     let stats = a.stats();
     a.into_store()?;
-    if let Some(h) = stopped_for {
-        tracing::info!(
-            height = h,
-            "expected.tsv has no row for this height; stopped before it"
-        );
-    }
     tracing::info!(
         height,
         applied = stats.applied,
@@ -491,7 +511,25 @@ pub fn apply(opts: &ApplyOptions, app: &app::AppOptions) -> anyhow::Result<Apply
         commit_secs = stats.commit_time.as_secs(),
         "done"
     );
+    check_reached(height, opts.to, stopped_for)?;
     Ok(ApplySummary { height, stats })
+}
+
+/// Fails when `apply` stopped below its target `to` (0: no target): the
+/// bundle ended early (or its last frame was cut short), or `expected.tsv`
+/// had no row for `stopped_for`. The database keeps every verified height.
+fn check_reached(height: i64, to: i64, stopped_for: Option<i64>) -> anyhow::Result<()> {
+    if to == 0 || height >= to {
+        return Ok(());
+    }
+    match stopped_for {
+        Some(h) => bail!(
+            "stopped at verified height {height}, below --to {to}: expected.tsv has no row for height {h}"
+        ),
+        None => bail!(
+            "stopped at verified height {height}, below --to {to}: the changeset bundle ends at {height}"
+        ),
+    }
 }
 
 // ---- bootstrap ------------------------------------------------------------------
@@ -696,6 +734,16 @@ mod tests {
 
     fn top_hash(c: &[Header]) -> Vec<u8> {
         c.last().and_then(Header::hash).unwrap_or_default()
+    }
+
+    #[test]
+    fn apply_fails_short_of_its_target() {
+        assert!(check_reached(100, 100, None).is_ok());
+        assert!(check_reached(100, 0, None).is_ok());
+        let err = check_reached(90, 100, None).expect_err("bundle ended");
+        assert!(err.to_string().contains("ends at 90"), "{err}");
+        let err = check_reached(90, 100, Some(91)).expect_err("no row");
+        assert!(err.to_string().contains("no row for height 91"), "{err}");
     }
 
     #[test]
