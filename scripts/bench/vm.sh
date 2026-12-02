@@ -170,7 +170,7 @@ build() {
   local src=/opt/src
   fetch_commit https://github.com/celestiaorg/celestia-rs "$rust_commit" "$src/celestia-rs"
   if [[ $role == rs ]]; then
-    run curl -fsSL --proto =https https://sh.rustup.rs -o /tmp/rustup-init.sh
+    run curl -fsSL --retry 5 --retry-all-errors --proto =https https://sh.rustup.rs -o /tmp/rustup-init.sh
     run sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain none
     # rust-toolchain.toml applies to the working directory.
     run env -C "$src/celestia-rs" cargo build -q --release --locked -p celestia-rs --features da-light
@@ -178,7 +178,7 @@ build() {
     bin=/usr/local/bin/celestia-rs
     toolchain=$(env -C "$src/celestia-rs" rustc -V 2>/dev/null || echo dry)
   else
-    run curl -fsSLo /tmp/go.tgz "https://go.dev/dl/$BENCH_GOLANG.linux-amd64.tar.gz"
+    run curl -fsSL --retry 5 --retry-all-errors -o /tmp/go.tgz "https://go.dev/dl/$BENCH_GOLANG.linux-amd64.tar.gz"
     [[ -n $DRY ]] || echo "$BENCH_GOLANG_SHA256  /tmp/go.tgz" | sha256sum -c --quiet
     run tar -C /usr/local -xzf /tmp/go.tgz
     fetch_tag https://github.com/celestiaorg/celestia-app "$BENCH_GO_TAG" "$BENCH_GO_COMMIT" "$src/celestia-app"
@@ -296,7 +296,7 @@ EOF
 # --- node configuration (identical on both sides) --------------------------
 configure() {
   status configure force
-  run curl -fsSLo "$DATA/genesis.json" "$BENCH_GENESIS_URL"
+  run curl -fsSL --retry 5 --retry-all-errors -o "$DATA/genesis.json" "$BENCH_GENESIS_URL"
   [[ -n $DRY ]] || echo "$BENCH_GENESIS_SHA256  $DATA/genesis.json" | sha256sum -c --quiet
   if [[ $role == rs ]]; then
     as_bench celestia-rs init bench --network mainnet --no-download --home "$HOMEDIR"
