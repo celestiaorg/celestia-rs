@@ -147,7 +147,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: soak-node-logs
-          path: ${{ runner.temp }}/soak/n*/node.log
+          path: ${{ runner.temp }}/soak/n*/node.log*
           retention-days: 7
 
   # Differential fuzzing against the pinned Go implementations
