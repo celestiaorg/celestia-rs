@@ -33,7 +33,9 @@ one process:
     remote public peers: on the live genesis sync, the remote archives
     averaged 8 to 13 MB/s each.
 - **Running peers instead.** `--peer ID@HOST:PORT` (repeatable) syncs from
-  peers that are already running, instead of the in-process sources.
+  peers that are already running, instead of the in-process sources. The
+  run then syncs one block past the window, so block sync checks the last
+  block's app hash against the next header; that block is not timed.
 
 The run fails unless every app hash matches:
 

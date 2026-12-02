@@ -26,6 +26,11 @@ done
 opts=("$@")
 [[ ${#opts[@]} -gt 0 ]] || opts=(--blocks 2000)
 [[ ${#names[@]} -gt 0 ]] || { echo "give at least one name=binary" >&2; exit 2; }
+# Aggregates every *.txt in OUT, so it must not hold earlier runs.
+if [[ -e $OUT ]] && [[ -n $(ls -A "$OUT") ]]; then
+  echo "$OUT is not empty: give a new output directory" >&2
+  exit 2
+fi
 mkdir -p "$OUT"
 ulimit -n 65536 2>/dev/null || true
 

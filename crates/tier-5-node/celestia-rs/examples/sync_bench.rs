@@ -445,6 +445,12 @@ fn main() -> anyhow::Result<()> {
     } = open_sink(&rt, &home, &a, peers)?;
     let first = state.last_block_height + 1;
     let last = state.last_block_height + a.blocks;
+    // With in-process sources the bench checks the app hash after `last`
+    // against the source's header `last + 1`. With `--peer` there is no
+    // such header, so it syncs one more block: block sync checks that
+    // block's header app hash against our state after `last`. The extra
+    // block is not timed or counted.
+    let target = if sources.is_some() { last } else { last + 1 };
     if let Some(s) = &sources {
         ensure!(
             s.store.height() > last,
@@ -476,7 +482,10 @@ fn main() -> anyhow::Result<()> {
     let mut window = (Instant::now(), SyncTimings::default());
     let mut stop = |s: &State| {
         let now = Instant::now();
-        if s.last_block_height != height {
+        if s.last_block_height != height && s.last_block_height > last {
+            // The extra `--peer` block: its header checked block `last`.
+            height = s.last_block_height;
+        } else if s.last_block_height != height {
             // The loop asks after every applied block: one block per call.
             height = s.last_block_height;
             progress_at = now;
@@ -515,7 +524,7 @@ fn main() -> anyhow::Result<()> {
                 "no block applied for {STALL:?} after height {height}"
             ));
         }
-        p.error.is_some() || s.last_block_height >= last
+        p.error.is_some() || s.last_block_height >= target
     };
     let out = reactor
         .run_sync(state, &mut exec, false, false, &mut stop)
@@ -541,8 +550,8 @@ fn main() -> anyhow::Result<()> {
     let out = out?;
     let state = out.state;
     ensure!(
-        state.last_block_height == last,
-        "stopped at {}, wanted {last}",
+        state.last_block_height == target,
+        "stopped at {}, wanted {target}",
         state.last_block_height
     );
     if let Some(s) = &sources {
