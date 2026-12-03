@@ -15,6 +15,9 @@ use axum::response::IntoResponse as _;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 
+// The shared REST router can decode at most this many bytes.
+const ROUTER_BODY_LIMIT: usize = 64 << 20;
+
 /// Limits for the REST API listener.
 #[derive(Clone, Copy, Debug)]
 pub struct RestLimits {
@@ -49,7 +52,7 @@ async fn limit_request(
     next: Next,
 ) -> Response<Body> {
     let (parts, body) = req.into_parts();
-    let read = axum::body::to_bytes(body, limits.body_bytes);
+    let read = axum::body::to_bytes(body, limits.body_bytes.min(ROUTER_BODY_LIMIT));
     let body = if limits.read.is_zero() {
         read.await
     } else {
@@ -182,5 +185,31 @@ impl AsyncWrite for RestSocket {
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tower::ServiceExt as _;
+
+    #[tokio::test]
+    async fn request_middleware_enforces_the_configured_body_limit() -> anyhow::Result<()> {
+        let limits = RestLimits {
+            body_bytes: 8,
+            ..RestLimits::default()
+        };
+        let router = axum::Router::new()
+            .fallback(|| async { StatusCode::OK })
+            .layer(axum::middleware::from_fn_with_state(limits, limit_request));
+
+        for (body, expected) in [
+            ("12345678", StatusCode::OK),
+            ("123456789", StatusCode::PAYLOAD_TOO_LARGE),
+        ] {
+            let request = Request::builder().method("POST").body(Body::from(body))?;
+            assert_eq!(router.clone().oneshot(request).await?.status(), expected);
+        }
+        Ok(())
     }
 }
