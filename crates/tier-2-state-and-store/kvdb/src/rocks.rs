@@ -159,6 +159,11 @@ impl RocksBackend {
             opts.set_min_blob_size(MIN_BLOB_SIZE);
             // block data (blobs, signatures) does not compress
             opts.set_blob_compression_type(DBCompressionType::None);
+            // Retained commits can share a blob file with pruned block
+            // parts. Relocate the remaining values and prioritize files
+            // whose space is mostly reclaimable.
+            opts.set_enable_blob_gc(true);
+            opts.set_blob_gc_force_threshold(0.5);
         }
         opts.set_use_direct_io_for_flush_and_compaction(direct_io);
         let db = Arc::new(DB::open(&opts, &path).map_err(Error::new)?);
