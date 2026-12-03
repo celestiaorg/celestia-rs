@@ -1100,7 +1100,7 @@ ports are not reachable.
 # data/snapshots/<height>/3/<chunk>), then follow.
 celestia-rs follow --home ~/.celestia-rs/mocha-follow --chain-id mocha-5 \
   --rpc https://rpc.celestia-mocha.com,https://celestia-testnet-rpc.polkachu.com \
-  --snapshot /path/to/data/snapshots [--trust-hash <header hash at the snapshot height>]
+  --snapshot /path/to/data/snapshots --trust-hash "$SNAPSHOT_HEADER_HASH"
 
 # Later starts resume from the home (no --snapshot needed).
 celestia-rs follow --home ~/.celestia-rs/mocha-follow --chain-id mocha-5 \
@@ -1160,10 +1160,10 @@ Every `--witness-interval` heights (default 100) the header hash is
 compared with the other servers that still have that height.
 
 **First start.** The snapshot is verified like state sync: the light
-client takes the trusted header at the snapshot height (`--trust-hash`,
-or the primary's with a warning), `OfferSnapshot` carries the app hash
-of header `height+1`, and the restored app hash and app version must
-match. Polkachu's pruned Mocha tarballs
+client takes an independently verified header hash at the snapshot height
+(`--trust-hash`) and requires a witness on a different host that still
+serves that height. `OfferSnapshot` carries the app hash of header
+`height+1`, and the restored app hash and app version must match. Polkachu's pruned Mocha tarballs
 (`snapshots.polkachu.com/testnet-snapshots/celestia/`) contain such a
 snapshot under `data/snapshots/`; only that directory is needed
 (about 170 MB for mocha-5).
@@ -1182,12 +1182,14 @@ app versions (default 100) and takes no snapshots.
 
 **Header-only mode.** `--light-only` verifies headers without executing
 blocks (for a network whose app version this binary cannot execute yet):
-sequential light-client verification from `--trust-height` (default: the
-tip minus 1000) to `--stop-at-height`, then a skipping jump to the tip.
+sequential light-client verification from the independently verified
+`--trust-height` and `--trust-hash` to `--stop-at-height`, then a skipping
+jump to the tip. Supply the primary RPC and a witness on a different host.
 
 ```sh
 celestia-rs follow --light-only --chain-id celestia \
-  --rpc https://rpc.celestia.pops.one,https://celestia-rpc.publicnode.com
+  --rpc https://rpc.celestia.pops.one,https://celestia-rpc.publicnode.com \
+  --trust-height "$TRUST_HEIGHT" --trust-hash "$TRUST_HASH"
 ```
 
 HTTPS goes through the system `curl` (TLS, `HTTPS_PROXY` and CA settings
@@ -1595,7 +1597,7 @@ ls ~/polkachu/data/snapshots          # <height>/3/<chunks>, ~170 MB
 SNAP=$(ls ~/polkachu/data/snapshots | grep -E '^[0-9]+$' | sort -n | tail -1)
 celestia-rs follow --home $H --chain-id mocha-5 --rpc $RPC,$RPC2 \
   --snapshot ~/polkachu/data/snapshots \
-  --trust-hash $(curl -s "$RPC/block?height=$SNAP" | jq -r .result.block_id.hash)   # $RPC is archival
+  --snapshot-height "$SNAP" --trust-hash "$SNAPSHOT_HEADER_HASH"
 ```
 
 `follow` restores the snapshot (the app hash must equal the network's),
@@ -1651,7 +1653,8 @@ mismatch means the node has stopped advancing). Independently, the light
 client can verify the network's headers from the Mac:
 
 ```sh
-celestia-rs follow --light-only --chain-id mocha-5 --rpc $RPC,$RPC2 --home /tmp/mocha-light   # (verified)
+celestia-rs follow --light-only --chain-id mocha-5 --rpc "$RPC,$RPC2" \
+  --trust-height "$TRUST_HEIGHT" --trust-hash "$TRUST_HASH"
 ```
 
 ### 11.8 Create the validator

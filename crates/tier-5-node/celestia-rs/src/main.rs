@@ -501,15 +501,15 @@ struct FollowArgs {
     /// Snapshot height to restore (default: the highest in `--snapshot`).
     #[arg(long)]
     snapshot_height: Option<u64>,
-    /// Trusted header hash at the snapshot (or `--trust-height`) height
-    /// (hex; default: the primary's).
+    /// Independently verified header hash (hex), required for snapshot
+    /// bootstrap and `--light-only`.
     #[arg(long, default_value = "")]
     trust_hash: String,
     /// Verify headers only, without executing blocks (light client,
     /// sequential from `--trust-height` to `--stop-at-height` or the tip).
     #[arg(long)]
     light_only: bool,
-    /// `--light-only`: trusted height (default: the tip minus 1000).
+    /// Trusted height, required with `--light-only`.
     #[arg(long, default_value_t = 0)]
     trust_height: i64,
     /// Light client trusting period in hours.
