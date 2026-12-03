@@ -6,6 +6,7 @@
 
 use celestia_proto::cosmos::base::query::v1beta1::{PageRequest, PageResponse};
 use sdk::Context;
+use sdk::store::LazyRange;
 
 use crate::error::{QResult, QueryError};
 
@@ -37,7 +38,7 @@ fn range_raw(
     start: Option<&[u8]>,
     end: Option<&[u8]>,
     reverse: bool,
-) -> QResult<Option<Vec<Entry>>> {
+) -> QResult<Option<LazyRange>> {
     let abs_start = [prefix, start.unwrap_or_default()].concat();
     let abs_end = match end {
         Some(e) => Some([prefix, e].concat()),
@@ -48,25 +49,23 @@ fn range_raw(
     {
         return Ok(None);
     }
-    let items = ctx
-        .multistore()
-        .range(
+    ctx.multistore()
+        .lazy_range(
             store,
             (!abs_start.is_empty()).then_some(abs_start.as_slice()),
             abs_end.as_deref(),
             reverse,
         )
-        .map_err(|e| match e {
-            // A nil store of a query view (Go panics, security.md 70).
-            sdk::StoreError::NilStore => QueryError::Panic(e.to_string()),
-            e => QueryError::Plain(e.to_string()),
-        })?;
-    Ok(Some(
-        items
-            .into_iter()
-            .map(|(k, v)| (k[prefix.len()..].to_vec(), v))
-            .collect(),
-    ))
+        .map(Some)
+        .map_err(store_error)
+}
+
+fn store_error(error: sdk::StoreError) -> QueryError {
+    match error {
+        // A nil store of a query view panics in Go.
+        sdk::StoreError::NilStore => QueryError::Panic(error.to_string()),
+        _ => QueryError::Plain(error.to_string()),
+    }
 }
 
 /// Entries of `store` under `prefix` in `[start, end)` (both relative to
@@ -81,24 +80,23 @@ pub fn range(
     end: Option<&[u8]>,
     reverse: bool,
 ) -> QResult<Vec<Entry>> {
-    let Some(items) = range_raw(ctx, store, prefix, start, end, reverse)? else {
-        return Ok(Vec::new());
-    };
-    let mut c = Cursor::open(ctx, store, prefix.len(), items)?;
-    while c.valid() {
-        c.next(ctx)?;
+    let items = range_raw(ctx, store, prefix, start, end, reverse)?;
+    let mut cursor = Cursor::open(ctx, store, prefix.len(), items)?;
+    let mut entries = Vec::new();
+    while cursor.valid() {
+        entries.push(cursor.cur());
+        cursor.next(ctx)?;
     }
-    Ok(c.items)
+    Ok(entries)
 }
 
-/// A `gaskv` iterator over a snapshot: creation and every `Next` charge
-/// the seek gas of the entry the iterator is positioned at.
+/// A gas-metered iterator over a snapshot of the store. Keep only the
+/// current entry so small pages do not materialize the entire range.
 struct Cursor<'s> {
     store: &'s str,
-    /// Length of the store prefix the entry keys are relative to.
     plen: usize,
-    items: Vec<Entry>,
-    pos: usize,
+    items: Option<LazyRange>,
+    current: Option<Entry>,
 }
 
 impl<'s> Cursor<'s> {
@@ -106,42 +104,54 @@ impl<'s> Cursor<'s> {
         ctx: &mut Context<'_>,
         store: &'s str,
         plen: usize,
-        items: Vec<Entry>,
+        items: Option<LazyRange>,
     ) -> QResult<Self> {
-        let c = Self {
+        let mut cursor = Self {
             store,
             plen,
             items,
-            pos: 0,
+            current: None,
         };
-        c.seek(ctx)?;
-        Ok(c)
+        cursor.load()?;
+        cursor.seek(ctx)?;
+        Ok(cursor)
+    }
+
+    fn load(&mut self) -> QResult<()> {
+        self.current = self
+            .items
+            .as_mut()
+            .and_then(Iterator::next)
+            .transpose()
+            .map_err(store_error)?
+            .map(|(mut key, value)| {
+                key.drain(..self.plen);
+                (key, value)
+            });
+        Ok(())
     }
 
     fn seek(&self, ctx: &mut Context<'_>) -> QResult<()> {
         let entry = self
-            .items
-            .get(self.pos)
+            .current
+            .as_ref()
             .map(|(k, v)| (self.plen + k.len(), v.len()));
         ctx.charge_iter_seek(self.store, entry)
             .map_err(QueryError::Sdk)
     }
 
     fn valid(&self) -> bool {
-        self.pos < self.items.len()
+        self.current.is_some()
     }
 
     /// The current entry (cloned: callbacks need the context).
     fn cur(&self) -> Entry {
-        self.items.get(self.pos).cloned().unwrap_or_default()
+        self.current.clone().unwrap_or_default()
     }
 
     fn next(&mut self, ctx: &mut Context<'_>) -> QResult<()> {
         self.seek(ctx)?;
-        if self.valid() {
-            self.pos += 1;
-        }
-        Ok(())
+        self.load()
     }
 }
 
@@ -168,7 +178,7 @@ fn prefix_iter<'s>(
     if reverse {
         let mut end = None;
         if let Some(start) = start {
-            let fwd = range_raw(ctx, store, prefix, Some(start), None, false)?.unwrap_or_default();
+            let fwd = range_raw(ctx, store, prefix, Some(start), None, false)?;
             let mut probe = Cursor::open(ctx, store, plen, fwd)?;
             if probe.valid() {
                 probe.next(ctx)?;
@@ -177,10 +187,10 @@ fn prefix_iter<'s>(
                 }
             }
         }
-        let items = range_raw(ctx, store, prefix, None, end.as_deref(), true)?.unwrap_or_default();
+        let items = range_raw(ctx, store, prefix, None, end.as_deref(), true)?;
         return Cursor::open(ctx, store, plen, items);
     }
-    let items = range_raw(ctx, store, prefix, start, None, false)?.unwrap_or_default();
+    let items = range_raw(ctx, store, prefix, start, None, false)?;
     Cursor::open(ctx, store, plen, items)
 }
 
@@ -504,7 +514,7 @@ fn coll_iter<'s>(
         )?
     };
     items
-        .map(|items| Cursor::open(ctx, coll.store, coll.prefix.len(), items))
+        .map(|items| Cursor::open(ctx, coll.store, coll.prefix.len(), Some(items)))
         .transpose()
 }
 
