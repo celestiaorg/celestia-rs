@@ -713,7 +713,11 @@ impl Switch {
         };
         let remote = conn.remote_addr;
         self.add_peer(conn)
-            .map(|_| ())
+            .map(|_| {
+                if let Some(book) = self.addr_book() {
+                    book.mark_connected(addr);
+                }
+            })
             .inspect_err(|_| self.inner.transport.cleanup(remote))
     }
 

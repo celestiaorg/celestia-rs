@@ -428,6 +428,16 @@ impl AddrBook {
         }
     }
 
+    /// Records an authenticated outbound dial without changing the bucket.
+    pub(crate) fn mark_connected(&self, addr: &NetAddress) {
+        let Some(id) = addr.id else { return };
+        if let Some(known) = self.lock().addr_lookup.get_mut(&id)
+            && known.addr.dial_string() == addr.dial_string()
+        {
+            known.mark_good();
+        }
+    }
+
     /// `MarkAttempt`.
     pub fn mark_attempt(&self, addr: &NetAddress) {
         let Some(id) = addr.id else { return };
@@ -1119,7 +1129,6 @@ mod tests {
     fn a_failing_address_is_replaced_by_a_new_one_for_the_same_peer() {
         let book = AddrBook::new(None, true);
         let src = addr(200, [8, 8, 8, 8]);
-        let id = NodeId([1; 20]);
         let first = addr(1, [1, 2, 3, 1]);
         let moved = addr(1, [1, 2, 3, 9]);
         book.add_address(&first, &src).unwrap();
@@ -1133,8 +1142,12 @@ mod tests {
         assert_eq!(book.size(), 1);
         let ka = book.known_addresses().pop().unwrap();
         assert_eq!(ka.attempts, 0);
-        // Worked once (old bucket): kept.
-        book.mark_good(&id);
+        // Worked once: kept even before promotion to an old bucket.
+        book.mark_connected(&moved);
+        let known = book.known_addresses().pop().unwrap();
+        assert!(known.is_new());
+        assert_eq!(known.attempts, 0);
+        assert!(known.last_success.is_some());
         book.mark_attempt(&moved);
         book.add_address(&first, &src).unwrap();
         assert_eq!(book.get_selection(), vec![moved]);
