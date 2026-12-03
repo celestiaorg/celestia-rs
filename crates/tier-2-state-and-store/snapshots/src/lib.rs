@@ -537,10 +537,10 @@ struct ItemStream<R: Read> {
 
 impl<R: Read> ItemStream<R> {
     fn new(chunks: R) -> Self {
-        Self::with_limit(chunks, None)
+        Self::with_limit(None, chunks)
     }
 
-    fn with_limit(chunks: R, remaining: Option<u64>) -> Self {
+    fn with_limit(remaining: Option<u64>, chunks: R) -> Self {
         Self {
             decoder: BufReader::new(Adler32 {
                 inner: flate2::bufread::ZlibDecoder::new(BufReader::new(chunks)),
@@ -981,18 +981,20 @@ impl Manager {
         let paths: Vec<PathBuf> = (0..restore.snapshot.chunks)
             .map(|i| restore.dir.join(i.to_string()))
             .collect();
-        if !optional.is_empty() {
-            let names = snapshot_store_names(paths.clone())?;
-            for name in optional {
-                let mounted = store.get_store(name).is_ok();
-                if names.contains(*name) && !mounted {
-                    store.mount_store(*name, multistore::StoreKind::Iavl)?;
-                } else if !names.contains(*name) && mounted {
-                    store.unmount_store(name)?;
+        let result = (|| {
+            if !optional.is_empty() {
+                let names = snapshot_store_names(paths.clone())?;
+                for name in optional {
+                    let mounted = store.get_store(name).is_ok();
+                    if names.contains(*name) && !mounted {
+                        store.mount_store(*name, multistore::StoreKind::Iavl)?;
+                    } else if !names.contains(*name) && mounted {
+                        store.unmount_store(name)?;
+                    }
                 }
             }
-        }
-        let result = restore_from(store, restore.snapshot.height, paths, true);
+            restore_from(store, restore.snapshot.height, paths, true)
+        })();
         fs::remove_dir_all(&restore.dir)?;
         result.map(Some)
     }
@@ -1029,11 +1031,14 @@ fn restore_from(
     paths: Vec<PathBuf>,
     network: bool,
 ) -> Result<multistore::CommitId> {
-    let chunks = ChunkReader {
-        paths: paths.into_iter(),
-        current: None,
-    };
-    let mut stream = ItemStream::with_limit(chunks, network.then_some(MAX_NETWORK_DECODED_BYTES));
+    let limit = network.then_some(MAX_NETWORK_DECODED_BYTES);
+    let mut stream = ItemStream::with_limit(
+        limit,
+        ChunkReader {
+            paths: paths.into_iter(),
+            current: None,
+        },
+    );
     let id = read_items(store, height, &mut stream)?;
     stream.finish()?;
     Ok(id)
