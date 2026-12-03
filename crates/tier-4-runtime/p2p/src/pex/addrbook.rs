@@ -431,9 +431,20 @@ impl AddrBook {
     /// Records an authenticated outbound dial without changing the bucket.
     pub(crate) fn mark_connected(&self, addr: &NetAddress) {
         let Some(id) = addr.id else { return };
-        if let Some(known) = self.lock().addr_lookup.get_mut(&id)
-            && known.addr.dial_string() == addr.dial_string()
-        {
+        let mut book = self.lock();
+        let Some(known) = book.addr_lookup.get(&id) else {
+            return;
+        };
+        if known.addr.dial_string() != addr.dial_string() {
+            // The address may have been replaced while this dial was in
+            // flight. Prefer the authenticated endpoint over an unverified one.
+            if !known.is_new() || known.last_success.is_some() {
+                return;
+            }
+            let source = known.src.clone();
+            Self::replace_address(&mut book, id, addr, &source);
+        }
+        if let Some(known) = book.addr_lookup.get_mut(&id) {
             known.mark_good();
         }
     }
@@ -1171,6 +1182,10 @@ mod tests {
         assert_eq!(book.known_addresses().pop().unwrap().attempts, 0);
         book.add_address(&again, &src).unwrap();
         assert_eq!(book.get_selection(), vec![moved]);
+        // An in-flight dial that authenticates the original endpoint
+        // restores it in preference to an unverified replacement.
+        book.mark_connected(&first);
+        assert_eq!(book.get_selection(), vec![first]);
     }
 
     #[test]
