@@ -278,6 +278,50 @@
           "11.0.0-mocha": 6
         }
       }
+    },
+    {
+      "network": "mainnet",
+      "crawled_at": 1796283559,
+      "summary": {
+        "reachable": 216,
+        "direct": 62,
+        "rust": 4,
+        "go": 211,
+        "unknown": 1,
+        "unreachable": 4788,
+        "versions": {
+          "0.0.1": 1,
+          "0.38.17": 211,
+          "0.38.17-celestia-rs.0.1.0": 4
+        },
+        "app_releases": {
+          "11.0.0": 5
+        }
+      }
+    },
+    {
+      "network": "mocha",
+      "crawled_at": 1796283678,
+      "summary": {
+        "reachable": 105,
+        "direct": 51,
+        "rust": 1,
+        "go": 103,
+        "unknown": 1,
+        "unreachable": 3839,
+        "versions": {
+          "0.0.1": 1,
+          "0.38.17": 60,
+          "0.38.17-celestia-app.11.0.1-corto": 4,
+          "0.38.17-celestia-app.11.0.1-mocha": 39,
+          "0.38.17-celestia-rs.0.1.0": 1
+        },
+        "app_releases": {
+          "11.0.0-mocha": 4,
+          "11.0.1-corto": 4,
+          "11.0.1-mocha": 39
+        }
+      }
     }
   ]
 }
