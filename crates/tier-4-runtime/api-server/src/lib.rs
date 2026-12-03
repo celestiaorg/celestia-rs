@@ -15,15 +15,22 @@ pub mod rest;
 pub use grpc_transport::Limits as GrpcLimits;
 
 use std::future::Future;
+use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::TcpStream;
 
 use app::AbciApp;
 use app::query::GrpcQueryError;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, Request, Response, StatusCode};
+use axum::response::IntoResponse as _;
 use bytes::{Buf, BufMut};
 use tonic::codec::{Codec, DecodeBuf, Decoder, EncodeBuf, Encoder};
 use tonic::{Code, Status};
@@ -321,15 +328,55 @@ fn rest_height_header(headers: &HeaderMap) -> Option<String> {
     }
 }
 
-async fn rest_handler(State(app): State<Arc<AbciApp>>, req: Request<Body>) -> Response<Body> {
+/// Limits for the REST API listener.
+#[derive(Clone, Copy, Debug)]
+pub struct RestLimits {
+    /// Maximum open connections (zero disables the limit).
+    pub connections: usize,
+    /// Deadline for request headers and bodies (zero disables it).
+    pub read: Duration,
+    /// Deadline for a response and for blocked socket writes (zero disables it).
+    pub write: Duration,
+    /// Maximum request body in bytes.
+    pub body_bytes: usize,
+}
+
+impl Default for RestLimits {
+    fn default() -> Self {
+        Self {
+            connections: 1000,
+            read: Duration::from_secs(10),
+            write: Duration::ZERO,
+            body_bytes: 1_000_000,
+        }
+    }
+}
+
+fn rest_error(status: StatusCode) -> Response<Body> {
+    (status, status.canonical_reason().unwrap_or_default()).into_response()
+}
+
+async fn rest_handler(
+    State((app, limits)): State<(Arc<AbciApp>, RestLimits)>,
+    req: Request<Body>,
+) -> Response<Body> {
     let method = req.method().as_str().to_owned();
     let path = req.uri().path().to_owned();
     let query = req.uri().query().unwrap_or_default().to_owned();
     let height = rest_height_header(req.headers());
-    let body = axum::body::to_bytes(req.into_body(), 64 << 20)
-        .await
-        .unwrap_or_default();
-    let out = tokio::task::spawn_blocking(move || {
+    let read = axum::body::to_bytes(req.into_body(), limits.body_bytes);
+    let body = if limits.read.is_zero() {
+        read.await
+    } else {
+        match tokio::time::timeout(limits.read, read).await {
+            Ok(body) => body,
+            Err(_) => return rest_error(StatusCode::REQUEST_TIMEOUT),
+        }
+    };
+    let Ok(body) = body else {
+        return rest_error(StatusCode::PAYLOAD_TOO_LARGE);
+    };
+    let query_job = tokio::task::spawn_blocking(move || {
         rest::handle_with_metadata(
             &rest::Request {
                 method: &method,
@@ -346,9 +393,16 @@ async fn rest_handler(State(app): State<Arc<AbciApp>>, req: Request<Body>) -> Re
                 })
             },
         )
-    })
-    .await
-    .unwrap_or_else(|e| rest::DetailedReply {
+    });
+    let out = if limits.write.is_zero() {
+        query_job.await
+    } else {
+        match tokio::time::timeout(limits.write, query_job).await {
+            Ok(result) => result,
+            Err(_) => return rest_error(StatusCode::GATEWAY_TIMEOUT),
+        }
+    };
+    let out = out.unwrap_or_else(|e| rest::DetailedReply {
         reply: rest::Reply {
             status: 500,
             body: serde_json::json!({"code": 13, "message": e.to_string(), "details": []}),
@@ -381,7 +435,13 @@ async fn rest_handler(State(app): State<Arc<AbciApp>>, req: Request<Body>) -> Re
 
 /// The REST router (grpc-gateway routes derived from the descriptors).
 pub fn rest_router(app: Arc<AbciApp>) -> axum::Router {
-    axum::Router::new().fallback(rest_handler).with_state(app)
+    rest_router_with_limits(app, RestLimits::default())
+}
+
+fn rest_router_with_limits(app: Arc<AbciApp>, limits: RestLimits) -> axum::Router {
+    axum::Router::new()
+        .fallback(rest_handler)
+        .with_state((app, limits))
 }
 
 /// Serves the gRPC query server on `addr` (h2c).
@@ -404,14 +464,122 @@ pub async fn serve_rest_on(
     listener: tokio::net::TcpListener,
     app: Arc<AbciApp>,
 ) -> std::io::Result<()> {
-    axum::serve(listener, rest_router(app)).await
+    serve_rest_on_with_limits(listener, app, RestLimits::default()).await
+}
+
+/// Serves REST on a listener with the limits configured for the node.
+pub async fn serve_rest_on_with_limits(
+    listener: tokio::net::TcpListener,
+    app: Arc<AbciApp>,
+    limits: RestLimits,
+) -> io::Result<()> {
+    use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+    use hyper_util::server::conn::auto::Builder;
+    use hyper_util::service::TowerToHyperService;
+    use tokio::sync::Semaphore;
+
+    let slots = (limits.connections > 0).then(|| {
+        Arc::new(Semaphore::new(
+            limits.connections.min(Semaphore::MAX_PERMITS),
+        ))
+    });
+    let router = rest_router_with_limits(app, limits);
+    loop {
+        let permit = if let Some(slots) = &slots {
+            Some(
+                Arc::clone(slots)
+                    .acquire_owned()
+                    .await
+                    .map_err(io::Error::other)?,
+            )
+        } else {
+            None
+        };
+        let (stream, addr) = listener.accept().await?;
+        let service = TowerToHyperService::new(router.clone());
+        tokio::spawn(async move {
+            let _permit = permit;
+            let mut builder = Builder::new(TokioExecutor::new());
+            builder
+                .http1()
+                .timer(TokioTimer::new())
+                .header_read_timeout((!limits.read.is_zero()).then_some(limits.read));
+            let io = TokioIo::new(RestSocket {
+                stream,
+                write_timeout: limits.write,
+                blocked: None,
+            });
+            if let Err(error) = builder.serve_connection(io, service).await {
+                tracing::debug!(%addr, %error, "REST connection closed");
+            }
+        });
+    }
+}
+
+struct RestSocket {
+    stream: TcpStream,
+    write_timeout: Duration,
+    blocked: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl RestSocket {
+    fn write_result<T>(
+        &mut self,
+        cx: &mut Context<'_>,
+        result: Poll<io::Result<T>>,
+    ) -> Poll<io::Result<T>> {
+        if result.is_ready() {
+            self.blocked = None;
+        } else if !self.write_timeout.is_zero() {
+            let timer = self
+                .blocked
+                .get_or_insert_with(|| Box::pin(tokio::time::sleep(self.write_timeout)));
+            if timer.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "REST write timed out",
+                )));
+            }
+        }
+        result
+    }
+}
+
+impl AsyncRead for RestSocket {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for RestSocket {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let result = Pin::new(&mut self.stream).poll_write(cx, buf);
+        self.write_result(cx, result)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let result = Pin::new(&mut self.stream).poll_flush(cx);
+        self.write_result(cx, result)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
 }
 
 /// Serves the REST API on `addr`.
-pub async fn serve_rest(addr: SocketAddr, app: Arc<AbciApp>) -> std::io::Result<()> {
+pub async fn serve_rest(addr: SocketAddr, app: Arc<AbciApp>) -> io::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "REST API listening");
-    axum::serve(listener, rest_router(app)).await
+    serve_rest_on(listener, app).await
 }
 
 #[cfg(test)]

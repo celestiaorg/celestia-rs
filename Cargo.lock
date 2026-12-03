@@ -161,6 +161,7 @@ dependencies = [
  "grpc-query",
  "grpc-reflection",
  "grpc-transport",
+ "hyper-util",
  "math",
  "prost 0.13.5",
  "sdk",

@@ -36,6 +36,8 @@ pub struct RpcSettings {
     pub app_grpc_limits: api_server::GrpcLimits,
     /// `app.toml [api] address` (empty = disabled).
     pub app_api: String,
+    /// `app.toml [api]` connection, body and timeout limits.
+    pub app_api_limits: api_server::RestLimits,
 }
 
 fn toml_file(path: &Path) -> anyhow::Result<toml::Table> {
@@ -244,9 +246,24 @@ impl RpcSettings {
                 .unwrap_or(section == "grpc")
         };
         let app_grpc_limits = grpc_limits(&app)?;
+        let rest_default = api_server::RestLimits::default();
+        let app_api_limits = api_server::RestLimits {
+            connections: get_int(&app, "api", "max-open-connections")
+                .map_or(rest_default.connections, n),
+            read: get_int(&app, "api", "rpc-read-timeout").map_or(rest_default.read, |v| {
+                std::time::Duration::from_secs(u64::try_from(v).unwrap_or(0))
+            }),
+            write: get_int(&app, "api", "rpc-write-timeout").map_or(rest_default.write, |v| {
+                std::time::Duration::from_secs(u64::try_from(v).unwrap_or(0))
+            }),
+            body_bytes: get_int(&app, "api", "rpc-max-body-bytes")
+                .and_then(|v| usize::try_from(v).ok().filter(|&bytes| bytes > 0))
+                .unwrap_or(rest_default.body_bytes),
+        };
         Ok(Self {
             rpc,
             app_grpc_limits,
+            app_api_limits,
             moniker: cfg
                 .get("moniker")
                 .and_then(toml::Value::as_str)
@@ -1044,8 +1061,10 @@ impl Rpc {
         if !self.settings.app_api.is_empty()
             && let Some(listener) = bind("REST API", &self.settings.app_api)
         {
+            let limits = self.settings.app_api_limits;
             rt.spawn(async move {
-                if let Err(e) = api_server::serve_rest_on(listener, abci).await {
+                if let Err(e) = api_server::serve_rest_on_with_limits(listener, abci, limits).await
+                {
                     tracing::error!(error = %e, "REST API failed");
                 }
             });
