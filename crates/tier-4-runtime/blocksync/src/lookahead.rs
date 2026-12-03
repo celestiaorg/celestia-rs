@@ -3,9 +3,9 @@
 //!
 //! That work is the part set and `BlockID`, `VerifyCommit` with the
 //! validator set the executor is expected to use, and the committed data
-//! check. The data check runs on a thread of its own beside the other two,
-//! and its result is kept only for a block whose commit verified. The executor then takes the
-//! results instead of computing them, under these rules:
+//! check. The worker runs the data check only after verifying the commit.
+//! The executor then takes the results instead of computing them, under
+//! these rules:
 //!
 //! - A [`Prepared`] is bound to the pool's block by identity (the `Arc`
 //!   it was computed from, which it keeps alive). The executor only gets
@@ -114,57 +114,29 @@ pub(crate) struct Prepared {
 /// Prepares one block (runs on the worker thread).
 pub(crate) fn prepare(job: Job) -> Prepared {
     let start = Instant::now();
-    // The data check is the longest step and depends on the block alone
-    // (see `CommittedDataCheck`), so it runs on its own thread beside the
-    // part set and `VerifyCommit`. Its result is used only where the
-    // serial order runs it: for a block whose commit verified.
-    let (block, parts, id, commit, data) = std::thread::scope(|scope| {
-        let mut early = match (&job.second, job.data_check.as_deref()) {
-            (Some(_), Some(check)) => {
-                let first = &*job.first;
-                std::thread::Builder::new()
-                    .name("blocksync-data".into())
-                    .spawn_scoped(scope, move || check.check(first))
-                    .ok()
-            }
-            _ => None,
-        };
-        let mut block = (*job.first).clone();
-        let (parts, id) = part_set_and_id(&mut block);
-        let mut commit = None;
-        let mut data = None;
-        if let (Some(id), Some(second)) = (&id, job.second.clone()) {
-            let seen = second.last_commit.clone().unwrap_or_default();
-            let result =
-                ctypes::verify_commit(&job.chain_id, &job.vals, id, block.header.height, &seen)
-                    .map_err(|e| e.to_string());
-            // `ValidateBasic` is the part of `ValidateBlock` that touches
-            // the block (it memoizes the data hash); the executor runs it
-            // again with the same outcome.
-            if result.is_ok()
-                && let Some(check) = &job.data_check
-                && block.validate_basic().is_ok()
-            {
-                data = Some(DataVerdict(match early.take() {
-                    // A panic in the check surfaces here, where the serial
-                    // order would have run it.
-                    Some(h) => h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)),
-                    None => check.check(&block),
-                }));
-            }
-            commit = Some(CommitCheck {
-                second,
-                vals: job.vals.clone(),
-                result,
-            });
+    let mut block = (*job.first).clone();
+    let (parts, id) = part_set_and_id(&mut block);
+    let mut commit = None;
+    let mut data = None;
+    if let (Some(id), Some(second)) = (&id, job.second) {
+        let seen = second.last_commit.clone().unwrap_or_default();
+        let result =
+            ctypes::verify_commit(&job.chain_id, &job.vals, id, block.header.height, &seen)
+                .map_err(|e| e.to_string());
+        // ValidateBasic memoizes the data hash on the working copy, as it
+        // does in the executor before that stage checks committed data.
+        if result.is_ok()
+            && let Some(check) = &job.data_check
+            && block.validate_basic().is_ok()
+        {
+            data = Some(DataVerdict(check.check(&block)));
         }
-        // A check whose result is not used is waited for and dropped, a
-        // panic included (the scope would raise it otherwise).
-        if let Some(h) = early {
-            let _ = h.join();
-        }
-        (block, parts, id, commit, data)
-    });
+        commit = Some(CommitCheck {
+            second,
+            vals: job.vals,
+            result,
+        });
+    }
     Prepared {
         source: job.first,
         block,
@@ -579,65 +551,34 @@ mod tests {
         assert!(p.parts.is_ok());
     }
 
-    #[derive(Debug)]
-    struct Panics;
-
-    impl CommittedDataCheck for Panics {
-        fn check(&self, _: &Block) -> Option<Result<(), String>> {
-            panic!("data check panicked")
-        }
-    }
-
-    #[test]
-    fn data_check_runs_only_after_the_commit_verified() {
-        // The commit of this block does not verify (it is empty), so the
-        // data check, which would panic, is not reached.
-        let a = block(5, b"tx");
-        let next = block(6, b"tx");
-        let p = prepare(Job {
-            data_check: Some(Arc::new(Panics)),
-            ..job(&a, Some(&next))
-        });
-        assert!(p.commit.unwrap().result.is_err());
-        assert!(p.data.is_none());
-    }
-
-    /// Records the thread each check ran on.
     #[derive(Debug, Default)]
-    struct Records(std::sync::Mutex<Vec<Option<String>>>);
+    struct DataCheckCalls(std::sync::atomic::AtomicUsize);
 
-    impl CommittedDataCheck for Records {
+    impl CommittedDataCheck for DataCheckCalls {
         fn check(&self, _: &Block) -> Option<Result<(), String>> {
-            let name = std::thread::current().name().map(str::to_owned);
-            self.0.lock().unwrap().push(name);
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Some(Ok(()))
         }
     }
 
     #[test]
-    fn data_check_runs_beside_the_part_set_and_commit_check() {
-        // The check starts on its own thread before the commit is checked;
-        // the commit here does not verify, so its result is dropped.
+    fn data_check_runs_only_after_the_commit_verified() {
         let a = block(5, b"tx");
         let next = block(6, b"tx");
-        let check = Arc::new(Records::default());
+        let check = Arc::new(DataCheckCalls::default());
         let p = prepare(Job {
             data_check: Some(Arc::clone(&check) as Arc<dyn CommittedDataCheck>),
             ..job(&a, Some(&next))
         });
         assert!(p.commit.unwrap().result.is_err());
         assert!(p.data.is_none());
-        assert_eq!(
-            *check.0.lock().unwrap(),
-            vec![Some("blocksync-data".to_owned())]
-        );
-        // without a successor there is no commit to check: no data check
+
         let p = prepare(Job {
             data_check: Some(Arc::clone(&check) as Arc<dyn CommittedDataCheck>),
             ..job(&a, None)
         });
         assert!(p.data.is_none());
-        assert_eq!(check.0.lock().unwrap().len(), 1);
+        assert_eq!(check.0.load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 
     #[test]
