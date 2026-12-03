@@ -1010,13 +1010,17 @@ impl Store {
             };
             stores.insert(name.clone(), KvStore::from_tree(view));
         }
+        let mut history = BTreeMap::new();
+        if self.db.is_none() {
+            history.insert(version, info.clone());
+        }
         Ok(Store {
             initial_version: self.initial_version,
             version,
             stores,
             memory_stores: self.memory_stores.clone(),
             last_commit_info: Some(info),
-            history: BTreeMap::new(),
+            history,
             db: self.db.clone(),
             cache: Arc::clone(&self.cache),
             pruning: PruningOptions::nothing(),
@@ -1920,6 +1924,20 @@ mod tests {
         for error in errors {
             assert!(!error.to_string().is_empty());
         }
+    }
+
+    #[test]
+    fn detached_in_memory_view_can_export_its_version() -> Result<()> {
+        let mut store = Store::new();
+        store.mount_store("acc", StoreKind::Iavl)?;
+        store.get_store_mut("acc")?.set(vec![1], vec![2])?;
+        let committed = store.commit()?;
+        let view = store.view_at(committed.version)?;
+        let mut stores = view.export(committed.version)?;
+        let (name, mut nodes) = stores.pop().expect("one exported store");
+        assert_eq!(name, "acc");
+        assert_eq!(nodes.next().transpose()?.expect("one node").value, vec![2]);
+        Ok(())
     }
 
     /// Go `pruning.Manager.HandleSnapshotHeight`: a height being
