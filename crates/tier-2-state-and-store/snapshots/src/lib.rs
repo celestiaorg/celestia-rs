@@ -363,6 +363,14 @@ pub fn read_items(
     height: u64,
     input: &mut impl Read,
 ) -> Result<multistore::CommitId> {
+    Ok(read_restore_items(store, height, input)?.finish()?)
+}
+
+fn read_restore_items<'a>(
+    store: &'a mut multistore::Store,
+    height: u64,
+    input: &mut impl Read,
+) -> Result<multistore::Restorer<'a>> {
     let version = i64::try_from(height).map_err(|_| Error::InvalidMetadata("height".into()))?;
     let mut restorer = store.restore(version)?;
     while let Some(item) = read_item(input)? {
@@ -395,7 +403,7 @@ pub fn read_items(
             }
         }
     }
-    Ok(restorer.finish()?)
+    Ok(restorer)
 }
 
 /// `io::Write` that cuts its input into chunk files, hashing as it goes.
@@ -993,9 +1001,9 @@ fn restore_from(
         paths: paths.into_iter(),
         current: None,
     });
-    let id = read_items(store, height, &mut stream)?;
+    let restorer = read_restore_items(store, height, &mut stream)?;
     stream.finish()?;
-    Ok(id)
+    Ok(restorer.finish()?)
 }
 
 fn snapshot_store_names(paths: Vec<PathBuf>) -> Result<BTreeSet<String>> {
@@ -1719,8 +1727,19 @@ mod tests {
         longer.push(0);
         for bad in [wrong, longer, vec![0u8], trailer[..3].to_vec()] {
             with(&bad);
-            let e = restore(&manager).unwrap_err().to_string();
+            let mut dst = store(Arc::new(kvdb::MemBackend::new()));
+            let e = manager
+                .restore_local(&mut dst, 3, FORMAT_V046)
+                .unwrap_err()
+                .to_string();
             assert!(e.contains("trailing"), "{bad:?}: {e}");
+            assert_eq!(dst.version(), 0);
+            with(&trailer);
+            assert_eq!(
+                manager.restore_local(&mut dst, 3, FORMAT_V046).unwrap(),
+                src.last_commit_id().unwrap()
+            );
+            with(&bad);
             let e = compare_dirs(dir.path(), plain.path(), 3, FORMAT_V046)
                 .unwrap_err()
                 .to_string();
