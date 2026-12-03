@@ -506,8 +506,10 @@ pub async fn serve_rest_on_with_limits(
                 .header_read_timeout((!limits.read.is_zero()).then_some(limits.read));
             let io = TokioIo::new(RestSocket {
                 stream,
+                read_timeout: limits.read,
                 write_timeout: limits.write,
-                blocked: None,
+                reading: None,
+                writing: None,
             });
             if let Err(error) = builder.serve_connection(io, service).await {
                 tracing::debug!(%addr, %error, "REST connection closed");
@@ -518,31 +520,30 @@ pub async fn serve_rest_on_with_limits(
 
 struct RestSocket {
     stream: TcpStream,
+    read_timeout: Duration,
     write_timeout: Duration,
-    blocked: Option<Pin<Box<tokio::time::Sleep>>>,
+    reading: Option<Pin<Box<tokio::time::Sleep>>>,
+    writing: Option<Pin<Box<tokio::time::Sleep>>>,
 }
 
-impl RestSocket {
-    fn write_result<T>(
-        &mut self,
-        cx: &mut Context<'_>,
-        result: Poll<io::Result<T>>,
-    ) -> Poll<io::Result<T>> {
-        if result.is_ready() {
-            self.blocked = None;
-        } else if !self.write_timeout.is_zero() {
-            let timer = self
-                .blocked
-                .get_or_insert_with(|| Box::pin(tokio::time::sleep(self.write_timeout)));
-            if timer.as_mut().poll(cx).is_ready() {
-                return Poll::Ready(Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "REST write timed out",
-                )));
-            }
+fn poll_with_idle_timeout<T>(
+    cx: &mut Context<'_>,
+    result: Poll<io::Result<T>>,
+    blocked: &mut Option<Pin<Box<tokio::time::Sleep>>>,
+    timeout: Duration,
+) -> Poll<io::Result<T>> {
+    if result.is_ready() {
+        *blocked = None;
+    } else if !timeout.is_zero() {
+        let timer = blocked.get_or_insert_with(|| Box::pin(tokio::time::sleep(timeout)));
+        if timer.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "REST socket timed out",
+            )));
         }
-        result
     }
+    result
 }
 
 impl AsyncRead for RestSocket {
@@ -551,7 +552,9 @@ impl AsyncRead for RestSocket {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.stream).poll_read(cx, buf)
+        let result = Pin::new(&mut self.stream).poll_read(cx, buf);
+        let timeout = self.read_timeout;
+        poll_with_idle_timeout(cx, result, &mut self.reading, timeout)
     }
 }
 
@@ -562,12 +565,14 @@ impl AsyncWrite for RestSocket {
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         let result = Pin::new(&mut self.stream).poll_write(cx, buf);
-        self.write_result(cx, result)
+        let timeout = self.write_timeout;
+        poll_with_idle_timeout(cx, result, &mut self.writing, timeout)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let result = Pin::new(&mut self.stream).poll_flush(cx);
-        self.write_result(cx, result)
+        let timeout = self.write_timeout;
+        poll_with_idle_timeout(cx, result, &mut self.writing, timeout)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {

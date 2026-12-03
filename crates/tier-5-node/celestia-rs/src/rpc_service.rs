@@ -165,6 +165,21 @@ fn grpc_limits(app: &toml::Table) -> anyhow::Result<api_server::GrpcLimits> {
     })
 }
 
+fn rest_limits(app: &toml::Table) -> api_server::RestLimits {
+    let defaults = api_server::RestLimits::default();
+    let integer = |key| get_int(app, "api", key).and_then(|v| u64::try_from(v).ok());
+    api_server::RestLimits {
+        connections: integer("max-open-connections")
+            .and_then(|limit| usize::try_from(limit).ok())
+            .unwrap_or(defaults.connections),
+        read: integer("rpc-read-timeout").map_or(defaults.read, std::time::Duration::from_secs),
+        write: integer("rpc-write-timeout").map_or(defaults.write, std::time::Duration::from_secs),
+        body_bytes: integer("rpc-max-body-bytes")
+            .and_then(|limit| usize::try_from(limit).ok().filter(|&bytes| bytes > 0))
+            .unwrap_or(defaults.body_bytes),
+    }
+}
+
 impl RpcSettings {
     /// Reads a node home's configuration (missing files: defaults).
     pub fn load(home: &Path) -> anyhow::Result<Self> {
@@ -246,20 +261,7 @@ impl RpcSettings {
                 .unwrap_or(section == "grpc")
         };
         let app_grpc_limits = grpc_limits(&app)?;
-        let rest_default = api_server::RestLimits::default();
-        let app_api_limits = api_server::RestLimits {
-            connections: get_int(&app, "api", "max-open-connections")
-                .map_or(rest_default.connections, n),
-            read: get_int(&app, "api", "rpc-read-timeout").map_or(rest_default.read, |v| {
-                std::time::Duration::from_secs(u64::try_from(v).unwrap_or(0))
-            }),
-            write: get_int(&app, "api", "rpc-write-timeout").map_or(rest_default.write, |v| {
-                std::time::Duration::from_secs(u64::try_from(v).unwrap_or(0))
-            }),
-            body_bytes: get_int(&app, "api", "rpc-max-body-bytes")
-                .and_then(|v| usize::try_from(v).ok().filter(|&bytes| bytes > 0))
-                .unwrap_or(rest_default.body_bytes),
-        };
+        let app_api_limits = rest_limits(&app);
         Ok(Self {
             rpc,
             app_grpc_limits,
