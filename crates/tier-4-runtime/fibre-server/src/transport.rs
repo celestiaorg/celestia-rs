@@ -542,6 +542,38 @@ impl Router {
         .max_encoding_message_size(self.max_message_size)
     }
 
+    async fn download(&self, req: Request<Incoming>) -> Response<tonic::body::BoxBody> {
+        let (req, declared) = match request_prefix(req).await {
+            Ok(prefixed) => prefixed,
+            Err(status) => return status.into_http(),
+        };
+        if let Some(len) = declared.filter(|&len| len <= self.max_message_size)
+            && let Err(err) = DownloadShardRequest::check_len(len)
+        {
+            return Status::internal(format!(
+                "grpc: error unmarshalling request: {}",
+                err.message
+            ))
+            .into_http();
+        }
+        let inner = Arc::clone(&self.inner);
+        let method = Method::<DownloadShardRequest, DownloadShardResponse> {
+            handler: Arc::new(move |r: tonic::Request<DownloadShardRequest>| {
+                let inner = Arc::clone(&inner);
+                Box::pin(async move {
+                    recovering(
+                        "/celestia.fibre.v1.Fibre/DownloadShard",
+                        inner.download_shard(r.into_inner()),
+                    )
+                    .await
+                })
+            }),
+        };
+        self.grpc::<DownloadShardRequest, DownloadShardResponse>(false, self.max_message_size)
+            .unary(method, req)
+            .await
+    }
+
     async fn route(&self, req: Request<Incoming>) -> Response<axum::body::Body> {
         let _active = self.activity.begin();
         let content_type = req.headers().get(CONTENT_TYPE).cloned();
@@ -574,40 +606,7 @@ impl Router {
                     .unary(method, req)
                     .await
             }
-            "/celestia.fibre.v1.Fibre/DownloadShard" => 'download: {
-                let (req, declared) = match request_prefix(req).await {
-                    Ok(prefixed) => prefixed,
-                    Err(status) => break 'download status.into_http(),
-                };
-                if let Some(len) = declared.filter(|&len| len <= self.max_message_size)
-                    && let Err(err) = DownloadShardRequest::check_len(len)
-                {
-                    break 'download Status::internal(format!(
-                        "grpc: error unmarshalling request: {}",
-                        err.message
-                    ))
-                    .into_http();
-                }
-                let inner = Arc::clone(&self.inner);
-                let method = Method::<DownloadShardRequest, DownloadShardResponse> {
-                    handler: Arc::new(move |r: tonic::Request<DownloadShardRequest>| {
-                        let inner = Arc::clone(&inner);
-                        Box::pin(async move {
-                            recovering(
-                                "/celestia.fibre.v1.Fibre/DownloadShard",
-                                inner.download_shard(r.into_inner()),
-                            )
-                            .await
-                        })
-                    }),
-                };
-                self.grpc::<DownloadShardRequest, DownloadShardResponse>(
-                    false,
-                    self.max_message_size,
-                )
-                .unary(method, req)
-                .await
-            }
+            "/celestia.fibre.v1.Fibre/DownloadShard" => self.download(req).await,
             "/grpc.health.v1.Health/Check" => {
                 let inner = Arc::clone(&self.inner);
                 let method = Method::<HealthCheckRequest, HealthCheckResponse> {
