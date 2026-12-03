@@ -285,7 +285,11 @@ pub fn block_data_root_with_max(
     txs: &[Vec<u8>],
     max_square_size: usize,
 ) -> Result<(u64, Vec<u8>), String> {
-    let eds = block_eds_with_max(app_version, txs, max_square_size)?;
+    let eds = if app_version == 8 {
+        historical_eds(app_version, txs, max_square_size)?
+    } else {
+        block_eds_with_max(app_version, txs, max_square_size)?
+    };
     let (width, root) = eds_data_root(&eds).map_err(|e| e.0)?;
     Ok((width as u64, root))
 }
@@ -302,7 +306,7 @@ pub fn verified_block_eds(
         return Err("app version cannot be 0".to_owned());
     }
     let max_size = usize::try_from(SQUARE_SIZE_UPPER_BOUND).map_err(|e| e.to_string())?;
-    let eds = if app_version <= 7 {
+    let eds = if app_version <= 8 {
         historical_eds(app_version, txs, max_size)?
     } else {
         block_eds_with_max(app_version, txs, max_size)?
@@ -400,9 +404,6 @@ fn block_eds_with_max(
     txs: &[Vec<u8>],
     max_square_size: usize,
 ) -> Result<square::ExtendedDataSquare, String> {
-    if app_version == 8 {
-        return historical_eds(app_version, txs, max_square_size);
-    }
     let square = if sdk::version::Release::executing(app_version).go_square_v4_rc4() {
         v4::construct_rc4(
             &classify_txs_v9(txs)?,
