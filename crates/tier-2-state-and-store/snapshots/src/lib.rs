@@ -46,6 +46,10 @@ pub const CHUNK_SIZE: usize = 10_000_000;
 pub const COMPRESSION_LEVEL: u32 = 7;
 /// Largest accepted item (Go `snapshotMaxItemSize`, 64 MiB).
 pub const MAX_ITEM_SIZE: usize = 64 << 20;
+/// Maximum compressed bytes accepted for one network snapshot.
+pub const MAX_NETWORK_SNAPSHOT_BYTES: u64 = 16 << 30;
+/// Maximum decompressed bytes accepted for one network snapshot.
+const MAX_NETWORK_DECODED_BYTES: u64 = 64 << 30;
 
 /// Protobuf types of `cosmos.store.snapshots.v1`.
 pub mod proto {
@@ -528,6 +532,7 @@ impl<R: Read> Read for Adler32<R> {
 /// at the end of the zlib stream; any other trailing bytes are refused.
 struct ItemStream<R: Read> {
     decoder: BufReader<Adler32<flate2::bufread::ZlibDecoder<BufReader<R>>>>,
+    remaining: Option<u64>,
 }
 
 impl<R: Read> ItemStream<R> {
@@ -538,6 +543,7 @@ impl<R: Read> ItemStream<R> {
                 a: 1,
                 b: 0,
             }),
+            remaining: None,
         }
     }
 
@@ -564,7 +570,27 @@ impl<R: Read> ItemStream<R> {
 
 impl<R: Read> Read for ItemStream<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.decoder.read(buf)
+        let Some(remaining) = self.remaining.as_mut() else {
+            return self.decoder.read(buf);
+        };
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if *remaining == 0 {
+            return if self.decoder.read(&mut [0])? == 0 {
+                Ok(0)
+            } else {
+                Err(io::Error::other(
+                    "snapshot exceeds the decompressed byte budget",
+                ))
+            };
+        }
+        let len = buf
+            .len()
+            .min(usize::try_from(*remaining).unwrap_or(usize::MAX));
+        let read = self.decoder.read(&mut buf[..len])?;
+        *remaining -= read as u64;
+        Ok(read)
     }
 }
 
@@ -595,6 +621,7 @@ impl Default for SnapshotOptions {
 struct Restore {
     snapshot: Snapshot,
     next_chunk: u32,
+    bytes: u64,
     dir: PathBuf,
 }
 
@@ -881,6 +908,7 @@ impl Manager {
         self.restore = Some(Restore {
             snapshot,
             next_chunk: 0,
+            bytes: 0,
             dir,
         });
         Ok(())
@@ -931,7 +959,14 @@ impl Manager {
         if hash::sha256(chunk).as_slice() != expected.as_slice() {
             return Err(Error::ChunkHashMismatch(index));
         }
+        let bytes = restore.bytes.saturating_add(chunk.len() as u64);
+        if bytes > MAX_NETWORK_SNAPSHOT_BYTES {
+            return Err(Error::InvalidMetadata(
+                "snapshot exceeds the compressed byte budget".into(),
+            ));
+        }
         fs::write(restore.dir.join(index.to_string()), chunk)?;
+        restore.bytes = bytes;
         restore.next_chunk += 1;
         if restore.next_chunk < restore.snapshot.chunks {
             return Ok(None);
@@ -953,7 +988,7 @@ impl Manager {
                 }
             }
         }
-        let result = restore_from(store, restore.snapshot.height, paths);
+        let result = restore_from(store, restore.snapshot.height, paths, true);
         fs::remove_dir_all(&restore.dir)?;
         result.map(Some)
     }
@@ -974,7 +1009,7 @@ impl Manager {
         let paths = (0..snapshot.chunks)
             .map(|i| dir.join(i.to_string()))
             .collect();
-        restore_from(store, height, paths)
+        restore_from(store, height, paths, false)
     }
 
     /// Snapshot directory.
@@ -988,11 +1023,15 @@ fn restore_from(
     store: &mut multistore::Store,
     height: u64,
     paths: Vec<PathBuf>,
+    network: bool,
 ) -> Result<multistore::CommitId> {
     let mut stream = ItemStream::new(ChunkReader {
         paths: paths.into_iter(),
         current: None,
     });
+    if network {
+        stream.remaining = Some(MAX_NETWORK_DECODED_BYTES);
+    }
     let id = read_items(store, height, &mut stream)?;
     stream.finish()?;
     Ok(id)
@@ -1003,6 +1042,7 @@ fn snapshot_store_names(paths: Vec<PathBuf>) -> Result<BTreeSet<String>> {
         paths: paths.into_iter(),
         current: None,
     });
+    decoder.remaining = Some(MAX_NETWORK_DECODED_BYTES);
     let mut names = BTreeSet::new();
     while let Some(item) = read_item(&mut decoder)? {
         if let Some(Item::Store(store)) = item.item
