@@ -615,6 +615,9 @@ fn fetch_chunks(
     let mut next = true;
     let mut index = 0;
     loop {
+        if chunks.budget_exceeded() {
+            return;
+        }
         if cancel.load(Ordering::SeqCst) {
             return;
         }

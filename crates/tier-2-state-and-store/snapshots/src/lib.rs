@@ -537,13 +537,17 @@ struct ItemStream<R: Read> {
 
 impl<R: Read> ItemStream<R> {
     fn new(chunks: R) -> Self {
+        Self::with_limit(chunks, None)
+    }
+
+    fn with_limit(chunks: R, remaining: Option<u64>) -> Self {
         Self {
             decoder: BufReader::new(Adler32 {
                 inner: flate2::bufread::ZlibDecoder::new(BufReader::new(chunks)),
                 a: 1,
                 b: 0,
             }),
-            remaining: None,
+            remaining,
         }
     }
 
@@ -1025,13 +1029,11 @@ fn restore_from(
     paths: Vec<PathBuf>,
     network: bool,
 ) -> Result<multistore::CommitId> {
-    let mut stream = ItemStream::new(ChunkReader {
+    let chunks = ChunkReader {
         paths: paths.into_iter(),
         current: None,
-    });
-    if network {
-        stream.remaining = Some(MAX_NETWORK_DECODED_BYTES);
-    }
+    };
+    let mut stream = ItemStream::with_limit(chunks, network.then_some(MAX_NETWORK_DECODED_BYTES));
     let id = read_items(store, height, &mut stream)?;
     stream.finish()?;
     Ok(id)

@@ -146,6 +146,10 @@ impl ChunkQueue {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    pub(crate) fn budget_exceeded(&self) -> bool {
+        self.lock().over_budget
+    }
+
     /// `Add`: false if the chunk is already queued or the queue is closed.
     pub fn add(&self, chunk: &Chunk) -> Result<bool, ChunkError> {
         // A decoded proto3 `bytes` field is empty exactly when Go's is nil
@@ -204,9 +208,6 @@ impl ChunkQueue {
     /// `Allocate`: the next unallocated chunk index, or `Done`.
     pub fn allocate(&self) -> Result<u32, ChunkError> {
         let mut q = self.lock();
-        if q.over_budget {
-            return Err(ChunkError::Done);
-        }
         let Some(chunks) = q.snapshot.as_ref().map(|s| s.chunks) else {
             return Err(ChunkError::Done);
         };
