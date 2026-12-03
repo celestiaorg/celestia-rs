@@ -737,11 +737,6 @@ impl Client {
     fn backwards(&mut self, trusted: ctypes::Header, new_header: ctypes::Header) -> Result<()> {
         let mut verified = trusted;
         while verified.height > new_header.height {
-            if verified.height - 1 == new_header.height {
-                // Verify the header the caller will store, without fetching
-                // a second copy of the target from the provider.
-                return verifier::verify_backwards(&new_header, &verified);
-            }
             let interim_block =
                 self.light_block_from_primary(verified.height - 1)
                     .map_err(|e| {
@@ -767,6 +762,13 @@ impl Client {
                 return self.backwards(verified, nh);
             }
             verified = interim;
+        }
+        // The caller stores its original target. Check that it matches the
+        // target authenticated by the backward walk.
+        if verified.hash() != new_header.hash() {
+            return Err(Error::msg(
+                "target header changed during backward verification",
+            ));
         }
         Ok(())
     }
