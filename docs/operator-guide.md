@@ -569,7 +569,11 @@ It does steps 2 to 4 of the procedure below, and nothing more:
 
 Key files and keyrings stay in place. `migrate` refuses a home without Go
 databases in `data/`, a second run changes nothing, and if a step fails it
-prints how to restore the Go layout (`rm -rf data && mv data.go data`).
+prints how to restore the Go layout. Stop both nodes first. For a local
+validator, compare the signing state files in `data/` and `data.go/` by
+height, round and step. Copy the newest `priv_validator_state.json` intact
+into `data.go/`. Move `data/` to an unused backup path, rename `data.go/`
+to `data/`, and restore the saved configuration before starting Go.
 
 ### Switch an existing Mocha node
 
