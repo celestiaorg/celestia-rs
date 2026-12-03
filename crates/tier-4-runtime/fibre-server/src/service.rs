@@ -274,7 +274,7 @@ impl Inner {
 
         // Serialize identical uploads so concurrent duplicates can't each
         // reserve occupancy for a single stored shard.
-        let _guard = tokio::select! {
+        let guard = tokio::select! {
             biased;
             g = self.uploads.acquire(&v.hash) => g,
             () = ctx.token().cancelled() => {
@@ -308,15 +308,21 @@ impl Inner {
             }
         };
 
-        if !status.has {
-            let size = store::shard_binary_size(&shard);
-            let new_reservation = !status.accounted;
-            if new_reservation && !self.occupancy.reserve(size) {
-                self.metrics.reject(RejectReason::BudgetExceeded);
-                return Err(crate::service::budget_exceeded(
-                    self.cfg.tuning.prune_interval,
-                ));
-            }
+        let _guard = if !status.has {
+            let reservation = if status.accounted {
+                None
+            } else {
+                let size = store::shard_binary_size(&shard);
+                let Some(reservation) =
+                    crate::occupancy::StorageReservation::acquire(&self.occupancy, size)
+                else {
+                    self.metrics.reject(RejectReason::BudgetExceeded);
+                    return Err(crate::service::budget_exceeded(
+                        self.cfg.tuning.prune_interval,
+                    ));
+                };
+                Some(reservation)
+            };
 
             let put_start = Instant::now();
             let put = {
@@ -325,14 +331,22 @@ impl Inner {
                 let promise = v.promise.clone();
                 let prune_at = v.prune_at;
                 let token = ctx.token().clone();
-                blocking(move || store.put(&promise, &shard, prune_at, &token))
-                    .await
-                    .unwrap_or_else(|e| Err(StoreError::Other(e)))
+                blocking(move || {
+                    let result = store.put(&promise, &shard, prune_at, &token);
+                    if result.is_ok()
+                        && let Some(reservation) = reservation
+                    {
+                        reservation.commit();
+                    }
+                    (result, guard)
+                })
+                .await
+            };
+            let (put, guard) = match put {
+                Ok(put) => put,
+                Err(error) => return Err(Status::internal(error)),
             };
             if let Err(e) = put {
-                if new_reservation {
-                    self.occupancy.release(size);
-                }
                 self.metrics.observe_store_put(false, put_start.elapsed());
                 if ctx.is_done() {
                     tracing::warn!(
@@ -357,7 +371,10 @@ impl Inner {
                 )));
             }
             self.metrics.observe_store_put(true, put_start.elapsed());
-        }
+            guard
+        } else {
+            guard
+        };
 
         let sign_start = Instant::now();
         let signature = self.sign_promise(&v.promise).await;
