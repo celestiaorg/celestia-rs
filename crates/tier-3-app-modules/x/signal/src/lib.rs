@@ -344,7 +344,7 @@ pub fn try_upgrade(
         .to_i64()
         .ok_or_else(|| sdk::error::sdk::logic("threshold overflows int64"))?;
     if let Some(version) = tally_voting_power(ctx, staking, threshold)? {
-        let current_app = current_version(ctx);
+        let current_app = app_version(ctx);
         if version <= current_app {
             return Err(errors::invalid_upgrade_version().wrap(format!(
                 "can not upgrade to version {version} because it is less than or equal to current version {current_app}"
@@ -394,9 +394,9 @@ pub fn should_upgrade(ctx: &mut Context<'_>) -> Result<Option<Upgrade>> {
 }
 
 /// The upgrade the app `EndBlocker` applies: the pending upgrade once its
-/// height is reached, if it raises the `current` app version. From
-/// [`CONSENSUS_APP_VERSION_FROM`] a reached upgrade that does not raise it is
-/// cleared (`ResetTally`); earlier versions leave it pending.
+/// height is reached, if it raises the `current` app version. Clear a
+/// stale pending record so validators can signal again. From
+/// [`CONSENSUS_APP_VERSION_FROM`], also clear the tally.
 pub fn upgrade_to_apply(ctx: &mut Context<'_>, current: u64) -> Result<Option<Upgrade>> {
     let Some(upgrade) = should_upgrade(ctx)? else {
         return Ok(None);
@@ -406,6 +406,8 @@ pub fn upgrade_to_apply(ctx: &mut Context<'_>, current: u64) -> Result<Option<Up
     }
     if sdk::version::executing(current) >= CONSENSUS_APP_VERSION_FROM {
         reset_tally(ctx)?;
+    } else {
+        ctx.delete(STORE_KEY, UPGRADE_KEY)?;
     }
     Ok(None)
 }
@@ -696,8 +698,8 @@ mod tests {
     }
 
     #[test]
-    fn non_increasing_upgrade_is_cleared_from_v12() -> Result<()> {
-        for (app, cleared) in [(10, false), (11, false), (12, true)] {
+    fn non_increasing_upgrade_never_remains_pending() -> Result<()> {
+        for (app, tally_cleared) in [(10, false), (11, false), (12, true)] {
             let mut ms = MultiStore::new();
             ms.mount(STORE_KEY, Kind::Iavl)?;
             let mut ctx = ctx_at(&mut ms, app);
@@ -708,8 +710,12 @@ mod tests {
             };
             set_upgrade(&mut ctx, &stale)?;
             assert_eq!(upgrade_to_apply(&mut ctx, app)?, None);
-            assert_eq!(is_upgrade_pending(&mut ctx)?, !cleared, "app version {app}");
-            assert_eq!(ctx.has(STORE_KEY, &[1; 20])?, !cleared, "app version {app}");
+            assert!(!is_upgrade_pending(&mut ctx)?, "app version {app}");
+            assert_eq!(
+                ctx.has(STORE_KEY, &[1; 20])?,
+                !tally_cleared,
+                "app version {app}"
+            );
 
             let up = Upgrade {
                 app_version: app + 1,
