@@ -1051,6 +1051,45 @@ mod tests {
         assert_eq!(db.get(b"P:7:15").unwrap(), Some(vec![7; 64 << 10]));
     }
 
+    #[cfg(feature = "rocksdb")]
+    #[test]
+    fn blob_files_are_removed_when_pruning_keeps_commits() {
+        // Pruning keeps the commits (about 11 KiB with 100 validators) of
+        // the evidence window, and never deletes them later. If commits
+        // went to blob files, every blob file would keep a few live values
+        // and none could be removed.
+        const PART: usize = (64 << 10) + 256; // a block part with its proof
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bs");
+        let db =
+            RocksBackend::open(&path, rocks_options("blockstore", &DbOptions::default())).unwrap();
+        for h in 0..8u32 {
+            let mut batch = WriteBatch::new();
+            for i in 0..16u32 {
+                batch.put(format!("P:{h}:{i}").into_bytes(), vec![1; PART]);
+            }
+            batch.put(format!("C:{h}").into_bytes(), vec![2; 11 << 10]);
+            db.write(batch).unwrap();
+            db.compact().unwrap();
+        }
+        let before = blob_files(&path);
+        let mut batch = WriteBatch::new();
+        for h in 0..7u32 {
+            for i in 0..16u32 {
+                batch.delete(format!("P:{h}:{i}").into_bytes());
+            }
+        }
+        db.write(batch).unwrap();
+        db.compact().unwrap();
+        assert!(
+            blob_files(&path) <= before / 2,
+            "{} of {before} blob files left",
+            blob_files(&path)
+        );
+        assert_eq!(db.get(b"C:0").unwrap(), Some(vec![2; 11 << 10]));
+        assert_eq!(db.get(b"P:7:15").unwrap(), Some(vec![1; PART]));
+    }
+
     fn exercise(backend: &dyn KvBackend) {
         let mut batch = WriteBatch::new();
         for k in [b"a1", b"a2", b"b1", b"b2", b"c1"] {
