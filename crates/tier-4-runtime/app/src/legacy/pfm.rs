@@ -339,6 +339,19 @@ pub(super) fn write_ack_for_forwarded_packet(
                 data.amount
             ))
         })?;
+        let original = tr::PacketData::decode(&ifp.packet_data).map_err(|e| {
+            plain(format!(
+                "failed to decode the original forwarded packet: {e}"
+            ))
+        })?;
+        let original_amount = Amount::parse(&original.amount).map_err(|e| {
+            plain(format!(
+                "failed to parse the original forwarded amount: {e}"
+            ))
+        })?;
+        let fee = original_amount
+            .checked_sub(&amount)
+            .map_err(|e| plain(format!("failed to calculate the forwarding fee: {e}")))?;
         let token = tr::new_coin(
             &x_transfer::ibc_denom(&tr::parse_denom_trace(&full)),
             amount,
@@ -352,6 +365,13 @@ pub(super) fn write_ack_for_forwarded_packet(
         }
         let escrow = x_transfer::escrow_address(&p.source_port, &p.source_channel);
         let refund_escrow = x_transfer::escrow_address(&ifp.refund_port_id, &ifp.refund_channel_id);
+        // The source chain refunds the full original amount after an
+        // error acknowledgement, so restore the fee to its escrow too.
+        if fee.is_positive() {
+            let fee = tr::new_coin(&token.denom, fee)?;
+            x_distribution::keeper::distribute_from_fee_pool(ctx, &tr::coins(&fee), &refund_escrow)
+                .map_err(|e| e.wrap("failed to refund the forwarding fee"))?;
+        }
         x_bank::send_coins(ctx, &escrow, &refund_escrow, &tr::coins(&token)).map_err(|e| {
             plain(format!(
                 "failed to send coins from escrow account to refund escrow account: {}",
