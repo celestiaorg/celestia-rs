@@ -258,7 +258,9 @@ fn sign_raw(
 impl RemotePv {
     /// Listen for a signer at `tcp://host:port`, `host:port`, or `unix:///path`
     /// (on Unix). TCP uses SecretConnection with the node's transport key.
-    /// Waits for the signer to supply its consensus public key.
+    /// Waits for the signer to supply its consensus public key. TCP
+    /// reconnects must use the same SecretConnection identity as the
+    /// initial session; restart the listener when rotating that key.
     pub fn listen(address: &str, chain_id: &str, node_key: NodeKey) -> Result<Self> {
         let (requests, incoming) = async_mpsc::unbounded_channel();
         let (raw_requests, raw_incoming) = async_mpsc::unbounded_channel();
@@ -467,8 +469,16 @@ impl Listener {
         }
     }
 
-    async fn connect(&self, node_key: &NodeKey, chain_id: &str) -> Result<(Session, PubKey)> {
+    async fn connect(
+        &self,
+        node_key: &NodeKey,
+        chain_id: &str,
+        expected_identity: Option<[u8; 32]>,
+    ) -> Result<(Session, PubKey)> {
         let mut session = self.accept(node_key).await?;
+        if expected_identity.is_some() && session.transport_identity() != expected_identity {
+            return Err(Error::new("remote signer transport identity changed"));
+        }
         let Sum::PubKeyResponse(response) = session
             .exchange(Sum::PubKeyRequest(wire::PubKeyRequest {
                 chain_id: chain_id.to_owned(),
@@ -527,6 +537,14 @@ enum Session {
 }
 
 impl Session {
+    fn transport_identity(&self) -> Option<[u8; 32]> {
+        match self {
+            Self::Tcp(connection) => Some(connection.remote_pubkey()),
+            #[cfg(unix)]
+            Self::Unix(..) => None,
+        }
+    }
+
     async fn exchange(&mut self, request: Sum) -> Result<Sum> {
         let data = wire::Message { sum: Some(request) }.encode_length_delimited_to_vec();
         let result = tokio::time::timeout(IO_TIMEOUT, async {
@@ -592,7 +610,7 @@ async fn run(
     let start = tokio::time::timeout(STARTUP_TIMEOUT, async {
         let listener = Listener::bind(address).await.map_err(transport_error)?;
         tracing::info!(address, "waiting for remote validator signer");
-        let (session, pub_key) = listener.connect(node_key, chain_id).await?;
+        let (session, pub_key) = listener.connect(node_key, chain_id, None).await?;
         Ok((listener, session, pub_key))
     })
     .await
@@ -604,6 +622,7 @@ async fn run(
             return;
         }
     };
+    let identity = session.transport_identity();
     if ready.send(Ok(pub_key.clone())).is_err() {
         return;
     }
@@ -615,7 +634,7 @@ async fn run(
         }
         drop(session);
         session = tokio::select! {
-            next = reconnect(&listener, node_key, chain_id, &pub_key, address) => next,
+            next = reconnect(&listener, node_key, chain_id, &pub_key, identity, address) => next,
             () = reject_while_disconnected(&mut requests) => return,
         };
     }
@@ -626,10 +645,11 @@ async fn reconnect(
     node_key: &NodeKey,
     chain_id: &str,
     pub_key: &PubKey,
+    identity: Option<[u8; 32]>,
     address: &str,
 ) -> Session {
     loop {
-        match listener.connect(node_key, chain_id).await {
+        match listener.connect(node_key, chain_id, identity).await {
             Ok((session, key)) if key == *pub_key => return session,
             Ok(_) => tracing::warn!(
                 address,
