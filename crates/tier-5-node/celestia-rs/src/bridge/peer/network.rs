@@ -14,6 +14,7 @@ mod composed {
         // Reject blocked connections before stateful behaviours observe establishment.
         pub(crate) gate:
             libp2p::allow_block_list::Behaviour<libp2p::allow_block_list::BlockedPeers>,
+        pub(crate) limits: libp2p::connection_limits::Behaviour,
         pub(crate) port_mapping:
             libp2p::swarm::behaviour::toggle::Toggle<libp2p::upnp::tokio::Behaviour>,
         pub(crate) autonat: libp2p_autonat::Behaviour,
@@ -109,6 +110,15 @@ impl Behaviour {
             autonat: libp2p_autonat::Behaviour::new(id, libp2p_autonat::Config::default()),
             protected: super::protected::Protected::default(),
             gate: libp2p::allow_block_list::Behaviour::default(),
+            limits: libp2p::connection_limits::Behaviour::new(
+                libp2p::connection_limits::ConnectionLimits::default()
+                    .with_max_pending_incoming(Some(64))
+                    .with_max_pending_outgoing(Some(64))
+                    .with_max_established_incoming(Some(128))
+                    .with_max_established_outgoing(Some(96))
+                    .with_max_established(Some(192))
+                    .with_max_established_per_peer(Some(4)),
+            ),
             streams: streams.into(),
             negotiated: libp2p_stream::Behaviour::new(),
             identify: identify::Behaviour::new(
