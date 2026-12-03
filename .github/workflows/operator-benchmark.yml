@@ -369,10 +369,12 @@ jobs:
           trust_height='' trust_hash='' bridge_start=''
           if [[ $CAMPAIGN != genesis-prefix ]]; then
             latest=$(curl -fsS -m 20 "${BENCH_REF_RPCS[0]}/status" | jq -er .result.sync_info.latest_block_height)
+            bench_valid height "$latest" || { echo 'invalid height from reference RPC'; exit 1; }
             trust_height=$(((latest - 3000) / 1000 * 1000))
+            bench_valid trust_height "$trust_height" || { echo 'invalid derived trust height'; exit 1; }
             trust_hash=$(curl -fsS -m 20 "${BENCH_REF_RPCS[0]}/block?height=$trust_height" | jq -er .result.block_id.hash)
             other=$(curl -fsS -m 20 "${BENCH_REF_RPCS[1]}/block?height=$trust_height" | jq -er .result.block_id.hash)
-            bench_valid trust_height "$trust_height" && bench_valid trust_hash "$trust_hash" && [[ $trust_hash == "$other" ]]
+            bench_valid trust_hash "$trust_hash" && [[ $trust_hash == "$other" ]]
           fi
           if [[ $CAMPAIGN == bridge ]]; then
             # Choose the same future block before launching either VM. The last
