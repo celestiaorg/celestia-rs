@@ -16,7 +16,7 @@ See the [summary charts](https://celestiaorg.github.io/celestia-rs/#benchmarks) 
 
 ## Block sync from genesis
 
-- [Total time, December 2026](genesis-sync-time-2026-12.md) measures one node syncing mainnet from genesis over P2P and projects the time to the tip.
+- [Total time, December 2026](genesis-sync-time-2026-12.md) measures one node block-syncing mainnet from genesis over P2P, projects the time to the tip, and estimates hybrid sync (verified changesets) at about 2 days.
 
 - [Block sync benchmark](sync-bench.md) syncs a fixed window of mainnet blocks over p2p through the whole sync path (download, verification, block saving, execution), with reproduction commands.
 
