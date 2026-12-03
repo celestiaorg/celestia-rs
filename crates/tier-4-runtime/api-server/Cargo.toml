@@ -26,11 +26,10 @@ axum = { version = "=0.7.9", default-features = false, features = ["http1", "htt
 bytes = "1"
 celestia-proto = { path = "../../tier-1-protocol-types/celestia-proto" }
 grpc-query = { path = "../grpc-query" }
-hyper-util = { version = "0.1", features = ["server-auto", "service", "tokio"] }
 math = { path = "../../tier-0-primitives/math" }
 sdk = { path = "../../tier-3-app-modules/sdk" }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros"] }
 tonic = { version = "=0.12.3", default-features = false }
 tracing = "0.1"
 

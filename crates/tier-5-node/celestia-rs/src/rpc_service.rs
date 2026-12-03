@@ -6,6 +6,10 @@
 //! (`[tx_index] indexer = "kv"`) and the event bus fed by the block
 //! executor and consensus.
 
+mod rest_listener;
+
+pub use rest_listener::RestLimits;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,7 +41,7 @@ pub struct RpcSettings {
     /// `app.toml [api] address` (empty = disabled).
     pub app_api: String,
     /// `app.toml [api]` connection, body and timeout limits.
-    pub app_api_limits: api_server::RestLimits,
+    pub app_api_limits: RestLimits,
 }
 
 fn toml_file(path: &Path) -> anyhow::Result<toml::Table> {
@@ -165,10 +169,10 @@ fn grpc_limits(app: &toml::Table) -> anyhow::Result<api_server::GrpcLimits> {
     })
 }
 
-fn rest_limits(app: &toml::Table) -> api_server::RestLimits {
-    let defaults = api_server::RestLimits::default();
+fn rest_limits(app: &toml::Table) -> RestLimits {
+    let defaults = RestLimits::default();
     let integer = |key| get_int(app, "api", key).and_then(|v| u64::try_from(v).ok());
-    api_server::RestLimits {
+    RestLimits {
         connections: integer("max-open-connections")
             .and_then(|limit| usize::try_from(limit).ok())
             .unwrap_or(defaults.connections),
@@ -1065,8 +1069,7 @@ impl Rpc {
         {
             let limits = self.settings.app_api_limits;
             rt.spawn(async move {
-                if let Err(e) = api_server::serve_rest_on_with_limits(listener, abci, limits).await
-                {
+                if let Err(e) = rest_listener::serve(listener, abci, limits).await {
                     tracing::error!(error = %e, "REST API failed");
                 }
             });
