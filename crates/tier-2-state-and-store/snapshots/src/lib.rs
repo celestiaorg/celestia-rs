@@ -477,6 +477,7 @@ impl Write for ChunkWriter {
 
 /// `io::Read` over chunk files in order.
 struct ChunkReader {
+    decoded_limit: Option<u64>,
     paths: std::vec::IntoIter<PathBuf>,
     current: Option<BufReader<fs::File>>,
 }
@@ -569,6 +570,12 @@ impl<R: Read> ItemStream<R> {
                 }
             )))
         }
+    }
+}
+
+impl ItemStream<ChunkReader> {
+    fn restore(chunks: ChunkReader) -> Self {
+        Self::with_limit(chunks.decoded_limit, chunks)
     }
 }
 
@@ -1031,25 +1038,22 @@ fn restore_from(
     paths: Vec<PathBuf>,
     network: bool,
 ) -> Result<multistore::CommitId> {
-    let limit = network.then_some(MAX_NETWORK_DECODED_BYTES);
-    let mut stream = ItemStream::with_limit(
-        limit,
-        ChunkReader {
-            paths: paths.into_iter(),
-            current: None,
-        },
-    );
+    let mut stream = ItemStream::restore(ChunkReader {
+        decoded_limit: network.then_some(MAX_NETWORK_DECODED_BYTES),
+        paths: paths.into_iter(),
+        current: None,
+    });
     let id = read_items(store, height, &mut stream)?;
     stream.finish()?;
     Ok(id)
 }
 
 fn snapshot_store_names(paths: Vec<PathBuf>) -> Result<BTreeSet<String>> {
-    let mut decoder = ItemStream::new(ChunkReader {
+    let mut decoder = ItemStream::restore(ChunkReader {
+        decoded_limit: Some(MAX_NETWORK_DECODED_BYTES),
         paths: paths.into_iter(),
         current: None,
     });
-    decoder.remaining = Some(MAX_NETWORK_DECODED_BYTES);
     let mut names = BTreeSet::new();
     while let Some(item) = read_item(&mut decoder)? {
         if let Some(Item::Store(store)) = item.item
