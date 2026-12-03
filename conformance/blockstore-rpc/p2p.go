@@ -27,6 +27,9 @@ const (
 	peerRate = 1 << 30
 	// maxResponses bounds the block requests being answered over all peers.
 	maxResponses = 256
+	// Each queued response holds a serialized block. Keep only a small
+	// pipeline per peer, including for peers that stop reading.
+	maxQueuedResponsesPerPeer = 4
 	// readAhead is how many heights after a requested one are loaded too,
 	// and cachedBlocks how many loaded blocks are kept.
 	readAhead    = 32
@@ -39,7 +42,7 @@ func blocksyncChannels() []*p2p.ChannelDescriptor {
 	return []*p2p.ChannelDescriptor{{
 		ID:                  blocksyncChannel,
 		Priority:            30,
-		SendQueueCapacity:   1000,
+		SendQueueCapacity:   maxQueuedResponsesPerPeer,
 		RecvBufferCapacity:  50 * 4096,
 		RecvMessageCapacity: blocksync.MaxMsgSize,
 		MessageType:         &bcproto.Message{},
@@ -145,7 +148,7 @@ func (r *serveReactor) Receive(e p2p.Envelope) {
 		r.responses <- struct{}{}
 		go func() {
 			defer func() { <-r.responses }()
-			e.Src.Send(p2p.Envelope{ChannelID: blocksyncChannel, Message: r.cache.get(msg.Height)})
+			e.Src.TrySend(p2p.Envelope{ChannelID: blocksyncChannel, Message: r.cache.get(msg.Height)})
 		}()
 	}
 }
