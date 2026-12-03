@@ -10,7 +10,7 @@ use std::time::Duration;
 use rand::Rng as _;
 use rand::seq::SliceRandom as _;
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::key::{NodeId, NodeKey};
 use crate::mconnection::{ChannelDescriptor, ConnState, MConnConfig, Received};
@@ -500,7 +500,22 @@ impl Switch {
 
     async fn accept_routine(self, listener: TcpListener) {
         let mut quit = self.inner.quit.subscribe();
+        // Reserve a slot before accepting: unauthenticated connections
+        // wait in the kernel backlog instead of spawning unbounded tasks.
+        let handshakes = Arc::new(Semaphore::new(
+            self.inner
+                .config
+                .max_num_inbound_peers
+                .clamp(1, Semaphore::MAX_PERMITS),
+        ));
         loop {
+            let permit = tokio::select! {
+                p = Arc::clone(&handshakes).acquire_owned() => match p {
+                    Ok(permit) => permit,
+                    Err(_) => return,
+                },
+                _ = quit.changed() => return,
+            };
             let accepted = tokio::select! {
                 r = listener.accept() => r,
                 _ = quit.changed() => return,
@@ -509,6 +524,7 @@ impl Switch {
                 Ok((stream, _)) => {
                     let sw = self.clone();
                     tokio::spawn(async move {
+                        let _permit = permit;
                         let res = sw.inner.transport.accept(stream).await;
                         sw.handle_inbound(res);
                     });
