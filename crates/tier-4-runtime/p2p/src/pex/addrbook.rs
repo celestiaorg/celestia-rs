@@ -546,6 +546,13 @@ impl AddrBook {
     /// as [`Self::get_selection`].
     #[must_use]
     pub fn dial_selection(&self) -> Vec<NetAddress> {
+        let (mut preferred, exploratory) = self.dial_groups();
+        preferred.extend(exploratory);
+        preferred
+    }
+
+    /// Separates preferred peers from candidates whose range needs exploring.
+    pub(super) fn dial_groups(&self) -> (Vec<NetAddress>, Vec<NetAddress>) {
         let b = self.lock();
         let wanted = b.wanted_height;
         let mut first = Vec::new();
@@ -563,8 +570,7 @@ impl AddrBook {
         let mut rng = rand::rng();
         first.shuffle(&mut rng);
         rest.shuffle(&mut rng);
-        first.extend(rest);
-        first
+        (first, rest)
     }
 
     /// `GetSelectionWithBias`: a random selection biased toward new
