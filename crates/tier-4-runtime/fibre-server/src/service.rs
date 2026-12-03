@@ -308,7 +308,9 @@ impl Inner {
             }
         };
 
-        let _guard = if !status.has {
+        let _guard = if status.has {
+            guard
+        } else {
             let reservation = if status.accounted {
                 None
             } else {
@@ -371,8 +373,6 @@ impl Inner {
                 )));
             }
             self.metrics.observe_store_put(true, put_start.elapsed());
-            guard
-        } else {
             guard
         };
 
