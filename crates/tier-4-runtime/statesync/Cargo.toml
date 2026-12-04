@@ -21,6 +21,7 @@ hash = { path = "../../tier-0-primitives/hash" }
 light = { path = "../light" }
 nodestore = { path = "../nodestore" }
 p2p = { path = "../p2p" }
+snapshots = { path = "../../tier-2-state-and-store/snapshots" }
 prost = "0.13"
 rand = "0.9"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
@@ -35,7 +36,6 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 app = { path = "../app" }
 hex = "0.4"
 kvdb = { path = "../../tier-2-state-and-store/kvdb" }
-snapshots = { path = "../../tier-2-state-and-store/snapshots" }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

@@ -32,6 +32,8 @@ pub enum ChunkError {
     Done,
     /// `errTimeout`.
     Timeout,
+    /// The snapshot exceeded the cumulative compressed byte budget.
+    BudgetExceeded,
     /// Any other error (Go message).
     Msg(String),
 }
@@ -41,6 +43,7 @@ impl std::fmt::Display for ChunkError {
         match self {
             Self::Done => f.write_str("chunk queue has completed"),
             Self::Timeout => f.write_str("timed out waiting for chunk"),
+            Self::BudgetExceeded => f.write_str("snapshot exceeds the compressed byte budget"),
             Self::Msg(s) => f.write_str(s),
         }
     }
@@ -66,6 +69,8 @@ struct Inner {
     snapshot: Option<Snapshot>,
     dir: PathBuf,
     files: HashMap<u32, PathBuf>,
+    bytes: u64,
+    over_budget: bool,
     senders: HashMap<u32, String>,
     allocated: HashSet<u32>,
     returned: HashSet<u32>,
@@ -117,6 +122,8 @@ impl ChunkQueue {
                 snapshot: Some(snapshot.clone()),
                 dir,
                 files: HashMap::new(),
+                bytes: 0,
+                over_budget: false,
                 senders: HashMap::new(),
                 allocated: HashSet::new(),
                 returned: HashSet::new(),
@@ -137,6 +144,10 @@ impl ChunkQueue {
         self.inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn budget_exceeded(&self) -> bool {
+        self.lock().over_budget
     }
 
     /// `Add`: false if the chunk is already queued or the queue is closed.
@@ -171,6 +182,13 @@ impl ChunkQueue {
         if q.files.contains_key(&chunk.index) {
             return Ok(false);
         }
+        let bytes = q.bytes.saturating_add(chunk.chunk.len() as u64);
+        if q.over_budget || bytes > ::snapshots::MAX_NETWORK_SNAPSHOT_BYTES {
+            q.over_budget = true;
+            drop(q);
+            self.cond.notify_all();
+            return Err(ChunkError::BudgetExceeded);
+        }
         let path = q.dir.join(chunk.index.to_string());
         std::fs::write(&path, &chunk.chunk).map_err(|e| {
             ChunkError::Msg(format!(
@@ -179,6 +197,7 @@ impl ChunkQueue {
                 path.display()
             ))
         })?;
+        q.bytes = bytes;
         q.files.insert(chunk.index, path);
         q.senders.insert(chunk.index, chunk.sender.clone());
         drop(q);
@@ -233,8 +252,10 @@ impl ChunkQueue {
         let Some(path) = q.files.get(&index).cloned() else {
             return Ok(());
         };
+        let bytes = std::fs::metadata(&path).map_or(0, |info| info.len());
         std::fs::remove_file(&path)
             .map_err(|e| ChunkError::Msg(format!("failed to remove chunk {index}: {e}")))?;
+        q.bytes = q.bytes.saturating_sub(bytes);
         q.files.remove(&index);
         q.returned.remove(&index);
         q.allocated.remove(&index);
@@ -303,6 +324,9 @@ impl ChunkQueue {
     /// [`ChunkQueue::next`], ending early (`Done`) once `cancel` is set.
     pub fn next_until(&self, cancel: Option<&AtomicBool>) -> Result<Chunk, ChunkError> {
         let mut q = self.lock();
+        if q.over_budget {
+            return Err(ChunkError::BudgetExceeded);
+        }
         let index = Self::next_up(&q)?;
         if let Some(c) = Self::load(&q, index)? {
             q.returned.insert(index);
@@ -311,6 +335,7 @@ impl ChunkQueue {
         drop(q);
         match self.wait_for(index, self.chunk_timeout, cancel) {
             Wait::Arrived => {}
+            Wait::Closed if self.lock().over_budget => return Err(ChunkError::BudgetExceeded),
             Wait::Closed | Wait::Canceled => return Err(ChunkError::Done),
             Wait::TimedOut => return Err(ChunkError::Timeout),
         }
@@ -343,6 +368,9 @@ impl ChunkQueue {
         let deadline = Instant::now() + timeout;
         let mut q = self.lock();
         loop {
+            if q.over_budget {
+                return Wait::Closed;
+            }
             match &q.snapshot {
                 None => return Wait::Closed,
                 Some(s) if index >= s.chunks => return Wait::Closed,
