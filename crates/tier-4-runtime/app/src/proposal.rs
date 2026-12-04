@@ -253,18 +253,24 @@ pub(crate) fn classify_txs(txs: &[Vec<u8>]) -> Result<Vec<ClassifiedTx>, String>
 /// `TryParseFibreTx` (a malformed one fails), else a normal tx. A v9 block
 /// cannot hold a decodable `MsgPayForFibre` tx, but rc4 parses txs its own
 /// way and lays out a tx whose repeated `body_bytes` put a `MsgPayForFibre`
-/// first as a fibre tx ([`fibre_tx::try_parse_v9`]).
-pub(crate) fn classify_txs_v9(txs: &[Vec<u8>]) -> Result<Vec<ClassifiedTx>, String> {
+/// first as a fibre tx ([`fibre_tx::try_parse_v9`]). Earlier go-square
+/// releases share the legacy BlobTx decoder but classify only blobs and
+/// ordinary transactions.
+fn classify_legacy_txs(
+    txs: &[Vec<u8>],
+    release: &sdk::version::Release,
+) -> Result<Vec<ClassifiedTx>, String> {
     txs.iter()
         .enumerate()
         .map(|(i, raw)| match txdecode::unmarshal_blob_tx_v9(raw) {
             Some(Ok(u)) => to_square_blob_tx(&u).map(ClassifiedTx::Blob),
             Some(Err(e)) => Err(format!("unmarshalling blob tx at index {i}: {e:?}")),
-            None => match fibre_tx::try_parse_v9(raw) {
+            None if release.go_square_v4_rc4() => match fibre_tx::try_parse_v9(raw) {
                 Ok(Some(f)) => Ok(ClassifiedTx::Fibre(f)),
                 Ok(None) => Ok(ClassifiedTx::Normal(raw.clone())),
                 Err(e) => Err(format!("parsing fibre tx at index {i}: {e}")),
             },
+            None => Ok(ClassifiedTx::Normal(raw.clone())),
         })
         .collect()
 }
@@ -404,9 +410,10 @@ fn block_eds_with_max(
     txs: &[Vec<u8>],
     max_square_size: usize,
 ) -> Result<square::ExtendedDataSquare, String> {
-    let square = if sdk::version::Release::executing(app_version).go_square_v4_rc4() {
+    let release = sdk::version::Release::executing(app_version);
+    let square = if release.go_square_v4_rc4() {
         v4::construct_rc4(
-            &classify_txs_v9(txs)?,
+            &classify_legacy_txs(txs, release)?,
             max_square_size,
             SUBTREE_ROOT_THRESHOLD,
         )
@@ -992,8 +999,9 @@ fn process_v9(
     let Ok(max_square_size) = max_effective_square_size(ctx) else {
         return Ok(false);
     };
-    // rc4 `Construct(req.Txs)` classifies the raw txs itself.
-    let Ok(classified) = classify_txs_v9(&req.txs) else {
+    // Classify with the executing release's square rules, independently
+    // of which SDK transaction registry it shares.
+    let Ok(classified) = classify_legacy_txs(&req.txs, ctx.release()) else {
         return Ok(false);
     };
     let Ok(square) = v4::construct_rc4(&classified, max_square_size, SUBTREE_ROOT_THRESHOLD) else {
