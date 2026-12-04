@@ -410,6 +410,11 @@ struct StartArgs {
     /// Disable block sync.
     #[arg(long)]
     no_block_sync: bool,
+    /// Comma-separated hex SecretConnection public keys that a TCP remote
+    /// signer must use (default: any key serving the consensus key, as in
+    /// Go). Do not set it for Horcrux, which makes a new key on every start.
+    #[arg(long)]
+    priv_validator_signer_keys: Option<String>,
     /// State sync RPC servers (enables state sync on a fresh node;
     /// default: config.toml `[statesync]`).
     #[arg(long, default_value = "")]
@@ -1812,6 +1817,7 @@ async fn start(home: &Path, a: StartArgs) -> anyhow::Result<()> {
         },
     )?;
     opts.priv_validator_laddr = cfg("priv_validator_laddr");
+    opts.priv_validator_signer_keys = signer_keys(a.priv_validator_signer_keys.as_deref())?;
     opts.block_sync = !a.no_block_sync;
     opts.discard_abci_responses = files.bool(File::Config, "storage.discard_abci_responses");
     let laddr = match &a.p2p_laddr {
@@ -2374,9 +2380,38 @@ fn utia_min_gas_price(s: &str) -> anyhow::Result<Option<math::LegacyDec>> {
     Ok(Some(amount))
 }
 
+/// Parses `--priv-validator-signer-keys`: comma-separated 32-byte hex keys.
+fn signer_keys(flag: Option<&str>) -> anyhow::Result<Vec<[u8; 32]>> {
+    flag.unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(|k| {
+            hex::decode(k)
+                .ok()
+                .and_then(|b| <[u8; 32]>::try_from(b).ok())
+                .ok_or_else(|| {
+                    anyhow::anyhow!("--priv-validator-signer-keys: {k:?} is not a 32-byte hex key")
+                })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod cli_tests {
     use super::*;
+
+    #[test]
+    fn signer_keys_parse_hex_lists() {
+        assert!(signer_keys(None).unwrap().is_empty());
+        let a = "11".repeat(32);
+        let b = "22".repeat(32);
+        assert_eq!(
+            signer_keys(Some(&format!("{a}, {b}"))).unwrap(),
+            vec![[0x11; 32], [0x22; 32]]
+        );
+        assert!(signer_keys(Some("abcd")).is_err());
+    }
 
     #[test]
     fn bridge_listener_requires_build_and_runtime_opt_in() {
