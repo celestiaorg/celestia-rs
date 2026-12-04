@@ -90,7 +90,9 @@ impl Proposals {
                         *executed.entry(t).or_default() += 1;
                     }
                 }
-                Some("proposal_failed") => {
+                // Gov stops at the first failing message, so only a
+                // single-message proposal attributes the failure.
+                Some("proposal_failed") if messages.len() == 1 => {
                     for t in messages {
                         *failed.entry(t).or_default() += 1;
                     }
@@ -194,6 +196,32 @@ mod tests {
             ),
             1
         );
+    }
+
+    #[test]
+    fn failed_coverage_counts_only_single_message_proposals() {
+        let mut p = Proposals::default();
+        p.remember(
+            &[proposal(&["/bank", "/transfer"]), proposal(&["/feegrant"])],
+            &[
+                event("submit_proposal", 1, ""),
+                event("submit_proposal", 2, ""),
+            ],
+        );
+        let mut failed = BTreeMap::new();
+        p.completed(
+            &[
+                event("active_proposal", 1, "proposal_failed"),
+                event("active_proposal", 2, "proposal_failed"),
+            ],
+            &mut BTreeMap::new(),
+            &mut failed,
+            None,
+            None,
+        );
+        // Gov stops at the first failing message: which one failed in a
+        // multi-message proposal is ambiguous.
+        assert_eq!(failed, BTreeMap::from([("/feegrant".into(), 1)]));
     }
 
     #[test]

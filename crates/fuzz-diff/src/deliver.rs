@@ -2718,6 +2718,15 @@ fn gov_setup_ready(stats: &Stats, messages: &[Any]) -> bool {
             })
 }
 
+/// Whether a governance requirement needs the IBC driver's recovery clients
+/// (a passed or a failed `MsgRecoverClient` proposal).
+fn recover_client_required(gov_required: &[String], gov_fail_required: &[String]) -> bool {
+    gov_required
+        .iter()
+        .chain(gov_fail_required)
+        .any(|url| url == "/ibc.core.client.v1.MsgRecoverClient")
+}
+
 fn gov_requirements(value: Option<&str>, govpass: bool) -> anyhow::Result<Vec<String>> {
     let Some(value) = value else {
         return Ok(Vec::new());
@@ -5597,12 +5606,10 @@ pub fn run(
         !gov_abstain_required || (gov_required.is_empty() && gov_fail_required.is_empty()),
         "DELIVER_GOV_ABSTAIN_REQUIRE cannot be combined with DELIVER_GOV_REQUIRE"
     );
-    let ibc_recover_client = gov_required
-        .iter()
-        .any(|url| url == "/ibc.core.client.v1.MsgRecoverClient");
+    let ibc_recover_client = recover_client_required(&gov_required, &gov_fail_required);
     anyhow::ensure!(
         !ibc_recover_client || ibc_on,
-        "DELIVER_GOV_REQUIRE=/ibc.core.client.v1.MsgRecoverClient requires DELIVER_IBC"
+        "DELIVER_GOV_REQUIRE / DELIVER_GOV_FAIL_REQUIRE=/ibc.core.client.v1.MsgRecoverClient requires DELIVER_IBC"
     );
     anyhow::ensure!(
         !ibc_frozen_client_required || !ibc_recover_client,
@@ -15988,6 +15995,14 @@ mod tests {
         stats.gov_failed.insert(send.into(), 1);
         assert!(!stats.gov_setup());
         assert!(stats.require_gov_coverage().is_ok());
+    }
+
+    #[test]
+    fn failing_recover_client_requirement_enables_recovery_clients() {
+        let recover = vec!["/ibc.core.client.v1.MsgRecoverClient".to_owned()];
+        assert!(recover_client_required(&recover, &[]));
+        assert!(recover_client_required(&[], &recover));
+        assert!(!recover_client_required(&[], &[]));
     }
 
     #[test]
