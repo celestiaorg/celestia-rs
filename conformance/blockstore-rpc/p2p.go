@@ -27,9 +27,10 @@ const (
 	peerRate = 1 << 30
 	// maxResponses bounds the block requests being answered over all peers.
 	maxResponses = 256
-	// Each queued response holds a serialized block. Keep only a small
-	// pipeline per peer, including for peers that stop reading.
-	maxQueuedResponsesPerPeer = 4
+	// Each queued response holds a serialized block, so keep the per-peer
+	// queue small, but above the ten requests a syncing peer keeps pending:
+	// a smaller queue would drop responses that peer is waiting for.
+	maxQueuedResponsesPerPeer = 16
 	// readAhead is how many heights after a requested one are loaded too,
 	// and cachedBlocks how many loaded blocks are kept.
 	readAhead    = 32
@@ -148,7 +149,10 @@ func (r *serveReactor) Receive(e p2p.Envelope) {
 		r.responses <- struct{}{}
 		go func() {
 			defer func() { <-r.responses }()
-			e.Src.TrySend(p2p.Envelope{ChannelID: blocksyncChannel, Message: r.cache.get(msg.Height)})
+			// Send, not TrySend: a dropped response stalls the peer until its
+			// request times out. Send gives up after the connection's send
+			// timeout, so a peer that stops reading holds a slot only briefly.
+			e.Src.Send(p2p.Envelope{ChannelID: blocksyncChannel, Message: r.cache.get(msg.Height)})
 		}()
 	}
 }
