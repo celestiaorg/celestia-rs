@@ -29,3 +29,9 @@ symlink to this file.
   (documentation, source, workflows). Hashes are for frozen evidence such as
   captured logs and manifests. `conformance/mainnet-rpc/readiness.json` and
   `scope-audit.json` follow this rule.
+
+## Security reviews
+
+- Before you report a security finding, check "Reviewed reports that are
+  not vulnerabilities" in `docs/security.md`. Behaviour that copies a Go
+  release for historical app versions is intended, even where Go is wrong.

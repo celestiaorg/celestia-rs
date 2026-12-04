@@ -350,6 +350,12 @@ pub(super) fn write_ack_for_forwarded_packet(
                 "the refund of a forwarded voucher (burn or mint)",
             ));
         }
+        // Not a bug: only the forwarded amount moves back to the refund
+        // escrow. packet-forward-middleware v6.1.2
+        // `WriteAcknowledgementForForwardedPacket` does not refund the
+        // forwarding fee from the community pool, and this code runs only
+        // for app versions 2 and 3, so adding a fee refund would change
+        // historical state (rejected fix: celestiaorg/celestia-rs#851).
         let escrow = x_transfer::escrow_address(&p.source_port, &p.source_channel);
         let refund_escrow = x_transfer::escrow_address(&ifp.refund_port_id, &ifp.refund_channel_id);
         x_bank::send_coins(ctx, &escrow, &refund_escrow, &tr::coins(&token)).map_err(|e| {
