@@ -297,7 +297,12 @@ pub fn migrate(opts: &MigrateOptions, src: &dyn TrustSource) -> Result<String> {
 
     private_dir(&backup).with_context(|| format!("create {}", backup.display()))?;
     let (d, g, b) = (data.display(), go.display(), backup.display());
-    let restore = format!("rm -rf {d} && mv {g} {d}, and restore config/ from {b}/config");
+    let restore = format!(
+        "Stop both nodes. For a local validator, preserve the newest signing state by \
+         height, round and step across {d}/{STATE_FILE} and {g}/{STATE_FILE}. Copy that \
+         file intact into {g} before restoring the Go layout. Move {d} to an unused \
+         backup path, move {g} to {d}, and restore config/ from {b}/config."
+    );
     let steps = || -> Result<()> {
         copy_dir(&home.join("config"), &backup.join("config"))?;
         if let Some((path, _)) = &state {
