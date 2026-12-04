@@ -18,13 +18,16 @@ pub const BLOCK_ID_FLAG_COMMIT: u8 = 2;
 /// `BlockIDFlagNil`.
 pub const BLOCK_ID_FLAG_NIL: u8 = 3;
 
-/// `MaxSignatureSize`.
-pub const MAX_SIGNATURE_SIZE: usize = 64;
+/// `MaxSignatureSize`: the largest consensus signature, ML-DSA-65's
+/// 3,309 bytes (CometBFT v0.40 `max(ed25519, mldsa65)`).
+pub const MAX_SIGNATURE_SIZE: usize = crate::pubkey::MLDSA65_SIGNATURE_SIZE;
 /// `MaxVotesCount`.
 pub const MAX_VOTES_COUNT: usize = 10_000;
 /// `MaxCommitOverheadBytes`.
 pub const MAX_COMMIT_OVERHEAD_BYTES: i64 = 91;
-/// `MaxCommitSigBytes`.
+/// `MaxCommitSigBytes`. Bounded by ed25519 (64-byte signatures), not by
+/// [`MAX_SIGNATURE_SIZE`], as in celestia-core: it sizes `MaxDataBytes`, so
+/// changing it changes how much block space the proposer gives the app.
 pub const MAX_COMMIT_SIG_BYTES: i64 = 109;
 
 /// `MaxCommitBytes(valCount)`.

@@ -86,6 +86,11 @@ pub const SCENARIOS: &[Scenario] = &[
         output_path: "conformance/fixtures/crypto/bls12381.json",
     },
     Scenario {
+        name: "crypto-mldsa65",
+        crate_name: "crypto",
+        output_path: "conformance/fixtures/crypto/mldsa65.json",
+    },
+    Scenario {
         name: "merkle-roots",
         crate_name: "merkle",
         output_path: "conformance/fixtures/merkle/roots.json",

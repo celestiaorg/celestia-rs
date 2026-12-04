@@ -1,0 +1,12 @@
+{
+  "scenario": "crypto-mldsa65",
+  "source_chain": "n/a (hardcoded seed/message vectors)",
+  "source_heights": [],
+  "app_version": "n/a",
+  "celestia_app_commit": "n/a",
+  "go_version": "1.26",
+  "go_packages": [
+    "github.com/cloudflare/circl/sign/mldsa/mldsa65 v1.6.3 (as wrapped by github.com/cometbft/cometbft/crypto/mldsa65 v0.40.0: empty context, deterministic)"
+  ],
+  "regen_command": "cargo xtask refresh-fixtures --scenario crypto-mldsa65"
+}

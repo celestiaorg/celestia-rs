@@ -59,11 +59,38 @@ fn es<T>(r: &ctypes::Result<T>) -> String {
     }
 }
 
+/// Signature lengths where celestia-rs and the v0.42.3 vectors disagree
+/// on purpose: v0.42.3's `MaxSignatureSize` is 64, celestia-rs allows
+/// ML-DSA-65's 3,309 bytes (CometBFT v0.40). Validation and verification
+/// results of vectors with such a signature are not compared until the
+/// vectors are regenerated from a celestia-core with ML-DSA-65.
+fn mldsa_size_gap(sig_len: usize) -> bool {
+    (65..=ctypes::commit::MAX_SIGNATURE_SIZE).contains(&sig_len)
+}
+
+/// Check names (suffixes) whose result depends on `MaxSignatureSize`.
+const SIZE_DEPENDENT_CHECKS: &[&str] = &[
+    " validate",
+    " ensure ext",
+    " from proto",
+    " verify",
+    " verify both",
+    " verify ext",
+    " light",
+    " light all",
+    " trusting",
+    " trusting all",
+];
+
 /// Collects mismatches for one vector family.
 struct Check {
     name: &'static str,
     total: usize,
     failures: Vec<String>,
+    /// Prefix (`"vote #3"`) of the current vector when it is in the
+    /// [`mldsa_size_gap`]; its size-dependent checks are skipped.
+    gap: Option<String>,
+    skipped: usize,
 }
 
 impl Check {
@@ -72,10 +99,24 @@ impl Check {
             name,
             total: 0,
             failures: Vec::new(),
+            gap: None,
+            skipped: 0,
         }
     }
 
+    fn skip(&mut self, what: &str) -> bool {
+        let skip = self.gap.as_ref().is_some_and(|w| {
+            what.strip_prefix(w.as_str())
+                .is_some_and(|rest| SIZE_DEPENDENT_CHECKS.contains(&rest))
+        });
+        self.skipped += usize::from(skip);
+        skip
+    }
+
     fn eq<T: PartialEq + std::fmt::Debug>(&mut self, what: &str, got: T, want: T) {
+        if self.skip(what) {
+            return;
+        }
         self.total += 1;
         if got != want {
             self.failures
@@ -86,6 +127,9 @@ impl Check {
     /// Go error string vs Rust result; a Go panic must be a Rust error with
     /// the same message (or any error when `any_panic`).
     fn err(&mut self, what: &str, got: String, want: &str, any_panic: bool) {
+        if self.skip(what) {
+            return;
+        }
         if let Some(msg) = want.strip_prefix("PANIC: ") {
             self.total += 1;
             if got.is_empty() || (!any_panic && got != msg) {
@@ -99,7 +143,10 @@ impl Check {
     }
 
     fn finish(self) {
-        eprintln!("{}: {} checks", self.name, self.total);
+        eprintln!(
+            "{}: {} checks ({} skipped for the ML-DSA-65 MaxSignatureSize)",
+            self.name, self.total, self.skipped
+        );
         assert!(
             self.failures.is_empty(),
             "{}: {} of {} checks failed:\n{}",
@@ -455,6 +502,9 @@ fn votes_and_proposals() {
     for (i, case) in f.votes.iter().enumerate() {
         let w = format!("vote #{i}");
         let pv: pb::Vote = dec(&case.proto);
+        c.gap = (mldsa_size_gap(pv.signature.len())
+            || mldsa_size_gap(pv.extension_signature.len()))
+        .then(|| w.clone());
         let v = Vote::from_proto_unvalidated(&pv).expect("vote");
         c.eq(
             &format!("{w} reencode"),
@@ -554,6 +604,7 @@ fn votes_and_proposals() {
     for (i, case) in f.proposals.iter().enumerate() {
         let w = format!("proposal #{i}");
         let pp: pb::Proposal = dec(&case.proto);
+        c.gap = mldsa_size_gap(pp.signature.len()).then(|| w.clone());
         let p = Proposal::from_proto_unvalidated(&pp).expect("proposal");
         let sb = ctypes::canonical::proposal_sign_bytes(&case.chain_id, &pp);
         if case.sign_bytes.starts_with("PANIC") {
@@ -618,6 +669,11 @@ fn commit_verification() {
         let vals = ValidatorSet::from_proto(&dec(&case.vals)).expect("vals");
         let tvals = ValidatorSet::from_proto(&dec(&case.trust_vals)).expect("trust vals");
         let commit = Commit::from_proto_unvalidated(&dec(&case.commit)).expect("commit");
+        c.gap = commit
+            .signatures
+            .iter()
+            .any(|cs| mldsa_size_gap(cs.signature.len()))
+            .then(|| w.clone());
         let bid = BlockId::from_proto_unvalidated(&dec(&case.block_id));
         let tl = Fraction {
             numerator: case.trust_num,

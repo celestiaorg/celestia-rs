@@ -529,6 +529,11 @@ impl serde::Serialize for PublicKey {
                     #[allow(clippy::needless_borrows_for_generic_args)]
                     struct_ser.serialize_field("secp256k1", pbjson::private::base64::encode(&v).as_str())?;
                 }
+                public_key::Sum::Mldsa65(v) => {
+                    #[allow(clippy::needless_borrow)]
+                    #[allow(clippy::needless_borrows_for_generic_args)]
+                    struct_ser.serialize_field("mldsa65", pbjson::private::base64::encode(&v).as_str())?;
+                }
             }
         }
         struct_ser.end()
@@ -543,12 +548,14 @@ impl<'de> serde::Deserialize<'de> for PublicKey {
         const FIELDS: &[&str] = &[
             "ed25519",
             "secp256k1",
+            "mldsa65",
         ];
 
         #[allow(clippy::enum_variant_names)]
         enum GeneratedField {
             Ed25519,
             Secp256k1,
+            Mldsa65,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -572,6 +579,7 @@ impl<'de> serde::Deserialize<'de> for PublicKey {
                         match value {
                             "ed25519" => Ok(GeneratedField::Ed25519),
                             "secp256k1" => Ok(GeneratedField::Secp256k1),
+                            "mldsa65" => Ok(GeneratedField::Mldsa65),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -605,6 +613,12 @@ impl<'de> serde::Deserialize<'de> for PublicKey {
                                 return Err(serde::de::Error::duplicate_field("secp256k1"));
                             }
                             sum__ = map_.next_value::<::std::option::Option<::pbjson::private::BytesDeserialize<_>>>()?.map(|x| public_key::Sum::Secp256k1(x.0));
+                        }
+                        GeneratedField::Mldsa65 => {
+                            if sum__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("mldsa65"));
+                            }
+                            sum__ = map_.next_value::<::std::option::Option<::pbjson::private::BytesDeserialize<_>>>()?.map(|x| public_key::Sum::Mldsa65(x.0));
                         }
                     }
                 }
