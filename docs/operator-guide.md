@@ -643,6 +643,15 @@ the listener accepts the signer again and checks that its validator key
 matches the key received at startup. Check the active consensus key in
 the node's RPC `/status` response under `validator_info`.
 
+As in Go, the listener does not check the signer's SecretConnection key:
+any signer that serves the validator's consensus key may reconnect.
+A signer that is not the validator's cannot forge signatures, because the
+node checks every signature against that consensus key. To also restrict
+which TCP signers may connect, pass `--priv-validator-signer-keys` with a
+comma-separated list of the signers' hex SecretConnection public keys.
+Do not set it for Horcrux: Horcrux makes a new SecretConnection key every
+time it starts, and each HA instance has its own key.
+
 With `priv_validator_laddr` set, the external signer holds the consensus
 key and signing state. When migrating a validator, stop the previous
 signing setup and preserve its latest signing state using the signer's

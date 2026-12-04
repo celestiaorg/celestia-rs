@@ -258,10 +258,22 @@ fn sign_raw(
 impl RemotePv {
     /// Listen for a signer at `tcp://host:port`, `host:port`, or `unix:///path`
     /// (on Unix). TCP uses SecretConnection with the node's transport key.
-    /// Waits for the signer to supply its consensus public key. TCP
-    /// reconnects must use the same SecretConnection identity as the
-    /// initial session; restart the listener when rotating that key.
+    /// Waits for the signer to supply its consensus public key. Any TCP
+    /// signer that serves the same consensus key may reconnect, as in Go:
+    /// Horcrux makes a new SecretConnection key on every start.
     pub fn listen(address: &str, chain_id: &str, node_key: NodeKey) -> Result<Self> {
+        Self::listen_allowing(address, chain_id, node_key, Vec::new())
+    }
+
+    /// [`Self::listen`], but a TCP signer must also authenticate with one of
+    /// the `signers` SecretConnection public keys, on the first connection
+    /// and on every reconnect. Empty allows any key.
+    pub fn listen_allowing(
+        address: &str,
+        chain_id: &str,
+        node_key: NodeKey,
+        signers: Vec<[u8; 32]>,
+    ) -> Result<Self> {
         let (requests, incoming) = async_mpsc::unbounded_channel();
         let (raw_requests, raw_incoming) = async_mpsc::unbounded_channel();
         let (ready, started) = mpsc::sync_channel(1);
@@ -277,7 +289,7 @@ impl RemotePv {
                 match result {
                     Ok(runtime) => runtime.block_on(async {
                         tokio::select! {
-                            () = run(&address, &worker_chain, &node_key, Queues { consensus: incoming, raw: raw_incoming }, ready) => {},
+                            () = run(&address, &worker_chain, &node_key, &signers, Queues { consensus: incoming, raw: raw_incoming }, ready) => {},
                             _ = stopped => {},
                         }
                     }),
@@ -473,11 +485,17 @@ impl Listener {
         &self,
         node_key: &NodeKey,
         chain_id: &str,
-        expected_identity: Option<[u8; 32]>,
+        allowed: &[[u8; 32]],
     ) -> Result<(Session, PubKey)> {
         let mut session = self.accept(node_key).await?;
-        if expected_identity.is_some() && session.transport_identity() != expected_identity {
-            return Err(Error::new("remote signer transport identity changed"));
+        if let Some(identity) = session.transport_identity()
+            && !allowed.is_empty()
+            && !allowed.contains(&identity)
+        {
+            return Err(Error::new(format!(
+                "remote signer SecretConnection key {} is not in the allowed signer keys",
+                hex::encode(identity)
+            )));
         }
         let Sum::PubKeyResponse(response) = session
             .exchange(Sum::PubKeyRequest(wire::PubKeyRequest {
@@ -604,13 +622,14 @@ async fn run(
     address: &str,
     chain_id: &str,
     node_key: &NodeKey,
+    allowed: &[[u8; 32]],
     mut requests: Queues,
     ready: mpsc::SyncSender<Result<PubKey>>,
 ) {
     let start = tokio::time::timeout(STARTUP_TIMEOUT, async {
         let listener = Listener::bind(address).await.map_err(transport_error)?;
         tracing::info!(address, "waiting for remote validator signer");
-        let (session, pub_key) = listener.connect(node_key, chain_id, None).await?;
+        let (session, pub_key) = listener.connect(node_key, chain_id, allowed).await?;
         Ok((listener, session, pub_key))
     })
     .await
@@ -622,7 +641,6 @@ async fn run(
             return;
         }
     };
-    let identity = session.transport_identity();
     if ready.send(Ok(pub_key.clone())).is_err() {
         return;
     }
@@ -634,7 +652,7 @@ async fn run(
         }
         drop(session);
         session = tokio::select! {
-            next = reconnect(&listener, node_key, chain_id, &pub_key, identity, address) => next,
+            next = reconnect(&listener, node_key, chain_id, allowed, &pub_key, address) => next,
             () = reject_while_disconnected(&mut requests) => return,
         };
     }
@@ -644,12 +662,12 @@ async fn reconnect(
     listener: &Listener,
     node_key: &NodeKey,
     chain_id: &str,
+    allowed: &[[u8; 32]],
     pub_key: &PubKey,
-    identity: Option<[u8; 32]>,
     address: &str,
 ) -> Session {
     loop {
-        match listener.connect(node_key, chain_id, identity).await {
+        match listener.connect(node_key, chain_id, allowed).await {
             Ok((session, key)) if key == *pub_key => return session,
             Ok(_) => tracing::warn!(
                 address,
@@ -1015,5 +1033,116 @@ mod tests {
         assert_eq!((expired, busy), (RAW_QUEUE_CAP, 2), "{errors:?}");
         assert_eq!(counters.raw.load(Ordering::SeqCst), 0);
         assert_eq!(handle.disabled(), None);
+    }
+
+    /// A TCP signer with SecretConnection identity `transport` that signs
+    /// with the same consensus key as [`spawn_signer`]. With `hang_up`, it
+    /// closes the connection after the public-key exchange.
+    fn spawn_tcp_signer(addr: std::net::SocketAddr, transport: [u8; 32], hang_up: bool) {
+        let key =
+            FilePvKey::from_priv_key(crypto::ed25519::private_key_from_seed(&[7; 32])).unwrap();
+        let mut signer = FilePv::new(key, None, None);
+        thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let stream = loop {
+                    match TcpStream::connect(addr).await {
+                        Ok(s) => break s,
+                        Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+                    }
+                };
+                let Ok(mut conn) =
+                    SecretConnection::handshake(stream, &NodeKey::from_seed(&transport)).await
+                else {
+                    return;
+                };
+                loop {
+                    let Ok((bytes, _)) = read_delimited(&mut conn.reader, 1 << 20).await else {
+                        return;
+                    };
+                    let response = match wire::Message::decode(bytes.as_slice()).unwrap().sum {
+                        Some(Sum::PubKeyRequest(_)) => Sum::PubKeyResponse(wire::PubKeyResponse {
+                            pub_key: Some(signer.pub_key().unwrap().to_proto()),
+                            error: None,
+                        }),
+                        Some(Sum::SignVoteRequest(req)) => {
+                            let mut vote = req.vote.unwrap();
+                            signer.sign_vote(&req.chain_id, &mut vote).unwrap();
+                            Sum::SignedVoteResponse(wire::SignedVoteResponse {
+                                vote: Some(vote),
+                                error: None,
+                            })
+                        }
+                        _ => Sum::PingResponse(wire::PingResponse {}),
+                    };
+                    let msg = wire::Message {
+                        sum: Some(response),
+                    }
+                    .encode_length_delimited_to_vec();
+                    if conn.writer.write_all_bytes(&msg).await.is_err()
+                        || conn.writer.flush_bytes().await.is_err()
+                        || hang_up
+                    {
+                        return;
+                    }
+                }
+            });
+        });
+    }
+
+    fn free_tcp_address() -> std::net::SocketAddr {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+    }
+
+    /// Horcrux makes a new SecretConnection key on every start, and each HA
+    /// instance has its own. Without a configured allowlist, a reconnect is
+    /// accepted on the consensus key alone, as in Go.
+    #[test]
+    fn tcp_reconnect_accepts_a_new_transport_key_by_default() {
+        let addr = free_tcp_address();
+        spawn_tcp_signer(addr, [1; 32], true);
+        let mut pv = RemotePv::listen(
+            &format!("tcp://{addr}"),
+            CHAIN,
+            NodeKey::from_seed(&[9; 32]),
+        )
+        .unwrap();
+        spawn_tcp_signer(addr, [2; 32], false);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut vote = prevote(1);
+            match pv.sign_vote(CHAIN, &mut vote) {
+                Ok(()) => break,
+                // Requests fail while the first signer is gone.
+                Err(_) if std::time::Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(e) => panic!("restarted signer was not accepted: {e}"),
+            }
+        }
+    }
+
+    /// With an allowlist, only the listed SecretConnection keys may connect.
+    #[tokio::test]
+    async fn tcp_allowlist_rejects_unlisted_transport_keys() {
+        let addr = free_tcp_address();
+        let listener = Listener::bind(&format!("tcp://{addr}")).await.unwrap();
+        let node_key = NodeKey::from_seed(&[9; 32]);
+        let listed = NodeKey::from_seed(&[1; 32]).public_key();
+        spawn_tcp_signer(addr, [2; 32], false);
+        let err = listener
+            .connect(&node_key, CHAIN, &[listed])
+            .await
+            .err()
+            .expect("unlisted signer rejected");
+        assert!(err.0.contains("not in the allowed signer keys"), "{err}");
+        spawn_tcp_signer(addr, [1; 32], false);
+        listener.connect(&node_key, CHAIN, &[listed]).await.unwrap();
     }
 }
