@@ -193,6 +193,9 @@ fn fetch_json(base: &str, path: &str, timeout: Duration) -> anyhow::Result<Value
     let out = std::process::Command::new("curl")
         .args(["-fsSL", "--proto", "=https,http", "--max-time"])
         .arg(timeout.as_secs().max(1).to_string())
+        // Peer RPC URLs have already been checked for routability. Keep
+        // that check binding by refusing every redirect from those URLs.
+        .args(["--max-redirs", if path == "abci_info" { "0" } else { "50" }])
         .arg(&url)
         .output()
         .context("run curl")?;
