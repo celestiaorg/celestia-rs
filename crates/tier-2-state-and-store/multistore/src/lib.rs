@@ -1002,7 +1002,7 @@ impl Store {
         for (name, store) in &self.stores {
             let tree = store.tree();
             let view = if tree.version_exists(version) {
-                tree.at_version(version)?
+                tree.snapshot_at(version)?
             } else if info.store_info(name).is_some() {
                 return Err(Error::VersionNotFound { version });
             } else {
@@ -1966,6 +1966,7 @@ mod tests {
         let pin = store.pin_version(2);
         // The snapshot reads a detached view of version 2 while commits go on.
         let view = store.view_at(2)?;
+        assert_eq!(view.available_versions(), vec![2]);
         for i in 3..8 {
             commit(&mut store, i)?;
         }
