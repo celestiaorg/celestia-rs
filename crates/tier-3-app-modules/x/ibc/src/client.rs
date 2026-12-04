@@ -691,6 +691,22 @@ fn client_events(
     ]
 }
 
+/// `%s` of a solo machine `*ConsensusState` (gogoproto
+/// `CompactTextString`; `<nil>` for a nil pointer).
+fn solomachine_consensus_text(c: Option<&sm::ConsensusState>) -> String {
+    c.map_or_else(
+        || "<nil>".to_owned(),
+        |c| {
+            x_ante::gogotext::compact_text(
+                &format!("/{}", sm::ConsensusState::full_name()),
+                &c.encode_to_vec(),
+                sdk::version::app_version(),
+            )
+            .unwrap_or_default()
+        },
+    )
+}
+
 /// Keeper `CreateClient`.
 pub fn create_client(
     ctx: &mut Context<'_>,
@@ -717,9 +733,11 @@ pub fn create_client(
                 .unpack::<sm::ConsensusState>()
                 .and_then(core::result::Result::ok);
             if c.consensus_state != cons {
-                return Err(cerr::invalid_consensus(
-                    "consensus state in initial client does not equal initial consensus state",
-                ));
+                return Err(cerr::invalid_consensus(format!(
+                    "consensus state in initial client does not equal initial consensus state. expected: {}, got: {}",
+                    solomachine_consensus_text(c.consensus_state.as_ref()),
+                    solomachine_consensus_text(cons.as_ref())
+                )));
             }
             set_client_state(ctx, &client_id, &cs.to_any())?;
         }
@@ -1049,31 +1067,37 @@ pub fn verify_membership(
         }
         ClientState::Localhost(_) => {
             if proof != LOCALHOST_SENTINEL_PROOF {
-                return Err(crate::errors::commitment::invalid_proof(
-                    "expected sentinel proof",
-                ));
+                return Err(crate::errors::commitment::invalid_proof(format!(
+                    "expected {}, got {}",
+                    String::from_utf8_lossy(LOCALHOST_SENTINEL_PROOF),
+                    String::from_utf8_lossy(proof)
+                )));
             }
             if path.key_path.len() != 2 {
-                return Err(crate::errors::host::invalid_path(
-                    "path must be of length 2",
-                ));
+                return Err(crate::errors::host::invalid_path(format!(
+                    "path must be of length 2: [{}]",
+                    path.key_path.join(" ")
+                )));
             }
+            // `fmt` of the `MerklePath` value: its `String` method is on
+            // the pointer, so Go prints the struct form.
+            let shown = format!("{{[{}]}}", path.key_path.join(" "));
             let key = path.key_path[1].as_bytes();
             match value {
                 Some(v) => match ctx.get(crate::STORE_KEY, key)? {
-                    None => Err(cerr::failed_membership_verification(
-                        "value not found for path",
-                    )),
-                    Some(bz) if bz != v => Err(cerr::failed_membership_verification(
-                        "value provided does not equal value stored at path",
-                    )),
+                    None => Err(cerr::failed_membership_verification(format!(
+                        "value not found for path {shown}"
+                    ))),
+                    Some(bz) if bz != v => Err(cerr::failed_membership_verification(format!(
+                        "value provided does not equal value stored at path: {shown}"
+                    ))),
                     Some(_) => Ok(()),
                 },
                 None => {
                     if ctx.has(crate::STORE_KEY, key)? {
-                        Err(cerr::failed_non_membership_verification(
-                            "value found for path",
-                        ))
+                        Err(cerr::failed_non_membership_verification(format!(
+                            "value found for path {shown}"
+                        )))
                     } else {
                         Ok(())
                     }
@@ -1163,6 +1187,95 @@ mod tests {
              state latest height (0-1001 >= 0-1001): invalid height"
         );
         assert!(check_recovery_heights(&solo(1000), &solo(1001)).is_ok());
+    }
+
+    fn localhost_ctx_ms() -> sdk::MultiStore {
+        let mut ms = sdk::MultiStore::new();
+        ms.mount(crate::STORE_KEY, sdk::Kind::Iavl).unwrap();
+        ms
+    }
+
+    /// ibc-go v8.7.2 09-localhost prints the proofs and the `MerklePath`
+    /// (a value, so `fmt`'s struct form, not `String`); a passed proposal
+    /// carrying a handshake message stores the text as `failed_reason`
+    /// (#886).
+    #[test]
+    fn localhost_verification_errors_print_go_values() {
+        let mut ms = localhost_ctx_ms();
+        let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        let cs = ClientState::Localhost(LocalhostClientState::default());
+        let h = Height::default();
+        let path = MerklePath {
+            key_path: vec!["ibc".into(), "connections/connection-0".into()],
+        };
+        let mut run = |proof: &[u8], value: Option<&[u8]>| {
+            verify_membership(&mut ctx, "09-localhost", &cs, &h, 0, 0, proof, &path, value)
+                .expect_err("verification fails")
+                .log
+        };
+        assert!(run(b"\x02", Some(b"v")).starts_with("expected \x01, got \x02: "));
+        assert!(
+            run(LOCALHOST_SENTINEL_PROOF, Some(b"v"))
+                .starts_with("value not found for path {[ibc connections/connection-0]}: ")
+        );
+        drop(run);
+        ctx.set(crate::STORE_KEY, b"connections/connection-0", b"w")
+            .unwrap();
+        let mut run = |value: Option<&[u8]>| {
+            verify_membership(
+                &mut ctx,
+                "09-localhost",
+                &cs,
+                &h,
+                0,
+                0,
+                LOCALHOST_SENTINEL_PROOF,
+                &path,
+                value,
+            )
+            .expect_err("verification fails")
+            .log
+        };
+        assert!(run(Some(b"v")).starts_with(
+            "value provided does not equal value stored at path: {[ibc connections/connection-0]}: "
+        ));
+        assert!(run(None).starts_with("value found for path {[ibc connections/connection-0]}: "));
+    }
+
+    /// ibc-go v8.7.2 06-solomachine `Initialize` prints both consensus
+    /// states (`CompactTextString`) when they differ (#886).
+    #[test]
+    fn solomachine_initialize_prints_both_consensus_states() {
+        let mut ms = localhost_ctx_ms();
+        let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        set_params(
+            &mut ctx,
+            &Params {
+                allowed_clients: vec!["*".into()],
+            },
+        )
+        .unwrap();
+        set_next_client_sequence(&mut ctx, 0).unwrap();
+        let cons = |diversifier: &str| sm::ConsensusState {
+            diversifier: diversifier.into(),
+            timestamp: 7,
+            ..Default::default()
+        };
+        let client = Any::pack(&sm::ClientState {
+            sequence: 1,
+            consensus_state: Some(cons("a")),
+            ..Default::default()
+        });
+        let error = create_client(&mut ctx, &client, &Any::pack(&cons("b")))
+            .expect_err("the consensus states differ");
+        assert!(
+            error.log.starts_with(
+                "consensus state in initial client does not equal initial consensus state. \
+                 expected: diversifier:\"a\" timestamp:7 , got: diversifier:\"b\" timestamp:7 : "
+            ),
+            "{}",
+            error.log
+        );
     }
 
     #[test]
