@@ -929,6 +929,19 @@ pub fn upgrade_client(
     Ok(())
 }
 
+/// `RecoverClient`'s check that the substitute is ahead of the subject.
+fn check_recovery_heights(subject: &ClientState, substitute: &ClientState) -> Result<()> {
+    let (sh, uh) = (subject.latest_height(), substitute.latest_height());
+    if height::gte(&sh, &uh) {
+        return Err(cerr::invalid_height(format!(
+            "subject client state latest height is greater or equal to substitute client state latest height ({} >= {})",
+            height::to_string(&sh),
+            height::to_string(&uh)
+        )));
+    }
+    Ok(())
+}
+
 /// Keeper `RecoverClient`.
 pub fn recover_client(ctx: &mut Context<'_>, subject_id: &str, substitute_id: &str) -> Result<()> {
     let subject = client_state(ctx, subject_id)?
@@ -941,11 +954,7 @@ pub fn recover_client(ctx: &mut Context<'_>, subject_id: &str, substitute_id: &s
     let substitute = client_state(ctx, substitute_id)?.ok_or_else(|| {
         cerr::client_not_found(format!("substitute client with ID {substitute_id}"))
     })?;
-    if height::gte(&subject.latest_height(), &substitute.latest_height()) {
-        return Err(cerr::invalid_height(
-            "subject client state latest height is greater or equal to substitute client state latest height",
-        ));
-    }
+    check_recovery_heights(&subject, &substitute)?;
     let status = client_status(ctx, substitute_id, &substitute)?;
     if status != Status::Active {
         return Err(cerr::client_not_active(format!(
@@ -1133,6 +1142,27 @@ mod tests {
             ClientState::Localhost(LocalhostClientState::default()).go_type(),
             "*localhost.ClientState"
         );
+    }
+
+    /// ibc-go v8.7.2 `RecoverClient` names both latest heights; a passed
+    /// `MsgRecoverClient` proposal stores the text as `failed_reason`
+    /// (fuzz-exec `ibc-upgrades` seed 93031, h=521, #884).
+    #[test]
+    fn recovery_height_error_names_both_heights() {
+        let solo = |sequence| {
+            ClientState::Solomachine(Box::new(sm::ClientState {
+                sequence,
+                ..Default::default()
+            }))
+        };
+        let error = check_recovery_heights(&solo(1001), &solo(1001))
+            .expect_err("equal heights are rejected");
+        assert_eq!(
+            error.log,
+            "subject client state latest height is greater or equal to substitute client \
+             state latest height (0-1001 >= 0-1001): invalid height"
+        );
+        assert!(check_recovery_heights(&solo(1000), &solo(1001)).is_ok());
     }
 
     #[test]

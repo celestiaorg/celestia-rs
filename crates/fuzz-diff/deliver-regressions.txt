@@ -248,3 +248,6 @@ v9-authz-feegrant 82 0 17377 DELIVER_UPGRADE_RESTART_REQUIRE=1 GO_APPD_NEXT=v10
 # preserve a live allowance before automatic EndBlock cleanup.
 authz-feegrant 4 0 17386 DELIVER_TIME_JUMP_AT=3 DELIVER_TIME_JUMP_SECONDS=31536000 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/feegrant-prune.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/feegrant-prune.expected.json
 v9-authz-feegrant 4 0 17386 DELIVER_TIME_JUMP_AT=3 DELIVER_TIME_JUMP_SECONDS=31536000 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/feegrant-prune.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/feegrant-prune.expected.json
+# ibc-go's `RecoverClient` height check names both latest heights; a passed
+# `MsgRecoverClient` proposal stores the text as `failed_reason`: app-hash split (#884).
+ibc-upgrades 300 8 93031 DELIVER_IBC=1 DELIVER_GOVPASS=1 DELIVER_GOV_REQUIRE=/ibc.applications.interchain_accounts.host.v1.MsgUpdateParams
