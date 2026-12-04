@@ -16,9 +16,11 @@ package main
 
 import (
 	"bufio"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -84,9 +86,18 @@ func probe(addr string) string {
 			if proto.Unmarshal(b, &m) == nil && m.GetPexAddrs() != nil {
 				mu.Lock()
 				for _, a := range m.GetPexAddrs().Addrs {
-					if a.ID != "" && a.IP != "" && a.Port != 0 {
-						learned[fmt.Sprintf("%s@%s:%d", a.ID, a.IP, a.Port)] = true
+					if len(learned) >= maxProbeAddresses {
+						break
 					}
+					ip := net.ParseIP(a.IP)
+					if ip == nil || a.Port == 0 || a.Port > 65535 || len(a.ID) != 40 {
+						continue
+					}
+					if _, err := hex.DecodeString(a.ID); err != nil {
+						continue
+					}
+					host := net.JoinHostPort(ip.String(), strconv.FormatUint(uint64(a.Port), 10))
+					learned[strings.ToLower(a.ID)+"@"+host] = true
 				}
 				mu.Unlock()
 			}
@@ -133,6 +144,8 @@ func probe(addr string) string {
 	}
 }
 
+const maxProbeAddresses = 2048
+
 var (
 	mu      sync.Mutex
 	learned = map[string]bool{}
@@ -145,8 +158,11 @@ func main() {
 	}
 	known := map[string]bool{}
 	s := bufio.NewScanner(os.Stdin)
-	for s.Scan() {
+	for len(known) < maxProbeAddresses && s.Scan() {
 		for _, a := range strings.Split(s.Text(), ",") {
+			if len(known) >= maxProbeAddresses {
+				break
+			}
 			if a = strings.TrimSpace(a); a != "" {
 				known[a] = true
 			}
@@ -163,12 +179,12 @@ func main() {
 		var wg sync.WaitGroup
 		sem := make(chan struct{}, 32)
 		for _, a := range addrs {
+			sem <- struct{}{}
 			wg.Add(1)
 			go func(a string) {
 				defer wg.Done()
-				sem <- struct{}{}
+				defer func() { <-sem }()
 				r := probe(a)
-				<-sem
 				mu.Lock()
 				if strings.HasPrefix(r, "-\t") || !strings.Contains(r, "\t") {
 					if _, ok := best[a]; !ok || !strings.HasPrefix(best[a], "ok") {
@@ -183,6 +199,9 @@ func main() {
 		wg.Wait()
 		mu.Lock()
 		for a := range learned {
+			if len(known) >= maxProbeAddresses {
+				break
+			}
 			known[a] = true
 		}
 		mu.Unlock()
