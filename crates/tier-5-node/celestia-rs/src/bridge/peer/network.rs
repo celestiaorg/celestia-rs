@@ -57,6 +57,30 @@ pub(super) fn provider_key() -> kad::RecordKey {
     kad::RecordKey::new(&key)
 }
 
+// celestia-node's bridge connection manager trims above 1000 connections
+// (`nodebuilder/p2p/misc.go` `defaultConnManagerConfig`: low 800, high
+// 1000). The hard caps sit above that watermark, so they bound a flood
+// without refusing peers a Go bridge serves.
+const MAX_PENDING_INCOMING: u32 = 256;
+const MAX_PENDING_OUTGOING: u32 = 128;
+const MAX_ESTABLISHED_INCOMING: u32 = 1200;
+const MAX_ESTABLISHED_OUTGOING: u32 = 400;
+const MAX_ESTABLISHED: u32 = 1400;
+/// libp2p's default resource manager allows 8 connections per peer.
+const MAX_ESTABLISHED_PER_PEER: u32 = 8;
+
+/// Hard connection caps, enforced before DA protocol handlers allocate
+/// stream state.
+fn connection_limits() -> libp2p::connection_limits::ConnectionLimits {
+    libp2p::connection_limits::ConnectionLimits::default()
+        .with_max_pending_incoming(Some(MAX_PENDING_INCOMING))
+        .with_max_pending_outgoing(Some(MAX_PENDING_OUTGOING))
+        .with_max_established_incoming(Some(MAX_ESTABLISHED_INCOMING))
+        .with_max_established_outgoing(Some(MAX_ESTABLISHED_OUTGOING))
+        .with_max_established(Some(MAX_ESTABLISHED))
+        .with_max_established_per_peer(Some(MAX_ESTABLISHED_PER_PEER))
+}
+
 impl Behaviour {
     pub(super) fn new(
         key: &identity::Keypair,
@@ -110,15 +134,7 @@ impl Behaviour {
             autonat: libp2p_autonat::Behaviour::new(id, libp2p_autonat::Config::default()),
             protected: super::protected::Protected::default(),
             gate: libp2p::allow_block_list::Behaviour::default(),
-            limits: libp2p::connection_limits::Behaviour::new(
-                libp2p::connection_limits::ConnectionLimits::default()
-                    .with_max_pending_incoming(Some(64))
-                    .with_max_pending_outgoing(Some(64))
-                    .with_max_established_incoming(Some(128))
-                    .with_max_established_outgoing(Some(96))
-                    .with_max_established(Some(192))
-                    .with_max_established_per_peer(Some(4)),
-            ),
+            limits: libp2p::connection_limits::Behaviour::new(connection_limits()),
             streams: streams.into(),
             negotiated: libp2p_stream::Behaviour::new(),
             identify: identify::Behaviour::new(
@@ -295,6 +311,17 @@ impl Peering {
 mod tests {
     use super::agent_version;
     use crate::version::SOFTWARE_VERSION;
+
+    #[test]
+    fn connection_caps_admit_what_a_go_bridge_serves() {
+        use super::{MAX_ESTABLISHED, MAX_ESTABLISHED_INCOMING, MAX_ESTABLISHED_OUTGOING};
+        // celestia-node `defaultConnManagerConfig(node.Bridge).High`.
+        const GO_BRIDGE_HIGH_WATER: u32 = 1000;
+        const { assert!(MAX_ESTABLISHED_INCOMING > GO_BRIDGE_HIGH_WATER) };
+        const { assert!(MAX_ESTABLISHED >= MAX_ESTABLISHED_INCOMING) };
+        const { assert!(MAX_ESTABLISHED >= MAX_ESTABLISHED_OUTGOING) };
+        let _ = super::connection_limits();
+    }
 
     #[test]
     fn identify_agent_names_rust_implementation_network_and_role() {
