@@ -358,24 +358,27 @@ impl PexReactor {
             }
             max_out * 4
         };
-        // While block-syncing, peers that hold the blocks come first and
-        // those that pruned them are left out. The round's budget goes to
-        // addresses it may dial now: not those connected or being dialed,
-        // nor those that failed moments ago.
-        let selection = self.book.dial_selection();
-        let book_empty = selection.is_empty();
-        let candidates: Vec<NetAddress> = selection
-            .into_iter()
-            .filter(|a| {
-                !sw.is_dialing_or_existing_address(a)
-                    && !sw.is_backing_off(a)
-                    && self
-                        .dial_attempts_info(a)
-                        .1
-                        .is_none_or(|t| t.elapsed() >= MIN_TIME_BETWEEN_DIALS)
-            })
-            .take(budget)
-            .collect();
+        // Reserve part of the budget for peers whose reported range is
+        // missing or stale. Count only addresses that can be dialed now.
+        let (preferred, exploratory) = self.book.dial_groups();
+        let book_empty = preferred.is_empty() && exploratory.is_empty();
+        let eligible = |addr: &NetAddress| {
+            !sw.is_dialing_or_existing_address(addr)
+                && !sw.is_backing_off(addr)
+                && self
+                    .dial_attempts_info(addr)
+                    .1
+                    .is_none_or(|t| t.elapsed() >= MIN_TIME_BETWEEN_DIALS)
+        };
+        let mut exploratory = exploratory.into_iter().filter(eligible);
+        let mut candidates: Vec<_> = exploratory.by_ref().take(budget.div_ceil(4)).collect();
+        candidates.extend(
+            preferred
+                .into_iter()
+                .filter(eligible)
+                .chain(exploratory)
+                .take(budget - candidates.len()),
+        );
         let dialed = candidates.len();
         for addr in candidates {
             let me = self.clone();
