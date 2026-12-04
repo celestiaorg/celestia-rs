@@ -982,6 +982,24 @@ mod tests {
             .count()
     }
 
+    /// Counts the blob files in `dir` once `done` holds for the count, or
+    /// after 10 s. `compact` returns before RocksDB has always deleted the
+    /// files it made obsolete: the purge can run on a background thread
+    /// after the manual compaction ends (seen on macOS CI, #891). The
+    /// files must still go: if they stay, the deadline passes and the
+    /// caller's assertion fails.
+    #[cfg(feature = "rocksdb")]
+    fn blob_files_after_purge(dir: &std::path::Path, done: impl Fn(usize) -> bool) -> usize {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let n = blob_files(dir);
+            if done(n) || std::time::Instant::now() >= deadline {
+                return n;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[cfg(feature = "rocksdb")]
     #[test]
     fn block_store_keeps_large_values_in_blob_files() {
@@ -1043,11 +1061,8 @@ mod tests {
         }
         db.write(batch).unwrap();
         db.compact().unwrap();
-        assert!(
-            blob_files(&path) < before,
-            "{} of {before} blob files left",
-            blob_files(&path)
-        );
+        let left = blob_files_after_purge(&path, |n| n < before);
+        assert!(left < before, "{left} of {before} blob files left");
         assert_eq!(db.get(b"P:7:15").unwrap(), Some(vec![7; 64 << 10]));
     }
 
@@ -1081,11 +1096,8 @@ mod tests {
         }
         db.write(batch).unwrap();
         db.compact().unwrap();
-        assert!(
-            blob_files(&path) <= before / 2,
-            "{} of {before} blob files left",
-            blob_files(&path)
-        );
+        let left = blob_files_after_purge(&path, |n| n <= before / 2);
+        assert!(left <= before / 2, "{left} of {before} blob files left");
         assert_eq!(db.get(b"C:0").unwrap(), Some(vec![2; 11 << 10]));
         assert_eq!(db.get(b"P:7:15").unwrap(), Some(vec![1; PART]));
     }
