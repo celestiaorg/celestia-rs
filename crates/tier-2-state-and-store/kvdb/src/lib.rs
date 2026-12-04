@@ -367,8 +367,8 @@ pub struct RedbBackend {
     /// readers see the new state and redb can reclaim freed pages.
     reader: Mutex<Option<ReadTable>>,
     writes: AtomicU64,
-    /// A commit without durability has no durable commit after it yet.
-    unsynced: AtomicBool,
+    /// Tracks deferred commits and serializes updates with commit order.
+    unsynced: Mutex<bool>,
 }
 
 impl fmt::Debug for RedbBackend {
@@ -404,7 +404,7 @@ impl RedbBackend {
             options,
             reader: Mutex::new(None),
             writes: AtomicU64::new(0),
-            unsynced: AtomicBool::new(false),
+            unsynced: Mutex::new(false),
         })
     }
 
@@ -459,6 +459,7 @@ impl RedbBackend {
 impl RedbBackend {
     /// One write transaction; `sync` picks its durability.
     fn write_with(&self, batch: WriteBatch, sync: bool) -> Result<()> {
+        let mut unsynced = self.unsynced.lock().map_err(poisoned)?;
         let mut txn = self.db.begin_write().map_err(Error::new)?;
         txn.set_durability(if sync {
             redb::Durability::Immediate
@@ -482,7 +483,7 @@ impl RedbBackend {
         }
         txn.commit().map_err(Error::new)?;
         // A durable commit covers every earlier commit.
-        self.unsynced.store(!sync, Ordering::SeqCst);
+        *unsynced = !sync;
         // A reader can open a snapshot while the write transaction is in flight.
         // Invalidate it after publication so subsequent reads see the committed batch.
         *self.reader.lock().map_err(poisoned)? = None;
@@ -529,14 +530,15 @@ impl KvBackend for RedbBackend {
     fn sync(&self) -> Result<()> {
         // Nothing to do when every commit so far was durable; a deferred
         // write needs the durable commit even with `sync_writes`.
-        if !self.unsynced.load(Ordering::SeqCst) {
+        let mut unsynced = self.unsynced.lock().map_err(poisoned)?;
+        if !*unsynced {
             return Ok(());
         }
         *self.reader.lock().map_err(poisoned)? = None;
         let mut txn = self.db.begin_write().map_err(Error::new)?;
         txn.set_durability(redb::Durability::Immediate);
         txn.commit().map_err(Error::new)?;
-        self.unsynced.store(false, Ordering::SeqCst);
+        *unsynced = false;
         Ok(())
     }
 
