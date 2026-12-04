@@ -35,7 +35,7 @@ pub const AEAD_SIZE_OVERHEAD: usize = 16;
 pub const SEALED_FRAME_SIZE: usize = TOTAL_FRAME_SIZE + AEAD_SIZE_OVERHEAD;
 
 /// Max size of a handshake message (Go uses `1024*1024`).
-const HANDSHAKE_MAX_MSG: usize = 1024 * 1024;
+const HANDSHAKE_MAX_MSG: usize = 1024;
 
 const KEY_AND_CHALLENGE_GEN: &[u8] = b"TENDERMINT_SECRET_CONNECTION_KEY_AND_CHALLENGE_GEN";
 
