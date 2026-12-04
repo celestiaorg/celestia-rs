@@ -54,5 +54,10 @@ fi
 # follow has a --prefetch flag that mainnet-snapshot-follow.sh does not pass.
 printf '#!/bin/bash\nif [ "$1" = follow ]; then exec python3 /data/follow_provenance.py launch "$CELESTIA_RS_HOME" %s "$@" --prefetch %s; else exec %s "$@"; fi\n' "$B" "$PREFETCH" "$B" >/data/celestia-rs-follow
 chmod 755 /data/celestia-rs-follow
+# Segments replay from archival snapshots that are often older than the
+# wrapper's 336-hour default. TRUST_HASH above was cross-checked against two
+# archive RPCs, so the long period only lets the historical validator set
+# authenticate successor headers; it does not replace the trust anchor.
+export TRUST_PERIOD_HOURS=200000
 export RPC TRUST_HASH=$TH CELESTIA_RS_BIN=/data/celestia-rs-follow CELESTIA_RS_HOME=/data/home-$SEG SNAPSHOT_INTERVAL=50000 SNAPSHOT_KEEP=0
 bash /opt/celestia-rs/scripts/mainnet-snapshot-follow.sh $S $H $STOP

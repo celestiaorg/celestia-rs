@@ -70,8 +70,7 @@ pub struct FollowOptions {
     pub snapshot: Option<PathBuf>,
     /// Snapshot height to use when `snapshot` holds several.
     pub snapshot_height: Option<u64>,
-    /// Trusted header hash at the snapshot height (default: the primary's,
-    /// cross-checked with the witnesses).
+    /// Independently trusted header hash, required for snapshot bootstrap.
     pub trust_hash: Option<Vec<u8>>,
     /// Light client trusting period (ns).
     pub trust_period: i64,
@@ -360,6 +359,30 @@ fn read_snapshot(root: &Path, want: Option<u64>) -> anyhow::Result<LocalSnapshot
     })
 }
 
+/// Select witness endpoints on hosts other than the primary.
+fn witness_endpoints(rpc: &[String]) -> anyhow::Result<Vec<&String>> {
+    let host = |endpoint: &str| {
+        let (_, authority) = endpoint.split_once("://").unwrap_or(("", endpoint));
+        let authority = authority.split('/').next().unwrap_or_default();
+        let authority = authority.rsplit('@').next().unwrap_or_default();
+        let hostname = if authority.starts_with('[') {
+            authority.split(']').next().unwrap_or_default()
+        } else {
+            authority.split(':').next().unwrap_or_default()
+        };
+        hostname.trim_end_matches('.').to_ascii_lowercase()
+    };
+    let primary = rpc
+        .first()
+        .context("at least one --rpc server is required")?;
+    let mut seen = std::collections::HashSet::from([host(primary), String::new()]);
+    let witnesses: Vec<_> = rpc[1..].iter().filter(|r| seen.insert(host(r))).collect();
+    if witnesses.is_empty() {
+        bail!("at least one --rpc witness on a different host from the primary is required");
+    }
+    Ok(witnesses)
+}
+
 /// The light-client-verified app hash (header `height + 1`'s), state and
 /// commit at the snapshot height.
 fn verified_state(
@@ -367,29 +390,13 @@ fn verified_state(
     chain_id: &str,
     height: i64,
 ) -> anyhow::Result<(Vec<u8>, State, Commit)> {
-    let trust_hash = if let Some(h) = &opts.trust_hash {
-        h.clone()
-    } else {
-        let c = RpcClient::new(&opts.rpc[0], RPC_TIMEOUT);
-        let (sh, _) = c
-            .commit(Some(height))
-            .map_err(|e| anyhow!("trusted header {height}: {e}"))?;
-        let h = sh
-            .header
-            .as_ref()
-            .and_then(Header::hash)
-            .ok_or_else(|| anyhow!("no header at {height}"))?;
-        tracing::warn!(
-            height,
-            hash = %hex::encode_upper(&h),
-            "no --trust-hash: trusting the primary's header at the snapshot height"
-        );
-        h
-    };
-    // Witnesses must still have the snapshot height; the light client
-    // needs one, so a lone primary witnesses itself.
+    let trust_hash = opts
+        .trust_hash
+        .clone()
+        .context("snapshot bootstrap requires an independently verified --trust-hash")?;
+    let witnesses = witness_endpoints(&opts.rpc)?;
     let mut servers = vec![opts.rpc[0].clone()];
-    for r in &opts.rpc[1..] {
+    for r in witnesses {
         match RpcClient::new(r, RPC_TIMEOUT).status() {
             Ok(s) if s.earliest_block_height <= height => servers.push(r.clone()),
             Ok(s) => tracing::info!(
@@ -401,7 +408,7 @@ fn verified_state(
         }
     }
     if servers.len() < 2 {
-        servers.push(servers[0].clone());
+        bail!("no independent RPC witness retains snapshot height {height}");
     }
     let sp = statesync::LightClientStateProvider::new(
         chain_id,
@@ -819,6 +826,12 @@ pub fn light_only(
     stop_height: i64,
     shutdown: &crate::ops::Shutdown,
 ) -> anyhow::Result<FollowStats> {
+    let witness_rpcs = witness_endpoints(rpc)?;
+    let hash =
+        trust_hash.context("--light-only requires an independently verified --trust-hash")?;
+    if trust_height <= 0 {
+        bail!("--light-only requires a positive --trust-height");
+    }
     let primary = RpcClient::new(&rpc[0], RPC_TIMEOUT);
     let status = primary.status().map_err(|e| anyhow!("status: {e}"))?;
     if let Some(want) = chain_id
@@ -830,33 +843,13 @@ pub fn light_only(
             status.network
         );
     }
-    let trust_height = if trust_height > 0 {
-        trust_height
-    } else {
-        status.latest_block_height - 1000
-    };
-    let hash = if let Some(h) = trust_hash {
-        h
-    } else {
-        let (sh, _) = primary
-            .commit(Some(trust_height))
-            .map_err(|e| anyhow!("header {trust_height}: {e}"))?;
-        sh.header
-            .as_ref()
-            .and_then(Header::hash)
-            .unwrap_or_default()
-    };
     let provider = |r: &String| -> Arc<dyn light::Provider> {
         Arc::new(light::HttpProvider::with_client(
             status.network.clone(),
             RpcClient::new(r, RPC_TIMEOUT),
         ))
     };
-    let witnesses = if rpc.len() > 1 {
-        rpc[1..].iter().map(provider).collect()
-    } else {
-        vec![provider(&rpc[0])]
-    };
+    let witnesses: Vec<_> = witness_rpcs.into_iter().map(provider).collect();
     let client = |height: i64, hash: Vec<u8>, mode: light::Mode| {
         light::Client::new(
             status.network.clone(),

@@ -1,6 +1,7 @@
 //! Node identity: `node_key.json` and node IDs (port of `p2p/key.go`).
 
 use std::fmt;
+use std::io::Write as _;
 use std::path::Path;
 use std::str::FromStr;
 
@@ -221,12 +222,21 @@ impl NodeKey {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(path, self.to_json())?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(false);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
         }
+        let mut file = options.open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        file.set_len(0)?;
+        file.write_all(self.to_json().as_bytes())?;
         Ok(())
     }
 

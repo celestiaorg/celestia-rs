@@ -95,7 +95,7 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$(git rev-parse HEAD)" >/dev/null
             echo "::notice::created branch $BRANCH"
           fi
-          git clone --quiet --depth 1 --branch "$BRANCH" "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" state
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' clone --quiet --depth 1 --branch "$BRANCH" "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/release-channel-state"
       - name: Update the channels
         id: update
         env:
@@ -106,7 +106,7 @@ jobs:
           FORCE: ${{ inputs.force && '--force' || '' }}
         run: |
           set -euo pipefail
-          run() { python3 .github/scripts/release_channels.py --dir state --policy .github/release-channels.json "$@"; }
+          run() { python3 .github/scripts/release_channels.py --dir "$RUNNER_TEMP/release-channel-state" --policy .github/release-channels.json "$@"; }
           case $ACTION in
             promote)
               gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[]' | jq -s . >raw.json
@@ -139,12 +139,12 @@ jobs:
             echo
             echo "| channel | release |"
             echo "| --- | --- |"
-            for f in state/channels/*; do
+            for f in "$RUNNER_TEMP/release-channel-state"/channels/*; do
               [ -e "$f" ] && echo "| $(basename "$f") | $(cat "$f") |"
             done
           } >>"$GITHUB_STEP_SUMMARY"
       - name: Commit
-        working-directory: state
+        working-directory: ${{ runner.temp }}/release-channel-state
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -154,9 +154,9 @@ jobs:
             echo "no change"
             exit 0
           fi
-          message="channels: $(paste -sd ';' ../changes.txt)"
+          message="channels: $(paste -sd ';' "$GITHUB_WORKSPACE/changes.txt")"
           # Signed by GitHub, like the release PR's commit.
-          python3 ../.github/scripts/commit-signed-changes.py "$BRANCH" "${message:0:250}"
+          python3 "$GITHUB_WORKSPACE/.github/scripts/commit-signed-changes.py" "$BRANCH" "${message:0:250}"
       - name: Mark the mainnet release Latest
         # github.com/<repo>/releases/latest and `install.sh` without
         # --channel then give the release mainnet runs (release.yml marks
@@ -165,8 +165,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [ -f state/channels/mainnet ] || exit 0
-          tag=$(cat state/channels/mainnet)
+          [ -f "$RUNNER_TEMP/release-channel-state/channels/mainnet" ] || exit 0
+          tag=$(cat "$RUNNER_TEMP/release-channel-state/channels/mainnet")
           latest=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
           if [ "$latest" != "$tag" ]; then
             gh release edit "$tag" --latest >/dev/null || echo "::warning::could not mark $tag as the Latest release"

@@ -428,6 +428,27 @@ impl AddrBook {
         }
     }
 
+    /// Records an authenticated outbound dial without changing the bucket.
+    pub(crate) fn mark_connected(&self, addr: &NetAddress) {
+        let Some(id) = addr.id else { return };
+        let mut book = self.lock();
+        let Some(known) = book.addr_lookup.get(&id) else {
+            return;
+        };
+        if known.addr.dial_string() != addr.dial_string() {
+            // The address may have been replaced while this dial was in
+            // flight. Prefer the authenticated endpoint over an unverified one.
+            if !known.is_new() || known.last_success.is_some() {
+                return;
+            }
+            let source = known.src.clone();
+            Self::replace_address(&mut book, id, addr, &source);
+        }
+        if let Some(known) = book.addr_lookup.get_mut(&id) {
+            known.mark_good();
+        }
+    }
+
     /// `MarkAttempt`.
     pub fn mark_attempt(&self, addr: &NetAddress) {
         let Some(id) = addr.id else { return };
@@ -546,6 +567,13 @@ impl AddrBook {
     /// as [`Self::get_selection`].
     #[must_use]
     pub fn dial_selection(&self) -> Vec<NetAddress> {
+        let (mut preferred, exploratory) = self.dial_groups();
+        preferred.extend(exploratory);
+        preferred
+    }
+
+    /// Separates preferred peers from candidates whose range needs exploring.
+    pub(super) fn dial_groups(&self) -> (Vec<NetAddress>, Vec<NetAddress>) {
         let b = self.lock();
         let wanted = b.wanted_height;
         let mut first = Vec::new();
@@ -563,8 +591,7 @@ impl AddrBook {
         let mut rng = rand::rng();
         first.shuffle(&mut rng);
         rest.shuffle(&mut rng);
-        first.extend(rest);
-        first
+        (first, rest)
     }
 
     /// `GetSelectionWithBias`: a random selection biased toward new
@@ -1119,7 +1146,6 @@ mod tests {
     fn a_failing_address_is_replaced_by_a_new_one_for_the_same_peer() {
         let book = AddrBook::new(None, true);
         let src = addr(200, [8, 8, 8, 8]);
-        let id = NodeId([1; 20]);
         let first = addr(1, [1, 2, 3, 1]);
         let moved = addr(1, [1, 2, 3, 9]);
         book.add_address(&first, &src).unwrap();
@@ -1133,8 +1159,12 @@ mod tests {
         assert_eq!(book.size(), 1);
         let ka = book.known_addresses().pop().unwrap();
         assert_eq!(ka.attempts, 0);
-        // Worked once (old bucket): kept.
-        book.mark_good(&id);
+        // Worked once: kept even before promotion to an old bucket.
+        book.mark_connected(&moved);
+        let known = book.known_addresses().pop().unwrap();
+        assert!(known.is_new());
+        assert_eq!(known.attempts, 0);
+        assert!(known.last_success.is_some());
         book.mark_attempt(&moved);
         book.add_address(&first, &src).unwrap();
         assert_eq!(book.get_selection(), vec![moved]);
@@ -1158,6 +1188,10 @@ mod tests {
         assert_eq!(book.known_addresses().pop().unwrap().attempts, 0);
         book.add_address(&again, &src).unwrap();
         assert_eq!(book.get_selection(), vec![moved]);
+        // An in-flight dial that authenticates the original endpoint
+        // restores it in preference to an unverified replacement.
+        book.mark_connected(&first);
+        assert_eq!(book.get_selection(), vec![first]);
     }
 
     #[test]

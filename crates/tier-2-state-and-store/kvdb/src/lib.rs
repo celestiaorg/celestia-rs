@@ -367,8 +367,8 @@ pub struct RedbBackend {
     /// readers see the new state and redb can reclaim freed pages.
     reader: Mutex<Option<ReadTable>>,
     writes: AtomicU64,
-    /// A commit without durability has no durable commit after it yet.
-    unsynced: AtomicBool,
+    /// Tracks deferred commits and serializes updates with commit order.
+    unsynced: Mutex<bool>,
 }
 
 impl fmt::Debug for RedbBackend {
@@ -404,7 +404,7 @@ impl RedbBackend {
             options,
             reader: Mutex::new(None),
             writes: AtomicU64::new(0),
-            unsynced: AtomicBool::new(false),
+            unsynced: Mutex::new(false),
         })
     }
 
@@ -459,6 +459,7 @@ impl RedbBackend {
 impl RedbBackend {
     /// One write transaction; `sync` picks its durability.
     fn write_with(&self, batch: WriteBatch, sync: bool) -> Result<()> {
+        let mut unsynced = self.unsynced.lock().map_err(poisoned)?;
         let mut txn = self.db.begin_write().map_err(Error::new)?;
         txn.set_durability(if sync {
             redb::Durability::Immediate
@@ -482,7 +483,7 @@ impl RedbBackend {
         }
         txn.commit().map_err(Error::new)?;
         // A durable commit covers every earlier commit.
-        self.unsynced.store(!sync, Ordering::SeqCst);
+        *unsynced = !sync;
         // A reader can open a snapshot while the write transaction is in flight.
         // Invalidate it after publication so subsequent reads see the committed batch.
         *self.reader.lock().map_err(poisoned)? = None;
@@ -529,14 +530,15 @@ impl KvBackend for RedbBackend {
     fn sync(&self) -> Result<()> {
         // Nothing to do when every commit so far was durable; a deferred
         // write needs the durable commit even with `sync_writes`.
-        if !self.unsynced.load(Ordering::SeqCst) {
+        let mut unsynced = self.unsynced.lock().map_err(poisoned)?;
+        if !*unsynced {
             return Ok(());
         }
         *self.reader.lock().map_err(poisoned)? = None;
         let mut txn = self.db.begin_write().map_err(Error::new)?;
         txn.set_durability(redb::Durability::Immediate);
         txn.commit().map_err(Error::new)?;
-        self.unsynced.store(false, Ordering::SeqCst);
+        *unsynced = false;
         Ok(())
     }
 
@@ -982,6 +984,24 @@ mod tests {
             .count()
     }
 
+    /// Counts the blob files in `dir` once `done` holds for the count, or
+    /// after 10 s. `compact` returns before RocksDB has always deleted the
+    /// files it made obsolete: the purge can run on a background thread
+    /// after the manual compaction ends (seen on macOS CI, #891). The
+    /// files must still go: if they stay, the deadline passes and the
+    /// caller's assertion fails.
+    #[cfg(feature = "rocksdb")]
+    fn blob_files_after_purge(dir: &std::path::Path, done: impl Fn(usize) -> bool) -> usize {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let n = blob_files(dir);
+            if done(n) || std::time::Instant::now() >= deadline {
+                return n;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[cfg(feature = "rocksdb")]
     #[test]
     fn block_store_keeps_large_values_in_blob_files() {
@@ -1043,12 +1063,45 @@ mod tests {
         }
         db.write(batch).unwrap();
         db.compact().unwrap();
-        assert!(
-            blob_files(&path) < before,
-            "{} of {before} blob files left",
-            blob_files(&path)
-        );
+        let left = blob_files_after_purge(&path, |n| n < before);
+        assert!(left < before, "{left} of {before} blob files left");
         assert_eq!(db.get(b"P:7:15").unwrap(), Some(vec![7; 64 << 10]));
+    }
+
+    #[cfg(feature = "rocksdb")]
+    #[test]
+    fn blob_files_are_removed_when_pruning_keeps_commits() {
+        // Pruning keeps the commits (about 11 KiB with 100 validators) of
+        // the evidence window, and never deletes them later. If commits
+        // went to blob files, every blob file would keep a few live values
+        // and none could be removed.
+        const PART: usize = (64 << 10) + 256; // a block part with its proof
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bs");
+        let db =
+            RocksBackend::open(&path, rocks_options("blockstore", &DbOptions::default())).unwrap();
+        for h in 0..8u32 {
+            let mut batch = WriteBatch::new();
+            for i in 0..16u32 {
+                batch.put(format!("P:{h}:{i}").into_bytes(), vec![1; PART]);
+            }
+            batch.put(format!("C:{h}").into_bytes(), vec![2; 11 << 10]);
+            db.write(batch).unwrap();
+            db.compact().unwrap();
+        }
+        let before = blob_files(&path);
+        let mut batch = WriteBatch::new();
+        for h in 0..7u32 {
+            for i in 0..16u32 {
+                batch.delete(format!("P:{h}:{i}").into_bytes());
+            }
+        }
+        db.write(batch).unwrap();
+        db.compact().unwrap();
+        let left = blob_files_after_purge(&path, |n| n <= before / 2);
+        assert!(left <= before / 2, "{left} of {before} blob files left");
+        assert_eq!(db.get(b"C:0").unwrap(), Some(vec![2; 11 << 10]));
+        assert_eq!(db.get(b"P:7:15").unwrap(), Some(vec![1; PART]));
     }
 
     fn exercise(backend: &dyn KvBackend) {

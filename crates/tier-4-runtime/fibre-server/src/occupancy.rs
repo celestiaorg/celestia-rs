@@ -88,22 +88,47 @@ impl Occupancy {
     }
 }
 
+/// Releases an upload reservation unless a successful write commits it.
+pub(crate) struct StorageReservation {
+    occupancy: Arc<Occupancy>,
+    bytes: i64,
+}
+
+impl StorageReservation {
+    pub(crate) fn acquire(occupancy: &Arc<Occupancy>, bytes: i64) -> Option<Self> {
+        occupancy.reserve(bytes).then(|| Self {
+            occupancy: Arc::clone(occupancy),
+            bytes,
+        })
+    }
+
+    pub(crate) fn commit(mut self) {
+        self.bytes = 0;
+    }
+}
+
+impl Drop for StorageReservation {
+    fn drop(&mut self) {
+        self.occupancy.release(self.bytes);
+    }
+}
+
 type Owners = HashMap<Vec<u8>, Arc<Notify>>;
 
 /// Excludes concurrent uploads of identical promises (keyed by promise
 /// hash). Its mutex protects the owner map only and is never held while the
 /// owner stores or while a waiter waits.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct UploadCoordinator {
-    owners: Mutex<Owners>,
+    owners: Arc<Mutex<Owners>>,
 }
 
 /// Ownership of one promise hash in an [`UploadCoordinator`]. Dropping it
 /// releases the hash and wakes the waiting duplicates.
 #[derive(Debug)]
 #[must_use = "dropping the guard releases the upload at once"]
-pub struct UploadGuard<'a> {
-    coordinator: &'a UploadCoordinator,
+pub struct UploadGuard {
+    coordinator: UploadCoordinator,
     key: Vec<u8>,
     done: Arc<Notify>,
 }
@@ -118,7 +143,7 @@ impl UploadCoordinator {
     /// Waits until no other upload owns `promise_hash`, then takes
     /// ownership. Dropping the returned future (the request was cancelled)
     /// gives up waiting without affecting the current owner.
-    pub async fn acquire(&self, promise_hash: &[u8]) -> UploadGuard<'_> {
+    pub async fn acquire(&self, promise_hash: &[u8]) -> UploadGuard {
         loop {
             let pending = {
                 let mut owners = self.lock();
@@ -128,7 +153,7 @@ impl UploadCoordinator {
                     let done = Arc::new(Notify::new());
                     owners.insert(promise_hash.to_vec(), Arc::clone(&done));
                     return UploadGuard {
-                        coordinator: self,
+                        coordinator: self.clone(),
                         key: promise_hash.to_vec(),
                         done,
                     };
@@ -161,7 +186,7 @@ impl UploadCoordinator {
     }
 }
 
-impl Drop for UploadGuard<'_> {
+impl Drop for UploadGuard {
     fn drop(&mut self) {
         let mut owners = self.coordinator.lock();
         if owners

@@ -349,6 +349,32 @@ async fn download_rejections_and_transport_errors() {
         "grpc: error unmarshalling request: fibre-proto codec: download request exceeds 1024 bytes"
     );
 
+    // A small first message does not lift the limit for the rest of the
+    // stream: tonic decodes every message of a unary call, and a trailing
+    // one over the download limit is refused before it is buffered.
+    let mut grpc = tonic::client::Grpc::new(ch.clone())
+        .max_decoding_message_size(usize::MAX)
+        .max_encoding_message_size(usize::MAX);
+    grpc.ready().await.unwrap();
+    let requests = futures_util::stream::iter([
+        DownloadShardRequest {
+            blob_id: blob_id(f, 0),
+        },
+        DownloadShardRequest {
+            blob_id: vec![0; 1 << 20],
+        },
+    ]);
+    let err = grpc
+        .client_streaming(
+            tonic::Request::new(requests),
+            http::uri::PathAndQuery::from_static(DOWNLOAD),
+            tonic::codec::ProstCodec::<DownloadShardRequest, DownloadShardResponse>::default(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::ResourceExhausted, "{err:?}");
+    assert!(err.message().ends_with(" vs. 1024)"), "{}", err.message());
+
     // Unknown method and service.
     let err = unary::<_, DownloadShardResponse>(
         &ch,

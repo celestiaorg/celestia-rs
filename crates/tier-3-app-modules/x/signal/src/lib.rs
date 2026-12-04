@@ -344,6 +344,12 @@ pub fn try_upgrade(
         .to_i64()
         .ok_or_else(|| sdk::error::sdk::logic("threshold overflows int64"))?;
     if let Some(version) = tally_voting_power(ctx, staking, threshold)? {
+        // Not a bug: for app versions 4 to 11 `current_version` is the block
+        // header's app version, which is always 0, so a tally for the running
+        // (or a lower) version is accepted and stored as pending. That is
+        // what the matching Go releases do. Comparing with the consensus
+        // app version here would change tx results and the app hash for
+        // those versions (rejected fix: celestiaorg/celestia-rs#876).
         let current_app = current_version(ctx);
         if version <= current_app {
             return Err(errors::invalid_upgrade_version().wrap(format!(
@@ -404,6 +410,10 @@ pub fn upgrade_to_apply(ctx: &mut Context<'_>, current: u64) -> Result<Option<Up
     if upgrade.app_version > current {
         return Ok(Some(upgrade));
     }
+    // Not a bug: before CONSENSUS_APP_VERSION_FROM, Go leaves a reached,
+    // non-raising upgrade pending, so it is left pending here too. Deleting
+    // it for those versions would diverge from Go's state (rejected fix:
+    // celestiaorg/celestia-rs#876).
     if sdk::version::executing(current) >= CONSENSUS_APP_VERSION_FROM {
         reset_tally(ctx)?;
     }

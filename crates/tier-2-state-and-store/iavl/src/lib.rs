@@ -492,6 +492,25 @@ impl Tree {
         })
     }
 
+    /// A detached read-only tree that holds only the requested version.
+    pub fn snapshot_at(&self, version: Version) -> Result<Tree> {
+        let root = self
+            .versions
+            .get(&version)
+            .ok_or(Error::VersionNotFound { version })?
+            .clone();
+        Ok(Tree {
+            ndb: self.ndb.clone(),
+            initial_version: self.initial_version,
+            version,
+            root: root.clone(),
+            dirty: false,
+            orphans: Vec::new(),
+            versions: BTreeMap::from([(version, root)]),
+            v019_first_nodes: false,
+        })
+    }
+
     /// Export committed `version` as IAVL export nodes in post-order.
     pub fn export(&self, version: Version) -> Result<Exporter> {
         self.get_immutable(version)?.export()

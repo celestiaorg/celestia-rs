@@ -763,6 +763,13 @@ impl Client {
             }
             verified = interim;
         }
+        // The caller stores its original target. Check that it matches the
+        // target authenticated by the backward walk.
+        if verified.hash() != new_header.hash() {
+            return Err(Error::msg(
+                "target header changed during backward verification",
+            ));
+        }
         Ok(())
     }
 

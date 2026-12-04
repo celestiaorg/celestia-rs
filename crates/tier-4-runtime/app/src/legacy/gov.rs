@@ -313,7 +313,7 @@ fn validate_content(content: &Any) -> Result<()> {
         if title.trim().is_empty() {
             return Err(gerr::invalid_proposal_content().wrap("proposal title cannot be blank"));
         }
-        if title.len() > MAX_TITLE_LENGTH {
+        if gostr::go_len(title) > MAX_TITLE_LENGTH {
             return Err(gerr::invalid_proposal_content().wrap(format!(
                 "proposal title is longer than max length of {MAX_TITLE_LENGTH}"
             )));
@@ -323,7 +323,7 @@ fn validate_content(content: &Any) -> Result<()> {
                 gerr::invalid_proposal_content().wrap("proposal description cannot be blank")
             );
         }
-        if description.len() > MAX_DESCRIPTION_LENGTH {
+        if gostr::go_len(description) > MAX_DESCRIPTION_LENGTH {
             return Err(gerr::invalid_proposal_content().wrap(format!(
                 "proposal description is longer than max length of {MAX_DESCRIPTION_LENGTH}"
             )));
@@ -525,9 +525,10 @@ pub fn validate_basic(msg: &Any) -> Option<Result<()>> {
 // ---- keeper ---------------------------------------------------------------
 
 fn assert_metadata_length(metadata: &str) -> Result<()> {
-    if !metadata.is_empty() && metadata.len() > MAX_METADATA_LEN {
+    let metadata_len = gostr::go_len(metadata);
+    if metadata_len > MAX_METADATA_LEN {
         return Err(
-            gerr::metadata_too_long().wrap(format!("got metadata with length {}", metadata.len()))
+            gerr::metadata_too_long().wrap(format!("got metadata with length {metadata_len}"))
         );
     }
     Ok(())

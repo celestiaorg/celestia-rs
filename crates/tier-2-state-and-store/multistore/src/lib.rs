@@ -1002,7 +1002,7 @@ impl Store {
         for (name, store) in &self.stores {
             let tree = store.tree();
             let view = if tree.version_exists(version) {
-                tree.at_version(version)?
+                tree.snapshot_at(version)?
             } else if info.store_info(name).is_some() {
                 return Err(Error::VersionNotFound { version });
             } else {
@@ -1010,13 +1010,17 @@ impl Store {
             };
             stores.insert(name.clone(), KvStore::from_tree(view));
         }
+        let mut history = BTreeMap::new();
+        if self.db.is_none() {
+            history.insert(version, info.clone());
+        }
         Ok(Store {
             initial_version: self.initial_version,
             version,
             stores,
             memory_stores: self.memory_stores.clone(),
             last_commit_info: Some(info),
-            history: BTreeMap::new(),
+            history,
             db: self.db.clone(),
             cache: Arc::clone(&self.cache),
             pruning: PruningOptions::nothing(),
@@ -1922,6 +1926,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn detached_in_memory_view_can_export_its_version() -> Result<()> {
+        let mut store = Store::new();
+        store.mount_store("acc", StoreKind::Iavl)?;
+        store.get_store_mut("acc")?.set(vec![1], vec![2])?;
+        let committed = store.commit()?;
+        let view = store.view_at(committed.version)?;
+        let mut stores = view.export(committed.version)?;
+        let (name, mut nodes) = stores.pop().expect("one exported store");
+        assert_eq!(name, "acc");
+        assert_eq!(nodes.next().transpose()?.expect("one node").value, vec![2]);
+        Ok(())
+    }
+
     /// Go `pruning.Manager.HandleSnapshotHeight`: a height being
     /// snapshotted is not pruned until the snapshot is done. Here the
     /// snapshot holds a [`VersionPin`]; pruning skips pinned versions and
@@ -1948,6 +1966,7 @@ mod tests {
         let pin = store.pin_version(2);
         // The snapshot reads a detached view of version 2 while commits go on.
         let view = store.view_at(2)?;
+        assert_eq!(view.available_versions(), vec![2]);
         for i in 3..8 {
             commit(&mut store, i)?;
         }

@@ -51,8 +51,13 @@ pub struct RocksOptions {
     pub direct_io_for_flush_and_compaction: bool,
 }
 
-/// Smallest value [`RocksOptions::blob_files`] moves to a blob file.
-pub const MIN_BLOB_SIZE: u64 = 4096;
+/// Smallest value [`RocksOptions::blob_files`] moves to a blob file: a
+/// full block part (64 KiB of block data plus its proof). Smaller values,
+/// commits among them, stay in the LSM tree. Block pruning keeps the
+/// commits of the evidence window and never deletes them later; in blob
+/// files they kept every file alive, so no blob file was ever removed (a
+/// mainnet node filled 523 GB, 95% of it garbage, in 14 hours).
+pub const MIN_BLOB_SIZE: u64 = 64 << 10;
 
 impl Default for RocksOptions {
     fn default() -> Self {
@@ -159,6 +164,12 @@ impl RocksBackend {
             opts.set_min_blob_size(MIN_BLOB_SIZE);
             // block data (blobs, signatures) does not compress
             opts.set_blob_compression_type(DBCompressionType::None);
+            // Blob GC is off on purpose. Retained commits are smaller than
+            // MIN_BLOB_SIZE, so they never share a blob file with pruned
+            // block parts, and pruning frees whole files oldest first
+            // (test `blob_files_are_removed_when_pruning_keeps_commits`).
+            // GC would only add compaction work (rejected fix:
+            // celestiaorg/celestia-rs#857).
         }
         opts.set_use_direct_io_for_flush_and_compaction(direct_io);
         let db = Arc::new(DB::open(&opts, &path).map_err(Error::new)?);

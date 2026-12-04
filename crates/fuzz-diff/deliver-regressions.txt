@@ -248,3 +248,9 @@ v9-authz-feegrant 82 0 17377 DELIVER_UPGRADE_RESTART_REQUIRE=1 GO_APPD_NEXT=v10
 # preserve a live allowance before automatic EndBlock cleanup.
 authz-feegrant 4 0 17386 DELIVER_TIME_JUMP_AT=3 DELIVER_TIME_JUMP_SECONDS=31536000 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/feegrant-prune.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/feegrant-prune.expected.json
 v9-authz-feegrant 4 0 17386 DELIVER_TIME_JUMP_AT=3 DELIVER_TIME_JUMP_SECONDS=31536000 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/feegrant-prune.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/feegrant-prune.expected.json
+# ibc-go's `RecoverClient` height check names both latest heights; a passed
+# `MsgRecoverClient` proposal stores the text as `failed_reason`: app-hash split (#884).
+ibc-upgrades 300 8 93031 DELIVER_IBC=1 DELIVER_GOVPASS=1 DELIVER_GOV_REQUIRE=/ibc.applications.interchain_accounts.host.v1.MsgUpdateParams
+# One passed proposal per gov-routable handler that fails once executed: every
+# handler's error text reaches state as `failed_reason` (#886).
+v9-ibc 200 8 1 DELIVER_IBC=1 DELIVER_GOVPASS=1 DELIVER_GOV_FAIL_REQUIRE=/cosmos.bank.v1beta1.MsgSend,/cosmos.authz.v1beta1.MsgExec,/cosmos.feegrant.v1beta1.MsgRevokeAllowance,/cosmos.staking.v1beta1.MsgDelegate,/cosmos.gov.v1.MsgCancelProposal,/ibc.core.client.v1.MsgUpgradeClient,/ibc.core.connection.v1.MsgConnectionOpenInit,/ibc.core.channel.v1.MsgChannelOpenInit,/ibc.applications.transfer.v1.MsgTransfer,/ibc.applications.interchain_accounts.host.v1.MsgModuleQuerySafe

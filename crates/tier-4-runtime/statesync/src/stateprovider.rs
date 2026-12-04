@@ -148,6 +148,37 @@ impl LightClientStateProvider {
         self
     }
 
+    /// Checks that the seen commit matches the already verified successor.
+    pub fn verify_commit_link(&self, commit: &Commit) -> light::Result<()> {
+        let successor_height = commit
+            .height
+            .checked_add(1)
+            .ok_or_else(|| light::Error::msg("commit height overflow"))?;
+        let lc = self.lock();
+        let successor = lc.trusted_light_block(successor_height)?;
+        let header = successor
+            .header()
+            .ok_or_else(|| light::Error::msg("missing successor header"))?;
+        if commit.block_id != header.last_block_id || commit.hash() != header.last_commit_hash {
+            return Err(light::Error::msg(
+                "commit does not match the successor header",
+            ));
+        }
+        let block = lc.trusted_light_block(commit.height)?;
+        let validators = block
+            .validator_set
+            .as_ref()
+            .ok_or_else(|| light::Error::msg("missing commit validator set"))?;
+        ctypes::verify_commit_light(
+            lc.chain_id(),
+            validators,
+            &header.last_block_id,
+            commit.height,
+            commit,
+        )
+        .map_err(light::Error::Types)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Client> {
         self.lc
             .lock()

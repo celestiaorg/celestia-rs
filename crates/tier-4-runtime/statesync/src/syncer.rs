@@ -497,6 +497,7 @@ impl Syncer {
                 // `fmt.Errorf("failed to fetch chunk: %w", errTimeout)`:
                 // SyncAny matches it with errors.Is
                 Err(ChunkError::Timeout) => return Err(SyncError::Timeout),
+                Err(ChunkError::BudgetExceeded) => return Err(SyncError::RejectSnapshot),
                 Err(e) => return Err(SyncError::Msg(format!("failed to fetch chunk: {e}"))),
             };
             let resp = self
@@ -614,6 +615,9 @@ fn fetch_chunks(
     let mut next = true;
     let mut index = 0;
     loop {
+        if chunks.budget_exceeded() {
+            return;
+        }
         if cancel.load(Ordering::SeqCst) {
             return;
         }

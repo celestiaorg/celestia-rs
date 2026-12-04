@@ -47,6 +47,7 @@ impl Proposals {
         &mut self,
         events: &[abci::Event],
         executed: &mut BTreeMap<String, u64>,
+        failed: &mut BTreeMap<String, u64>,
         failure_type: Option<&str>,
         failure_marker: Option<&str>,
     ) -> u64 {
@@ -83,10 +84,20 @@ impl Proposals {
             }
             // Failed handler executions roll the whole proposal back.
             // Rejected / expired proposals never execute their payloads.
-            if result == Some("proposal_passed") {
-                for t in messages {
-                    *executed.entry(t).or_default() += 1;
+            match result {
+                Some("proposal_passed") => {
+                    for t in messages {
+                        *executed.entry(t).or_default() += 1;
+                    }
                 }
+                // Gov stops at the first failing message, so only a
+                // single-message proposal attributes the failure.
+                Some("proposal_failed") if messages.len() == 1 => {
+                    for t in messages {
+                        *failed.entry(t).or_default() += 1;
+                    }
+                }
+                _ => {}
             }
         }
         failure_matches
@@ -179,11 +190,38 @@ mod tests {
             p.completed(
                 &[failed_evidence, failed_bank],
                 &mut BTreeMap::new(),
+                &mut BTreeMap::new(),
                 Some("/evidence"),
                 Some("+0000")
             ),
             1
         );
+    }
+
+    #[test]
+    fn failed_coverage_counts_only_single_message_proposals() {
+        let mut p = Proposals::default();
+        p.remember(
+            &[proposal(&["/bank", "/transfer"]), proposal(&["/feegrant"])],
+            &[
+                event("submit_proposal", 1, ""),
+                event("submit_proposal", 2, ""),
+            ],
+        );
+        let mut failed = BTreeMap::new();
+        p.completed(
+            &[
+                event("active_proposal", 1, "proposal_failed"),
+                event("active_proposal", 2, "proposal_failed"),
+            ],
+            &mut BTreeMap::new(),
+            &mut failed,
+            None,
+            None,
+        );
+        // Gov stops at the first failing message: which one failed in a
+        // multi-message proposal is ambiguous.
+        assert_eq!(failed, BTreeMap::from([("/feegrant".into(), 1)]));
     }
 
     #[test]
@@ -206,12 +244,12 @@ mod tests {
             event("active_proposal", 7, "proposal_passed"),
             event("active_proposal", 8, "proposal_failed"),
         ];
-        p.completed(&events, &mut executed, None, None);
+        p.completed(&events, &mut executed, &mut BTreeMap::new(), None, None);
         assert_eq!(
             executed,
             BTreeMap::from([("/params".into(), 2), ("/bank".into(), 1)])
         );
-        p.completed(&events, &mut executed, None, None);
+        p.completed(&events, &mut executed, &mut BTreeMap::new(), None, None);
         assert_eq!(executed["/params"], 2);
         assert!(p.pending.is_empty());
     }
@@ -225,13 +263,20 @@ mod tests {
             let mut p = Proposals::default();
             let mut executed = BTreeMap::new();
             p.remember(&[proposal(&["/no"])], &[event("submit_proposal", 1, "")]);
-            p.completed(&[event(kind, 1, result)], &mut executed, None, None);
+            p.completed(
+                &[event(kind, 1, result)],
+                &mut executed,
+                &mut BTreeMap::new(),
+                None,
+                None,
+            );
             assert!(executed.is_empty());
             assert!(p.pending.is_empty());
             p.remember(&[proposal(&["/unknown"])], &[]);
             p.completed(
                 &[event("active_proposal", 2, "proposal_passed")],
                 &mut executed,
+                &mut BTreeMap::new(),
                 None,
                 None,
             );
@@ -254,6 +299,7 @@ mod tests {
 
         p.completed(
             &[event("active_proposal", 7, "proposal_rejected")],
+            &mut BTreeMap::new(),
             &mut BTreeMap::new(),
             None,
             None,
