@@ -1271,10 +1271,10 @@ RPC=https://<archive-rpc>[,<witness-rpc>] TRUST_HASH=<header hash at H> \
   scripts/mainnet-snapshot-follow.sh <snapshot-dir> <H> [stop-height]
 ```
 
-The RPC servers must still hold height `H` (archive nodes for old
-heights). The script sets a long `--trust-period-hours`, because the light
-client measures the trusting period from now and an old header is years
-old; the trust itself comes from `TRUST_HASH` (or the primary's header).
+The RPC servers must still hold height `H`. Supply an independently verified
+`TRUST_HASH`. The wrapper uses the normal 336-hour trusting period. Set
+`TRUST_PERIOD_HOURS` explicitly for archival runs where you can still trust
+the historical validator set to authenticate successor headers.
 With a height, `follow` verifies the light-client data at `H` (validator
 sets, consensus params, commit, header `H+1`'s app hash) before it reads
 the snapshot. Run the script with an empty snapshot directory to check

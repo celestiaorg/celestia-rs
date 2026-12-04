@@ -33,7 +33,8 @@ exit "$MOCK_STATUS"
     def invoke(self, mode, stop, record="", status=0, peers=None):
         env = dict(os.environ, RUST_LOG="warn", CELESTIA_RS_BIN=str(self.binary),
                    CELESTIA_RS_HOME=str(self.home),
-                   RPC="http://localhost", MOCK_RECORD=record, MOCK_STATUS=str(status))
+                   RPC="http://localhost", TRUST_HASH="a" * 64, TRUST_PERIOD_HOURS="336",
+                   MOCK_RECORD=record, MOCK_STATUS=str(status))
         if peers is None:
             env.pop("ARCHIVE_PEERS", None)
         else:
@@ -54,6 +55,8 @@ exit "$MOCK_STATUS"
                 result = self.invoke("follow", "008", "INFO celestia_rs::follow: " + record)
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertEqual((self.home / "settings").read_text().strip(), "info plain")
+                args = (self.home / "arguments").read_text().splitlines()
+                self.assertEqual(args[args.index("--trust-period-hours") + 1], "336")
 
     def test_block_sync(self):
         for record, expected, height in [

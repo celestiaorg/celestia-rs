@@ -15,8 +15,8 @@
 #   RPC              required: comma-separated RPC servers that still hold
 #                    <height> (archive nodes for old heights); the first is
 #                    the primary, the others witness the light client.
-#   TRUST_HASH       hash of header <height> from a source you trust (hex);
-#                    without it the primary's header is trusted.
+#   TRUST_HASH       required: independently trusted hash of header <height> (hex).
+#   TRUST_PERIOD_HOURS optional explicit archival override; the default is 336.
 #   CELESTIA_RS_BIN  binary (default: celestia-rs on PATH)
 #   CELESTIA_RS_HOME node home (default: ~/.celestia-rs/mainnet-snapshot-<height>)
 #   SNAPSHOT_INTERVAL write a snapshot to <home>/data/snapshots every N
@@ -40,6 +40,9 @@ STOP=${3:-0}
 BIN=${CELESTIA_RS_BIN:-celestia-rs}
 HOME_DIR=${CELESTIA_RS_HOME:-$HOME/.celestia-rs/mainnet-snapshot-$HEIGHT}
 [[ -n ${RPC:-} ]] || { echo "set RPC to archive RPC servers holding height $HEIGHT" >&2; exit 2; }
+[[ ${TRUST_HASH:-} =~ ^[0-9A-Fa-f]{64}$ ]] || { echo "set TRUST_HASH to the independently verified header hash" >&2; exit 2; }
+trust_hours=${TRUST_PERIOD_HOURS:-336}
+[[ $trust_hours =~ ^[1-9][0-9]{0,5}$ ]] || { echo "invalid TRUST_PERIOD_HOURS" >&2; exit 2; }
 [[ $HEIGHT =~ ^[0-9]+$ && $STOP =~ ^[0-9]+$ ]] || { echo "heights must be numbers" >&2; exit 2; }
 # Without the snapshot the run still verifies the light-client data at
 # <height> over RPC and then stops at the missing snapshot: a check of the
@@ -51,16 +54,11 @@ ulimit -n 65536 2>/dev/null || echo "warning: could not raise the open-files lim
 mkdir -p "$HOME_DIR/logs"
 log=$HOME_DIR/logs/follow-$(date -u +%Y%m%dT%H%M%SZ).log
 echo "logging to $log"
-# The light client measures its trusting period from now; the header at
-# an old snapshot height is years old, so the period covers it. The trust
-# comes from --trust-hash (or the primary) at the snapshot height, not
-# from the period.
 args=(follow --home "$HOME_DIR" --chain-id celestia --rpc "$RPC"
-  --snapshot "$SNAP" --snapshot-height "$HEIGHT"
-  --trust-period-hours 200000 --stop-at-height "$STOP"
+  --snapshot "$SNAP" --snapshot-height "$HEIGHT" --trust-hash "$TRUST_HASH"
+  --trust-period-hours "$trust_hours" --stop-at-height "$STOP"
   --snapshot-interval "${SNAPSHOT_INTERVAL:-0}" --snapshot-keep-recent "${SNAPSHOT_KEEP:-0}"
   --db-cache-mib "${DB_CACHE_MIB:-4096}")
-[[ -n ${TRUST_HASH:-} ]] && args+=(--trust-hash "$TRUST_HASH")
 # A restarted run resumes from the home's state (the snapshot is used on
 # the first start only).
 command=("$BIN" "${args[@]}")
