@@ -1398,16 +1398,16 @@ TO=16000000   # target height
 #    Headers come from archive RPC servers in pages of 20.
 celestia-rs hybrid-sync headers --home "$H" --rpc "$RPC_A,$RPC_B" \
   --trust-height "$TRUST_HEIGHT" --trust-hash "$TRUST_HASH" \
-  --to "$TO" --out "$H/expected.tsv.zst"
+  --to "$((TO + 1))" --out "$H/expected.tsv.zst"
 
 # 2. Replay the bundle. Every height must match expected.tsv; a height
 #    that does not match is not written. Run it again to resume.
 celestia-rs hybrid-sync apply --home "$H" --changesets /srv/changesets \
   --expected "$H/expected.tsv.zst" --to "$TO"
 
-# 3. Write the CometBFT state at TO. The light client takes header TO's
-#    hash from expected.tsv and verifies the validator sets and commit
-#    from the RPC servers. Then block sync from TO+1.
+# 3. Write the CometBFT state at TO. The light client pins header TO+2
+#    from expected.tsv and verifies the earlier headers by hash.
+#    Then block sync from TO+1.
 celestia-rs hybrid-sync bootstrap --home "$H" --rpc "$RPC_A,$RPC_B" \
   --expected "$H/expected.tsv.zst"
 celestia-rs start --home "$H"

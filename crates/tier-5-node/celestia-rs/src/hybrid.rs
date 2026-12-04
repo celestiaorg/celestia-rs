@@ -551,9 +551,8 @@ pub enum BootstrapTrust {
         /// Trusting period (ns).
         period: i64,
     },
-    /// The `expected.tsv` that `apply` checked against: its hash-chain
-    /// verified hash of header `H` is the trust root at the application's
-    /// height `H`, so no trusting period applies (celestia-app's `fsboot`).
+    /// The `expected.tsv` that `apply` checked against. Its authenticated
+    /// header at H+2 anchors backward verification of all bootstrap headers.
     Expected(PathBuf),
 }
 
@@ -568,13 +567,7 @@ pub struct BootstrapOptions {
     pub trust: BootstrapTrust,
 }
 
-/// A light client trusting period for a trust root the hash chain
-/// authenticates: 100 years.
-const NO_TRUSTING_PERIOD: i64 = 100 * 365 * 24 * 3600 * 1_000_000_000;
-
-/// The trust root at `height` from a verified `expected.tsv` (row
-/// `height - 1` holds the hash of header `height`), after checking the
-/// application's app hash against row `height`.
+/// Pin the newest header required by bootstrap, H+2, using row H+1.
 fn expected_trust(
     path: &Path,
     chain_id: &str,
@@ -583,11 +576,6 @@ fn expected_trust(
 ) -> anyhow::Result<light::TrustOptions> {
     let mut r =
         expected::Reader::open(path, chain_id).with_context(|| format!("{}", path.display()))?;
-    let hash = r
-        .row(height - 1)?
-        .ok_or_else(|| anyhow!("expected.tsv has no row {}", height - 1))?
-        .next_header_hash
-        .clone();
     let want = r.app_hash(height)?.ok_or_else(|| {
         anyhow!("expected.tsv has no row {height}: it does not cover the application's height")
     })?;
@@ -598,14 +586,24 @@ fn expected_trust(
             hex::encode_upper(&want)
         );
     }
+    let anchor = height.checked_add(2).context("bootstrap height overflow")?;
+    let row = r.row(anchor - 1)?.ok_or_else(|| {
+        anyhow!(
+            "expected.tsv must cover state after height {} to authenticate bootstrap header {anchor}",
+            anchor - 1
+        )
+    })?;
+    let hash = row.next_header_hash.clone();
     tracing::info!(
-        height,
+        height = anchor,
         hash = %hex::encode_upper(&hash),
-        "trust root: header {height} from expected.tsv"
+        "trust root from expected.tsv"
     );
     Ok(light::TrustOptions {
-        period: NO_TRUSTING_PERIOD,
-        height,
+        // The light client requires a positive period. All bootstrap
+        // requests are for the pinned height or earlier.
+        period: 1,
+        height: anchor,
         hash,
     })
 }
@@ -668,6 +666,10 @@ pub fn bootstrap(opts: &BootstrapOptions, app_opts: app::AppOptions) -> anyhow::
         .map_err(|e| anyhow!("app hash at {h}: {e}"))?;
     let state = sp.state(h).map_err(|e| anyhow!("state at {h}: {e}"))?;
     let commit = sp.commit(h).map_err(|e| anyhow!("commit at {h}: {e}"))?;
+    if matches!(&opts.trust, BootstrapTrust::Expected(_)) {
+        sp.verify_commit_link(&commit)
+            .map_err(|e| anyhow!("commit at {h}: {e}"))?;
+    }
     if info.last_block_app_hash != app_hash {
         bail!(
             "the application's app hash at {height} is {}, but the verified header {} says {}",
