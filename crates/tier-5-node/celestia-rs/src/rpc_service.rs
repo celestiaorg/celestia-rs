@@ -6,6 +6,10 @@
 //! (`[tx_index] indexer = "kv"`) and the event bus fed by the block
 //! executor and consensus.
 
+mod rest_listener;
+
+pub use rest_listener::RestLimits;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,6 +40,8 @@ pub struct RpcSettings {
     pub app_grpc_limits: api_server::GrpcLimits,
     /// `app.toml [api] address` (empty = disabled).
     pub app_api: String,
+    /// `app.toml [api]` connection, body and timeout limits.
+    pub app_api_limits: RestLimits,
 }
 
 fn toml_file(path: &Path) -> anyhow::Result<toml::Table> {
@@ -163,6 +169,21 @@ fn grpc_limits(app: &toml::Table) -> anyhow::Result<api_server::GrpcLimits> {
     })
 }
 
+fn rest_limits(app: &toml::Table) -> RestLimits {
+    let defaults = RestLimits::default();
+    let integer = |key| get_int(app, "api", key).and_then(|v| u64::try_from(v).ok());
+    RestLimits {
+        connections: integer("max-open-connections")
+            .and_then(|limit| usize::try_from(limit).ok())
+            .unwrap_or(defaults.connections),
+        read: integer("rpc-read-timeout").map_or(defaults.read, std::time::Duration::from_secs),
+        write: integer("rpc-write-timeout").map_or(defaults.write, std::time::Duration::from_secs),
+        body_bytes: integer("rpc-max-body-bytes")
+            .and_then(|limit| usize::try_from(limit).ok().filter(|&bytes| bytes > 0))
+            .unwrap_or(defaults.body_bytes),
+    }
+}
+
 impl RpcSettings {
     /// Reads a node home's configuration (missing files: defaults).
     pub fn load(home: &Path) -> anyhow::Result<Self> {
@@ -244,9 +265,11 @@ impl RpcSettings {
                 .unwrap_or(section == "grpc")
         };
         let app_grpc_limits = grpc_limits(&app)?;
+        let app_api_limits = rest_limits(&app);
         Ok(Self {
             rpc,
             app_grpc_limits,
+            app_api_limits,
             moniker: cfg
                 .get("moniker")
                 .and_then(toml::Value::as_str)
@@ -1044,8 +1067,9 @@ impl Rpc {
         if !self.settings.app_api.is_empty()
             && let Some(listener) = bind("REST API", &self.settings.app_api)
         {
+            let limits = self.settings.app_api_limits;
             rt.spawn(async move {
-                if let Err(e) = api_server::serve_rest_on(listener, abci).await {
+                if let Err(e) = rest_listener::serve(listener, abci, limits).await {
                     tracing::error!(error = %e, "REST API failed");
                 }
             });
