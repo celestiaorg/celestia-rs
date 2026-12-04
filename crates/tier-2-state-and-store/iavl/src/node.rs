@@ -98,7 +98,9 @@ impl Remembered {
     /// alive (diagnostics: memory kept by remembered links).
     pub fn holds_dead(&self) -> Option<*const Node> {
         let weak = self.0.lock().ok()?;
-        (weak.strong_count() == 0 && weak.weak_count() > 0).then(|| weak.as_ptr())
+        // weak_count() becomes zero when the last strong reference goes
+        // away, even though this Weak still retains the allocation.
+        (weak.strong_count() == 0 && !Weak::ptr_eq(&weak, &Weak::new())).then(|| weak.as_ptr())
     }
 }
 
