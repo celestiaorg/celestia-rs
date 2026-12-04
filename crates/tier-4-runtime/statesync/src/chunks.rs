@@ -2,7 +2,7 @@
 //! temporary directory, handed out to fetchers, returned in order to the
 //! applier and can be retried, discarded or rejected by sender.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
@@ -72,8 +72,8 @@ struct Inner {
     bytes: u64,
     over_budget: bool,
     senders: HashMap<u32, String>,
-    allocated: HashSet<u32>,
-    returned: HashSet<u32>,
+    to_allocate: BTreeSet<u32>,
+    to_return: BTreeSet<u32>,
 }
 
 /// `chunkQueue`.
@@ -125,8 +125,8 @@ impl ChunkQueue {
                 bytes: 0,
                 over_budget: false,
                 senders: HashMap::new(),
-                allocated: HashSet::new(),
-                returned: HashSet::new(),
+                to_allocate: (0..snapshot.chunks).collect(),
+                to_return: (0..snapshot.chunks).collect(),
             }),
             cond: Condvar::new(),
             chunk_timeout: CHUNK_TIMEOUT,
@@ -208,18 +208,10 @@ impl ChunkQueue {
     /// `Allocate`: the next unallocated chunk index, or `Done`.
     pub fn allocate(&self) -> Result<u32, ChunkError> {
         let mut q = self.lock();
-        let Some(chunks) = q.snapshot.as_ref().map(|s| s.chunks) else {
-            return Err(ChunkError::Done);
-        };
-        if u32::try_from(q.allocated.len()).unwrap_or(u32::MAX) >= chunks {
+        if q.snapshot.is_none() {
             return Err(ChunkError::Done);
         }
-        for i in 0..chunks {
-            if q.allocated.insert(i) {
-                return Ok(i);
-            }
-        }
-        Err(ChunkError::Done)
+        q.to_allocate.pop_first().ok_or(ChunkError::Done)
     }
 
     /// `Close`: wakes all waiters and removes the temporary files.
@@ -257,8 +249,8 @@ impl ChunkQueue {
             .map_err(|e| ChunkError::Msg(format!("failed to remove chunk {index}: {e}")))?;
         q.bytes = q.bytes.saturating_sub(bytes);
         q.files.remove(&index);
-        q.returned.remove(&index);
-        q.allocated.remove(&index);
+        q.to_return.insert(index);
+        q.to_allocate.insert(index);
         Ok(())
     }
 
@@ -268,7 +260,7 @@ impl ChunkQueue {
         let indexes: Vec<u32> = q
             .senders
             .iter()
-            .filter(|(i, s)| s.as_str() == peer_id && !q.returned.contains(i))
+            .filter(|(i, s)| s.as_str() == peer_id && q.to_return.contains(i))
             .map(|(i, _)| *i)
             .collect();
         for index in indexes {
@@ -307,12 +299,10 @@ impl ChunkQueue {
     }
 
     fn next_up(q: &Inner) -> Result<u32, ChunkError> {
-        let Some(s) = &q.snapshot else {
+        if q.snapshot.is_none() {
             return Err(ChunkError::Done);
-        };
-        (0..s.chunks)
-            .find(|i| !q.returned.contains(i))
-            .ok_or(ChunkError::Done)
+        }
+        q.to_return.first().copied().ok_or(ChunkError::Done)
     }
 
     /// `Next`: the next chunk in order, blocking until it arrives (up to
@@ -329,7 +319,7 @@ impl ChunkQueue {
         }
         let index = Self::next_up(&q)?;
         if let Some(c) = Self::load(&q, index)? {
-            q.returned.insert(index);
+            q.to_return.remove(&index);
             return Ok(c);
         }
         drop(q);
@@ -342,18 +332,24 @@ impl ChunkQueue {
         let mut q = self.lock();
         let c = Self::load(&q, index)?
             .ok_or_else(|| ChunkError::Msg(format!("chunk {index} disappeared")))?;
-        q.returned.insert(index);
+        q.to_return.remove(&index);
         Ok(c)
     }
 
     /// `Retry`: return the chunk again without refetching it.
     pub fn retry(&self, index: u32) {
-        self.lock().returned.remove(&index);
+        let mut queue = self.lock();
+        if queue.snapshot.as_ref().is_some_and(|s| index < s.chunks) {
+            queue.to_return.insert(index);
+        }
     }
 
     /// `RetryAll`.
     pub fn retry_all(&self) {
-        self.lock().returned.clear();
+        let mut queue = self.lock();
+        if let Some(snapshot) = &queue.snapshot {
+            queue.to_return = (0..snapshot.chunks).collect();
+        }
     }
 
     /// `Size`: the chunk count, 0 when closed.
