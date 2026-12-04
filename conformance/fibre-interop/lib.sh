@@ -86,10 +86,18 @@ wait_healthy() {
 # RPC (works for Go and Rust nodes).
 chain_agree() {
   python3 - "$OFF" "$1" "${@:2}" <<'PY'
-import json, sys, urllib.request
+import json, sys, time, urllib.request
 off, upto, nodes = int(sys.argv[1]), int(sys.argv[2]), [int(x) for x in sys.argv[3:]]
 def rpc(i, path):
     return json.load(urllib.request.urlopen(f"http://127.0.0.1:{26657 + off + 10 * i}{path}", timeout=10))["result"]
+# <upto> comes from one node's height; the others may be a block behind it
+# and answer /block for a height they have not committed with an error.
+deadline = time.monotonic() + 30
+for i in nodes:
+    while int(rpc(i, "/status")["sync_info"]["latest_block_height"]) < upto + 1:
+        if time.monotonic() > deadline:
+            sys.exit(f"node {i} did not reach height {upto + 1}")
+        time.sleep(0.2)
 ref = {}
 bad = []
 for i in nodes:
