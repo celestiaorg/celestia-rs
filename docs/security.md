@@ -1231,6 +1231,20 @@ Open:
   `MsgExec` grew the Go process past 10 GB (quadratic copying in
   go-amino); the oracle caps amino inputs at 256 KB.
 
+## Reviewed reports that are not vulnerabilities
+
+Automated reviewers have reported the behaviours below as bugs. Each was
+checked against the code and the matching Go release and is intended.
+Before you report one of them again, read the comment at the code site
+and the rejected pull request.
+
+| Report | Code | Why it is intended | Rejected fix |
+|---|---|---|---|
+| `MsgTryUpgrade` accepts a tally for the running or a lower app version, and a reached non-raising upgrade stays pending | `x/signal` `try_upgrade`, `upgrade_to_apply` | For app versions 4 to 11, Go compares with the block header's app version, which is always 0, and leaves the upgrade pending. Changing either step changes tx results and the app hash on those versions. From app version 12 the stricter rules apply. | celestiaorg/celestia-rs#876 |
+| A failed forwarded PFM packet does not refund the forwarding fee | `app/src/legacy/pfm.rs` `write_ack_for_forwarded_packet` | packet-forward-middleware v6.1.2 moves only the forwarded amount back to the refund escrow. The code runs only for app versions 2 and 3, so a fee refund would change historical state. | celestiaorg/celestia-rs#851 |
+| RocksDB blob garbage collection is disabled, so blob files may never be reclaimed | `kvdb/src/rocks.rs` (`MIN_BLOB_SIZE`) | Commits are smaller than `MIN_BLOB_SIZE` and stay in the LSM tree. Only full block parts reach blob files, and pruning frees them whole, oldest first. The test `blob_files_are_removed_when_pruning_keeps_commits` covers this. | celestiaorg/celestia-rs#857 |
+| Block sync runs the committed data check before the block's commit is verified | `blocksync` `CommittedDataCheck`, `lookahead.rs` | The check is pure and bounded by the block size limit, its result is used only after the commit verifies, and a peer that sends a bad commit is banned after one check. Running it in parallel keeps block sync fast. | celestiaorg/celestia-rs#844 |
+
 ## Re-running the triage
 
 ```bash

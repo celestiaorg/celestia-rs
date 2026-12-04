@@ -164,6 +164,12 @@ impl RocksBackend {
             opts.set_min_blob_size(MIN_BLOB_SIZE);
             // block data (blobs, signatures) does not compress
             opts.set_blob_compression_type(DBCompressionType::None);
+            // Blob GC is off on purpose. Retained commits are smaller than
+            // MIN_BLOB_SIZE, so they never share a blob file with pruned
+            // block parts, and pruning frees whole files oldest first
+            // (test `blob_files_are_removed_when_pruning_keeps_commits`).
+            // GC would only add compaction work (rejected fix:
+            // celestiaorg/celestia-rs#857).
         }
         opts.set_use_direct_io_for_flush_and_compaction(direct_io);
         let db = Arc::new(DB::open(&opts, &path).map_err(Error::new)?);

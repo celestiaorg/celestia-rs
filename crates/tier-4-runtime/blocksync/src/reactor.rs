@@ -148,6 +148,11 @@ impl Network for WeakSwitch {
 /// the block's commit is verified, and uses the result only when every
 /// check before it has passed. A peer can thus make a node run one check
 /// for a block with a bad commit, after which the peer is banned.
+///
+/// This is by design, not a missing authentication step: the check is
+/// pure and bounded by the block size limit, and running it beside commit
+/// verification keeps block sync's look-ahead parallel. Serializing it
+/// after the commit check was rejected (celestiaorg/celestia-rs#844).
 pub trait CommittedDataCheck: Send + Sync + std::fmt::Debug {
     /// The data check of `block`, or `None` to ask the app.
     fn check(&self, block: &Block) -> Option<Result<(), String>>;
