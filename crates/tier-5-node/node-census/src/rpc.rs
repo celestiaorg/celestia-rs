@@ -8,7 +8,9 @@
 //! Older peers only advertise the core version and app protocol version.
 //! For those peers, the app release can be read from their own `/abci_info`.
 
+use std::io::Read as _;
 use std::net::{IpAddr, SocketAddr};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,6 +23,9 @@ use crate::crawl::{Observed, Source};
 
 /// CometBFT's default RPC port.
 const DEFAULT_RPC_PORT: u16 = 26657;
+
+/// Maximum JSON body to buffer before parsing an RPC response.
+const MAX_RPC_BODY_BYTES: u64 = 4 * 1024 * 1024;
 
 /// A peer listed by an RPC node.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,19 +195,35 @@ pub fn fetch_net_info(base: &str, timeout: Duration) -> anyhow::Result<Value> {
 
 fn fetch_json(base: &str, path: &str, timeout: Duration) -> anyhow::Result<Value> {
     let url = format!("{}/{path}", base.trim_end_matches('/'));
-    let out = std::process::Command::new("curl")
+    let mut child = Command::new("curl")
         .args(["-fsSL", "--proto", "=https,http", "--max-time"])
         .arg(timeout.as_secs().max(1).to_string())
         // Peer RPC URLs have already been checked for routability. Keep
         // that check binding by refusing every redirect from those URLs.
         .args(["--max-redirs", if path == "abci_info" { "0" } else { "50" }])
         .arg(&url)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .context("run curl")?;
+    let mut body = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .context("curl stdout")?
+        .take(MAX_RPC_BODY_BYTES + 1)
+        .read_to_end(&mut body);
+    if read.is_err() || body.len() as u64 > MAX_RPC_BODY_BYTES {
+        let _ = child.kill();
+        let _ = child.wait();
+        read.with_context(|| format!("read {url}"))?;
+        anyhow::bail!("RPC response from {url} exceeds {MAX_RPC_BODY_BYTES} bytes");
+    }
+    let out = child.wait_with_output().context("wait for curl")?;
     ensure!(
         out.status.success(),
         "curl {url}: {}",
         String::from_utf8_lossy(&out.stderr).trim()
     );
-    serde_json::from_slice(&out.stdout).with_context(|| format!("parse {url}"))
+    serde_json::from_slice(&body).with_context(|| format!("parse {url}"))
 }
