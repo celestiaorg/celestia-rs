@@ -298,6 +298,13 @@ pub struct Stats {
     pub gov_executed: BTreeMap<String, u64>,
     /// Exact payload types explicitly required to execute through governance.
     pub gov_required: Vec<String>,
+    /// Payload types of Go proposals that passed but whose execution
+    /// failed (`proposal_failed`), counted by type URL.
+    pub gov_failed: BTreeMap<String, u64>,
+    /// Exact payload types required to fail in their handler after the
+    /// proposal passed (`DELIVER_GOV_FAIL_REQUIRE`): the error text is the
+    /// proposal's `failed_reason`, compared through the app hash.
+    pub gov_fail_required: Vec<String>,
     /// Substring required in a failed proposal's Go `proposal_log`.
     pub gov_failure_required: Option<String>,
     /// Payload type required on that exact tracked failed proposal.
@@ -2089,6 +2096,12 @@ impl Stats {
                 "incomplete DELIVER_GOV_REQUIRE coverage: no executed {required} proposal payload"
             );
         }
+        for required in &self.gov_fail_required {
+            anyhow::ensure!(
+                self.gov_failed.get(required).copied().unwrap_or(0) > 0,
+                "incomplete DELIVER_GOV_FAIL_REQUIRE coverage: no failed {required} proposal payload"
+            );
+        }
         if let Some(required) = &self.gov_failure_required {
             anyhow::ensure!(
                 self.gov_failure_matches > 0,
@@ -2527,6 +2540,20 @@ impl Stats {
         self.gov_required
             .iter()
             .any(|required| self.gov_executed.get(required).copied().unwrap_or(0) == 0)
+            || self
+                .gov_fail_required
+                .iter()
+                .any(|required| self.gov_failed.get(required).copied().unwrap_or(0) == 0)
+    }
+
+    /// Whether the required governance payload `url` still lacks its
+    /// outcome (a passed execution, or a failed one for
+    /// `DELIVER_GOV_FAIL_REQUIRE`).
+    fn gov_pending(&self, url: &str) -> bool {
+        (self.gov_required.iter().any(|r| r == url)
+            && self.gov_executed.get(url).copied().unwrap_or(0) == 0)
+            || (self.gov_fail_required.iter().any(|r| r == url)
+                && self.gov_failed.get(url).copied().unwrap_or(0) == 0)
     }
 
     fn hl_preupgrade_setup(&self, app_version: u64) -> bool {
@@ -2680,11 +2707,15 @@ fn finalized_script_proposal_id(
 
 fn gov_setup_ready(stats: &Stats, messages: &[Any]) -> bool {
     stats.gov_setup()
-        && stats.gov_required.iter().any(|required| {
-            stats.gov_executed.get(required).copied().unwrap_or(0) == 0
-                && (required != "/ibc.core.client.v1.MsgRecoverClient"
-                    || messages.iter().any(|message| &message.type_url == required))
-        })
+        && stats
+            .gov_required
+            .iter()
+            .chain(&stats.gov_fail_required)
+            .any(|required| {
+                stats.gov_pending(required)
+                    && (required != "/ibc.core.client.v1.MsgRecoverClient"
+                        || messages.iter().any(|message| &message.type_url == required))
+            })
 }
 
 fn gov_requirements(value: Option<&str>, govpass: bool) -> anyhow::Result<Vec<String>> {
@@ -5102,6 +5133,7 @@ pub fn run(
                 && !ibc_on
                 && evidence_requirement.is_none()
                 && std::env::var_os("DELIVER_GOV_REQUIRE").is_none()
+                && std::env::var_os("DELIVER_GOV_FAIL_REQUIRE").is_none()
                 && std::env::var_os("DELIVER_GOV_ABSTAIN_REQUIRE").is_none()
                 && std::env::var_os("DELIVER_GOV_FAILURE_REQUIRE").is_none()
                 && std::env::var_os("DELIVER_GOV_FAILURE_TYPE_REQUIRE").is_none()
@@ -5134,6 +5166,7 @@ pub fn run(
                 && !ibc_on
                 && evidence_requirement.is_none()
                 && std::env::var_os("DELIVER_GOV_REQUIRE").is_none()
+                && std::env::var_os("DELIVER_GOV_FAIL_REQUIRE").is_none()
                 && std::env::var_os("DELIVER_GOV_ABSTAIN_REQUIRE").is_none()
                 && std::env::var_os("DELIVER_GOV_FAILURE_REQUIRE").is_none()
                 && std::env::var_os("DELIVER_GOV_FAILURE_TYPE_REQUIRE").is_none()
@@ -5548,13 +5581,20 @@ pub fn run(
         })
         .transpose()?;
     let gov_required = gov_requirements(required.as_deref(), govpass)?;
+    let fail_required = std::env::var_os("DELIVER_GOV_FAIL_REQUIRE")
+        .map(|v| {
+            v.into_string()
+                .map_err(|_| anyhow::anyhow!("DELIVER_GOV_FAIL_REQUIRE must be UTF-8"))
+        })
+        .transpose()?;
+    let gov_fail_required = gov_requirements(fail_required.as_deref(), govpass)?;
     let gov_abstain_required = std::env::var_os("DELIVER_GOV_ABSTAIN_REQUIRE").is_some();
     anyhow::ensure!(
         !gov_abstain_required || govpass,
         "DELIVER_GOV_ABSTAIN_REQUIRE requires DELIVER_GOVPASS"
     );
     anyhow::ensure!(
-        !gov_abstain_required || gov_required.is_empty(),
+        !gov_abstain_required || (gov_required.is_empty() && gov_fail_required.is_empty()),
         "DELIVER_GOV_ABSTAIN_REQUIRE cannot be combined with DELIVER_GOV_REQUIRE"
     );
     let ibc_recover_client = gov_required
@@ -5696,7 +5736,8 @@ pub fn run(
         );
     }
     anyhow::ensure!(
-        gov_required.is_empty() || std::env::var("DELIVER_UPGRADE").is_err(),
+        (gov_required.is_empty() && gov_fail_required.is_empty())
+            || std::env::var("DELIVER_UPGRADE").is_err(),
         "DELIVER_GOV_REQUIRE cannot be combined with DELIVER_UPGRADE: the controlled phase would skip early upgrade fixtures"
     );
     let data = std::fs::read(devnet_conformance::scenario_dir(scenario).join("abci.rec"))?;
@@ -5765,6 +5806,7 @@ pub fn run(
     let mut rust = trace::Traced::new(rust_app)?;
     let mut stats = Stats {
         gov_required,
+        gov_fail_required,
         gov_failure_required,
         gov_failure_type_required,
         gov_abstain_required: gov_abstain_required.then_some(()),
@@ -5884,8 +5926,10 @@ pub fn run(
             continue;
         }
         if let Some(request::Value::InitChain(ic)) = &mut req.value {
-            let (patched, a) =
-                patch_app_state(&ic.app_state_bytes, !stats.gov_required.is_empty())?;
+            let (patched, a) = patch_app_state(
+                &ic.app_state_bytes,
+                !stats.gov_required.is_empty() || !stats.gov_fail_required.is_empty(),
+            )?;
             ic.app_state_bytes = patched;
             if evidence_requirement == Some(EvidenceRequirement::Stale) {
                 let evidence = ic
@@ -6412,10 +6456,7 @@ pub fn run(
         let required_gov_type = if gov_setup {
             gn.gov_msgs
                 .iter()
-                .find(|msg| {
-                    stats.gov_required.contains(&msg.type_url)
-                        && stats.gov_executed.get(&msg.type_url).copied().unwrap_or(0) == 0
-                })
+                .find(|msg| stats.gov_pending(&msg.type_url))
                 .map(|msg| msg.type_url.clone())
         } else {
             None
@@ -6863,7 +6904,7 @@ pub fn run(
                 if !vals.is_empty() {
                     govpass_delegated = true;
                     if !governed_fixture_required {
-                        gn.gov_msgs = authority_msgs(&mut rust, &gn.accts[0].acc);
+                        gn.gov_msgs = authority_msgs(&mut rust, &gn.accts[0].acc, &gn.accts[0].val);
                     }
                     if !govpass_validators_created {
                         for i in (0..ACCOUNTS - 1).filter(|&i| !hl_account_setup || i != HL_ACCT) {
@@ -7969,6 +8010,7 @@ pub fn run(
         stats.gov_failure_matches += gov_coverage.completed(
             &g.events,
             &mut stats.gov_executed,
+            &mut stats.gov_failed,
             stats.gov_failure_type_required.as_deref(),
             stats.gov_failure_required.as_deref(),
         );
@@ -9522,7 +9564,7 @@ fn go_deterministic(msg: Any) -> Any {
 /// parameters to their current values (handlers and celestia's parameter
 /// filter run, the state stays usable), and a community pool spend of 1
 /// utia to `recipient`.
-fn authority_msgs(rust: &mut app::App, recipient: &str) -> Vec<Any> {
+fn authority_msgs(rust: &mut app::App, recipient: &str, validator: &str) -> Vec<Any> {
     use celestia_proto::celestia::{blob::v1 as blob, minfee::v1 as minfee};
     use celestia_proto::cosmos::{
         auth::v1beta1 as auth, bank::v1beta1 as bank, circuit::v1 as circuit,
@@ -9712,7 +9754,129 @@ fn authority_msgs(rust: &mut app::App, recipient: &str) -> Vec<Any> {
             amount: "1".into(),
         }],
     }));
+    out.extend(failing_authority_msgs(recipient, validator));
     out
+}
+
+/// One gov-signed message per gov-routable handler that passes
+/// `ValidateBasic` (so the proposal is stored) and fails in the handler
+/// once the proposal passes. Its error text becomes the proposal's
+/// `failed_reason`, so `DELIVER_GOV_REQUIRE` can compare every handler's
+/// error text with Go's without depending on the seed (#886).
+fn failing_authority_msgs(recipient: &str, validator: &str) -> Vec<Any> {
+    use celestia_proto::cosmos::{
+        authz::v1beta1 as authz, bank::v1beta1 as bank, feegrant::v1beta1 as feegrant,
+        gov::v1 as gov, staking::v1beta1 as staking,
+    };
+    use celestia_proto::ibc::applications::{
+        interchain_accounts::host::v1 as icahost, transfer::v1 as transfer,
+    };
+    use celestia_proto::ibc::core::{
+        channel::v1 as channel, client::v1 as client, commitment::v1 as commitment,
+        connection::v1 as connection,
+    };
+    use celestia_proto::ibc::lightclients::tendermint::v1 as tm;
+    let a = || GOV.to_owned();
+    let huge = || Coin {
+        denom: "utia".into(),
+        amount: "1000000000000000000000".into(),
+    };
+    let send = |from: String, to: String| bank::MsgSend {
+        from_address: from,
+        to_address: to,
+        amount: vec![huge()],
+    };
+    vec![
+        // bank: insufficient funds.
+        Any::pack(&send(a(), recipient.to_owned())),
+        // authz: no grant from `recipient` to the authority (prints the
+        // inner message, #813).
+        Any::pack(&authz::MsgExec {
+            grantee: a(),
+            msgs: vec![Any::pack(&send(recipient.to_owned(), a()))],
+        }),
+        // feegrant: no allowance to revoke.
+        Any::pack(&feegrant::MsgRevokeAllowance {
+            granter: a(),
+            grantee: recipient.to_owned(),
+        }),
+        // staking: insufficient funds to delegate.
+        Any::pack(&staking::MsgDelegate {
+            delegator_address: a(),
+            validator_address: validator.to_owned(),
+            amount: Some(huge()),
+        }),
+        // gov: no such proposal.
+        Any::pack(&gov::MsgCancelProposal {
+            proposal_id: 999_999,
+            proposer: a(),
+        }),
+        // 02-client: no such client to upgrade. (`MsgRecoverClient` is
+        // pushed with real clients when the IBC driver has them.)
+        Any::pack(&client::MsgUpgradeClient {
+            client_id: "07-tendermint-999".into(),
+            client_state: Some(Any::pack(&tm::ClientState::default())),
+            consensus_state: Some(Any::pack(&tm::ConsensusState::default())),
+            proof_upgrade_client: vec![1],
+            proof_upgrade_consensus_state: vec![1],
+            signer: a(),
+        }),
+        // 03-connection: no such client.
+        Any::pack(&connection::MsgConnectionOpenInit {
+            client_id: "07-tendermint-999".into(),
+            counterparty: Some(connection::Counterparty {
+                client_id: "07-tendermint-0".into(),
+                connection_id: String::new(),
+                prefix: Some(commitment::MerklePrefix {
+                    key_prefix: b"ibc".to_vec(),
+                }),
+            }),
+            version: None,
+            delay_period: 0,
+            signer: a(),
+        }),
+        // 04-channel: no such connection.
+        Any::pack(&channel::MsgChannelOpenInit {
+            port_id: "transfer".into(),
+            channel: Some(channel::Channel {
+                state: channel::State::Init as i32,
+                ordering: channel::Order::Unordered as i32,
+                counterparty: Some(channel::Counterparty {
+                    port_id: "transfer".into(),
+                    channel_id: String::new(),
+                }),
+                connection_hops: vec!["connection-999".into()],
+                version: "ics20-1".into(),
+                upgrade_sequence: 0,
+            }),
+            signer: a(),
+        }),
+        // transfer: no such channel.
+        Any::pack(&transfer::MsgTransfer {
+            source_port: "transfer".into(),
+            source_channel: "channel-999".into(),
+            token: Some(Coin {
+                denom: "utia".into(),
+                amount: "1".into(),
+            }),
+            sender: a(),
+            receiver: recipient.to_owned(),
+            timeout_height: Some(client::Height {
+                revision_number: 0,
+                revision_height: 1_000_000,
+            }),
+            timeout_timestamp: 0,
+            memo: String::new(),
+        }),
+        // ICA host: a path that is not module query safe.
+        Any::pack(&icahost::MsgModuleQuerySafe {
+            signer: a(),
+            requests: vec![icahost::QueryRequest {
+                path: "/cosmos.bank.v1beta1.Query/Balance".into(),
+                data: Vec::new(),
+            }],
+        }),
+    ]
 }
 
 /// `Service/Simulate` of `tx` on both apps (`DELIVER_SIM`), signed and with
@@ -14122,7 +14286,7 @@ pub fn coverage() -> String {
                         e.2.insert(sc.clone());
                     }
                 }
-                proposals.completed(&g.events, &mut rec_gov, None, None);
+                proposals.completed(&g.events, &mut rec_gov, &mut BTreeMap::new(), None, None);
             }
         }
     }
@@ -15806,6 +15970,24 @@ mod tests {
         assert!(!stats.gov_setup());
         assert!(stats.require_gov_coverage().is_ok());
         assert!(Stats::default().require_gov_coverage().is_ok());
+    }
+
+    #[test]
+    fn required_failing_governance_payloads_need_a_failed_proposal() {
+        let send = "/cosmos.bank.v1beta1.MsgSend";
+        let mut stats = Stats {
+            gov_fail_required: vec![send.into()],
+            ..Stats::default()
+        };
+        assert!(stats.gov_setup());
+        assert!(stats.require_gov_coverage().is_err());
+        // A passed execution is not the required handler failure.
+        stats.gov_executed.insert(send.into(), 1);
+        assert!(stats.gov_setup());
+        assert!(stats.require_gov_coverage().is_err());
+        stats.gov_failed.insert(send.into(), 1);
+        assert!(!stats.gov_setup());
+        assert!(stats.require_gov_coverage().is_ok());
     }
 
     #[test]
