@@ -1,47 +1,52 @@
 # Sync from genesis: total time, December 2026
 
-This report estimates how long one celestia-rs node takes to sync Celestia
-mainnet from genesis to the tip, in two ways:
+This report records how long one celestia-rs node took to sync Celestia
+mainnet from genesis to the tip, and estimates the hybrid path:
 
 - **Block sync** (`celestia-rs start` on an empty home) executes every
-  block. It is measured to block 10,320,385; the rest is projected.
+  block. A run reached the tip and switched to consensus on Dec 4, 2026.
 - **Hybrid sync** (`celestia-rs hybrid-sync`, celestia-app ADR 034) writes
   each block's recorded store changes instead of executing it, and checks
   every app hash against a verified header chain. It is projected from a
   20,000-height run.
-
-Update this file with the measured totals when a run reaches the tip.
 
 The correctness of every height does not depend on these runs. The
 [segmented mainnet replay](../evidence/mainnet-genesis-replay-2026-11-29/README.md)
 executed every block from genesis through 16,301,725 in parallel segments
 and joined the segments at signed checkpoints.
 
-## Estimates
+## Results
 
 | | Block sync from genesis | Hybrid sync from genesis |
 | --- | --- | --- |
 | What runs | Every block executed over P2P | Recorded store changes applied, app hash checked per height |
-| Measured so far | Genesis to 10,320,385 in 60.5 hours | Heights 1 to 20,000 in 327 s |
-| Projected total to the tip (about 16.45 million) | About 3.5 to 4 days | About 2 days |
-| Projected total for a new run on `main` at `8cf3d518` | About 3 to 3.5 days | Same |
+| Measured | Genesis to the tip (16,502,539) in 100.1 hours, 96.8 hours without a 3.3-hour stop | Heights 1 to 20,000 in 327 s |
+| Total to the tip | **About 4 days** (measured) | About 2 days (projected) |
+| Expected for a new run on `main` | About 3.5 days | Same |
 
-**Block sync.** At 04:22 UTC on Dec 3 the run was at 10,320,385 after
-60.5 hours. About 6.1 million blocks remain. After the node restarted on
-the faster build (see [Setup](#setup)) it averaged 60 blocks/s, with
-windows from 50 to 90. At 50 to 80 blocks/s the rest takes 21 to 34 hours,
-so the total is about 82 to 95 hours. Blocks from 15,560,000 to the tip
-are small (0.07 to 0.10 MB), so the stretch past the archive peer's last
-block is not expected to be slow.
+**Block sync.** The node started on Nov 30 at 15:49 UTC with an empty home.
+On Dec 4 at 19:52:51 UTC block sync reached height 16,502,539 and the node
+switched to consensus. It then committed live blocks: at 16,502,568 its
+block hash and the app hash in the next header matched public RPC
+(`C1DB64B8…` and `6A0E4C9C…`).
 
-About 11 of the 60.5 hours went to two stretches of large blocks that the
-earlier build fetched mostly from slow remote peers: 3,850,000 to 4,900,000
-(blocks up to 6.5 MiB) and 8,970,000 to 9,510,000 (8.2 MB blocks, about
-4 blocks/s for 7 hours). The current build fetches them from the fastest
-peer and saves them faster; at 4,150,000 the
-[block sync benchmark](sync-bench.md) went from 74.1 to about 26 ms per
-block. A new run on the current build is therefore expected to finish
-about half a day sooner than this one.
+The total includes two kinds of time that a new run on current `main`
+should not spend:
+
+- **Slow peer choice on large blocks (about 11 hours).** From 3,850,000 to
+  4,900,000 (blocks up to 6.5 MiB) and 8,970,000 to 9,510,000 (8.2 MB
+  blocks, about 4 blocks/s for 7 hours), the first build fetched most
+  blocks from slow remote peers. The node switched to a faster build at
+  9,544,973; see [Setup](#setup).
+- **A stop for a full disk (3.3 hours).** The build with blob files (#836)
+  never deleted a blob file, because commits kept in the evidence window
+  pinned every file. The 737 GB disk filled at about 12,227,000 on Dec 3
+  at 16:12 UTC. A one-off compaction with blob GC freed 503 GB, and the
+  node continued at 19:30 UTC on a build with the fix (#883).
+
+Past the in-zone archive peer's last block (15,559,644) the node fetched
+from public peers without slowing down: 46 blocks/s, no wait, 8 to 15
+serving peers. Blocks there are 0.07 to 0.10 MB.
 
 **Hybrid sync.** The applier ran at 76 to 102 blocks/s after the genesis
 block (RocksDB; 65% of the time in commit), and `hybrid-sync headers`
@@ -69,7 +74,9 @@ the [operator guide](../operator-guide.md#hybrid-sync-from-genesis-verified-chan
   `8cf3d518`, which adds the block sync and block store changes of
   #827, #834, #835, #836 and #837. Before the restart the in-zone archive
   peer had sent 52 GB at 0.4 MB/s on average; after it, it sent nearly all
-  block bytes, and the rate went from about 56 to 84-90 blocks/s.
+  block bytes, and the rate went from about 56 to 84-90 blocks/s. On
+  Dec 3 at 19:30 UTC, after the disk-full stop at 12,227,617, the node
+  continued on `87c05aad`, which adds the blob-file fix (#883).
 - VM: Google Cloud `c4-standard-16-lssd` (16 vCPU, 60 GB RAM) in
   `us-central1-a`. The node home is on two local NVMe disks in RAID 0.
 - Home: empty at start. `celestia-rs init` with the mainnet genesis, then
@@ -86,8 +93,7 @@ the [operator guide](../operator-guide.md#hybrid-sync-from-genesis-verified-chan
   this to be about 4% faster.
 - Checks: a watcher compared every block ID and post-execution app hash
   with the ledger of a separate genesis node through block 4,150,000, and
-  with public RPC at every 1,000th height after that. No height has
-  failed.
+  with public RPC at every 1,000th height after that. No height failed.
 
 ## Progress
 
@@ -112,9 +118,17 @@ Hours since the start (Nov 30, 15:49 UTC):
 | 8,000,000 | 45.6 | 65 |
 | 9,000,000 | 52.0 | 43 |
 | 10,000,000 | 59.0 | 40 |
+| 11,000,000 | 64.1 | 55 |
+| 12,000,000 | 69.8 | 49 |
+| 13,000,000 | 79.6 | 43, without the 3.3-hour stop |
+| 14,000,000 | 85.4 | 48 |
+| 15,000,000 | 91.3 | 47 |
+| 16,000,000 | 97.3 | 47 |
+| 16,502,539 (tip) | 100.1 | 49 |
 
-The node crossed the v2 (2,371,495), v3 (2,993,220), v4 (6,680,340) and v5
-(6,748,822) upgrades without stopping. From 8,970,000 to 9,510,000 it ran
+The node crossed the v2 (2,371,495), v3 (2,993,220), v4 (6,680,340), v5
+(6,748,822), v8 (10,960,600) and v9 (11,771,699) upgrades without
+stopping. From 8,970,000 to 9,510,000 it ran
 at about 4 blocks/s (8.2 MB blocks from remote peers); the restart on the
 faster build came at 9,544,973.
 
