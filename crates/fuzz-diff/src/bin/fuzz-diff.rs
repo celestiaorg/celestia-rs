@@ -577,6 +577,9 @@ fn main() -> anyhow::Result<()> {
         for (t, n) in &st.gov_executed {
             println!("GOV_EXECUTED {t} {n}");
         }
+        for (t, n) in &st.gov_failed {
+            println!("GOV_FAILED {t} {n}");
+        }
         for l in &st.script {
             println!("SCRIPT {l}");
         }
@@ -651,6 +654,8 @@ fn main() -> anyhow::Result<()> {
         });
         deliver_stats["hl_recovery_id_required"] = st.hl_recovery_id_required.is_some().into();
         deliver_stats["gov_results"] = serde_json::to_value(&st.gov_results)?;
+        deliver_stats["gov_fail_required"] = serde_json::to_value(&st.gov_fail_required)?;
+        deliver_stats["gov_failed"] = serde_json::to_value(&st.gov_failed)?;
         deliver_stats["script"] = serde_json::to_value(&st.script)?;
         deliver_stats["script_incomplete"] = serde_json::to_value(st.script_incomplete)?;
         deliver_stats["hl_recovery_id_completed"] = st.hl_recovery_id_completed.into();
