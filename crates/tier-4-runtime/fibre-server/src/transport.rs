@@ -43,7 +43,7 @@ use tokio_util::task::TaskTracker;
 use tonic::Status;
 use tonic::server::{Grpc, UnaryService};
 
-use crate::codec::{FibreCodec, Inbound, Outbound};
+use crate::codec::{FibreCodec, Inbound, MAX_DOWNLOAD_SHARD_REQUEST_SIZE, Outbound};
 use crate::config::{ServerConfig, Tuning};
 use crate::proto::{
     HealthCheckRequest, HealthCheckResponse, HealthListRequest, HealthListResponse,
@@ -569,9 +569,15 @@ impl Router {
                 })
             }),
         };
-        self.grpc::<DownloadShardRequest, DownloadShardResponse>(false, self.max_message_size)
-            .unary(method, req)
-            .await
+        // The prefix check above keeps Go's error text for the first message.
+        // tonic also decodes any further messages of the call, so cap every
+        // message at the download request size before tonic buffers it.
+        self.grpc::<DownloadShardRequest, DownloadShardResponse>(
+            false,
+            MAX_DOWNLOAD_SHARD_REQUEST_SIZE,
+        )
+        .unary(method, req)
+        .await
     }
 
     async fn route(&self, req: Request<Incoming>) -> Response<axum::body::Body> {
