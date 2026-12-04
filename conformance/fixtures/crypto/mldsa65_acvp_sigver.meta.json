@@ -1,0 +1,9 @@
+{
+  "scenario": "crypto-mldsa65-acvp-sigver",
+  "source": "https://github.com/usnistgov/ACVP-Server/blob/master/gen-val/json-files/ML-DSA-sigVer-FIPS204/internalProjection.json",
+  "source_sha256": "4854f7925098fab1a5d934ad9d18c7173588257fded326749977630d5fe9173a",
+  "fetched": "2026-12-04",
+  "selection": "the one test group with parameterSet ML-DSA-65, signatureInterface external, preHash pure; sk, hashAlg and deferred fields dropped",
+  "license": "NIST ACVP test vectors (public domain, US government work)",
+  "regen_command": "manual: download the source file and keep that test group (see selection)"
+}

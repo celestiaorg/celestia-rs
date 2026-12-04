@@ -81,7 +81,12 @@ impl PubKey {
                     b.len()
                 )
             }),
-            None => Err("fromproto: key type <nil> is not supported".into()),
+            // celestia-app v10 (celestia-core v0.42) has no ML-DSA-65 field:
+            // Go drops it as unknown, so it reads as no key. (Transactions
+            // that carry it are rejected earlier, as unknown fields.)
+            Some(Sum::Mldsa65(_)) | None => {
+                Err("fromproto: key type <nil> is not supported".into())
+            }
         }
     }
 

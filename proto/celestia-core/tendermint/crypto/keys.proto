@@ -13,5 +13,8 @@ message PublicKey {
   oneof sum {
     bytes ed25519   = 1;
     bytes secp256k1 = 2;
+    // celestia-rs: ML-DSA-65 (FIPS 204) from CometBFT v0.40 / v0.38.26
+    // (`crypto/mldsa65`). Not yet in celestia-core.
+    bytes mldsa65 = 4;
   }
 }

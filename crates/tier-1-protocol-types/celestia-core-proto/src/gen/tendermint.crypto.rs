@@ -92,7 +92,7 @@ impl ::prost::Name for ProofOps {
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PublicKey {
-    #[prost(oneof = "::prost::GogoOneof::<public_key::Sum>", tags = "1, 2")]
+    #[prost(oneof = "::prost::GogoOneof::<public_key::Sum>", tags = "1, 2, 4")]
     pub sum: ::core::option::Option<public_key::Sum>,
 }
 /// Nested message and enum types in `PublicKey`.
@@ -104,6 +104,8 @@ pub mod public_key {
         Ed25519(::prost::alloc::vec::Vec<u8>),
         #[prost(bytes, tag = "2")]
         Secp256k1(::prost::alloc::vec::Vec<u8>),
+        #[prost(bytes, tag = "4")]
+        Mldsa65(::prost::alloc::vec::Vec<u8>),
     }
 }
 impl ::prost::Name for PublicKey {

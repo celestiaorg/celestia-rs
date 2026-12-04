@@ -44,6 +44,7 @@ pub fn updates(v: &[ValidatorUpdate]) -> Vec<(String, String, i64)> {
         .map(|u| match u.pub_key.as_ref().and_then(|k| k.sum.as_ref()) {
             Some(Sum::Ed25519(k)) => ("ed25519".into(), hex::encode_upper(k), u.power),
             Some(Sum::Secp256k1(k)) => ("secp256k1".into(), hex::encode_upper(k), u.power),
+            Some(Sum::Mldsa65(k)) => ("ml_dsa_65".into(), hex::encode_upper(k), u.power),
             None => (String::new(), String::new(), u.power),
         })
         .collect()
