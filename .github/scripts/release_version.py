@@ -32,6 +32,7 @@ import sys
 
 TYPES = ("feat", "fix", "perf", "refactor", "docs", "test", "ci", "build", "chore", "style", "revert")
 TITLE = re.compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[^()\s][^()]*)\))?(?P<bang>!)?: (?P<desc>\S.*)$")
+RELEASE_TITLE = re.compile(r"release: v[0-9]+\.[0-9]+\.[0-9]+")
 BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE: ", re.MULTILINE)
 
 
@@ -54,7 +55,9 @@ class Commit:
 
 
 def check_title(title):
-    """None if TITLE is a conventional commit, else why not."""
+    """None for a conventional commit or an automatically generated release title."""
+    if RELEASE_TITLE.fullmatch(title):
+        return None
     m = TITLE.match(title)
     if not m:
         return ("not a conventional commit: want '<type>[(scope)][!]: <description>', "
