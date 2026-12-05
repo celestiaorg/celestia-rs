@@ -158,11 +158,24 @@ struct Cx {
     app_version: u64,
 }
 
+/// Enums whose Go type has a custom `Format` printing `byte(v)` for `%v`.
+const BYTE_FORMATTED_ENUMS: [&str; 4] = [
+    "cosmos.gov.v1.VoteOption",
+    "cosmos.gov.v1beta1.VoteOption",
+    "cosmos.gov.v1.ProposalStatus",
+    "cosmos.gov.v1beta1.ProposalStatus",
+];
+
 /// Renders the scalar `o` of field kind `k` (`fmt.Fprint` of the Go value).
 fn scalar(w: &mut String, k: &Kind, o: &Occd<'_>) -> Option<()> {
     use std::fmt::Write as _;
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
     let s = match (k, o) {
+        // cosmos-sdk gov's `VoteOption` / `ProposalStatus` `Format` prints
+        // `byte(v)` for `%v` (an unnamed value only reaches here).
+        (Kind::Enum(e), Occd::Varint(v)) if BYTE_FORMATTED_ENUMS.contains(&e.full_name()) => {
+            (*v as u8).to_string()
+        }
         (Kind::Int32 | Kind::Enum(_), Occd::Varint(v)) => (*v as i32).to_string(),
         (Kind::Int64, Occd::Varint(v)) => (*v as i64).to_string(),
         (Kind::Uint32, Occd::Varint(v)) => (*v as u32).to_string(),
@@ -537,6 +550,34 @@ mod tests {
                  amount:<denom:\"x\\n\\303\\251\" amount:\"0\" > "
             )
         );
+    }
+
+    /// gov `VoteOption` (v1 and v1beta1) has a custom `Format` that prints
+    /// `byte(vo)` for `%v`, which gogoproto's text marshaler uses for a
+    /// value outside `enumStringMaps` (#896).
+    #[test]
+    fn unnamed_gov_vote_option_prints_as_byte() {
+        // `options { option: -1 }` (10-byte varint), then `option: 300`.
+        let mut minus_one = vec![0x08];
+        minus_one.extend_from_slice(&[0xff; 9]);
+        minus_one.push(0x01);
+        let three_hundred = vec![0x08, 0xac, 0x02];
+        for (option, printed) in [(minus_one, "255"), (three_hundred, "44")] {
+            let mut msg = vec![0x08, 0x01, 0x1a, u8::try_from(option.len()).unwrap()];
+            msg.extend_from_slice(&option);
+            // v1beta1's `weight` is a non-nullable `LegacyDec`
+            // customtype: always printed.
+            for (url, weight) in [
+                ("/cosmos.gov.v1.MsgVoteWeighted", ""),
+                ("/cosmos.gov.v1beta1.MsgVoteWeighted", "weight:\"0\" "),
+            ] {
+                assert_eq!(
+                    compact_text(url, &msg, 9).as_deref(),
+                    Some(format!("proposal_id:1 options:<option:{printed} {weight}> ").as_str()),
+                    "{url}"
+                );
+            }
+        }
     }
 
     /// A nested `Any` whose `value` holds a present but empty proto3
