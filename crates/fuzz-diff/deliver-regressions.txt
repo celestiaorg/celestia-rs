@@ -257,3 +257,6 @@ v9-ibc 200 8 1 DELIVER_IBC=1 DELIVER_GOVPASS=1 DELIVER_GOV_FAIL_REQUIRE=/cosmos.
 # gov `VoteOption` prints `byte(v)` in gogoproto text: an authz MsgExec of a
 # MsgVoteWeighted with option -1 stores `option:255` in failed_reason (#896).
 v9-staking 300 8 94039 DELIVER_IBC=1 DELIVER_GOVPASS=1 DELIVER_GOV_REQUIRE=/ibc.applications.interchain_accounts.host.v1.MsgUpdateParams
+# authz MsgGrant prints a blocked grantee's raw address bytes in
+# failed_reason, not bech32 (#898).
+v9-ibc 300 8 95035 DELIVER_IBC=1 DELIVER_GOVPASS=1 DELIVER_GOV_REQUIRE=/ibc.applications.interchain_accounts.host.v1.MsgUpdateParams

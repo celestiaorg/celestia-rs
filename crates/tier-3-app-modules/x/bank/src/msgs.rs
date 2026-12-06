@@ -34,9 +34,7 @@ pub mod errors {
         SdkError::new(
             "bank",
             5,
-            format!(
-                "{denom} transfers are currently disabled: send transfers are currently disabled"
-            ),
+            format!("{denom} transfers are currently disabled: send transactions are disabled"),
         )
     }
     /// `ErrMultipleSenders`.
@@ -281,6 +279,17 @@ mod tests {
     use celestia_proto::cosmos::base::v1beta1::Coin as PbCoin;
 
     use super::*;
+
+    /// cosmos-sdk v0.46 and v0.50 register `ErrSendDisabled` as `send
+    /// transactions are disabled`; a passed proposal's bank send stores the
+    /// wrapped text as `failed_reason` (#898).
+    #[test]
+    fn send_disabled_uses_go_s_registered_text() {
+        assert_eq!(
+            errors::send_disabled("utia").log,
+            "utia transfers are currently disabled: send transactions are disabled"
+        );
+    }
 
     #[test]
     fn output_sum_overflow_panics_like_go() {

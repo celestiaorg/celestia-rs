@@ -1069,8 +1069,8 @@ pub fn verify_membership(
             if proof != LOCALHOST_SENTINEL_PROOF {
                 return Err(crate::errors::commitment::invalid_proof(format!(
                     "expected {}, got {}",
-                    String::from_utf8_lossy(LOCALHOST_SENTINEL_PROOF),
-                    String::from_utf8_lossy(proof)
+                    gostr::from_go_bytes(LOCALHOST_SENTINEL_PROOF),
+                    gostr::from_go_bytes(proof)
                 )));
             }
             if path.key_path.len() != 2 {
