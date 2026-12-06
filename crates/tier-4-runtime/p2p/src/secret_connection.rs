@@ -482,6 +482,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SecretConnection<S> {
                     "secp256k1.PubKey".into(),
                 ));
             }
+            Some(pbcrypto::public_key::Sum::Mldsa65(_)) => {
+                return Err(SecretConnectionError::UnsupportedKey(
+                    "mldsa65.PubKey".into(),
+                ));
+            }
             None => return Err(SecretConnectionError::Decode("nil PublicKey".into())),
         };
         verify_remote_auth(&remote_pubkey, &challenge, &rem.sig)?;

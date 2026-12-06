@@ -59,6 +59,25 @@ const TARGETS: &[Target] = &[
     },
 ];
 
+/// Fields celestia-rs adds to the vendored celestia-core protos before
+/// celestia-app's protos know them. The consensus side (celestia-core-proto)
+/// decodes them, but the app-side schemas (`wire_table.rs`, `services.rs`)
+/// leave them out: Go celestia-app's `unknownproto` still rejects them in
+/// transactions, so the Rust tx decoder must reject them too.
+const CORE_ONLY_FIELDS: &[(&str, u32)] = &[
+    // ML-DSA-65 consensus key (`bytes mldsa65 = 4`), from CometBFT v0.40.
+    ("tendermint.crypto.PublicKey", 4),
+];
+
+fn app_schema_fields(m: &prost_reflect::MessageDescriptor) -> Vec<prost_reflect::FieldDescriptor> {
+    let mut fields: Vec<prost_reflect::FieldDescriptor> = m
+        .fields()
+        .filter(|f| !CORE_ONLY_FIELDS.contains(&(m.full_name(), f.number())))
+        .collect();
+    fields.sort_by_key(prost_reflect::FieldDescriptor::number);
+    fields
+}
+
 #[allow(clippy::too_many_lines)]
 pub fn run(dry_run: bool) -> Result<()> {
     let root = repo_root()?;
@@ -385,8 +404,7 @@ fn write_wire_table(out: &Path, pool: &prost_reflect::DescriptorPool) -> Result<
     messages.sort_by(|a, b| a.full_name().cmp(b.full_name()));
     let mut body = String::new();
     for m in &messages {
-        let mut fields: Vec<prost_reflect::FieldDescriptor> = m.fields().collect();
-        fields.sort_by_key(prost_reflect::FieldDescriptor::number);
+        let fields = app_schema_fields(m);
         let mut fs = String::new();
         for f in &fields {
             let proto = f.field_descriptor_proto();
@@ -533,8 +551,7 @@ fn write_services(
     let mut schema = String::new();
     for m in &messages {
         let mut fs = String::new();
-        let mut fields: Vec<prost_reflect::FieldDescriptor> = m.fields().collect();
-        fields.sort_by_key(prost_reflect::FieldDescriptor::number);
+        let fields = app_schema_fields(m);
         for f in &fields {
             let proto = f.field_descriptor_proto();
             let ty = proto.r#type.unwrap_or_default();
