@@ -2727,6 +2727,37 @@ fn recover_client_required(gov_required: &[String], gov_fail_required: &[String]
         .any(|url| url == "/ibc.core.client.v1.MsgRecoverClient")
 }
 
+/// The required governance payloads to submit this block, and the tracked
+/// proposals to deposit on and vote for. With only `DELIVER_GOV_REQUIRE`,
+/// one required type at a time: submit its message when it has no tracked
+/// proposal, otherwise keep voting on that proposal (the established seeds'
+/// traffic). With `DELIVER_GOV_FAIL_REQUIRE`, every pending type at once, so
+/// a run whose proposals take long to end still reaches each (#889).
+fn required_gov_schedule(
+    stats: &Stats,
+    messages: &[Any],
+    pending_for: impl Fn(&str) -> Vec<u64>,
+) -> (Vec<Any>, Vec<u64>) {
+    let mut types = BTreeSet::new();
+    let mut pending: Vec<&Any> = messages
+        .iter()
+        .filter(|msg| stats.gov_pending(&msg.type_url) && types.insert(msg.type_url.clone()))
+        .collect();
+    if stats.gov_fail_required.is_empty() {
+        pending.truncate(1);
+    }
+    let mut submits = Vec::new();
+    let mut ids = BTreeSet::new();
+    for msg in pending {
+        let tracked = pending_for(&msg.type_url);
+        if tracked.is_empty() {
+            submits.push(msg.clone());
+        }
+        ids.extend(tracked);
+    }
+    (submits, ids.into_iter().collect())
+}
+
 fn gov_requirements(value: Option<&str>, govpass: bool) -> anyhow::Result<Vec<String>> {
     let Some(value) = value else {
         return Ok(Vec::new());
@@ -6460,18 +6491,11 @@ pub fn run(
             ));
         }
         let gov_setup = !hl_background_setup && gov_setup_ready(&stats, &gn.gov_msgs);
-        let required_gov_type = if gov_setup {
-            gn.gov_msgs
-                .iter()
-                .find(|msg| stats.gov_pending(&msg.type_url))
-                .map(|msg| msg.type_url.clone())
+        let (required_gov_submits, required_gov_ids) = if gov_setup {
+            required_gov_schedule(&stats, &gn.gov_msgs, |url| gov_coverage.pending_for(url))
         } else {
-            None
+            (Vec::new(), Vec::new())
         };
-        let required_gov_ids = required_gov_type
-            .as_deref()
-            .map(|required| gov_coverage.pending_for(required))
-            .unwrap_or_default();
         scripted |= gov_setup;
         // A signed Hyperlane sequence needs its dedicated account's committed
         // sequence. Before both incoming paths succeed at v9, keep unrelated
@@ -6911,7 +6935,12 @@ pub fn run(
                 if !vals.is_empty() {
                     govpass_delegated = true;
                     if !governed_fixture_required {
-                        gn.gov_msgs = authority_msgs(&mut rust, &gn.accts[0].acc, &gn.accts[0].val);
+                        gn.gov_msgs = authority_msgs(
+                            &mut rust,
+                            &gn.accts[0].acc,
+                            &gn.accts[0].val,
+                            gn.app_version,
+                        );
                     }
                     if !govpass_validators_created {
                         for i in (0..ACCOUNTS - 1).filter(|&i| !hl_account_setup || i != HL_ACCT) {
@@ -7041,21 +7070,14 @@ pub fn run(
             } else if !hl_background_setup && govpass && (gov_setup || b % 4 == 0) {
                 // Each authority message in turn, in a proposal of its own
                 // (the deposits and votes below pass it).
-                let msg = if gov_setup && required_gov_ids.is_empty() {
-                    gn.gov_msgs
-                        .iter()
-                        .find(|msg| required_gov_type.as_deref() == Some(msg.type_url.as_str()))
-                        .cloned()
-                } else if gov_setup {
-                    // Keep depositing and voting on the retained proposal
-                    // instead of submitting a competing copy every block.
-                    None
+                let msgs = if gov_setup {
+                    required_gov_submits.clone()
                 } else if gn.gov_msgs.is_empty() {
-                    None
+                    Vec::new()
                 } else {
-                    Some(gn.gov_msgs[(b / 4) % gn.gov_msgs.len()].clone())
+                    vec![gn.gov_msgs[(b / 4) % gn.gov_msgs.len()].clone()]
                 };
-                if let Some(msg) = msg {
+                for msg in msgs {
                     let submit = Any::pack(&celestia_proto::cosmos::gov::v1::MsgSubmitProposal {
                         messages: vec![msg],
                         initial_deposit: vec![Coin {
@@ -9571,7 +9593,12 @@ fn go_deterministic(msg: Any) -> Any {
 /// parameters to their current values (handlers and celestia's parameter
 /// filter run, the state stays usable), and a community pool spend of 1
 /// utia to `recipient`.
-fn authority_msgs(rust: &mut app::App, recipient: &str, validator: &str) -> Vec<Any> {
+fn authority_msgs(
+    rust: &mut app::App,
+    recipient: &str,
+    validator: &str,
+    app_version: u64,
+) -> Vec<Any> {
     use celestia_proto::celestia::{blob::v1 as blob, minfee::v1 as minfee};
     use celestia_proto::cosmos::{
         auth::v1beta1 as auth, bank::v1beta1 as bank, circuit::v1 as circuit,
@@ -9761,7 +9788,7 @@ fn authority_msgs(rust: &mut app::App, recipient: &str, validator: &str) -> Vec<
             amount: "1".into(),
         }],
     }));
-    out.extend(failing_authority_msgs(recipient, validator));
+    out.extend(failing_authority_msgs(recipient, validator, app_version));
     out
 }
 
@@ -9770,7 +9797,7 @@ fn authority_msgs(rust: &mut app::App, recipient: &str, validator: &str) -> Vec<
 /// once the proposal passes. Its error text becomes the proposal's
 /// `failed_reason`, so `DELIVER_GOV_REQUIRE` can compare every handler's
 /// error text with Go's without depending on the seed (#886).
-fn failing_authority_msgs(recipient: &str, validator: &str) -> Vec<Any> {
+fn failing_authority_msgs(recipient: &str, validator: &str, app_version: u64) -> Vec<Any> {
     use celestia_proto::cosmos::{
         authz::v1beta1 as authz, bank::v1beta1 as bank, feegrant::v1beta1 as feegrant,
         gov::v1 as gov, staking::v1beta1 as staking,
@@ -9793,15 +9820,20 @@ fn failing_authority_msgs(recipient: &str, validator: &str) -> Vec<Any> {
         to_address: to,
         amount: vec![huge()],
     };
-    vec![
+    let mut out = vec![
         // bank: insufficient funds.
         Any::pack(&send(a(), recipient.to_owned())),
-        // authz: no grant from `recipient` to the authority (prints the
-        // inner message, #813).
-        Any::pack(&authz::MsgExec {
+    ];
+    // authz: no grant from `recipient` to the authority (prints the inner
+    // message, #813). From v10 the ante handler rejects a `MsgExec` inside
+    // `MsgSubmitProposal`, so the proposal cannot be submitted.
+    if app_version < 10 {
+        out.push(Any::pack(&authz::MsgExec {
             grantee: a(),
             msgs: vec![Any::pack(&send(recipient.to_owned(), a()))],
-        }),
+        }));
+    }
+    out.extend([
         // feegrant: no allowance to revoke.
         Any::pack(&feegrant::MsgRevokeAllowance {
             granter: a(),
@@ -9883,7 +9915,8 @@ fn failing_authority_msgs(recipient: &str, validator: &str) -> Vec<Any> {
                 data: Vec::new(),
             }],
         }),
-    ]
+    ]);
+    out
 }
 
 /// `Service/Simulate` of `tx` on both apps (`DELIVER_SIM`), signed and with
@@ -16003,6 +16036,32 @@ mod tests {
         assert!(recover_client_required(&recover, &[]));
         assert!(recover_client_required(&[], &recover));
         assert!(!recover_client_required(&[], &[]));
+    }
+
+    #[test]
+    fn failing_requirements_schedule_every_pending_type_at_once() {
+        let any = |url: &str| Any {
+            type_url: url.into(),
+            value: Vec::new(),
+        };
+        let messages = [any("/a"), any("/b"), any("/b"), any("/c")];
+        let tracked = |url: &str| if url == "/b" { vec![7] } else { Vec::new() };
+        let fail = Stats {
+            gov_fail_required: vec!["/a".into(), "/b".into(), "/c".into()],
+            ..Stats::default()
+        };
+        let (submits, ids) = required_gov_schedule(&fail, &messages, tracked);
+        let urls: Vec<&str> = submits.iter().map(|m| m.type_url.as_str()).collect();
+        assert_eq!(urls, ["/a", "/c"]);
+        assert_eq!(ids, [7]);
+        // `DELIVER_GOV_REQUIRE` alone keeps one type at a time.
+        let pass = Stats {
+            gov_required: vec!["/b".into(), "/c".into()],
+            ..Stats::default()
+        };
+        let (submits, ids) = required_gov_schedule(&pass, &messages, tracked);
+        assert!(submits.is_empty());
+        assert_eq!(ids, [7]);
     }
 
     #[test]
