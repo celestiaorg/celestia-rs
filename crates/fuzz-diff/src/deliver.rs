@@ -6935,7 +6935,12 @@ pub fn run(
                 if !vals.is_empty() {
                     govpass_delegated = true;
                     if !governed_fixture_required {
-                        gn.gov_msgs = authority_msgs(&mut rust, &gn.accts[0].acc, &gn.accts[0].val);
+                        gn.gov_msgs = authority_msgs(
+                            &mut rust,
+                            &gn.accts[0].acc,
+                            &gn.accts[0].val,
+                            gn.app_version,
+                        );
                     }
                     if !govpass_validators_created {
                         for i in (0..ACCOUNTS - 1).filter(|&i| !hl_account_setup || i != HL_ACCT) {
@@ -9588,7 +9593,12 @@ fn go_deterministic(msg: Any) -> Any {
 /// parameters to their current values (handlers and celestia's parameter
 /// filter run, the state stays usable), and a community pool spend of 1
 /// utia to `recipient`.
-fn authority_msgs(rust: &mut app::App, recipient: &str, validator: &str) -> Vec<Any> {
+fn authority_msgs(
+    rust: &mut app::App,
+    recipient: &str,
+    validator: &str,
+    app_version: u64,
+) -> Vec<Any> {
     use celestia_proto::celestia::{blob::v1 as blob, minfee::v1 as minfee};
     use celestia_proto::cosmos::{
         auth::v1beta1 as auth, bank::v1beta1 as bank, circuit::v1 as circuit,
@@ -9778,7 +9788,7 @@ fn authority_msgs(rust: &mut app::App, recipient: &str, validator: &str) -> Vec<
             amount: "1".into(),
         }],
     }));
-    out.extend(failing_authority_msgs(recipient, validator));
+    out.extend(failing_authority_msgs(recipient, validator, app_version));
     out
 }
 
@@ -9787,7 +9797,7 @@ fn authority_msgs(rust: &mut app::App, recipient: &str, validator: &str) -> Vec<
 /// once the proposal passes. Its error text becomes the proposal's
 /// `failed_reason`, so `DELIVER_GOV_REQUIRE` can compare every handler's
 /// error text with Go's without depending on the seed (#886).
-fn failing_authority_msgs(recipient: &str, validator: &str) -> Vec<Any> {
+fn failing_authority_msgs(recipient: &str, validator: &str, app_version: u64) -> Vec<Any> {
     use celestia_proto::cosmos::{
         authz::v1beta1 as authz, bank::v1beta1 as bank, feegrant::v1beta1 as feegrant,
         gov::v1 as gov, staking::v1beta1 as staking,
@@ -9810,15 +9820,20 @@ fn failing_authority_msgs(recipient: &str, validator: &str) -> Vec<Any> {
         to_address: to,
         amount: vec![huge()],
     };
-    vec![
+    let mut out = vec![
         // bank: insufficient funds.
         Any::pack(&send(a(), recipient.to_owned())),
-        // authz: no grant from `recipient` to the authority (prints the
-        // inner message, #813).
-        Any::pack(&authz::MsgExec {
+    ];
+    // authz: no grant from `recipient` to the authority (prints the inner
+    // message, #813). From v10 the ante handler rejects a `MsgExec` inside
+    // `MsgSubmitProposal`, so the proposal cannot be submitted.
+    if app_version < 10 {
+        out.push(Any::pack(&authz::MsgExec {
             grantee: a(),
             msgs: vec![Any::pack(&send(recipient.to_owned(), a()))],
-        }),
+        }));
+    }
+    out.extend([
         // feegrant: no allowance to revoke.
         Any::pack(&feegrant::MsgRevokeAllowance {
             granter: a(),
@@ -9900,7 +9915,8 @@ fn failing_authority_msgs(recipient: &str, validator: &str) -> Vec<Any> {
                 data: Vec::new(),
             }],
         }),
-    ]
+    ]);
+    out
 }
 
 /// `Service/Simulate` of `tx` on both apps (`DELIVER_SIM`), signed and with
