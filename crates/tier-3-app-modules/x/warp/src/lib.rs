@@ -264,16 +264,6 @@ fn unmarshal_hex_address(s: &str) -> core::result::Result<HexAddress, String> {
     if h.len() != 64 {
         return Err("invalid hex address length".into());
     }
-    if let Some(&bad) = h.as_bytes().iter().find(|b| !b.is_ascii_hexdigit()) {
-        // `hex.InvalidByteError`: `%#U` of the byte as a rune.
-        let c = char::from(bad);
-        let printable = (0x20..0x7f).contains(&bad) || (0xa1..=0xff).contains(&bad) && bad != 0xad;
-        return Err(if printable {
-            format!("encoding/hex: invalid byte: U+{bad:04X} '{c}'")
-        } else {
-            format!("encoding/hex: invalid byte: U+{bad:04X}")
-        });
-    }
     HexAddress::decode(h)
 }
 
