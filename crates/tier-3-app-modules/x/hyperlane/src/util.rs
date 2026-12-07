@@ -68,10 +68,10 @@ impl HexAddress {
     /// `DecodeHexAddress`: optional `0x` prefix followed by 64 hex chars.
     pub fn decode(s: &str) -> Result<Self, String> {
         let s = s.strip_prefix("0x").unwrap_or(s);
-        if s.len() != HEX_ADDRESS_LENGTH * 2 {
+        if gostr::go_len(s) != HEX_ADDRESS_LENGTH * 2 {
             return Err("invalid hex address length".into());
         }
-        let b = hex::decode(s).map_err(|e| e.to_string())?;
+        let b = go_hex_decode(s)?;
         let mut out = [0u8; 32];
         out.copy_from_slice(&b);
         Ok(Self(out))
@@ -214,7 +214,41 @@ pub fn acc_address_string(bz: &[u8]) -> String {
 /// `util.DecodeEthHex`: optional `0x` prefix, then hex (even length).
 pub fn decode_eth_hex(s: &str) -> Result<Vec<u8>, String> {
     let s = s.strip_prefix("0x").unwrap_or(s);
-    hex::decode(s).map_err(|e| e.to_string())
+    go_hex_decode(s)
+}
+
+/// Go's `hex.DecodeString` over the Go string's bytes, with its errors: the
+/// first invalid byte of each pair, left to right, is
+/// `encoding/hex: invalid byte: %#U`; a trailing odd digit is
+/// `encoding/hex: odd length hex string`.
+pub fn go_hex_decode(s: &str) -> Result<Vec<u8>, String> {
+    let b = gostr::to_go_bytes(s);
+    let digit = |c: u8| {
+        char::from(c)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d).ok())
+    };
+    let mut out = Vec::with_capacity(b.len() / 2);
+    for pair in b.chunks(2) {
+        let hi = digit(pair[0]).ok_or_else(|| invalid_hex_byte(pair[0]))?;
+        let Some(&lo) = pair.get(1) else {
+            return Err("encoding/hex: odd length hex string".into());
+        };
+        let lo = digit(lo).ok_or_else(|| invalid_hex_byte(lo))?;
+        out.push(hi << 4 | lo);
+    }
+    Ok(out)
+}
+
+/// `hex.InvalidByteError.Error()`: `%#U` of the byte as a rune (the quoted
+/// character only when `unicode.IsPrint`).
+fn invalid_hex_byte(b: u8) -> String {
+    let printable = (0x20..0x7f).contains(&b) || (0xa1..=0xff).contains(&b) && b != 0xad;
+    if printable {
+        format!("encoding/hex: invalid byte: U+{b:04X} '{}'", char::from(b))
+    } else {
+        format!("encoding/hex: invalid byte: U+{b:04X}")
+    }
 }
 
 /// `util.EncodeEthHex`.
@@ -351,6 +385,41 @@ pub fn branch_root(item: [u8; 32], branch: &[[u8; 32]; TREE_DEPTH], index: u32) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Go's `hex.DecodeString` errors (`encoding/hex`), which
+    /// `DecodeEthHex` / `DecodeHexAddress` return as they are: a gov-executed
+    /// `MsgForward` with a bad `custom_hook_id` / `custom_hook_metadata`
+    /// stores the text as `failed_reason` (#886).
+    #[test]
+    fn hex_errors_are_go_s() {
+        assert_eq!(
+            decode_eth_hex("0xzz").unwrap_err(),
+            "encoding/hex: invalid byte: U+007A 'z'"
+        );
+        assert_eq!(
+            decode_eth_hex("abc").unwrap_err(),
+            "encoding/hex: odd length hex string"
+        );
+        assert_eq!(
+            decode_eth_hex("abg").unwrap_err(),
+            "encoding/hex: invalid byte: U+0067 'g'"
+        );
+        // Go scans bytes: `é` is 0xC3 0xA9.
+        assert_eq!(
+            decode_eth_hex("ab\u{e9}").unwrap_err(),
+            "encoding/hex: invalid byte: U+00C3 'Ã'"
+        );
+        assert_eq!(
+            decode_eth_hex("\u{1}1").unwrap_err(),
+            "encoding/hex: invalid byte: U+0001"
+        );
+        let bad = format!("{}g", "0".repeat(63));
+        assert_eq!(
+            HexAddress::decode(&bad).unwrap_err(),
+            "encoding/hex: invalid byte: U+0067 'g'"
+        );
+        assert_eq!(decode_eth_hex("0xAbCd"), Ok(vec![0xab, 0xcd]));
+    }
 
     #[test]
     fn zero_hashes_match_go_table() {
