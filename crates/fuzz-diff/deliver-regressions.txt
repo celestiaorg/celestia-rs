@@ -263,3 +263,6 @@ v9-ibc 300 8 95035 DELIVER_IBC=1 DELIVER_GOVPASS=1 DELIVER_GOV_REQUIRE=/ibc.appl
 # The same at v10, without authz MsgExec (the v10 ante handler rejects a
 # MsgExec inside MsgSubmitProposal) (#889).
 ibc 200 8 1 DELIVER_IBC=1 DELIVER_GOVPASS=1 DELIVER_GOV_FAIL_REQUIRE=/cosmos.bank.v1beta1.MsgSend,/cosmos.feegrant.v1beta1.MsgRevokeAllowance,/cosmos.staking.v1beta1.MsgDelegate,/cosmos.gov.v1.MsgCancelProposal,/ibc.core.client.v1.MsgUpgradeClient,/ibc.core.connection.v1.MsgConnectionOpenInit,/ibc.core.channel.v1.MsgChannelOpenInit,/ibc.applications.transfer.v1.MsgTransfer,/ibc.applications.interchain_accounts.host.v1.MsgModuleQuerySafe
+# A module query's request decode error is gogoproto's Unmarshal text; an ICA
+# MsgModuleQuerySafe proposal stores it as failed_reason (#902).
+ibc-upgrades 300 8 96073 DELIVER_IBC=1 DELIVER_RECHECK=1 DELIVER_GOVPASS=1 DELIVER_GOV_REQUIRE=/ibc.applications.interchain_accounts.host.v1.MsgUpdateParams
