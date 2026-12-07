@@ -47,6 +47,68 @@ fn verifying_key(public_key: &PublicKeyBytes) -> VerifyingKey<MlDsa65> {
     VerifyingKey::decode(&EncodedVerifyingKey::<MlDsa65>::from(*public_key))
 }
 
+/// An ML-DSA-65 public key that expands its matrix once, on first use, and
+/// reuses it for later verifications (as `CometBFT` keeps the parsed key).
+/// Expanding the key costs about twice a verification. Equality, hashing
+/// and `Debug` use the encoded bytes only.
+#[derive(Clone)]
+pub struct PublicKey {
+    bytes: PublicKeyBytes,
+    parsed: std::sync::OnceLock<Box<VerifyingKey<MlDsa65>>>,
+}
+
+impl PublicKey {
+    /// Wraps an encoded key. Every 1,952-byte string is a valid key.
+    #[must_use]
+    pub const fn new(bytes: PublicKeyBytes) -> Self {
+        Self {
+            bytes,
+            parsed: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// The encoded key.
+    #[must_use]
+    pub const fn as_bytes(&self) -> &PublicKeyBytes {
+        &self.bytes
+    }
+
+    /// [`verify`] with this key.
+    #[must_use]
+    pub fn verify(&self, msg: &[u8], signature: &SignatureBytes) -> bool {
+        self.verify_with_context(msg, &[], signature)
+    }
+
+    /// [`verify_with_context`] with this key.
+    #[must_use]
+    pub fn verify_with_context(&self, msg: &[u8], ctx: &[u8], signature: &SignatureBytes) -> bool {
+        let vk = self
+            .parsed
+            .get_or_init(|| Box::new(verifying_key(&self.bytes)));
+        verify_parsed(vk, msg, ctx, signature)
+    }
+}
+
+impl PartialEq for PublicKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+    }
+}
+
+impl Eq for PublicKey {}
+
+impl core::hash::Hash for PublicKey {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.bytes.hash(state);
+    }
+}
+
+impl core::fmt::Debug for PublicKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("PublicKey").field(&self.bytes).finish()
+    }
+}
+
 /// Verify `signature` over `msg` with an empty context, as `CometBFT`'s
 /// `PubKey.VerifySignature` does.
 #[must_use]
@@ -63,6 +125,15 @@ pub fn verify_with_context(
     ctx: &[u8],
     signature: &SignatureBytes,
 ) -> bool {
+    verify_parsed(&verifying_key(public_key), msg, ctx, signature)
+}
+
+fn verify_parsed(
+    vk: &VerifyingKey<MlDsa65>,
+    msg: &[u8],
+    ctx: &[u8],
+    signature: &SignatureBytes,
+) -> bool {
     if ctx.len() > MAX_CONTEXT_LENGTH {
         return false;
     }
@@ -70,7 +141,7 @@ pub fn verify_with_context(
     else {
         return false;
     };
-    verifying_key(public_key).verify_with_context(msg, ctx, &sig)
+    vk.verify_with_context(msg, ctx, &sig)
 }
 
 /// The public key derived from a key-generation seed (`NewKeyFromSeed`).

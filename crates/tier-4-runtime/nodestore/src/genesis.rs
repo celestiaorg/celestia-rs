@@ -128,9 +128,11 @@ pub fn pub_key_from_json(v: &Value) -> Result<PubKey> {
         Some("tendermint/PubKeySecp256k1") => <[u8; 33]>::try_from(raw.as_slice())
             .map(PubKey::Secp256k1)
             .map_err(|_| Error::new("genesis: invalid secp256k1 key length")),
-        Some(ctypes::pubkey::MLDSA65_PUB_KEY_NAME) => {
+        // celestia-core v0.42 has no ML-DSA-65 amino type: rejected below
+        // unless `ctypes/mldsa65-consensus` is on.
+        Some(ctypes::pubkey::MLDSA65_PUB_KEY_NAME) if ctypes::pubkey::MLDSA65_CONSENSUS => {
             <[u8; ctypes::pubkey::MLDSA65_PUB_KEY_SIZE]>::try_from(raw.as_slice())
-                .map(|k| PubKey::MlDsa65(Box::new(k)))
+                .map(PubKey::new_mldsa65)
                 .map_err(|_| Error::new("genesis: invalid ml_dsa_65 key length"))
         }
         t => Err(Error::new(format!("genesis: unsupported key type {t:?}"))),
@@ -312,10 +314,12 @@ mod tests {
     fn mldsa65_pub_key_from_json() {
         let pk = [9u8; 1952];
         let v = serde_json::json!({"type": "cometbft/PubKeyMlDsa65", "value": B64.encode(pk)});
-        assert_eq!(
-            pub_key_from_json(&v).unwrap(),
-            PubKey::MlDsa65(Box::new(pk))
-        );
+        if !ctypes::pubkey::MLDSA65_CONSENSUS {
+            // celestia-core v0.42: an unregistered amino type.
+            assert!(pub_key_from_json(&v).is_err());
+            return;
+        }
+        assert_eq!(pub_key_from_json(&v).unwrap(), PubKey::new_mldsa65(pk));
         let short =
             serde_json::json!({"type": "cometbft/PubKeyMlDsa65", "value": B64.encode([9u8; 32])});
         assert!(pub_key_from_json(&short).is_err());

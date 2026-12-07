@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 use crate::gofmt::duration_string;
 use crate::part_set::MAX_BLOCK_SIZE_BYTES;
 use crate::proto::types as pb;
-use crate::pubkey::{ED25519_KEY_TYPE, MLDSA65_KEY_TYPE, SECP256K1_KEY_TYPE};
+use crate::pubkey::{ED25519_KEY_TYPE, MLDSA65_CONSENSUS, MLDSA65_KEY_TYPE, SECP256K1_KEY_TYPE};
 use crate::time::{duration_from_proto, duration_to_proto};
 use prost::Message;
 
@@ -178,7 +178,8 @@ impl ConsensusParams {
             ));
         }
         for (i, kt) in self.validator.pub_key_types.iter().enumerate() {
-            if kt != ED25519_KEY_TYPE && kt != SECP256K1_KEY_TYPE && kt != MLDSA65_KEY_TYPE {
+            let mldsa = MLDSA65_CONSENSUS && kt == MLDSA65_KEY_TYPE;
+            if kt != ED25519_KEY_TYPE && kt != SECP256K1_KEY_TYPE && !mldsa {
                 return Err(Error::msg(format!(
                     "params.Validator.PubKeyTypes[{i}], {kt}, is an unknown pubkey type"
                 )));

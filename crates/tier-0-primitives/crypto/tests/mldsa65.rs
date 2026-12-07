@@ -145,3 +145,27 @@ fn malformed_signature_hint_encoding_is_rejected() {
     ));
     assert!(!mldsa65::verify(&pk, b"", &[0; mldsa65::SIGNATURE_LENGTH]));
 }
+
+#[test]
+fn parsed_public_key_verifies_and_compares_by_bytes() {
+    let fixture: CometFixture = load("mldsa65.json");
+    let case = &fixture.cases[1];
+    let pk_bytes = array::<{ mldsa65::PUBLIC_KEY_LENGTH }>(&case.public_key_hex);
+    let sig = array::<{ mldsa65::SIGNATURE_LENGTH }>(&case.signature_hex);
+    let msg = hex::decode(&case.message_hex).unwrap();
+
+    let pk = mldsa65::PublicKey::new(pk_bytes);
+    assert_eq!(pk.as_bytes(), &pk_bytes);
+    // The first call expands the key; later calls and clones reuse it.
+    for _ in 0..2 {
+        assert!(pk.verify(&msg, &sig));
+        assert!(!pk.verify(b"other", &sig));
+    }
+    let copy = pk.clone();
+    assert!(copy.verify(&msg, &sig));
+    assert_eq!(copy, mldsa65::PublicKey::new(pk_bytes));
+    let mut other = pk_bytes;
+    other[0] ^= 1;
+    assert_ne!(pk, mldsa65::PublicKey::new(other));
+    assert!(!mldsa65::PublicKey::new(other).verify(&msg, &sig));
+}

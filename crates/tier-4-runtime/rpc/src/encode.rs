@@ -780,7 +780,7 @@ mod tests {
 
     #[test]
     fn mldsa65_pub_key_json_uses_cometbft_names() {
-        let pk = PubKey::MlDsa65(Box::new([1u8; 1952]));
+        let pk = PubKey::new_mldsa65([1u8; 1952]);
         let amino = pub_key(&pk).encode();
         assert!(
             amino.starts_with(r#"{"type":"cometbft/PubKeyMlDsa65","value":"AQEB"#),

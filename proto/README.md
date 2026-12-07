@@ -26,4 +26,6 @@ Local edits are marked `celestia-rs:` in the source:
   consensus keys), from CometBFT v0.40 / v0.38.26. celestia-core does not have
   it yet. `cargo xtask gen-proto` leaves it out of the app-side schemas
   (`wire_table.rs`, `services.rs`; `CORE_ONLY_FIELDS`), so the tx decoder still
-  rejects it as an unknown field, as celestia-app v10 does.
+  rejects it as an unknown field, as celestia-app v10 does. In
+  celestia-core-proto it is decoded only with the `mldsa65-consensus` feature;
+  by default prost skips it as an unknown field, as celestia-core v0.42 does.

@@ -18,9 +18,14 @@ pub const BLOCK_ID_FLAG_COMMIT: u8 = 2;
 /// `BlockIDFlagNil`.
 pub const BLOCK_ID_FLAG_NIL: u8 = 3;
 
-/// `MaxSignatureSize`: the largest consensus signature, ML-DSA-65's
-/// 3,309 bytes (CometBFT v0.40 `max(ed25519, mldsa65)`).
-pub const MAX_SIGNATURE_SIZE: usize = crate::pubkey::MLDSA65_SIGNATURE_SIZE;
+/// `MaxSignatureSize`: 64 (ed25519), as in celestia-core v0.42. With
+/// [`crate::pubkey::MLDSA65_CONSENSUS`], ML-DSA-65's 3,309 bytes (CometBFT
+/// v0.40 `max(ed25519, mldsa65)`).
+pub const MAX_SIGNATURE_SIZE: usize = if crate::pubkey::MLDSA65_CONSENSUS {
+    crate::pubkey::MLDSA65_SIGNATURE_SIZE
+} else {
+    64
+};
 /// `MaxVotesCount`.
 pub const MAX_VOTES_COUNT: usize = 10_000;
 /// `MaxCommitOverheadBytes`.

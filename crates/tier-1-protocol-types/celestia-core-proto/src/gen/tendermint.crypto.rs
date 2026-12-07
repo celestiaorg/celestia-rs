@@ -92,7 +92,8 @@ impl ::prost::Name for ProofOps {
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PublicKey {
-    #[prost(oneof = "::prost::GogoOneof::<public_key::Sum>", tags = "1, 2, 4")]
+    #[cfg_attr(feature = "mldsa65-consensus", prost(oneof = "::prost::GogoOneof::<public_key::Sum>", tags = "1, 2, 4"))]
+    #[cfg_attr(not(feature = "mldsa65-consensus"), prost(oneof = "::prost::GogoOneof::<public_key::Sum>", tags = "1, 2"))]
     pub sum: ::core::option::Option<public_key::Sum>,
 }
 /// Nested message and enum types in `PublicKey`.

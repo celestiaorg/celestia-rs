@@ -12,6 +12,12 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# ML-DSA-65 consensus keys as in CometBFT v0.40: proto field 4,
+# `MaxSignatureSize` 3,309 and the `ml_dsa_65` pubkey type. Off by default,
+# so the node matches live celestia-core v0.42, which has none of them.
+mldsa65-consensus = ["celestia-core-proto/mldsa65-consensus"]
+
 [dependencies]
 celestia-core-proto = { path = "../celestia-core-proto" }
 crypto = { path = "../../tier-0-primitives/crypto" }

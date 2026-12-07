@@ -8,11 +8,14 @@
 use ctypes::commit::{
     BLOCK_ID_FLAG_COMMIT, Commit, CommitSig, MAX_COMMIT_SIG_BYTES, MAX_SIGNATURE_SIZE,
 };
-use ctypes::params::{ConsensusParams, is_valid_pubkey_type};
+use ctypes::params::ConsensusParams;
+#[cfg(feature = "mldsa65-consensus")]
+use ctypes::params::is_valid_pubkey_type;
 use ctypes::part_set::PartSetHeader;
 use ctypes::proto::crypto::{PublicKey, public_key::Sum};
 use ctypes::pubkey::{MLDSA65_KEY_TYPE, MLDSA65_PUB_KEY_SIZE, MLDSA65_SIGNATURE_SIZE, PubKey};
 use ctypes::time::Time;
+#[cfg(feature = "mldsa65-consensus")]
 use ctypes::validation::verify_commit;
 use ctypes::validator::Validator;
 use ctypes::validator_set::ValidatorSet;
@@ -27,7 +30,7 @@ fn seed() -> [u8; 32] {
 }
 
 fn mldsa_key() -> PubKey {
-    PubKey::MlDsa65(Box::new(crypto::mldsa65::public_key_from_seed(&seed())))
+    PubKey::new_mldsa65(crypto::mldsa65::public_key_from_seed(&seed()))
 }
 
 #[test]
@@ -41,6 +44,7 @@ fn key_type_and_sizes_match_cometbft() {
     assert!(!pk.supports_batch_verifier());
 }
 
+#[cfg(feature = "mldsa65-consensus")]
 #[test]
 fn proto_uses_field_4_and_round_trips() {
     let pk = mldsa_key();
@@ -111,6 +115,7 @@ fn validator_set_hash_matches_go() {
     );
 }
 
+#[cfg(feature = "mldsa65-consensus")]
 #[test]
 fn max_signature_size_covers_mldsa65() {
     assert_eq!(MAX_SIGNATURE_SIZE, 3309);
@@ -123,6 +128,7 @@ fn max_commit_sig_bytes_matches_celestia_core() {
     assert_eq!(MAX_COMMIT_SIG_BYTES, 109);
 }
 
+#[cfg(feature = "mldsa65-consensus")]
 #[test]
 fn consensus_params_accept_mldsa65_pubkey_type() {
     let mut params = ConsensusParams::default_params();
@@ -159,6 +165,7 @@ fn signed_vote(validator_address: Vec<u8>) -> Vote {
     vote
 }
 
+#[cfg(feature = "mldsa65-consensus")]
 #[test]
 fn vote_with_mldsa65_signature_validates_and_verifies() {
     let pk = mldsa_key();
@@ -172,6 +179,7 @@ fn vote_with_mldsa65_signature_validates_and_verifies() {
     assert_eq!(err.to_string(), "signature is too big (max: 3309)");
 }
 
+#[cfg(feature = "mldsa65-consensus")]
 #[test]
 fn commit_signed_by_mldsa65_validators_verifies() {
     let pk = mldsa_key();
@@ -227,7 +235,7 @@ fn mldsa65_light_client_attack_evidence_budget() {
         .map(|i| {
             let mut k = crypto::mldsa65::public_key_from_seed(&seed());
             k[0] = u8::try_from(i).unwrap();
-            Validator::new(PubKey::MlDsa65(Box::new(k)), 10)
+            Validator::new(PubKey::new_mldsa65(k), 10)
         })
         .collect();
     let set = ValidatorSet::new(&vals).unwrap();
@@ -252,4 +260,86 @@ fn mldsa65_light_client_attack_evidence_budget() {
     // Header, byzantine validator list and framing stay well under 64 KiB.
     let total = set_bytes + commit_bytes + 64 * 1024;
     assert!(total < EVIDENCE_MAX_MSG_SIZE, "{total} bytes");
+}
+
+/// `[ed25519 (field 1)][field 4]`: celestia-core v0.42 has no field 4, so
+/// gogoproto skips it and reads the ed25519 key.
+fn ed25519_then_field4() -> Vec<u8> {
+    let mut raw = vec![0x0a, 0x20];
+    raw.extend([5u8; 32]);
+    raw.extend([0x22, 0x02, 0xaa, 0xbb]);
+    raw
+}
+
+/// The default build follows live celestia-core v0.42, which has no
+/// ML-DSA-65: field 4 is an unknown field and `MaxSignatureSize` is 64.
+#[cfg(not(feature = "mldsa65-consensus"))]
+mod celestia_core_v042 {
+    use super::*;
+
+    #[test]
+    fn field4_after_ed25519_is_skipped_as_unknown() {
+        let pk = gogo_decode::<PublicKey>(&ed25519_then_field4()).unwrap();
+        assert_eq!(PubKey::from_proto(&pk).unwrap(), PubKey::Ed25519([5; 32]));
+        // Re-encoding drops the unknown field, as Go's `Marshal` does.
+        assert_eq!(pk.encode_to_vec(), ed25519_then_field4()[..34].to_vec());
+    }
+
+    #[test]
+    fn field4_only_reads_as_a_key_with_no_known_field() {
+        let mut raw = vec![0x22, 0xa0, 0x0f];
+        raw.extend(crypto::mldsa65::public_key_from_seed(&seed()));
+        let pk = gogo_decode::<PublicKey>(&raw).unwrap();
+        assert_eq!(
+            PubKey::from_proto(&pk).unwrap_err().to_string(),
+            "fromproto: key type <nil> is not supported"
+        );
+    }
+
+    #[test]
+    fn max_signature_size_is_64() {
+        assert_eq!(MAX_SIGNATURE_SIZE, 64);
+    }
+
+    #[test]
+    fn nil_commit_sig_over_64_bytes_is_rejected() {
+        let cs = CommitSig {
+            block_id_flag: ctypes::commit::BLOCK_ID_FLAG_NIL,
+            validator_address: vec![1; 20],
+            timestamp: Time::from_unix(1_700_000_000, 0),
+            signature: vec![0; 100],
+        };
+        assert_eq!(
+            cs.validate_basic().unwrap_err().to_string(),
+            "signature is too big (max: 64)"
+        );
+    }
+
+    #[test]
+    fn mldsa65_vote_signature_is_too_big() {
+        let vote = signed_vote(mldsa_key().address());
+        assert_eq!(
+            vote.validate_basic().unwrap_err().to_string(),
+            "signature is too big (max: 64)"
+        );
+    }
+
+    #[test]
+    fn consensus_params_reject_mldsa65_pubkey_type() {
+        let mut params = ConsensusParams::default_params();
+        params.validator.pub_key_types = vec!["ml_dsa_65".into()];
+        assert_eq!(
+            params.validate_basic().unwrap_err().to_string(),
+            "params.Validator.PubKeyTypes[0], ml_dsa_65, is an unknown pubkey type"
+        );
+    }
+}
+
+/// With `mldsa65-consensus` (CometBFT v0.40), field 4 is a known oneof
+/// field: like gogoproto, the last oneof field wins.
+#[cfg(feature = "mldsa65-consensus")]
+#[test]
+fn field4_after_ed25519_replaces_it() {
+    let pk = gogo_decode::<PublicKey>(&ed25519_then_field4()).unwrap();
+    assert_eq!(pk.sum, Some(Sum::Mldsa65(vec![0xaa, 0xbb])));
 }

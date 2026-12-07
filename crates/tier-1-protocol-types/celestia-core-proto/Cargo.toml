@@ -16,6 +16,13 @@ pbjson = "0.7"
 pbjson-types = "0.7"
 serde = "1"
 
+[features]
+# ML-DSA-65 consensus keys on the wire (`PublicKey.mldsa65 = 4`, CometBFT
+# v0.40). Off by default: celestia-core v0.42 has no field 4, so it is an
+# unknown field there and here. Turn on (through `ctypes/mldsa65-consensus`)
+# once celestia-core ships ML-DSA-65.
+mldsa65-consensus = []
+
 [lib]
 # Generated code: proto comments are not Rust doctests.
 doctest = false
