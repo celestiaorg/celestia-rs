@@ -1,25 +1,25 @@
 {
   "network": "mocha",
   "chain_id": "mocha-5",
-  "crawled_at": 1796572060,
+  "crawled_at": 1796673020,
   "duration_secs": 77,
   "summary": {
-    "reachable": 104,
-    "direct": 42,
+    "reachable": 106,
+    "direct": 43,
     "rust": 1,
-    "go": 103,
+    "go": 105,
     "unknown": 0,
-    "unreachable": 3835,
+    "unreachable": 3839,
     "versions": {
       "0.38.17": 39,
       "0.38.17-celestia-app.11.0.1-corto": 4,
-      "0.38.17-celestia-app.11.0.1-mocha": 60,
+      "0.38.17-celestia-app.11.0.1-mocha": 62,
       "0.38.17-celestia-rs.0.1.0": 1
     },
     "app_releases": {
       "11.0.0-mocha": 3,
       "11.0.1-corto": 4,
-      "11.0.1-mocha": 60
+      "11.0.1-mocha": 62
     }
   },
   "nodes": [
@@ -151,7 +151,7 @@
       "implementation": "go",
       "moniker": "Anon",
       "app_version": 11,
-      "source": "p2p",
+      "source": "rpc",
       "app_release": "11.0.1-mocha"
     },
     {
@@ -169,7 +169,16 @@
       "implementation": "go",
       "moniker": "da-proxy-rpc-pruned-1-mocha-5",
       "app_version": 11,
-      "source": "p2p",
+      "source": "rpc",
+      "app_release": "11.0.1-mocha"
+    },
+    {
+      "id": "3329e50c8e59bf9f13deee9019b18bf2ad77141f",
+      "version": "0.38.17-celestia-app.11.0.1-mocha",
+      "implementation": "go",
+      "moniker": "NODERS.SERVICES-TESTNET-celestia",
+      "app_version": 11,
+      "source": "rpc",
       "app_release": "11.0.1-mocha"
     },
     {
@@ -249,7 +258,7 @@
       "implementation": "go",
       "moniker": "backup",
       "app_version": 11,
-      "source": "rpc",
+      "source": "p2p",
       "app_release": "11.0.1-mocha"
     },
     {
@@ -332,14 +341,6 @@
       "app_release": "11.0.1-mocha"
     },
     {
-      "id": "5763e9d1a95663928e3baec700cd7ab927ced3bf",
-      "version": "0.38.17",
-      "implementation": "go",
-      "moniker": "celestia-cb-01",
-      "app_version": 11,
-      "source": "rpc"
-    },
-    {
       "id": "594e7d9ca4e106631b8565995707b27c43ce8061",
       "version": "0.38.17",
       "implementation": "go",
@@ -365,6 +366,15 @@
       "source": "p2p"
     },
     {
+      "id": "5de6dcfb9ab6c4d8882596b2ad42cef2b67afc76",
+      "version": "0.38.17-celestia-app.11.0.1-mocha",
+      "implementation": "go",
+      "moniker": "vlr-t-node-01",
+      "app_version": 11,
+      "source": "p2p",
+      "app_release": "11.0.1-mocha"
+    },
+    {
       "id": "67b77ddeea9587aece70026ba169dce08aa4b7ce",
       "version": "0.38.17",
       "implementation": "go",
@@ -377,6 +387,14 @@
       "version": "0.38.17",
       "implementation": "go",
       "moniker": "binary-builders",
+      "app_version": 11,
+      "source": "rpc"
+    },
+    {
+      "id": "762f7538441fe6ed29248d8c42ed243ec99abcb2",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "labs-check",
       "app_version": 11,
       "source": "rpc"
     },
@@ -404,6 +422,15 @@
       "moniker": "Kyve_celestia_bridge_2",
       "app_version": 11,
       "source": "rpc"
+    },
+    {
+      "id": "8304ea94c7a29cfc282610bd81cf316b72f3b3ce",
+      "version": "0.38.17-celestia-app.11.0.1-mocha",
+      "implementation": "go",
+      "moniker": "celestia-cb-01",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.1-mocha"
     },
     {
       "id": "83498a5968388bfee2b1e55d56e07eb69c96ea8b",
@@ -609,7 +636,7 @@
       "implementation": "go",
       "moniker": "da-proxy-rpc-2-mocha",
       "app_version": 11,
-      "source": "rpc",
+      "source": "p2p",
       "app_release": "11.0.1-mocha"
     },
     {
@@ -688,7 +715,7 @@
       "implementation": "go",
       "moniker": "kynraze-rpc",
       "app_version": 11,
-      "source": "rpc",
+      "source": "p2p",
       "app_release": "11.0.1-mocha"
     },
     {
@@ -731,15 +758,6 @@
       "moniker": "kjnodes-testnet-rpc",
       "app_version": 11,
       "source": "p2p"
-    },
-    {
-      "id": "d62cd31954892d8069f0ef2a3034c9ac6403e2cc",
-      "version": "0.38.17-celestia-app.11.0.1-mocha",
-      "implementation": "go",
-      "moniker": "Node",
-      "app_version": 11,
-      "source": "p2p",
-      "app_release": "11.0.1-mocha"
     },
     {
       "id": "da15db68175201d0bdf808da2b3495908c2eef57",
