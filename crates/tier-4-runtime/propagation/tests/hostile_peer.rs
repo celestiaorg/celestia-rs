@@ -21,7 +21,7 @@ use p2p::{
 };
 use propagation::types::{HaveParts, Message, PartMetaData, RecoveryPart, WantParts};
 use propagation::{
-    COMPACT_BLOCK_UID, CompactBlock, Config, DATA_CHANNEL, Output, Propagator, Reactor,
+    COMPACT_BLOCK_UID, CompactBlock, Config, DATA_CHANNEL, Output, Propagator, Reactor, TxMetaData,
     WANT_CHANNEL,
 };
 use prost::Message as _;
@@ -214,12 +214,19 @@ struct Pair {
 /// A node at `HEIGHT` and `ROUND` that expects `proposer()`. `prepare`
 /// runs before the peer connects.
 async fn pair_with(prepare: impl FnOnce(&Arc<Reactor>)) -> Pair {
+    pair_with_mempool(Arc::new(EmptyMempool), prepare).await
+}
+
+async fn pair_with_mempool(
+    mempool: Arc<dyn propagation::Mempool>,
+    prepare: impl FnOnce(&Arc<Reactor>),
+) -> Pair {
     let node = switch(1);
     let reactor = Reactor::new(
         node.node_id(),
         Config {
             store: BlockStore::new(Arc::new(MemBackend::new())).unwrap(),
-            mempool: Arc::new(EmptyMempool),
+            mempool,
             chain_id: CHAIN_ID.into(),
             block_max_bytes: -1,
         },
@@ -829,5 +836,149 @@ async fn the_node_asks_only_for_parts_that_match_the_compact_block() {
         .collect();
     assert!(!wanted.is_empty());
     assert!(wanted.iter().all(|i| [2, 5].contains(i)), "{wanted:?}");
+    p.stop();
+}
+
+/// A mempool with one transaction under one key.
+#[derive(Debug)]
+struct OneTx {
+    key: [u8; 32],
+    tx: Vec<u8>,
+}
+
+impl propagation::Mempool for OneTx {
+    fn get_tx_by_key(&self, key: &[u8; 32]) -> Option<Vec<u8>> {
+        (*key == self.key).then(|| self.tx.clone())
+    }
+}
+
+const TX_KEY: [u8; 32] = [3; 32];
+
+fn big_tx() -> Vec<u8> {
+    (0..200_000usize)
+        .map(|i| u8::try_from(i % 239).unwrap())
+        .collect()
+}
+
+/// A block whose data is one transaction, as the proposer encodes it,
+/// and its signed compact block. `blob` says where the transaction is in
+/// the block; `honest_blob()` is the truth.
+fn tx_block(blob: TxMetaData) -> (CompactBlock, PartSet) {
+    let wrapped = ctypes::proto::mempool::Txs {
+        txs: vec![big_tx()],
+    }
+    .encode_to_vec();
+    let original = PartSet::from_data(&wrapped, BLOCK_PART_SIZE_BYTES).unwrap();
+    let (parity, last_len) =
+        propagation::erasure::encode(&original, BLOCK_PART_SIZE_BYTES).unwrap();
+    let mut parts_hashes = Vec::new();
+    for set in [&original, &parity] {
+        for i in 0..set.total() as usize {
+            parts_hashes.push(set.get_part(i).unwrap().proof.leaf_hash);
+        }
+    }
+    let cb = compact_block(|cb| {
+        cb.bp_hash = parity.hash().to_vec();
+        cb.last_len = u32::try_from(last_len).unwrap();
+        cb.parts_hashes = parts_hashes;
+        cb.proposal.block_id.part_set_header = original.header();
+        cb.blobs = vec![blob];
+    });
+    (cb, original)
+}
+
+fn honest_blob() -> TxMetaData {
+    let wrapped_len = ctypes::proto::mempool::Txs {
+        txs: vec![big_tx()],
+    }
+    .encoded_len();
+    TxMetaData {
+        hash: TX_KEY.to_vec(),
+        start: 0,
+        end: u32::try_from(wrapped_len).unwrap(),
+    }
+}
+
+/// The compact block says where each transaction is in the block. The
+/// node builds the parts it can from its own mempool, so they need not
+/// travel. Each built part must still match its hash in the compact
+/// block.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parts_are_rebuilt_from_the_mempool_only_when_they_match() {
+    let mempool = || -> Arc<dyn propagation::Mempool> {
+        Arc::new(OneTx {
+            key: TX_KEY,
+            tx: big_tx(),
+        })
+    };
+
+    // The truth: every part comes from the mempool.
+    let (cb, original) = tx_block(honest_blob());
+    let total = original.total();
+    assert!(total > 1);
+    let p = pair_with_mempool(mempool(), |_| {}).await;
+    p.send_block(&cb).await;
+    wait_for(|| p.parts().len() == total as usize).await;
+    assert_eq!(p.proposals().len(), 1);
+    for o in p.outputs() {
+        if let Output::Part { part, .. } = o {
+            assert_eq!(part, original.get_part(part.index as usize).unwrap());
+        }
+    }
+    assert!(
+        p.reactor
+            .get_proposal(HEIGHT, ROUND)
+            .unwrap()
+            .1
+            .is_complete()
+    );
+    p.stop();
+
+    // A proposer that lies about the position: the parts built from the
+    // mempool do not match the hashes and are not used. The right parts
+    // from a peer are still accepted.
+    let mut shifted = honest_blob();
+    shifted.start += 1;
+    shifted.end += 1;
+    let (cb, original) = tx_block(shifted);
+    let p = pair_with_mempool(mempool(), |_| {}).await;
+    p.send_block(&cb).await;
+    wait_for(|| !p.proposals().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(p.parts(), Vec::<u32>::new());
+    let first = original.get_part(0).unwrap();
+    p.send(
+        DATA_CHANNEL,
+        &Message::RecoveryPart(RecoveryPart {
+            height: HEIGHT,
+            round: ROUND,
+            index: 0,
+            data: first.bytes.clone(),
+            proof: None,
+        }),
+    )
+    .await;
+    wait_for(|| p.parts() == vec![0]).await;
+    p.stop();
+
+    // Another transaction under that key in the mempool.
+    let (cb, _) = tx_block(honest_blob());
+    let mut other = big_tx();
+    other[1000] ^= 1;
+    let p = pair_with_mempool(
+        Arc::new(OneTx {
+            key: TX_KEY,
+            tx: other,
+        }),
+        |_| {},
+    )
+    .await;
+    p.send_block(&cb).await;
+    wait_for(|| !p.proposals().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Only the part with the changed byte is missing.
+    let mut built = p.parts();
+    built.sort_unstable();
+    assert_eq!(built, (1..total).collect::<Vec<u32>>());
     p.stop();
 }
