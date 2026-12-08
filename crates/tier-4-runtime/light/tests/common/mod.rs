@@ -36,9 +36,22 @@ pub fn validators(first_seed: u8) -> ValidatorSet {
 /// two blocks of one height with different `fork` values are a fork that
 /// the validators signed.
 pub fn light_block_on(chain_id: &str, height: i64, seconds: i64, fork: u8) -> LightBlock {
+    light_block_with(chain_id, height, seconds, |header| {
+        header.app_hash[0] += fork;
+    })
+}
+
+/// As [`light_block_on`] with fork 0, but `edit` changes the header
+/// before the validators sign it.
+pub fn light_block_with(
+    chain_id: &str,
+    height: i64,
+    seconds: i64,
+    edit: impl Fn(&mut Header),
+) -> LightBlock {
     let vals = validators(1);
     let mark = u8::try_from(height).unwrap();
-    let header = Header {
+    let mut header = Header {
         version: ctypes::Consensus {
             block: ctypes::header::BLOCK_PROTOCOL,
             app: 10,
@@ -58,11 +71,12 @@ pub fn light_block_on(chain_id: &str, height: i64, seconds: i64, fork: u8) -> Li
         validators_hash: vals.hash(),
         next_validators_hash: vals.hash(),
         consensus_hash: ConsensusParams::default_params().hash(),
-        app_hash: vec![0xa0 + mark + fork; 32],
+        app_hash: vec![0xa0 + mark; 32],
         last_results_hash: vec![0x50 + mark; 32],
         evidence_hash: vec![0; 32],
         proposer_address: vals.validators[0].address.clone(),
     };
+    edit(&mut header);
     let block_id = BlockId {
         hash: header.hash().unwrap(),
         part_set_header: PartSetHeader {

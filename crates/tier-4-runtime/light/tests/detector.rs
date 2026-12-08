@@ -13,7 +13,7 @@ use ctypes::{Evidence, LightBlock, Time};
 use light::{Client, DbStore, Error, Options, Provider, ProviderError, TrustOptions};
 
 mod common;
-use common::{T0, light_block_on};
+use common::{T0, light_block_on, light_block_with};
 
 const CHAIN: &str = "detector-chain";
 const WEEK_NS: i64 = 7 * 24 * 3600 * 1_000_000_000;
@@ -286,6 +286,24 @@ fn fork_signed_by_the_validators_is_reported_to_both_sides() {
     assert_eq!(
         conflicting(&primary.evidence()),
         (hash_of(&block(TARGET)), 1)
+    );
+
+    // Equivocation: the primary's block differs only in its data hash, so
+    // the validators signed two blocks of one height. The evidence then
+    // names that height as the common height.
+    let primary = Scripted::honest(LATEST);
+    let twin = light_block_with(CHAIN, TARGET, T0 + TARGET * 10, |header| {
+        header.data_hash = vec![0xdd; 32];
+    });
+    primary.add(twin.clone());
+    let witness = Scripted::honest(LATEST);
+    let mut c = client(&primary, &[&witness]);
+    let err = c.verify_light_block_at_height(TARGET, now()).unwrap_err();
+    assert!(matches!(err, Error::LightClientAttack), "{err:?}");
+    assert_eq!(conflicting(&witness.evidence()), (hash_of(&twin), TARGET));
+    assert_eq!(
+        conflicting(&primary.evidence()),
+        (hash_of(&block(TARGET)), TARGET)
     );
 }
 
