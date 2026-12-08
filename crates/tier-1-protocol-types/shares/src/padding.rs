@@ -11,8 +11,12 @@ pub fn namespace_padding_share(namespace: Namespace, share_version: u8) -> Resul
     let mut builder = ShareBuilder::new(namespace, share_version, true)?;
     builder.write_sequence_len(0)?;
     let padding = vec![0; FIRST_SPARSE_SHARE_CONTENT_SIZE];
-    let leftover = builder.add_data(&padding);
-    debug_assert!(leftover.is_none());
+    // go-square `NamespacePaddingShare` drops what `AddData` returns. For
+    // the namespace of a compact share (transactions, pay-for-blob,
+    // pay-for-fibre) the reserved bytes leave four bytes less room, so
+    // four zero bytes of the padding do not fit. The share is the same
+    // zeros in both cases.
+    let _leftover = builder.add_data(&padding);
     builder.build()
 }
 
