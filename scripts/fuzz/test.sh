@@ -96,6 +96,8 @@ for flag in -max_total_time=7 -rss_limit_mb=2048 -timeout=30 -print_final_stats=
 done
 check "summary row" grep -q '^| `square` | ok | 123 | 61 | 27 | 39 | 22 | 1 |$' "$t/o1/summary.md"
 
+# The metrics script asks git for the revision: it must work from any directory.
+check "a run started outside the repository" bash -c "cd / && FUZZ_BIN_DIR=$t/bin '$here/run-all.sh' --no-build --only square --out '$t/o6' --corpus '$t/corpus'"
 refute "a crash fails the run" run --only "square amino" --out "$t/o2"
 eq "crash: exit code kept" 77 "$(cat "$t/o2/amino/exit-code")"
 check "crash: artifact kept" test -f "$t/o2/amino/artifacts/crash-1"

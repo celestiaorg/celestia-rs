@@ -69,8 +69,9 @@ run_one() {
     -max_total_time="$seconds" -rss_limit_mb=2048 -timeout=30 -print_final_stats=1 \
     -artifact_prefix="$dir/artifacts/" >"$dir/fuzz.log" 2>&1 || rc=$?
   echo "$rc" >"$dir/exit-code"
-  python3 "$root/scripts/quality/fuzz_stats.py" "$t" --out "$dir" --corpus "$corpus/$t" \
-    --budget-seconds "$seconds" || true
+  # In the repository: the metrics hold `git rev-parse HEAD`.
+  (cd "$root" && python3 scripts/quality/fuzz_stats.py "$t" --out "$dir" --corpus "$corpus/$t" \
+    --budget-seconds "$seconds") || true
 }
 
 run_start=$SECONDS
