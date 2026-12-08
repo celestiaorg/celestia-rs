@@ -127,7 +127,8 @@ proptest! {
     }
 
     /// Both crates give the same sign bytes for a vote, its extension and
-    /// a proposal. A message without a time has Go's zero time.
+    /// a proposal, and the same protobuf bytes for both messages. A message
+    /// without a time has Go's zero time.
     #[test]
     fn sign_bytes_agree(
         (precommit, height, round, pol_round) in (any::<bool>(), 0i64..=i64::MAX, 0i32..=i32::MAX, -1i32..100),
@@ -162,6 +163,7 @@ proptest! {
         }
         .to_proto();
         prop_assert_eq!(vote.sign_bytes(&chain_id).unwrap(), ctypes::canonical::vote_sign_bytes(&chain_id, &other).unwrap());
+        prop_assert_eq!(prost::Message::encode_to_vec(&vote.to_proto()), prost::Message::encode_to_vec(&other));
         prop_assert_eq!(
             vote.extension_sign_bytes(&chain_id).unwrap(),
             ctypes::canonical::vote_extension_sign_bytes(&chain_id, &other)
@@ -184,6 +186,7 @@ proptest! {
             timestamp: Some(other_time(time.unwrap_or(GO_ZERO_TIME)).to_proto()),
             signature: vec![2; 64],
         };
+        prop_assert_eq!(prost::Message::encode_to_vec(&proposal.to_proto()), prost::Message::encode_to_vec(&other));
         prop_assert_eq!(
             proposal.sign_bytes(&chain_id).unwrap(),
             ctypes::canonical::proposal_sign_bytes(&chain_id, &other).unwrap()
