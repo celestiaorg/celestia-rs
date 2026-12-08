@@ -218,6 +218,9 @@ jobs:
           - { target: shares_parse, features: "" }
           - { target: abci_frame, features: abci }
           - { target: p2p_handshake, features: net }
+          - { target: consensus_peers, features: validator }
+          - { target: consensus_recovery, features: validator }
+          - { target: privval_signer, features: validator }
           - { target: mconn_recv, features: net }
           - { target: mempool_cat, features: mempool }
           - { target: statesync_queue, features: ssync }

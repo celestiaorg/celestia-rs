@@ -45,6 +45,7 @@ consensus = { path = "../crates/tier-4-runtime/consensus", optional = true }
 propagation = { path = "../crates/tier-4-runtime/propagation", optional = true }
 statesync = { path = "../crates/tier-4-runtime/statesync", optional = true }
 blocksync = { path = "../crates/tier-4-runtime/blocksync", optional = true }
+privval = { path = "../crates/tier-4-runtime/privval", optional = true }
 light = { path = "../crates/tier-4-runtime/light", optional = true }
 ctypes = { path = "../crates/tier-1-protocol-types/ctypes", optional = true }
 evidence = { path = "../crates/tier-4-runtime/evidence", optional = true }
@@ -74,6 +75,9 @@ comet = ["dep:ctypes", "dep:evidence", "dep:nodestore", "dep:light"]
 hyperlane = ["dep:sdk", "dep:x-hyperlane", "dep:x-warp", "dep:x-zkism"]
 abci = ["dep:abci-server", "dep:tokio", "dep:celestia-core-proto"]
 net = ["abci", "dep:p2p", "dep:consensus", "dep:propagation", "dep:statesync", "dep:blocksync"]
+# The consensus state machine of one validator and the remote signer
+# client (`sync` and the signer).
+validator = ["sync", "dep:privval", "dep:pbjson-types", "dep:p2p"]
 rpc = ["dep:light", "dep:rpc"]
 # Block transfer and voting between in-memory nodes: block sync, block
 # propagation, vote sets.
@@ -128,6 +132,30 @@ bench = false
 name = "abci_frame"
 path = "fuzz_targets/abci_frame.rs"
 required-features = ["abci"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "consensus_peers"
+path = "fuzz_targets/consensus_peers.rs"
+required-features = ["validator"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "consensus_recovery"
+path = "fuzz_targets/consensus_recovery.rs"
+required-features = ["validator"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "privval_signer"
+path = "fuzz_targets/privval_signer.rs"
+required-features = ["validator"]
 test = false
 doc = false
 bench = false
