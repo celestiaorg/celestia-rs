@@ -4593,6 +4593,7 @@ version = "0.0.1"
 dependencies = [
  "num-bigint",
  "num-traits",
+ "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
