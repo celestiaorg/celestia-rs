@@ -1080,3 +1080,63 @@ async fn a_node_that_catches_up_accepts_only_parts_proven_against_the_commit() {
     );
     p.stop();
 }
+
+/// A proposer can sign a compact block whose parity parts do not encode
+/// its block. Each parity part then matches its signed hash, but what
+/// they decode to is not the block. The node must not hand such data to
+/// consensus, and must still take the real parts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parity_parts_that_do_not_encode_the_block_give_no_block_data() {
+    let (original, _, _) = block();
+    // The parity parts of another block of the same shape.
+    let len = (PARTS as usize - 1) * BLOCK_PART_SIZE_BYTES as usize + 1000;
+    let other = PartSet::from_data(&vec![0x5a; len], BLOCK_PART_SIZE_BYTES).unwrap();
+    let (wrong_parity, _) = propagation::erasure::encode(&other, BLOCK_PART_SIZE_BYTES).unwrap();
+    let cb = compact_block(|cb| {
+        cb.bp_hash = wrong_parity.hash().to_vec();
+        for i in 0..PARTS as usize {
+            cb.parts_hashes[PARTS as usize + i] = wrong_parity.get_part(i).unwrap().proof.leaf_hash;
+        }
+    });
+    let p = pair().await;
+    p.send_block(&cb).await;
+    p.send(DATA_CHANNEL, &Message::RecoveryPart(recovery_part(0)))
+        .await;
+    for i in [0, 1, 3] {
+        p.send(
+            DATA_CHANNEL,
+            &Message::RecoveryPart(RecoveryPart {
+                height: HEIGHT,
+                round: ROUND,
+                index: PARTS + i,
+                data: wrong_parity.get_part(i as usize).unwrap().bytes,
+                proof: None,
+            }),
+        )
+        .await;
+    }
+    // The node has half of the parts now and tries to decode.
+    wait_for(|| {
+        p.reactor
+            .cached_parts(HEIGHT, ROUND)
+            .is_some_and(|b| b.count() == PARTS as usize)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(p.parts(), vec![0], "only the part that was sent");
+
+    for index in 1..PARTS {
+        p.send(DATA_CHANNEL, &Message::RecoveryPart(recovery_part(index)))
+            .await;
+    }
+    wait_for(|| p.parts().len() == PARTS as usize).await;
+    for o in p.outputs() {
+        if let Output::Part { part, .. } = o {
+            assert_eq!(part, original.get_part(part.index as usize).unwrap());
+        }
+    }
+    let (_, held) = p.reactor.get_proposal(HEIGHT, ROUND).unwrap();
+    assert!(held.is_complete());
+    assert_eq!(held.header(), original.header());
+    p.stop();
+}
