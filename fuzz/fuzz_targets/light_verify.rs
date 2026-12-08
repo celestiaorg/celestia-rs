@@ -184,6 +184,7 @@ fn client(body: &[u8]) -> Option<()> {
     } else {
         case.trust_hash.clone()
     };
+    let pruning_size = u16::try_from(case.pruning_size).unwrap_or(u16::MAX);
     let options = Options {
         mode: if case.sequential {
             Mode::Sequential
@@ -198,7 +199,7 @@ fn client(body: &[u8]) -> Option<()> {
                 denominator: case.trust_denominator,
             }
         },
-        pruning_size: u16::try_from(case.pruning_size).unwrap_or(u16::MAX),
+        pruning_size,
         max_clock_drift: case.max_clock_drift,
         max_block_lag: case.max_block_lag,
         // The detector waits for lagging witnesses: do not really sleep.
@@ -232,13 +233,21 @@ fn client(body: &[u8]) -> Option<()> {
                     block
                         .validate_basic(&case.chain_id)
                         .expect("a verified light block is valid");
-                    let stored = client
-                        .trusted_light_block(op.height)
-                        .expect("a verified light block is stored");
-                    assert_eq!(
-                        light::lightblock_hash(&stored),
-                        light::lightblock_hash(&block)
-                    );
+                    match client.trusted_light_block(op.height) {
+                        Ok(stored) => assert_eq!(
+                            light::lightblock_hash(&stored),
+                            light::lightblock_hash(&block)
+                        ),
+                        // Pruning keeps the newest blocks, so a block below
+                        // them goes at once (as in Go).
+                        Err(e) => {
+                            let first = client.first_trusted_height().expect("a trusted block");
+                            assert!(
+                                pruning_size > 0 && op.height < first,
+                                "a verified light block is not stored: {e:?}"
+                            );
+                        }
+                    }
                 }
             }
             1 => {

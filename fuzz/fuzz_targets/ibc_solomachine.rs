@@ -75,7 +75,10 @@ fn check_header_accepted(cs: &sm::ClientState, h: &sm::Header) {
     let cons = next.consensus_state.as_ref().expect("consensus state");
     assert_eq!(cons.timestamp, h.timestamp);
     assert_eq!(cons.public_key, h.new_public_key);
-    assert!(!next.is_frozen);
+    // An update does not change the frozen flag. (The status check that
+    // refuses a frozen client is in `client::update_client`, before
+    // this code.)
+    assert_eq!(next.is_frozen, cs.is_frozen);
     if single_key(cs) && single_key(&next) {
         let again = ClientMessage::Header(Box::new(h.clone()));
         assert!(
