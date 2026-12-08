@@ -78,6 +78,16 @@ pub enum Op {
     Delete(Vec<u8>),
 }
 
+impl Op {
+    /// The key the operation writes or removes.
+    #[must_use]
+    pub fn key(&self) -> &[u8] {
+        match self {
+            Self::Put(key, _) | Self::Delete(key) => key,
+        }
+    }
+}
+
 /// An ordered list of writes applied atomically by [`KvBackend::write`].
 /// Later operations on the same key win.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -105,6 +115,14 @@ impl WriteBatch {
     /// Appends all operations of `other`.
     pub fn extend(&mut self, other: Self) {
         self.ops.extend(other.ops);
+    }
+
+    /// Orders the operations by key, keeping the order of operations on
+    /// the same key (a stable sort), so the batch writes the same result:
+    /// operations on different keys commute. A backend that inserts in
+    /// key order (RocksDB's memtable skip list) takes such a batch faster.
+    pub fn sort_by_key(&mut self) {
+        self.ops.sort_by(|a, b| a.key().cmp(b.key()));
     }
 
     /// Number of queued operations.
@@ -1175,6 +1193,50 @@ mod tests {
             );
             assert!(rocks.compact_on_deletion, "{name}");
         }
+    }
+
+    /// Sorting a batch by key changes no result: operations on different
+    /// keys commute, and operations on one key keep their order.
+    #[test]
+    fn a_batch_sorted_by_key_writes_the_same() {
+        let mut batch = WriteBatch::new();
+        batch.put(b"m".to_vec(), b"1".to_vec());
+        batch.delete(b"z".to_vec());
+        batch.put(b"a".to_vec(), b"1".to_vec());
+        batch.put(b"m".to_vec(), b"2".to_vec());
+        batch.delete(b"a".to_vec());
+        batch.put(b"z".to_vec(), b"3".to_vec());
+        batch.delete(b"m".to_vec());
+        batch.put(b"b".to_vec(), b"4".to_vec());
+        let mut sorted = batch.clone();
+        sorted.sort_by_key();
+        assert_eq!(
+            sorted.ops(),
+            [
+                Op::Put(b"a".to_vec(), b"1".to_vec()),
+                Op::Delete(b"a".to_vec()),
+                Op::Put(b"b".to_vec(), b"4".to_vec()),
+                Op::Put(b"m".to_vec(), b"1".to_vec()),
+                Op::Put(b"m".to_vec(), b"2".to_vec()),
+                Op::Delete(b"m".to_vec()),
+                Op::Delete(b"z".to_vec()),
+                Op::Put(b"z".to_vec(), b"3".to_vec()),
+            ]
+        );
+        let dump = |batch: WriteBatch| {
+            let mem = MemBackend::new();
+            let mut seed = WriteBatch::new();
+            for k in [b"a", b"m", b"q", b"z"] {
+                seed.put(k.to_vec(), b"old".to_vec());
+            }
+            mem.write(seed).unwrap();
+            mem.write(batch).unwrap();
+            mem.range(None, None, false)
+                .unwrap()
+                .collect::<Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(dump(sorted), dump(batch));
     }
 
     #[test]

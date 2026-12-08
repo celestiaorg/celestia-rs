@@ -367,16 +367,21 @@ fn run(data: &[u8]) {
     );
     match startup % 16 {
         0..=8 => assert!(listened.is_ok(), "an honest signer was refused"),
-        9 => {}
+        // The input bytes can be a `PubKeyResponse` with a key.
+        9 | 13 | 14 => {}
         _ => assert!(listened.is_err(), "accepted a signer without a key"),
     }
     if let Ok(mut pv) = listened {
         let pinned = pv.pub_key().expect("pinned key");
-        assert_eq!(pinned, if startup % 16 == 9 { other } else { honest });
+        match startup % 16 {
+            9 => assert_eq!(pinned, other),
+            13 | 14 => {}
+            _ => assert_eq!(pinned, honest),
+        }
         let raw = pv.raw_bytes_signer();
         // No fault yet: honest answers must succeed. The signer signs with
         // the honest key, so a pinned other key is a fault from the start.
-        let mut clean = startup % 16 != 9;
+        let mut clean = pinned == honest;
         // After two responses to one request, the node reads an old
         // response while the signer still works on the new request, so
         // the signer's request counter runs behind.

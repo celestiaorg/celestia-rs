@@ -1390,8 +1390,11 @@ mod tests {
                 .collect::<Vec<KnownAddress>>()
         };
         let groups = usize::try_from(OLD_BUCKETS_PER_GROUP).unwrap();
-        let old = prove(&AddrBook::new(None, true), 100);
-        assert_eq!(old.len(), 100);
+        // 60 addresses fit in one old bucket (64 entries), so none is
+        // moved back even if the book's random key maps every group of
+        // this network to the same bucket.
+        let old = prove(&AddrBook::new(None, true), 60);
+        assert_eq!(old.len(), 60);
         let used: HashSet<usize> = old.iter().flat_map(|ka| ka.buckets.clone()).collect();
         assert!(used.len() <= groups, "{} old buckets in use", used.len());
         // A flood of proven addresses of one network keeps only what

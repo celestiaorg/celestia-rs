@@ -22,6 +22,7 @@
 
 use celestia_proto::celestia::fibre::v1 as pb;
 use fibre_server::codec::{CodecLimits, validate_upload_shard};
+use fibre_server::params::{BlobConfig, DEFAULT_PROTOCOL_PARAMS, ProtocolParams};
 use fibre_server::tlsid::{self, Ed25519ConsensusKey, Ed25519RawBytesSigner};
 use fibre_server::verify::{ShardRow, ShardVerifier};
 use libfuzzer_sys::fuzz_target;
@@ -159,7 +160,6 @@ fn upload(body: &[u8]) {
         let _ = x_fibre::promise::promise_hash(promise);
     }
     if let Some(shard) = &request.shard {
-        let config = fibre_server::params::BlobConfig::default_v0();
         let rows: Vec<ShardRow<'_>> = shard
             .rows
             .iter()
@@ -170,21 +170,39 @@ fn upload(body: &[u8]) {
             })
             .collect();
         let size = request.promise.as_ref().map_or(0, |p| p.blob_size);
-        let verifier = ShardVerifier::new(&config).with_merkle_workers(1);
-        if let Ok(rlcs) = verifier.check_shape(size, &rows, &shard.rlcs) {
-            // The proofs of a few small rows are cheap to check.
-            if rows.len() <= 8 && rows.iter().all(|row| row.data.len() <= 4096) {
-                let _ = fibre_server::verify::verify_row_proofs(
-                    config.original_rows,
-                    config.parity_rows,
-                    &[7; 32],
-                    &rows,
-                    &rlcs,
-                    1,
-                );
+        // The real configuration wants 65 536 bytes of RLC values, more
+        // than an input holds. A configuration of four rows (64 bytes of
+        // RLC values, proofs of four nodes) lets inputs pass the shape
+        // check and reach the proof code.
+        for config in [BlobConfig::default_v0(), small_config()] {
+            let verifier = ShardVerifier::new(&config).with_merkle_workers(1);
+            if let Ok(rlcs) = verifier.check_shape(size, &rows, &shard.rlcs) {
+                // The proofs of a few small rows are cheap to check.
+                if rows.len() <= 8 && rows.iter().all(|row| row.data.len() <= 4096) {
+                    let _ = fibre_server::verify::verify_row_proofs(
+                        config.original_rows,
+                        config.parity_rows,
+                        &[7; 32],
+                        &rows,
+                        &rlcs,
+                        1,
+                    );
+                }
             }
         }
     }
+}
+
+fn small_config() -> BlobConfig {
+    BlobConfig::from_params(
+        0,
+        ProtocolParams {
+            rows: 4,
+            max_blob_size: 1 << 16,
+            ..DEFAULT_PROTOCOL_PARAMS
+        },
+    )
+    .expect("version 0")
 }
 
 fn values(body: &[u8]) {

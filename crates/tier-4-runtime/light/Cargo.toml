@@ -23,5 +23,6 @@ serde_json = "1"
 tracing = "0.1"
 
 [dev-dependencies]
+crypto = { path = "../../tier-0-primitives/crypto" }
 serde = { version = "1", features = ["derive"] }
 zstd = "0.14"

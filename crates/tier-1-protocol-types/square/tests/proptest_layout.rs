@@ -626,7 +626,10 @@ proptest! {
     fn transaction_order_is_enforced(block in block(), swap in any::<prop::sample::Index>()) {
         let classified = block.classified();
         prop_assert_eq!(v4::validate_tx_ordering(&classified), Ok(()));
-        prop_assume!(classified.len() >= 2);
+        // Nothing to swap in a block of one transaction or none.
+        if classified.len() < 2 {
+            return Ok(());
+        }
         let rank = |tx: &ClassifiedTx| match tx {
             ClassifiedTx::Normal(_) => 0,
             ClassifiedTx::Blob(_) => 1,
