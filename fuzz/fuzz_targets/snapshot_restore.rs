@@ -148,8 +148,11 @@ fuzz_target!(|data: &[u8]| {
         if let Ok(commit) = &result {
             check_reexport(&store, &names, height, commit);
             assert!(inflated, "accepted a chunk that does not inflate");
-            let plain = items(&names, height, &stream).expect("mounted before");
-            assert_eq!(plain.ok().as_ref(), Some(commit));
+            // A stream at the cap is cut: the restore read more of it.
+            if (stream.len() as u64) < MAX_INFLATED {
+                let plain = items(&names, height, &stream).expect("mounted before");
+                assert_eq!(plain.ok().as_ref(), Some(commit));
+            }
         }
         return;
     }

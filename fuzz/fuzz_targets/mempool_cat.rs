@@ -213,9 +213,22 @@ impl Node {
                 let peer = usize::from(script.byte()?) % PEERS.len();
                 let channel = CHANNELS[usize::from(script.byte()?) % CHANNELS.len()];
                 let len = usize::from(script.byte()?);
-                let _ = self
-                    .reactor
-                    .receive(&self.peer(peer), channel, script.take(len));
+                let bytes = script.take(len);
+                let received = self.reactor.receive(&self.peer(peer), channel, bytes);
+                // Bytes that are a message count as the operations above.
+                match Message::decode(bytes).ok().and_then(|m| m.sum) {
+                    Some(Sum::SeenTx(seen)) if received.is_ok() => {
+                        if let Ok(key) = TxKey::try_from(seen.tx_key.as_slice()) {
+                            self.announced[peer].insert(key);
+                        }
+                    }
+                    Some(Sum::Txs(sent)) => {
+                        for tx in &sent.txs {
+                            self.announced[peer].insert(tx_key(tx));
+                        }
+                    }
+                    _ => {}
+                }
             }
             // A transaction by RPC.
             5 => {
