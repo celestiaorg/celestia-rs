@@ -598,3 +598,76 @@ proptest! {
         }
     }
 }
+
+// Go parity of `parse_blobs` (go-square `ParseBlobs`).
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// A fibre blob (share version 2) splits into one share and parses back
+    /// to the same blob, alone and between other blobs.
+    #[test]
+    fn fibre_blobs_round_trip_through_shares(
+        namespace in user_namespace(),
+        fibre_version in any::<u32>(),
+        commitment in any::<[u8; 32]>(),
+        signer in any::<[u8; 20]>(),
+        before in proptest::option::of(blob()),
+        after in proptest::option::of(blob()),
+    ) {
+        let fibre = Blob::new_v2(namespace, fibre_version, &commitment, signer).unwrap();
+        let shares = fibre.to_shares().unwrap();
+        prop_assert_eq!(shares.len(), 1);
+        let content = decode_blob_shares(&fibre, &shares)?;
+        prop_assert_eq!(content[..4].to_vec(), fibre_version.to_be_bytes().to_vec());
+        prop_assert_eq!(&content[4..36], commitment.as_slice());
+        prop_assert!(content[36..].iter().all(|b| *b == 0));
+        prop_assert_eq!(parse_blobs(&shares), Ok(vec![fibre.clone()]));
+
+        let blobs: Vec<Blob> = before.into_iter().chain([fibre]).chain(after).collect();
+        prop_assert_eq!(parse_blobs(&split_blobs(&blobs).unwrap()), Ok(blobs));
+    }
+
+    /// A fibre share whose sequence length is not the 36 bytes of a fibre
+    /// blob is not a blob.
+    #[test]
+    fn fibre_share_with_another_length_is_rejected(
+        namespace in user_namespace(),
+        commitment in any::<[u8; 32]>(),
+        signer in any::<[u8; 20]>(),
+        len in prop_oneof![1u32..36, 37u32..400],
+    ) {
+        let fibre = Blob::new_v2(namespace, 0, &commitment, signer).unwrap();
+        let mut raw = *fibre.to_shares().unwrap()[0].as_bytes();
+        raw[SPARSE_HEADER..SPARSE_HEADER + SEQUENCE_LEN].copy_from_slice(&len.to_be_bytes());
+        let share = Share::from_bytes(raw).unwrap();
+        prop_assert_eq!(parse_blobs(&[share]), Err(Error::InvalidBlob));
+    }
+
+    /// A continuation share that has another namespace than the start of
+    /// its sequence is rejected. The parser must not put the bytes of one
+    /// namespace into the blob of another.
+    #[test]
+    fn continuation_share_of_another_namespace_is_rejected(
+        data in (483usize..1500).prop_flat_map(bytes),
+        other_data in (483usize..1500).prop_flat_map(bytes),
+        signer in proptest::option::of(any::<[u8; 20]>()),
+        at in any::<prop::sample::Index>(),
+    ) {
+        // Two user namespaces (one-byte IDs are reserved namespaces).
+        let namespace = Namespace::new_v0(&[1, 0]).unwrap();
+        let other_namespace = Namespace::new_v0(&[2, 0]).unwrap();
+        let blob = match signer {
+            Some(signer) => Blob::new_v1(namespace, data, signer).unwrap(),
+            None => Blob::new_v0(namespace, data).unwrap(),
+        };
+        let other = Blob::new_v0(other_namespace, other_data).unwrap();
+        let mut shares = blob.to_shares().unwrap();
+        let other_shares = other.to_shares().unwrap();
+        prop_assert_eq!(parse_blobs(&shares), Ok(vec![blob]));
+
+        // Replace one continuation share by one of the other namespace.
+        let at = 1 + at.index(shares.len() - 1);
+        shares[at] = other_shares[1].clone();
+        prop_assert_eq!(parse_blobs(&shares), Err(Error::InvalidSparseShare));
+    }
+}
