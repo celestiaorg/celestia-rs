@@ -220,6 +220,9 @@ jobs:
           - { target: p2p_handshake, features: net }
           - { target: mconn_recv, features: net }
           - { target: p2p_msgs, features: net }
+          - { target: blocksync_peers, features: sync }
+          - { target: propagation_parts, features: sync }
+          - { target: consensus_votes, features: sync }
           - { target: light_json, features: rpc }
           - { target: light_verify, features: comet }
           - { target: evidence, features: comet }
