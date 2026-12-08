@@ -203,6 +203,26 @@ mod tests {
             sort_json(br#"{"b":1,"a":{"d":"x","c":[true,null]}}"#).unwrap(),
             r#"{"a":{"c":[true,null],"d":"x"},"b":1}"#
         );
+        // Go reads numbers with `strconv.ParseFloat` (correctly rounded):
+        // the nearest float64 of both literals is 777739888888888950784
+        // (found by the `ibc_msgs` fuzz target: sorting was not stable).
+        for literal in ["777739888888889000000", "777739888888888888888.77777"] {
+            assert_eq!(
+                sort_json(literal.as_bytes()).unwrap(),
+                "777739888888889000000",
+                "{literal}"
+            );
+        }
+        assert_eq!(
+            first_value(b"[777739888888889000000, 1e23, 18446744073709551616, 3]").unwrap(),
+            serde_json::json!([
+                777_739_888_888_888_950_784_f64,
+                1e23,
+                18_446_744_073_709_551_616_f64,
+                3
+            ])
+        );
+        assert!(sort_json(b"1e999").is_err());
         assert_eq!(decode_base64_std("AQ=="), Some(vec![1]));
         assert_eq!(decode_base64_std("AQ"), None);
         assert_eq!(decode_base64_std("YWJj"), Some(b"abc".to_vec()));
