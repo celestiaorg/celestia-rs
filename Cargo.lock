@@ -3328,6 +3328,7 @@ dependencies = [
  "hex",
  "iavl",
  "ics23",
+ "proptest",
  "prost 0.13.5",
  "serde",
  "serde_json",
