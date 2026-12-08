@@ -48,7 +48,7 @@ parse() {
       *) die "unknown argument $1" ;;
     esac
   done
-  [[ $minutes =~ ^[1-9][0-9]{0,3}$ ]] && ((minutes <= 1440)) || die "--minutes must be 1 to 1440"
+  if ! [[ $minutes =~ ^[1-9][0-9]{0,3}$ ]] || ((minutes > 1440)); then die "--minutes must be 1 to 1440"; fi
   [[ $machine =~ ^[a-z0-9-]+$ ]] || die "bad machine type"
 }
 name_arg() {
@@ -82,8 +82,10 @@ case $cmd in
     shift
     parse "$@"
     estimate
+    # A start that fails does not leave a VM behind. The trap reads
+    # `created` and `name` when it runs.
+    # shellcheck disable=SC2034
     created=0
-    # A start that fails does not leave a VM behind.
     trap 'rc=$?; if ((rc != 0 && created)); then echo "cloud.sh: start failed, deleting $name" >&2; remove_vm "$name"; fi' EXIT
     "$vmexec" create "$name" --purpose fuzz --machine-type "$machine" --boot-gb 100 \
       --hours "$(fuzz_vm_hours "$minutes")" --gcs
@@ -91,6 +93,8 @@ case $cmd in
     "$vmexec" ship "$name" --repo "$repo"
     # Installs the build tools and rustup; `--version` in place of a build.
     "$vmexec" build "$name" -- --version
+    # The status command runs on the VM.
+    # shellcheck disable=SC2016
     "$vmexec" job "$name" start fuzz \
       --status-cmd 'cat /root/fuzz-out/finished 2>/dev/null || ls /root/fuzz-out 2>/dev/null | wc -l' -- \
       bash /opt/celestia-rs/scripts/fuzz/vm-run.sh $((minutes * 60))
