@@ -4,5 +4,8 @@
   },
   "crates/tier-4-runtime/privval/src/lib.rs": {
     "max_uncovered_lines": 12
+  },
+  "crates/tier-4-runtime/privval/src/remote.rs": {
+    "max_uncovered_lines": 12
   }
 }
