@@ -49,11 +49,15 @@ suite. JSON records the suite, revision and dirty-worktree status, and artifacts
 include `rustc -Vv`. Compare like toolchains, features, platform, exclusions and
 test selection. A toolchain change may require a reviewed budget recalibration.
 
-Initial budgets are **1 uncovered line in the frame codec** and **86 in the
-signer**. These are regression ceilings from measurement, not acceptable long-term
-targets. The new signer tests exercise failed atomic writes and fail-closed loading;
-they reduce its uncovered lines from 94 to 86 (424 executable lines, Rust 1.98.0).
-They do not simulate every storage failure or prove power-loss durability.
+Budgets are **1 uncovered line in the frame codec** and **12 in the signer**
+(`privval/src/lib.rs`: 435 of 447 executable lines covered, Rust 1.100.1). These
+are regression ceilings from measurement, not acceptable long-term targets. The
+signer tests exercise failed atomic writes, fail-closed loading of corrupt key
+and state files, and refusals after a restart; they reduced its uncovered lines
+from 89 to 12. The lines that stay uncovered include decode errors for sign
+bytes that the signer itself has just encoded, and the fallback for a state path
+without a parent directory. The tests do not simulate every storage failure or
+prove power-loss durability.
 
 Reproduce the fast gate (Rust with `llvm-tools`, Python 3.11+):
 
