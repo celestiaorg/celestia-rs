@@ -14,8 +14,11 @@
     clippy::unwrap_used
 )]
 
+#[path = "support/ports.rs"]
+mod ports;
+
 use std::io::{ErrorKind, Read as _, Write as _};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -562,13 +565,7 @@ fn recursive_account_number(value: &Value) -> Option<&str> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn admitted_live_transactions_match_rust_production_transports() {
-    let sockets: Vec<_> = (0..5)
-        .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
-        .collect();
-    let addresses = sockets
-        .iter()
-        .map(|socket| socket.local_addr().unwrap())
-        .collect::<Vec<_>>();
+    let addresses = ports::node_ports(5);
     let (rpc, app_grpc, core_grpc, p2p, rest) = (
         addresses[0],
         addresses[1],
@@ -578,7 +575,6 @@ async fn admitted_live_transactions_match_rust_production_transports() {
     );
     let directory = tempfile::tempdir().unwrap();
     fixture(directory.path(), rpc, app_grpc, core_grpc, rest, p2p);
-    drop(sockets);
 
     let captured = capture();
     assert_eq!(captured["initial_height"], 10);
