@@ -236,6 +236,9 @@ jobs:
           - { target: rest_gateway, features: rest }
           - { target: fibre_inputs, features: fibre }
           - { target: leopard, features: "" }
+          - { target: nmt, features: trees }
+          - { target: iavl_proofs, features: trees }
+          - { target: pex_addrbook, features: pex }
           - { target: blob_tx, features: blob }
           - { target: gojson, features: json }
           - { target: snapshot_restore, features: store }
