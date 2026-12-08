@@ -37,6 +37,7 @@ ics23 = { version = "0.12", optional = true }
 x-fibre = { path = "../crates/tier-3-app-modules/x/fibre", optional = true }
 fibre-server = { path = "../crates/tier-4-runtime/fibre-server", optional = true }
 api-server = { path = "../crates/tier-4-runtime/api-server", default-features = false, optional = true }
+app = { path = "../crates/tier-4-runtime/app", default-features = false, optional = true }
 grpc-query = { path = "../crates/tier-4-runtime/grpc-query", optional = true }
 serde_json = { version = "1", optional = true }
 abci-server = { path = "../crates/tier-4-runtime/abci-server", optional = true }
@@ -59,7 +60,10 @@ ics23-proofs = { path = "../crates/tier-2-state-and-store/ics23-proofs", optiona
 x-blob = { path = "../crates/tier-3-app-modules/x/blob", optional = true }
 merkle = { path = "../crates/tier-0-primitives/merkle", optional = true }
 gojson = { path = "../crates/tier-0-primitives/gojson", optional = true }
-serde = { version = "1", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+zstd = { version = "0.14", optional = true }
+hex = { version = "0.4", optional = true }
+tempfile = { version = "3", optional = true }
 x-hyperlane = { path = "../crates/tier-3-app-modules/x/hyperlane", optional = true }
 x-warp = { path = "../crates/tier-3-app-modules/x/warp", optional = true }
 x-zkism = { path = "../crates/tier-3-app-modules/x/zkism", optional = true }
@@ -97,6 +101,12 @@ gossip = ["validator", "dep:tokio"]
 evpool = ["sync", "dep:evidence"]
 # The state store without RocksDB (in-memory backends).
 store = ["dep:hash", "dep:kvdb", "dep:multistore", "dep:snapshots", "dep:flate2"]
+# The Fibre server's upload and download handlers, with the Go-generated
+# valid shard.
+fibre-upload = ["fibre", "dep:zstd", "dep:serde", "dep:serde_json", "dep:hex", "dep:tempfile", "dep:tokio", "dep:crypto", "dep:pbjson-types"]
+# The stateless ABCI proof queries and the bridge's proofs (builds the app,
+# without RocksDB).
+queries = ["dep:app", "dep:merkle", "app/bridge"]
 # IBC modules (no app, no RocksDB).
 ibc = ["dep:multistore", "dep:gostr", "dep:x-ibc", "dep:ics23", "dep:x-transfer", "dep:x-icahost", "dep:x-packetforward", "dep:pbjson-types", "dep:crypto"]
 # Fibre server and client inputs.
@@ -368,6 +378,30 @@ bench = false
 [[bin]]
 name = "leopard"
 path = "fuzz_targets/leopard.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fibre_upload"
+path = "fuzz_targets/fibre_upload.rs"
+required-features = ["fibre-upload"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "share_proof_queries"
+path = "fuzz_targets/share_proof_queries.rs"
+required-features = ["queries"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bridge_proofs"
+path = "fuzz_targets/bridge_proofs.rs"
+required-features = ["queries"]
 test = false
 doc = false
 bench = false
