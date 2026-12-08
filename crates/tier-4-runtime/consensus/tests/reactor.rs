@@ -1,0 +1,533 @@
+//! The consensus reactor against a hostile peer, over loopback TCP between
+//! two switches. The node under test runs the real reactor; the peer is a
+//! reactor on the same channels that sends what a test tells it to.
+//!
+//! The reactor is the first code that sees a peer's consensus messages:
+//! it must disconnect a peer that sends a message that does not decode or
+//! fails its checks, pass proposals and votes to the state machine only
+//! when the node is not syncing, and never pass a message on the wrong
+//! channel.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use consensus::height_vote_set::HeightVoteSet;
+use consensus::reactor::{
+    DATA_CHANNEL, Reactor, ReactorConfig, STATE_CHANNEL, Snapshot, VOTE_CHANNEL,
+    VOTE_SET_BITS_CHANNEL, validate_height,
+};
+use consensus::service::Input;
+use consensus::{ConsensusMessage, RoundState, RoundStep};
+use ctypes::part_set::PartSetHeader;
+use ctypes::vote::{PRECOMMIT_TYPE, PREVOTE_TYPE};
+use ctypes::{BlockId, Proposal, PubKey, Time, Vote};
+use kvdb::MemBackend;
+use nodestore::genesis::GenesisValidator;
+use nodestore::{BlockStore, GenesisDoc};
+use p2p::{
+    ChannelDescriptor, Envelope, MConnConfig, NodeId, NodeInfo, NodeKey, ProtocolVersion, Switch,
+    SwitchConfig,
+};
+
+const CHAIN_ID: &str = "reactor-chain";
+/// The node under test is at this height, round 0.
+const HEIGHT: i64 = 5;
+const INITIAL_HEIGHT: i64 = 3;
+const VALIDATORS: usize = 4;
+
+/// The hostile peer: records what it gets on the consensus channels.
+#[derive(Default)]
+struct Hostile {
+    got: Mutex<Vec<(u8, Vec<u8>)>>,
+}
+
+impl p2p::Reactor for Hostile {
+    fn name(&self) -> String {
+        "HOSTILE".into()
+    }
+    fn channels(&self) -> Vec<ChannelDescriptor> {
+        [
+            STATE_CHANNEL,
+            DATA_CHANNEL,
+            VOTE_CHANNEL,
+            VOTE_SET_BITS_CHANNEL,
+        ]
+        .into_iter()
+        .map(|ch| ChannelDescriptor {
+            send_queue_capacity: 100,
+            ..ChannelDescriptor::new(ch, 5)
+        })
+        .collect()
+    }
+    fn receive(&self, env: Envelope) -> Result<(), String> {
+        self.got.lock().unwrap().push((env.channel_id, env.message));
+        Ok(())
+    }
+}
+
+fn switch(seed: u8) -> Switch {
+    let key = NodeKey::from_seed(&[seed; 32]);
+    let info = NodeInfo {
+        protocol_version: ProtocolVersion {
+            p2p: 8,
+            block: 11,
+            app: 0,
+        },
+        network: CHAIN_ID.into(),
+        version: "0.38.17".into(),
+        moniker: format!("node{seed}"),
+        ..NodeInfo::default()
+    };
+    let cfg = SwitchConfig {
+        listen_address: Some("tcp://127.0.0.1:0".into()),
+        allow_duplicate_ip: true,
+        mconn: MConnConfig {
+            flush_throttle: Duration::from_millis(5),
+            ..MConnConfig::default()
+        },
+        ..SwitchConfig::default()
+    };
+    Switch::new(cfg, key, info).unwrap()
+}
+
+fn round_state() -> RoundState {
+    let mut genesis = GenesisDoc {
+        genesis_time: Time::from_unix(1_700_000_000, 0),
+        chain_id: CHAIN_ID.into(),
+        initial_height: INITIAL_HEIGHT,
+        consensus_params: ctypes::ConsensusParams::default_params(),
+        validators: (0..VALIDATORS)
+            .map(|i| {
+                let seed = [u8::try_from(i).unwrap() + 1; 32];
+                let pk = crypto::ed25519::private_key_from_seed(&seed);
+                GenesisValidator {
+                    address: Vec::new(),
+                    pub_key: PubKey::Ed25519(
+                        crypto::ed25519::public_key_from_private_key(&pk).unwrap(),
+                    ),
+                    power: 10,
+                    name: format!("v{i}"),
+                }
+            })
+            .collect(),
+        app_hash: Vec::new(),
+        app_state: b"{}".to_vec(),
+    };
+    genesis.validate_and_complete(Time::ZERO).unwrap();
+    let validators = nodestore::state::make_genesis_state(&genesis)
+        .unwrap()
+        .validators;
+    RoundState {
+        height: HEIGHT,
+        round: 0,
+        step: RoundStep::Propose,
+        start_time: Time::from_unix(1_700_000_100, 0),
+        commit_time: Time::ZERO,
+        validators: validators.clone(),
+        proposal: None,
+        proposal_block: None,
+        proposal_block_parts: None,
+        locked_round: -1,
+        locked_block: None,
+        locked_block_parts: None,
+        valid_round: -1,
+        valid_block: None,
+        valid_block_parts: None,
+        votes: HeightVoteSet::new(CHAIN_ID, HEIGHT, validators.clone(), false),
+        commit_round: -1,
+        last_commit: None,
+        last_validators: validators,
+        triggered_timeout_precommit: false,
+    }
+}
+
+/// The node under test and one connected hostile peer.
+struct Pair {
+    node: Switch,
+    reactor: Arc<Reactor>,
+    /// What the reactor passed to the state machine.
+    inputs: Receiver<Input>,
+    peer_switch: Switch,
+    hostile: Arc<Hostile>,
+    /// The node, as the hostile peer sees it.
+    to_node: Arc<p2p::Peer>,
+}
+
+async fn wait_for(mut f: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("condition not reached");
+}
+
+async fn pair(wait_sync: bool) -> Pair {
+    let node = switch(1);
+    let reactor = Reactor::new(
+        ReactorConfig {
+            gossip_data_enabled: true,
+            // The gossip routines stay quiet during a test.
+            peer_gossip_sleep: Duration::from_secs(3600),
+            peer_query_maj23_sleep: Duration::from_secs(3600),
+        },
+        BlockStore::new(Arc::new(MemBackend::new())).unwrap(),
+        Snapshot {
+            rs: round_state(),
+            initial_height: INITIAL_HEIGHT,
+            abci: ctypes::ConsensusParams::default_params().abci,
+        },
+        wait_sync,
+    );
+    let (tx, inputs) = std::sync::mpsc::channel();
+    reactor.set_inputs(tx);
+    node.add_reactor(reactor.clone()).unwrap();
+    node.start().await.unwrap();
+
+    let peer_switch = switch(2);
+    let hostile = Arc::new(Hostile::default());
+    peer_switch.add_reactor(hostile.clone()).unwrap();
+    peer_switch.start().await.unwrap();
+    peer_switch
+        .dial_peer_with_address(&node.net_address().unwrap())
+        .await
+        .unwrap();
+    let peer_id = peer_switch.node_id();
+    wait_for(|| reactor.peer_state(&peer_id).is_some() && node.peers().len() == 1).await;
+    let to_node = peer_switch.get_peer(&node.node_id()).unwrap();
+    Pair {
+        node,
+        reactor,
+        inputs,
+        peer_switch,
+        hostile,
+        to_node,
+    }
+}
+
+impl Pair {
+    fn peer_id(&self) -> NodeId {
+        self.peer_switch.node_id()
+    }
+
+    async fn send(&self, ch: u8, msg: &ConsensusMessage) {
+        assert!(self.to_node.send(ch, msg.encode()).await);
+    }
+
+    /// A marker message: once the node shows its effect, everything sent
+    /// before it on any channel was handled or dropped.
+    async fn settle(&self, round: i32) {
+        self.send(STATE_CHANNEL, &new_round_step(HEIGHT, round, 0))
+            .await;
+        let id = self.peer_id();
+        wait_for(|| {
+            self.reactor
+                .peer_state(&id)
+                .is_some_and(|ps| ps.round_state().round == round)
+        })
+        .await;
+        // Channels are served in turn: give the other channels a moment.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+
+    async fn wait_disconnected(&self) {
+        let id = self.peer_id();
+        wait_for(|| self.node.peers().is_empty() && self.reactor.peer_state(&id).is_none()).await;
+    }
+
+    fn no_input(&self) {
+        match self.inputs.try_recv() {
+            Err(TryRecvError::Empty) => {}
+            other => panic!("the state machine got {other:?}"),
+        }
+    }
+
+    fn stop(&self) {
+        self.node.stop();
+        self.peer_switch.stop();
+    }
+}
+
+fn new_round_step(height: i64, round: i32, last_commit_round: i32) -> ConsensusMessage {
+    ConsensusMessage::NewRoundStep {
+        height,
+        round,
+        step: RoundStep::Prevote,
+        seconds_since_start_time: 1,
+        last_commit_round,
+    }
+}
+
+fn block_id() -> BlockId {
+    BlockId {
+        hash: vec![7; 32],
+        part_set_header: PartSetHeader {
+            total: 1,
+            hash: vec![8; 32],
+        },
+    }
+}
+
+fn vote(height: i64, vote_type: i32, index: i32) -> Vote {
+    Vote {
+        vote_type,
+        height,
+        round: 0,
+        block_id: block_id(),
+        timestamp: Time::from_unix(1_700_000_200, 0),
+        validator_address: vec![u8::try_from(index).unwrap(); 20],
+        validator_index: index,
+        signature: vec![1; 64],
+        ..Default::default()
+    }
+}
+
+fn proposal() -> Proposal {
+    let mut p = Proposal::new(HEIGHT, 0, -1, block_id(), Time::from_unix(1_700_000_200, 0));
+    p.signature = vec![1; 64];
+    p
+}
+
+#[test]
+fn validate_height_follows_the_initial_height() {
+    validate_height(3, -1, 3).unwrap();
+    validate_height(4, 0, 3).unwrap();
+    validate_height(9, 2, 3).unwrap();
+    assert_eq!(
+        validate_height(2, 0, 3).unwrap_err(),
+        "invalid Height 2 (lower than initial height 3)"
+    );
+    assert_eq!(
+        validate_height(3, 0, 3).unwrap_err(),
+        "invalid LastCommitRound 0 (must be -1 for initial height 3)"
+    );
+    assert_eq!(
+        validate_height(4, -1, 3).unwrap_err(),
+        "LastCommitRound can only be negative for initial height 3"
+    );
+}
+
+/// A new peer is told where the node is, and the node tracks where the
+/// peer says it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_peer_gets_our_round_step_and_its_own_is_tracked() {
+    let p = pair(false).await;
+    wait_for(|| !p.hostile.got.lock().unwrap().is_empty()).await;
+    let (ch, bytes) = p.hostile.got.lock().unwrap()[0].clone();
+    assert_eq!(ch, STATE_CHANNEL);
+    match ConsensusMessage::decode(&bytes).unwrap() {
+        ConsensusMessage::NewRoundStep {
+            height,
+            round,
+            step,
+            last_commit_round,
+            ..
+        } => assert_eq!(
+            (height, round, step, last_commit_round),
+            (HEIGHT, 0, RoundStep::Propose, -1)
+        ),
+        other => panic!("{other:?}"),
+    }
+
+    p.send(STATE_CHANNEL, &new_round_step(HEIGHT + 2, 3, 1))
+        .await;
+    let id = p.peer_id();
+    wait_for(|| p.reactor.peer_state(&id).unwrap().round_state().height == HEIGHT + 2).await;
+    let prs = p.reactor.peer_state(&id).unwrap().round_state();
+    assert_eq!(
+        (prs.round, prs.step, prs.last_commit_round),
+        (3, RoundStep::Prevote, 1)
+    );
+    assert_eq!(p.reactor.peer_round_states().len(), 1);
+    p.no_input();
+
+    // When the peer goes, its state goes.
+    p.peer_switch.stop();
+    p.wait_disconnected().await;
+    assert!(p.reactor.peer_round_states().is_empty());
+    p.stop();
+}
+
+/// A syncing node does not announce a round step: it has none yet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_syncing_node_does_not_announce_its_round_step() {
+    let p = pair(true).await;
+    p.settle(1).await;
+    assert!(p.hostile.got.lock().unwrap().is_empty());
+    p.stop();
+}
+
+/// Each of these messages is a reason to disconnect the peer. Nothing of
+/// them reaches the state machine.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn invalid_messages_disconnect_the_peer() {
+    let mut bad_vote = vote(HEIGHT, PREVOTE_TYPE, 1);
+    bad_vote.validator_address = vec![1; 19];
+    let mut unsigned_proposal = proposal();
+    unsigned_proposal.signature.clear();
+    let cases: Vec<(&str, u8, Vec<u8>)> = vec![
+        ("bytes that do not decode", STATE_CHANNEL, vec![0xff; 8]),
+        ("an empty message", VOTE_CHANNEL, Vec::new()),
+        (
+            "a height below the initial height",
+            STATE_CHANNEL,
+            new_round_step(INITIAL_HEIGHT - 1, 0, 0).encode(),
+        ),
+        (
+            "a last commit round at the initial height",
+            STATE_CHANNEL,
+            new_round_step(INITIAL_HEIGHT, 0, 0).encode(),
+        ),
+        (
+            "no last commit round after the initial height",
+            STATE_CHANNEL,
+            new_round_step(HEIGHT, 0, -1).encode(),
+        ),
+        (
+            "a negative round",
+            STATE_CHANNEL,
+            new_round_step(HEIGHT, -1, 0).encode(),
+        ),
+        (
+            "a vote with a short validator address",
+            VOTE_CHANNEL,
+            ConsensusMessage::Vote(bad_vote).encode(),
+        ),
+        (
+            "a proposal without a signature",
+            DATA_CHANNEL,
+            ConsensusMessage::Proposal(unsigned_proposal).encode(),
+        ),
+        (
+            "a vote type that is not prevote or precommit",
+            STATE_CHANNEL,
+            ConsensusMessage::HasVote {
+                height: HEIGHT,
+                round: 0,
+                vote_type: 32,
+                index: 0,
+            }
+            .encode(),
+        ),
+    ];
+    for (name, ch, bytes) in cases {
+        let p = pair(false).await;
+        assert!(p.to_node.send(ch, bytes).await, "{name}");
+        tokio::time::timeout(Duration::from_secs(5), p.wait_disconnected())
+            .await
+            .unwrap_or_else(|_| panic!("still connected after {name}"));
+        p.no_input();
+        p.stop();
+    }
+}
+
+/// While the node syncs, proposals, block parts and votes of peers are
+/// dropped. After the sync they go to the state machine with the sender.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn proposals_and_votes_reach_the_state_machine_only_after_sync() {
+    let p = pair(true).await;
+    let id = p.peer_id();
+    let prevote = vote(HEIGHT, PREVOTE_TYPE, 2);
+    p.send(VOTE_CHANNEL, &ConsensusMessage::Vote(prevote.clone()))
+        .await;
+    p.send(DATA_CHANNEL, &ConsensusMessage::Proposal(proposal()))
+        .await;
+    p.settle(0).await;
+    p.no_input();
+    let prs = p.reactor.peer_state(&id).unwrap().round_state();
+    assert!(!prs.proposal);
+    assert!(prs.prevotes.is_empty());
+    assert_eq!(p.node.peers().len(), 1);
+
+    p.reactor.set_wait_sync(false);
+    p.send(VOTE_CHANNEL, &ConsensusMessage::Vote(prevote.clone()))
+        .await;
+    match p.inputs.recv_timeout(Duration::from_secs(5)).unwrap() {
+        Input::Peer {
+            msg: ConsensusMessage::Vote(v),
+            peer,
+        } => {
+            assert_eq!(v, prevote);
+            assert_eq!(peer, id.to_string());
+        }
+        other => panic!("{other:?}"),
+    }
+    // The node now knows that the peer has this vote and will not send
+    // it back.
+    let prs = p.reactor.peer_state(&id).unwrap().round_state();
+    assert_eq!(prs.prevotes.true_indices(), vec![2]);
+    assert!(prs.precommits.is_empty());
+
+    p.send(DATA_CHANNEL, &ConsensusMessage::Proposal(proposal()))
+        .await;
+    match p.inputs.recv_timeout(Duration::from_secs(5)).unwrap() {
+        Input::Peer {
+            msg: ConsensusMessage::Proposal(got),
+            peer,
+        } => {
+            assert_eq!(got, proposal());
+            assert_eq!(peer, id.to_string());
+        }
+        other => panic!("{other:?}"),
+    }
+    let prs = p.reactor.peer_state(&id).unwrap().round_state();
+    assert!(prs.proposal);
+    assert_eq!(
+        prs.proposal_block_part_set_header,
+        block_id().part_set_header
+    );
+    p.no_input();
+    p.stop();
+}
+
+/// A claim of a +2/3 majority goes to the state machine only for the
+/// node's own height. A message type on a channel it does not belong to
+/// is dropped: a vote on the state channel is not a vote.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn majority_claims_and_misplaced_messages() {
+    let p = pair(false).await;
+    let id = p.peer_id();
+    let claim = |height| ConsensusMessage::VoteSetMaj23 {
+        height,
+        round: 0,
+        vote_type: PRECOMMIT_TYPE,
+        block_id: block_id(),
+    };
+    p.send(STATE_CHANNEL, &claim(HEIGHT + 1)).await;
+    p.send(STATE_CHANNEL, &claim(HEIGHT - 1)).await;
+    p.send(
+        STATE_CHANNEL,
+        &ConsensusMessage::Vote(vote(HEIGHT, PREVOTE_TYPE, 1)),
+    )
+    .await;
+    p.send(VOTE_CHANNEL, &claim(HEIGHT)).await;
+    p.send(
+        VOTE_SET_BITS_CHANNEL,
+        &ConsensusMessage::Vote(vote(HEIGHT, PREVOTE_TYPE, 1)),
+    )
+    .await;
+    p.settle(1).await;
+    p.no_input();
+    assert_eq!(p.node.peers().len(), 1);
+
+    p.send(STATE_CHANNEL, &claim(HEIGHT)).await;
+    match p.inputs.recv_timeout(Duration::from_secs(5)).unwrap() {
+        Input::PeerMaj23 {
+            height,
+            round,
+            vote_type,
+            peer,
+            block_id: claimed,
+        } => {
+            assert_eq!((height, round, vote_type), (HEIGHT, 0, PRECOMMIT_TYPE));
+            assert_eq!(peer, id);
+            assert_eq!(claimed, block_id());
+        }
+        other => panic!("{other:?}"),
+    }
+    p.no_input();
+    p.stop();
+}
