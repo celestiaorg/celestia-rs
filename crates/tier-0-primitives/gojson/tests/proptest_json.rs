@@ -810,7 +810,7 @@ proptest! {
             "(t|tr|tru)".prop_map(|p| (p, "literal true")),
             "(f|fa|fal|fals)".prop_map(|p| (p, "literal false")),
             Just(("-".to_owned(), "in numeric literal")),
-            "-?[0-9]{1,3}\\.".prop_map(|p| (p, "after decimal point in numeric literal")),
+            "-?(0|[1-9][0-9]{0,2})\\.".prop_map(|p| (p, "after decimal point in numeric literal")),
             "-?[1-9]\\.?[0-9]{0,2}[eE][+-]?".prop_filter("the dot needs a digit", |p| !p.contains(".e") && !p.contains(".E"))
                 .prop_map(|p| (p, "in exponent of numeric literal")),
             "\"[a-z]{0,3}\\\\".prop_map(|p| (p, "in string escape code")),
