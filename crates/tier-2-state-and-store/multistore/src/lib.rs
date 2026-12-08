@@ -883,6 +883,7 @@ impl Store {
                 batch.delete(commit_info_key(*version));
             }
             if !batch.is_empty() {
+                batch.sort_by_key();
                 db.write_deferred(batch).map_err(db_err)?;
             }
         }
@@ -950,6 +951,10 @@ impl Store {
                 if batch.is_empty() {
                     return Ok(());
                 }
+                // In key order: the plans queue each orphan record next
+                // to its node, and RocksDB's memtable takes keys that
+                // jump between the two ranges several times slower.
+                batch.sort_by_key();
                 db.write_deferred(batch).map_err(db_err)
             })
             .map_err(|e| Error::Db(format!("start the pruning thread: {e}")))?;
@@ -2177,6 +2182,107 @@ mod tests {
         assert_eq!(bg_db, sync_db);
         Ok(())
     }
+    /// A backend that records the keys of every deferred batch, in batch
+    /// order.
+    #[derive(Debug, Default)]
+    struct RecordsDeferred {
+        disk: kvdb::MemBackend,
+        deferred: Mutex<Vec<Vec<Vec<u8>>>>,
+    }
+
+    impl KvBackend for RecordsDeferred {
+        fn get(&self, key: &[u8]) -> kvdb::Result<Option<Vec<u8>>> {
+            self.disk.get(key)
+        }
+        fn range(
+            &self,
+            start: Option<&[u8]>,
+            end: Option<&[u8]>,
+            reverse: bool,
+        ) -> kvdb::Result<kvdb::KvIter> {
+            self.disk.range(start, end, reverse)
+        }
+        fn write(&self, batch: WriteBatch) -> kvdb::Result<()> {
+            self.disk.write(batch)
+        }
+        fn write_deferred(&self, batch: WriteBatch) -> kvdb::Result<()> {
+            let keys = batch
+                .ops()
+                .iter()
+                .map(|op| match op {
+                    kvdb::Op::Put(k, _) | kvdb::Op::Delete(k) => k.clone(),
+                })
+                .collect();
+            self.deferred
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(keys);
+            self.disk.write(batch)
+        }
+        fn sync(&self) -> kvdb::Result<()> {
+            self.disk.sync()
+        }
+    }
+
+    /// The pruning batch deletes its keys in ascending order. RocksDB
+    /// inserts each entry into the memtable's skip list starting from
+    /// where the previous one went, so keys in order cost a fraction of
+    /// keys that jump between a store's orphan records and its nodes
+    /// (measured at mainnet height 16.6M: the pruning thread spent 99% of
+    /// its time in those inserts).
+    #[test]
+    fn pruning_deletes_keys_in_ascending_order() -> Result<()> {
+        for background in [false, true] {
+            let db = Arc::new(RecordsDeferred::default());
+            let mut store = Store::open(
+                db.clone(),
+                StoreOptions {
+                    pruning: PruningOptions {
+                        keep_recent: 2,
+                        keep_every: 5,
+                        interval: 3,
+                    },
+                    node_cache_size: 64,
+                    background_pruning: background,
+                    ..StoreOptions::default()
+                },
+            );
+            store.mount_store("acc", StoreKind::Iavl)?;
+            store.mount_store("bank", StoreKind::Iavl)?;
+            store.load_latest_version()?;
+            for i in 0u32..40 {
+                for j in 0..6 {
+                    let k = ((i * 7 + j * 5) % 23).to_be_bytes().to_vec();
+                    store
+                        .get_store_mut("acc")?
+                        .set(k.clone(), i.to_be_bytes().to_vec())?;
+                    if (i + j).is_multiple_of(3) {
+                        store.get_store_mut("bank")?.set(k, vec![1; 40])?;
+                    }
+                }
+                store.commit()?;
+            }
+            store.wait_for_pruning()?;
+            let batches = db
+                .deferred
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            assert!(batches.len() > 5, "background {background}");
+            let mut deleted = 0;
+            for keys in &batches {
+                assert!(
+                    keys.windows(2).all(|w| w[0] < w[1]),
+                    "background {background}: {keys:02x?}"
+                );
+                deleted += keys.len();
+            }
+            // Several versions, stores, orphan records and nodes per batch.
+            assert!(deleted > 20 * batches.len(), "{deleted}");
+        }
+        Ok(())
+    }
+
     /// Disk of a process that dies during its `crash_at`-th background
     /// prune: that prune's batch and every later write are lost.
     #[derive(Debug)]
