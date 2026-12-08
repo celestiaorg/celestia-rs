@@ -209,12 +209,12 @@ fn array_of(bits: usize, stray: bool) -> impl Strategy<Value = Model> {
         any::<u64>(),
     )
         .prop_map(move |(mut elems, extra)| {
-            if let Some(last) = elems.last_mut() {
-                if bits % 64 != 0 {
-                    *last &= (1 << (bits % 64)) - 1;
-                    if stray {
-                        *last |= extra << (bits % 64);
-                    }
+            if let Some(last) = elems.last_mut()
+                && !bits.is_multiple_of(64)
+            {
+                *last &= (1 << (bits % 64)) - 1;
+                if stray {
+                    *last |= extra << (bits % 64);
                 }
             }
             Model { bits, elems }
@@ -299,7 +299,7 @@ fn chains_of_operations_match_the_go_results() {
         let case: serde_json::Value = serde_json::from_str(line).unwrap();
         let other = from_model(&wire(&case["b"]));
         let mut array = from_model(&wire(&case["a"]));
-        for op in case["ops"].as_array().unwrap() {
+        for op in case["ops"].as_array().into_iter().flatten() {
             let op = op.as_str().unwrap();
             match op.split_once(':') {
                 Some(("set", index)) => drop(array.set(index.parse().unwrap(), true)),
