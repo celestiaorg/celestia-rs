@@ -774,3 +774,52 @@ impl<T: PartialEq + std::fmt::Debug + 'static> PartialEqDbg for T {
         self
     }
 }
+
+/// The Rust app of a differential run. By default its state is in memory
+/// only. With `FUZZ_RUST_STORE=backend` the app runs on a storage-backed
+/// multi-store (over an in-memory backend), as a node does: commits write
+/// IAVL nodes, pruning runs, and reads go through the latest-value cache in
+/// verify mode, so a stale cache entry panics instead of going unnoticed.
+pub fn rust_app() -> anyhow::Result<app::App> {
+    rust_app_on(std::env::var("FUZZ_RUST_STORE").ok().as_deref())
+}
+
+fn rust_app_on(store: Option<&str>) -> anyhow::Result<app::App> {
+    match store {
+        None | Some("" | "memory") => Ok(app::App::new()),
+        Some("backend") => {
+            let options = app::AppOptions {
+                store: multistore::StoreOptions {
+                    value_cache_verify: true,
+                    ..multistore::StoreOptions::default()
+                },
+                ..app::AppOptions::default()
+            };
+            let db = std::sync::Arc::new(multistore::kvdb::MemBackend::new());
+            app::App::open_backend(db, &options)
+                .map_err(|e| anyhow::anyhow!("open the Rust app on a backend: {e}"))
+        }
+        Some(other) => anyhow::bail!("FUZZ_RUST_STORE={other}: expected memory or backend"),
+    }
+}
+
+#[cfg(test)]
+mod rust_app_tests {
+    use super::rust_app_on;
+
+    #[test]
+    fn the_backend_store_reads_through_the_value_cache() -> anyhow::Result<()> {
+        let cached = |store| -> anyhow::Result<bool> {
+            Ok(rust_app_on(store)?
+                .multistore()
+                .root()
+                .value_cache()
+                .is_some())
+        };
+        assert!(!cached(None)?);
+        assert!(!cached(Some("memory"))?);
+        assert!(cached(Some("backend"))?);
+        assert!(rust_app_on(Some("disk")).is_err());
+        Ok(())
+    }
+}

@@ -13,6 +13,9 @@
 # through $DEVNET_BIN and $DEVNET_BIN/v9 by the differential CI build.
 # Environment: DELIVER_TYPES=<substr,...> narrows the synthesized message
 # types.
+# FUZZ_RUST_STORE=backend runs the Rust app on a storage-backed multi-store
+# (over an in-memory backend) with the latest-value cache in verify mode,
+# instead of the in-memory store. pp-diff.sh and exec-diff.sh read it too.
 # DELIVER_TYPE_REQUIRE=<exact-url,...> fails unless every listed top-level
 # message type has at least one successfully finalized Go transaction.
 # DELIVER_SCRIPT=<path> sends signed transactions from a fixed script before
