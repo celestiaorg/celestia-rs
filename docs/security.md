@@ -947,6 +947,8 @@ needs.
 | `abci_frame` | `net` | ABCI socket framing and `Request` decoding |
 | `p2p_handshake` | `net` | SecretConnection handshake with a hostile remote |
 | `mconn_recv` | `net` | MConnection packet parsing and chunk reassembly |
+| `mempool_cat` | `mempool` | the CAT mempool reactor and pool with three scripted peers: `SeenTx`, `WantTx` and `Txs` for valid and rejected transactions with sequence gaps, raw bytes on the three mempool channels, RPC submissions, block commits, reconnects. Asserts that the pool holds only accepted transactions, each once, with matching counters, that a committed transaction leaves the pool, and that the node asks a peer only for a transaction the peer has (by Go's `PeerHasTx` bookkeeping) |
+| `statesync_queue` | `ssync` | the snapshot pool and the chunk queue of state sync against a model: offers, rejections of snapshots, formats and peers, chunks with wrong heights, formats and indexes, allocation, discards and retries. Asserts the ranking and the rejections of the pool, and that the queue returns chunks in index order with the bytes and sender that were accepted |
 | `p2p_msgs` | `net` | every reactor's message decoding + `ValidateBasic` (consensus, propagation, state sync, block sync), node info, net addresses, PEX |
 | `blocksync_peers` | `sync` | block sync of a signed six-block chain from three scripted peers (honest blocks, blocks mixed from two heights, flipped bytes, raw bytes, status and no-block messages) through `Reactor::receive_bytes`, the block pool and `try_sync_one`. Asserts that a sync step never returns an error and that every applied block is the honest block of its height (block ID and app hash) |
 | `propagation_parts` | `sync` | recovery parts for a proposal of one to five 64 KiB parts (honest, changed, wrong index, wrong length) through `CombinedPartSet::add_part` and the erasure decoding. Asserts that only the proposal's parts are added and that half of them decode to the proposal's bytes and parts |
@@ -1039,6 +1041,8 @@ libFuzzer's `cov` and `ft` counters: comparable only for the same target.
 
 | Target | Time | Executions (per second) | Edges / features | Exploration | Result |
 |---|---|---|---|---|---|
+| `mempool_cat` | 20 min | 5.80 M (4 826) | 3 077 / 14 833 | nearly flat after 3 min (3 050 edges); request timeouts are not reached, because the simulated clock does not move | clean |
+| `statesync_queue` | 15 min | 0.37 M (416) | 1 717 / 8 222 | nearly flat after 5 min (1 694 edges); the two structures are small | clean |
 | `blocksync_peers` | 25 min | 2.56 M (1 707) | 6 568 / 29 475 | slowing (6 257 edges after 12 min, 6 537 after 21 min); each execution starts a fresh node | clean |
 | `propagation_parts` | 15 min | 1.13 M (1 252) | 791 / 2 599 | flat from the first minute: the part-set and decoding code is small, and only the GF(2^8) codec for up to five parts is reached, not the `reed-solomon-simd` path for large blocks | clean |
 | `consensus_votes` | 20 min | 0.35 M (292) | 2 055 / 9 332 | nearly flat after 10 min (2 042 edges); slow because every vote is signed and verified | clean |

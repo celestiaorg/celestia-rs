@@ -59,6 +59,10 @@ tokio = { version = "1", features = ["rt", "io-util", "macros", "time", "sync", 
 [features]
 # Targets are grouped so one build does not compile every crate (rpc pulls
 # in the app and RocksDB): `cargo +nightly fuzz build --features net`.
+# The CAT mempool with in-memory peers.
+mempool = ["dep:mempool", "dep:celestia-core-proto", "dep:tokio"]
+# State sync bookkeeping (builds the state-sync reactor and its RPC client).
+ssync = ["dep:statesync"]
 # CometBFT verification: evidence and the light client.
 comet = ["dep:ctypes", "dep:evidence", "dep:nodestore", "dep:light"]
 # Hyperlane, warp and ZK interchain security modules.
@@ -122,6 +126,22 @@ bench = false
 name = "p2p_handshake"
 path = "fuzz_targets/p2p_handshake.rs"
 required-features = ["net"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mempool_cat"
+path = "fuzz_targets/mempool_cat.rs"
+required-features = ["mempool"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "statesync_queue"
+path = "fuzz_targets/statesync_queue.rs"
+required-features = ["ssync"]
 test = false
 doc = false
 bench = false
