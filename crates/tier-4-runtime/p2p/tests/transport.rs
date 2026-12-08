@@ -259,19 +259,31 @@ async fn a_silent_peer_is_dropped_after_the_handshake_timeout() {
 }
 
 /// The peer completes the SecretConnection handshake and then `after`
-/// runs on its side of the connection.
-async fn dial_scripted_peer<F, Fut>(a: &Transport, after: F) -> Upgrade
+/// runs on its side of the connection. The peer keeps its side open until
+/// the dial returns, however long the dialer takes: what the dial returns
+/// then comes from what the peer sent, never from the peer's close.
+async fn dial_scripted_peer<F, Fut, T>(a: &Transport, after: F) -> Upgrade
 where
     F: FnOnce(SecretConnection<TcpStream>) -> Fut,
-    Fut: Future<Output = ()>,
+    Fut: Future<Output = T>,
 {
     let (l, port) = listener().await;
     let addr = NetAddress::with_id(key(2).id(), LOCALHOST, port);
-    let (dialed, ()) = tokio::join!(a.dial(&addr), async {
-        let (stream, _) = l.accept().await.unwrap();
-        let sc = SecretConnection::handshake(stream, &key(2)).await.unwrap();
-        after(sc).await;
-    });
+    let dial_returned = tokio::sync::Notify::new();
+    let (dialed, _held) = tokio::join!(
+        async {
+            let dialed = a.dial(&addr).await;
+            dial_returned.notify_one();
+            dialed
+        },
+        async {
+            let (stream, _) = l.accept().await.unwrap();
+            let sc = SecretConnection::handshake(stream, &key(2)).await.unwrap();
+            let held = after(sc).await;
+            dial_returned.notified().await;
+            held
+        }
+    );
     dialed
 }
 
@@ -279,11 +291,7 @@ where
 async fn a_peer_that_sends_no_node_info_is_dropped_after_the_timeout() {
     let a = impatient(1);
     let started = Instant::now();
-    let dialed = dial_scripted_peer(&a, |sc| async move {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        drop(sc);
-    })
-    .await;
+    let dialed = dial_scripted_peer(&a, |sc| async move { sc }).await;
     assert_eq!(
         reason(dialed),
         RejectReason::AuthFailure("handshake failed: i/o timeout".into())
@@ -297,11 +305,11 @@ async fn an_oversized_or_malformed_node_info_is_refused() {
     // body is read.
     let a = transport(1);
     let dialed = dial_scripted_peer(&a, |sc| async move {
-        let (_r, mut w) = sc.into_split();
+        let (r, mut w) = sc.into_split();
         let mut frame = Vec::new();
         put_uvarint(&mut frame, 10_241);
         w.write_all_bytes(&frame).await.unwrap();
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        (r, w)
     })
     .await;
     assert_eq!(
@@ -314,9 +322,9 @@ async fn an_oversized_or_malformed_node_info_is_refused() {
     // Bytes that are not a NodeInfo message.
     let a = transport(1);
     let dialed = dial_scripted_peer(&a, |sc| async move {
-        let (_r, mut w) = sc.into_split();
+        let (r, mut w) = sc.into_split();
         w.write_all_bytes(&[3, 0xff, 0xff, 0xff]).await.unwrap();
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        (r, w)
     })
     .await;
     match reason(dialed) {
@@ -327,8 +335,12 @@ async fn an_oversized_or_malformed_node_info_is_refused() {
 
 #[tokio::test]
 async fn dial_to_a_closed_port_is_an_io_error() {
-    let (l, port) = listener().await;
-    drop(l);
+    // A port that refuses connections for the whole test: the socket is
+    // bound and never listens. A listener bound and then dropped would let
+    // any other process take the port before the dial.
+    let closed = tokio::net::TcpSocket::new_v4().unwrap();
+    closed.bind((LOCALHOST, 0).into()).unwrap();
+    let port = closed.local_addr().unwrap().port();
     let a = transport(1);
     let addr = NetAddress::with_id(key(2).id(), LOCALHOST, port);
     match a.dial(&addr).await {
