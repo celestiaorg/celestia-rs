@@ -267,10 +267,15 @@ impl Scan<'_> {
 
     fn literal(&mut self, rest: &[u8], name: &str) -> Result<(), String> {
         for &want in rest {
-            let ctx = format!("in literal {name} (expecting {})", quote_char(want));
-            let c = self.next_in(&ctx)?;
+            // The context is text for the error only. Build it on the
+            // failure path, not for each character of a valid literal.
+            let ctx = || format!("in literal {name} (expecting {})", quote_char(want));
+            if self.peek().is_none() {
+                return self.next_in(&ctx()).map(|_| ());
+            }
+            let c = self.next()?;
             if c != want {
-                return Err(syntax(c, &ctx));
+                return Err(syntax(c, &ctx()));
             }
         }
         Ok(())
