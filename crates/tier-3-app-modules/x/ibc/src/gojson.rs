@@ -115,9 +115,22 @@ fn to_serde(v: &gojson::Value) -> Result<Value, String> {
         Ok(match &v.kind {
             Kind::Null => Value::Null,
             Kind::Bool(b) => Value::Bool(*b),
-            Kind::Number(n) => serde_json::from_str::<serde_json::Number>(n)
-                .map(Value::Number)
-                .map_err(|e| e.to_string())?,
+            Kind::Number(n) => {
+                let number =
+                    serde_json::from_str::<serde_json::Number>(n).map_err(|e| e.to_string())?;
+                if number.is_f64() {
+                    // serde_json's default float parser can be one ULP
+                    // off. Go's `strconv.ParseFloat` is correctly rounded,
+                    // and so is Rust's.
+                    n.parse::<f64>()
+                        .ok()
+                        .and_then(serde_json::Number::from_f64)
+                        .map(Value::Number)
+                        .ok_or_else(|| "number out of range".to_owned())?
+                } else {
+                    Value::Number(number)
+                }
+            }
             // JSON unquoting returns ordinary UTF-8. Normalize immediately
             // into the lossless representation used for Go strings by the
             // rest of the application, including gostr's reserved scalars.
