@@ -7294,10 +7294,12 @@ name = "tendermint-types"
 version = "0.0.1"
 dependencies = [
  "crypto",
+ "ctypes",
  "encoding",
  "hash",
  "hex",
  "merkle",
+ "proptest",
  "prost 0.13.5",
  "serde",
  "serde_json",

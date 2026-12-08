@@ -167,7 +167,7 @@ impl Vote {
             height: self.height,
             round: self.round,
             block_id: Some(self.block_id.to_proto()),
-            timestamp: self.timestamp,
+            timestamp: crate::canonical::go_time(self.timestamp),
             validator_address: self.validator_address.to_vec(),
             validator_index: self.validator_index,
             signature: self.signature.clone(),

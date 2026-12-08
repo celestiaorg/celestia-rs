@@ -84,7 +84,7 @@ impl Proposal {
             round: self.round,
             pol_round: self.pol_round,
             block_id: Some(self.block_id.to_proto()),
-            timestamp: self.timestamp,
+            timestamp: crate::canonical::go_time(self.timestamp),
             signature: self.signature.clone(),
         }
     }
