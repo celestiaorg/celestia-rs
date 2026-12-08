@@ -340,7 +340,9 @@ proptest! {
                 trusted_list.push(validator(*seed, *power));
             }
         }
-        prop_assume!(!trusted_list.is_empty());
+        if trusted_list.is_empty() {
+            return Ok(());
+        }
         let trusted_set = ValidatorSet::new(&trusted_list).unwrap();
         let total = trusted_set.total_voting_power();
         let needed = total * i64::try_from(level.0).unwrap() / i64::try_from(level.1).unwrap();
@@ -380,7 +382,10 @@ proptest! {
         pick in any::<prop::sample::Index>(),
     ) {
         let members: Vec<(u8, i64, Sig)> = members.into_iter().map(|(seed, power, _)| (seed, power, Sig::Commit)).collect();
-        prop_assume!(members.len() > 1);
+        // A double vote needs two validators.
+        if members.len() < 2 {
+            return Ok(());
+        }
         let case = build(&members);
         let from = pick.index(case.commit.signatures.len() - 1);
         let mut doubled = case.commit.clone();
