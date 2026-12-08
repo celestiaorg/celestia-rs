@@ -1428,6 +1428,7 @@ dependencies = [
  "crc",
  "hex",
  "multistore",
+ "proptest",
  "tempfile",
  "zstd",
 ]
@@ -7028,6 +7029,7 @@ dependencies = [
  "hex",
  "leopard",
  "merkle",
+ "proptest",
  "prost 0.13.5",
  "reed-solomon-simd",
  "serde",
