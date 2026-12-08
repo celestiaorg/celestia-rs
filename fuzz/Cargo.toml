@@ -34,6 +34,11 @@ x-packetforward = { path = "../crates/tier-3-app-modules/x/packetforward", optio
 pbjson-types = { version = "0.7", optional = true }
 # The version x-ibc verifies proofs with.
 ics23 = { version = "0.12", optional = true }
+x-fibre = { path = "../crates/tier-3-app-modules/x/fibre", optional = true }
+fibre-server = { path = "../crates/tier-4-runtime/fibre-server", optional = true }
+api-server = { path = "../crates/tier-4-runtime/api-server", default-features = false, optional = true }
+grpc-query = { path = "../crates/tier-4-runtime/grpc-query", optional = true }
+serde_json = { version = "1", optional = true }
 abci-server = { path = "../crates/tier-4-runtime/abci-server", optional = true }
 p2p = { path = "../crates/tier-4-runtime/p2p", optional = true }
 consensus = { path = "../crates/tier-4-runtime/consensus", optional = true }
@@ -73,6 +78,11 @@ sync = ["dep:blocksync", "dep:propagation", "dep:consensus", "dep:celestia-core-
 store = ["dep:hash", "dep:kvdb", "dep:multistore", "dep:snapshots", "dep:flate2"]
 # IBC modules (no app, no RocksDB).
 ibc = ["dep:multistore", "dep:gostr", "dep:x-ibc", "dep:ics23", "dep:x-transfer", "dep:x-icahost", "dep:x-packetforward", "dep:pbjson-types"]
+# Fibre server and client inputs.
+fibre = ["dep:fibre-server", "dep:x-fibre"]
+# The REST gateway and the module query handlers (builds the app, without
+# RocksDB).
+rest = ["dep:api-server", "dep:grpc-query", "dep:sdk", "dep:serde_json"]
 
 [workspace]
 
@@ -194,6 +204,22 @@ bench = false
 name = "light_json"
 path = "fuzz_targets/light_json.rs"
 required-features = ["rpc"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rest_gateway"
+path = "fuzz_targets/rest_gateway.rs"
+required-features = ["rest"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fibre_inputs"
+path = "fuzz_targets/fibre_inputs.rs"
+required-features = ["fibre"]
 test = false
 doc = false
 bench = false
