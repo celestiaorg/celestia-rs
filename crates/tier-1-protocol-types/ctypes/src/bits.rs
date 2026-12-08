@@ -5,6 +5,31 @@
 //! treats nil (e.g. `Sub`/`And` with a nil operand give nil, `IsEmpty` of
 //! nil is true). The wire form is Go's (`bits` + little-endian `u64`
 //! words).
+//!
+//! # Differences from Go, on purpose
+//!
+//! Go keeps 64-bit words and several operations work on whole words. This
+//! type keeps one `bool` per bit. For two arrays of one size the bits
+//! inside the size are the same as Go's after every operation; the
+//! reactors rely on that case. The results differ in these cases:
+//!
+//! - **Two sizes.** `or` is the union at the larger size, and `update`
+//!   changes only the bits its argument has. Go works on the words both
+//!   arrays have: `Or` loses bits of a longer argument, and `Update` from
+//!   a shorter argument clears the rest of the receiver's word.
+//! - **Bits past the size.** An array here has none. `from_proto` drops
+//!   them, `not` does not set them, `to_proto` never sends them and
+//!   `is_empty` does not see them. Go's `Not` sets them, Go keeps the ones
+//!   a peer sends, encodes them again, and `IsEmpty` sees them.
+//!
+//! No hash and no signed message holds a bit array; they are bookkeeping
+//! for vote and block part gossip. A peer chooses the size and the words
+//! of the arrays it sends, so the Go results would let a peer clear the
+//! record of votes it claimed, or put bits past the size into the record.
+//! The consensus reactor cuts a peer's array to the size it expects
+//! (`PeerState::apply_vote_set_bits`). Do not port Go's word behaviour
+//! here: `tests/proptest_bits.rs` records each difference and compares
+//! the equal case with results recorded from Go.
 
 use crate::proto::libs::bits as pbbits;
 
