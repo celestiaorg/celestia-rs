@@ -4386,6 +4386,7 @@ name = "light"
 version = "0.0.1"
 dependencies = [
  "base64 0.23.1",
+ "crypto",
  "ctypes",
  "getrandom 0.2.17",
  "hex",
