@@ -125,7 +125,10 @@ runner-minutes for each night with 39 targets. A manual run of the workflow can
 set `fuzz_seconds` for a longer run.
 
 Long runs are not a nightly task. They are done on demand on a cloud VM, where
-all targets run in parallel for hours (`docs/fuzz-coverage.md`, "Long runs").
+all targets run in parallel for hours: `scripts/fuzz/cloud.sh` (about 5 USD for
+39 targets at 180 minutes each; suggested each week and before a release). The
+commands, the reading of the results and a prompt for a Claude session are in
+`scripts/fuzz/README.md`; `docs/fuzz-coverage.md` ("Long runs") has the policy.
 
 The workspace coverage job is capped at 90 minutes; the additional PR coverage
 job at 20 minutes. There is no paid coverage service or new live-mainnet CI

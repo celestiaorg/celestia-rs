@@ -3,3 +3,5 @@ artifacts/
 coverage/
 corpus-cache/
 Cargo.lock
+cloud-results/
+fuzz-out/
