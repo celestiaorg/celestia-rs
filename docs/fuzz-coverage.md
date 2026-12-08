@@ -639,9 +639,12 @@ reason:
   takes no untrusted input.
 - gRPC framing is tonic's; `rest_gateway` and `rpc_request` start after
   it.
-- `leopard` covers this repository's codec; the `reed-solomon-simd`
-  path of block propagation is covered through `propagation_parts` and
-  `propagation_reactor` only.
+- The erasure codec of block propagation for large blocks
+  (`propagation/src/erasure.rs` uses `reed-solomon-simd` above 256
+  shards, that is from 129 original parts): no target reaches it.
+  `propagation_parts` makes at most five original parts and
+  `propagation_reactor` at most three, so both use only the GF(2^8)
+  codec. `leopard` is for this repository's own codec, not this one.
 - `nmt` (8-byte namespaces) has no user in the node. The node's 29-byte
   NMT code is in `app::inclusion_proof` and `square`
   (`share_proof_queries`, `bridge_proofs`, `square`).
