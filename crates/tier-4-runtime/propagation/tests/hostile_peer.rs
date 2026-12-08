@@ -221,11 +221,20 @@ async fn pair_with_mempool(
     mempool: Arc<dyn propagation::Mempool>,
     prepare: impl FnOnce(&Arc<Reactor>),
 ) -> Pair {
+    let store = BlockStore::new(Arc::new(MemBackend::new())).unwrap();
+    pair_on(store, mempool, prepare).await
+}
+
+async fn pair_on(
+    store: BlockStore,
+    mempool: Arc<dyn propagation::Mempool>,
+    prepare: impl FnOnce(&Arc<Reactor>),
+) -> Pair {
     let node = switch(1);
     let reactor = Reactor::new(
         node.node_id(),
         Config {
-            store: BlockStore::new(Arc::new(MemBackend::new())).unwrap(),
+            store,
             mempool,
             chain_id: CHAIN_ID.into(),
             block_max_bytes: -1,
@@ -1138,5 +1147,112 @@ async fn parity_parts_that_do_not_encode_the_block_give_no_block_data() {
     let (_, held) = p.reactor.get_proposal(HEIGHT, ROUND).unwrap();
     assert!(held.is_complete());
     assert_eq!(held.header(), original.header());
+    p.stop();
+}
+
+/// A block store with one committed block of several parts at `height`.
+fn store_with_block(height: i64) -> (BlockStore, PartSet) {
+    let store = BlockStore::new(Arc::new(MemBackend::new())).unwrap();
+    let data = ctypes::Data {
+        txs: vec![ctypes::Tx(
+            (0..150_000usize)
+                .map(|i| u8::try_from(i % 233).unwrap())
+                .collect(),
+        )],
+        ..ctypes::Data::default()
+    };
+    let last_commit = ctypes::Commit {
+        height: height - 1,
+        block_id: BlockId {
+            hash: vec![1; 32],
+            part_set_header: ctypes::PartSetHeader {
+                total: 1,
+                hash: vec![1; 32],
+            },
+        },
+        signatures: vec![ctypes::CommitSig::absent()],
+        ..ctypes::Commit::default()
+    };
+    let mut block = ctypes::Block::make(height, data, Some(last_commit), Vec::new());
+    block.header.version.block = ctypes::header::BLOCK_PROTOCOL;
+    block.header.chain_id = CHAIN_ID.into();
+    block.header.proposer_address = vec![1; 20];
+    let parts = block.make_part_set(BLOCK_PART_SIZE_BYTES).unwrap();
+    assert!(parts.total() > 1);
+    let seen = ctypes::Commit {
+        height,
+        ..ctypes::Commit::default()
+    };
+    store.save_block(&mut block, &parts, &seen).unwrap();
+    (store, parts)
+}
+
+/// A peer that is behind asks for a committed block. The node serves the
+/// original parts from its block store with proofs against the block's
+/// part-set header. A request without `prove`, for parity parts, or for
+/// a height that the node does not have gets nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_node_serves_a_committed_block_with_proofs() {
+    const COMMITTED: i64 = HEIGHT - 1;
+    let (store, parts) = store_with_block(COMMITTED);
+    let total = parts.total() as usize;
+    let p = pair_on(store, Arc::new(EmptyMempool), |_| {}).await;
+    let ask = |height: i64, indexes: Vec<usize>, prove: bool| {
+        let mut bits = BitArray::new(2 * total);
+        for i in &indexes {
+            bits.set(*i, true);
+        }
+        Message::WantParts(WantParts {
+            parts: bits,
+            height,
+            round: 0,
+            prove,
+            missing_parts_count: i32::try_from(total).unwrap(),
+        })
+    };
+    let everything: Vec<usize> = (0..2 * total).collect();
+    // Requests that get nothing.
+    p.send(WANT_CHANNEL, &ask(COMMITTED, everything.clone(), false))
+        .await;
+    p.send(WANT_CHANNEL, &ask(COMMITTED - 1, everything.clone(), true))
+        .await;
+    p.send(
+        WANT_CHANNEL,
+        &ask(COMMITTED, (total..2 * total).collect(), true),
+    )
+    .await;
+    // The request of a peer that catches up.
+    p.send(WANT_CHANNEL, &ask(COMMITTED, everything, true))
+        .await;
+    wait_for(|| p.hostile.got.lock().unwrap().len() >= total).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let served: Vec<RecoveryPart> = p
+        .take_received()
+        .into_iter()
+        .map(|(ch, m)| match m {
+            Message::RecoveryPart(r) => {
+                assert_eq!(ch, DATA_CHANNEL);
+                r
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let mut indexes: Vec<u32> = served.iter().map(|r| r.index).collect();
+    indexes.sort_unstable();
+    assert_eq!(
+        indexes,
+        (0..u32::try_from(total).unwrap()).collect::<Vec<u32>>(),
+        "each original part once"
+    );
+    let header = parts.header();
+    for r in served {
+        assert_eq!((r.height, r.round), (COMMITTED, 0));
+        let want = parts.get_part(r.index as usize).unwrap();
+        assert_eq!(r.data, want.bytes);
+        let proof = r.proof.expect("a proof for a catch-up part");
+        proof.verify(Some(&header.hash), &r.data).unwrap();
+        assert_eq!(proof, want.proof);
+    }
+    assert!(p.outputs().is_empty());
     p.stop();
 }
