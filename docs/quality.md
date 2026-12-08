@@ -43,7 +43,8 @@ handwritten tier crate has no measured lines. Missing critical-file coverage,
 test failures, and reporting failures also fail the job. Stable instrumentation
 does not measure branches here; zero branch counters are not evidence of coverage.
 
-`coverage-critical` runs only `abci-server` and `privval` tests on PRs. Its report
+`coverage-critical` runs only the `abci-server`, `privval`, `p2p`, `nodestore` and
+`consensus` tests on PRs. Its report
 may also contain partially covered dependencies; compare those only with the same
 suite. JSON records the suite, revision and dirty-worktree status, and artifacts
 include `rustc -Vv`. Compare like toolchains, features, platform, exclusions and
@@ -67,15 +68,39 @@ lines from 119 to 12. What stays uncovered is logging arguments, failures to
 start the worker thread or its runtime, and shutdown races. The fake signers do
 not replace tests against tmkms and Horcrux.
 
+Eight more files have budgets. Each is a regression ceiling: the count of the
+fast gate on the revision that added it (Rust 1.100.1, three runs with the same
+result). The nightly workspace run executes more tests, so its counts are the
+same or lower.
+
+| File | Budget | Covered / total | An untested path here can |
+|---|---:|---:|---|
+| `p2p/src/secret_connection.rs` | 5 | 315 / 320 | accept a peer that did not prove its key, or a changed frame |
+| `p2p/src/transport.rs` | 19 | 172 / 191 | accept a peer under another node's ID, or hold a connection slot |
+| `p2p/src/key.rs` | 4 | 248 / 252 | change the node ID, or leave the node key readable |
+| `nodestore/src/handshake.rs` | 39 | 227 / 266 | start a node whose app and stores disagree |
+| `nodestore/src/genesis.rs` | 5 | 245 / 250 | start a node from a genesis file with a wrong chain ID, validator or param |
+| `nodestore/src/execution.rs` | 107 | 621 / 728 | accept an invalid block, or move the state after a failed block |
+| `consensus/src/wal.rs` | 51 | 640 / 691 | lose or misread what the node signed before a crash |
+| `consensus/src/types.rs` | 16 | 277 / 293 | pass an invalid peer message to the state machine |
+
+Only `key.rs` and `genesis.rs` have an inline test module in their count; the
+tests of the other six files are in separate files. Files whose counts depend on timing
+(`p2p/src/mconnection.rs`: 11 or 12 between runs; the gossip routines in
+`consensus/src/reactor.rs`) have no budget. The larger numbers are not targets:
+most of what stays uncovered in `execution.rs` and `wal.rs` is store and file
+error branches that need fault injection below the store.
+
 Reproduce the fast gate (Rust with `llvm-tools`, Python 3.11+):
 
 ```sh
 cargo install cargo-llvm-cov --version 0.9.1 --locked
 mkdir -p target/quality
-cargo llvm-cov --locked -p abci-server -p privval --json --output-path target/quality/llvm.json
+cargo llvm-cov --locked -p abci-server -p privval -p p2p -p nodestore -p consensus \
+  --json --output-path target/quality/llvm.json
 python3 scripts/quality/coverage.py target/quality/llvm.json \
   --policy scripts/quality/coverage-budgets.json --out target/quality \
-  --suite 'cargo llvm-cov --locked -p abci-server -p privval'
+  --suite 'cargo llvm-cov --locked -p abci-server -p privval -p p2p -p nodestore -p consensus'
 ```
 
 For the full report, use `cargo llvm-cov --workspace --all-features --locked`,
