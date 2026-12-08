@@ -1058,7 +1058,7 @@ libFuzzer's `cov` and `ft` counters: comparable only for the same target.
 
 | Target | Time | Executions (per second) | Edges / features | Exploration | Result |
 |---|---|---|---|---|---|
-| `mempool_cat` | 20 min | 5.80 M (4 826) | 3 077 / 14 833 | nearly flat after 3 min (3 050 edges); request timeouts are not reached, because the simulated clock does not move | clean |
+| `mempool_cat` | 20 min | 5.80 M (4 826) | 3 077 / 14 833 | nearly flat after 3 min (3 050 edges); request timeouts are not reached, because the simulated clock does not move (it moves since #952: 4 215 edges in a 20-minute run) | clean |
 | `statesync_queue` | 15 min | 0.37 M (416) | 1 717 / 8 222 | nearly flat after 5 min (1 694 edges); the two structures are small | clean |
 | `blocksync_peers` | 25 min | 2.56 M (1 707) | 6 568 / 29 475 | slowing (6 257 edges after 12 min, 6 537 after 21 min); each execution starts a fresh node | clean |
 | `propagation_parts` | 15 min | 1.13 M (1 252) | 791 / 2 599 | flat from the first minute: the part-set and decoding code is small, and only the GF(2^8) codec for up to five parts is reached, not the `reed-solomon-simd` path for large blocks | clean |
