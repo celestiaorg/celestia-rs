@@ -236,6 +236,18 @@ mod tests {
             ])
         );
         assert!(sort_json(b"1e999").is_err());
+        // A char of gostr's reserved set (here U+10FFA6) is an ordinary
+        // char for Go, in an object key as in a string value: it is
+        // written as its UTF-8 (found by the `ibc_msgs` fuzz target).
+        let reserved = "{\"\u{10FFA6}\":\"\u{10FFA6}\"}";
+        let sorted = sort_json(reserved.as_bytes()).unwrap();
+        assert_eq!(gostr::to_go_bytes(&sorted), reserved.as_bytes());
+        // Invalid UTF-8 next to it decodes to U+FFFD.
+        let sorted = sort_json(b"{\"\xe9.\xf4\x8f\xbe\xa6\xff\":1}").unwrap();
+        assert_eq!(
+            gostr::to_go_bytes(&sorted),
+            "{\"\u{FFFD}.\u{10FFA6}\u{FFFD}\":1}".as_bytes()
+        );
         assert_eq!(decode_base64_std("AQ=="), Some(vec![1]));
         assert_eq!(decode_base64_std("AQ"), None);
         assert_eq!(decode_base64_std("YWJj"), Some(b"abc".to_vec()));
