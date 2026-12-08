@@ -144,7 +144,8 @@ fn to_serde(v: &gojson::Value) -> Result<Value, String> {
             Kind::Object(members) => {
                 let mut m = serde_json::Map::new();
                 for (k, x) in members {
-                    m.insert(k.clone(), conv(x, depth + 1)?);
+                    // Keys are Go strings too (see `Kind::String`).
+                    m.insert(gostr::canonical(k).into_owned(), conv(x, depth + 1)?);
                 }
                 Value::Object(m)
             }
