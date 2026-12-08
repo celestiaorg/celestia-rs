@@ -63,12 +63,17 @@ fn int_field(v: &Value, what: &str) -> Result<i64> {
 /// The app version: Tendermint v0.34's `app_version` when set (the
 /// multiplexer's `GetGenesisVersion` then loads the genesis as v0.34),
 /// otherwise CometBFT's `app`.
-fn app_version_field(v: &Value) -> Result<i64> {
-    match &v["app_version"] {
-        Value::Null => int_field(&v["app"], "version.app"),
-        Value::String(s) if s.is_empty() => int_field(&v["app"], "version.app"),
-        legacy => int_field(legacy, "version.app_version"),
-    }
+///
+/// The version is unsigned (Go `uint64`): a negative value is an error,
+/// as in `GenesisDocFromJSON`, and is not read as version 0.
+fn app_version_field(v: &Value) -> Result<u64> {
+    let (value, what) = match &v["app_version"] {
+        Value::Null => (&v["app"], "version.app"),
+        Value::String(s) if s.is_empty() => (&v["app"], "version.app"),
+        legacy => (legacy, "version.app_version"),
+    };
+    let version = int_field(value, what)?;
+    u64::try_from(version).map_err(|_| Error::new(format!("genesis: invalid {what} {version}")))
 }
 
 fn params_from_json(p: &Value) -> Result<ConsensusParams> {
@@ -95,7 +100,7 @@ fn params_from_json(p: &Value) -> Result<ConsensusParams> {
                 .unwrap_or_default(),
         },
         version: VersionParams {
-            app: u64::try_from(app_version_field(&p["version"])?).unwrap_or(0),
+            app: app_version_field(&p["version"])?,
         },
         abci: AbciParams {
             vote_extensions_enable_height: int_field(

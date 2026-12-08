@@ -327,3 +327,23 @@ fn malformed_time_hash_and_json_are_refused() {
     let err = GenesisDoc::from_json(b"", now()).unwrap_err().to_string();
     assert!(err.starts_with("genesis: "), "{err}");
 }
+
+#[test]
+fn negative_app_version_is_refused() {
+    // The app version is unsigned in Go, so `GenesisDocFromJSON` fails on
+    // a negative value. It must not load as version 0.
+    assert_eq!(
+        refused(|d| d["consensus_params"]["version"]["app"] = json!("-1")),
+        "genesis: invalid version.app -1"
+    );
+    assert_eq!(
+        refused(|d| d["consensus_params"]["version"] = json!({"app_version": "-4"})),
+        "genesis: invalid version.app_version -4"
+    );
+    // Zero and the largest signed value load.
+    for (text, want) in [("0", 0), ("9223372036854775807", u64::MAX / 2)] {
+        let mut doc = document();
+        doc["consensus_params"]["version"]["app"] = json!(text);
+        assert_eq!(load(&doc).unwrap().consensus_params.version.app, want);
+    }
+}
