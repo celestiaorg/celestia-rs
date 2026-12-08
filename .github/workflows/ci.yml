@@ -245,7 +245,8 @@ jobs:
           path: ${{ runner.temp }}/rpc-coverage.json
           retention-days: 30
 
-  # A small, deterministic budget protects the signer and socket boundary.
+  # A small, deterministic budget protects the signer and socket boundary,
+  # peer authentication, block validation, the restart handshake and the WAL.
   # The complete per-crate report runs nightly, without a second PR workspace build.
   coverage-critical:
     needs: changes
@@ -268,12 +269,12 @@ jobs:
         run: |
           mkdir -p ${{ runner.temp }}/quality
           rustc -Vv > ${{ runner.temp }}/quality/toolchain.txt
-          cargo llvm-cov --locked -p abci-server -p privval --json --output-path ${{ runner.temp }}/quality/llvm.json
+          cargo llvm-cov --locked -p abci-server -p privval -p p2p -p nodestore -p consensus --json --output-path ${{ runner.temp }}/quality/llvm.json
       - name: Check coverage budgets
         run: >-
           python3 scripts/quality/coverage.py ${{ runner.temp }}/quality/llvm.json
           --policy scripts/quality/coverage-budgets.json --out ${{ runner.temp }}/quality
-          --suite 'cargo llvm-cov --locked -p abci-server -p privval'
+          --suite 'cargo llvm-cov --locked -p abci-server -p privval -p p2p -p nodestore -p consensus'
       - if: always()
         run: test ! -f ${{ runner.temp }}/quality/coverage.md || cat ${{ runner.temp }}/quality/coverage.md >> "$GITHUB_STEP_SUMMARY"
       - if: always()

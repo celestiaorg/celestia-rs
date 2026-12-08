@@ -2,6 +2,30 @@
   "crates/tier-4-runtime/abci-server/src/codec.rs": {
     "max_uncovered_lines": 1
   },
+  "crates/tier-4-runtime/consensus/src/types.rs": {
+    "max_uncovered_lines": 16
+  },
+  "crates/tier-4-runtime/consensus/src/wal.rs": {
+    "max_uncovered_lines": 51
+  },
+  "crates/tier-4-runtime/nodestore/src/execution.rs": {
+    "max_uncovered_lines": 107
+  },
+  "crates/tier-4-runtime/nodestore/src/genesis.rs": {
+    "max_uncovered_lines": 5
+  },
+  "crates/tier-4-runtime/nodestore/src/handshake.rs": {
+    "max_uncovered_lines": 39
+  },
+  "crates/tier-4-runtime/p2p/src/key.rs": {
+    "max_uncovered_lines": 4
+  },
+  "crates/tier-4-runtime/p2p/src/secret_connection.rs": {
+    "max_uncovered_lines": 5
+  },
+  "crates/tier-4-runtime/p2p/src/transport.rs": {
+    "max_uncovered_lines": 19
+  },
   "crates/tier-4-runtime/privval/src/lib.rs": {
     "max_uncovered_lines": 12
   },
