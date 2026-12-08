@@ -270,4 +270,158 @@ mod tests {
         let back = NodeKey::from_json(k.to_json().as_bytes()).unwrap();
         assert_eq!(back.id(), k.id());
     }
+
+    /// A directory under the system temp directory, removed on drop.
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("p2p-node-key-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A node key file that cannot be used is an error with the reason.
+    /// An existing file is never replaced by a new key: the node ID that
+    /// peers and signers know must not change behind the operator's back.
+    #[test]
+    fn unusable_key_files_are_refused_and_never_replaced() {
+        let dir = TempDir::new("unusable");
+        let path = dir.path().join("node_key.json");
+        let key = NodeKey::from_seed(&[7; 32]);
+        let good = key.to_json();
+        let value = B64.encode(key.private_key);
+        let mut mismatched = key.private_key;
+        mismatched[63] ^= 1;
+        let cases = [
+            (
+                good.replace(PRIV_KEY_TYPE, "tendermint/PrivKeySecp256k1"),
+                "node key format: unsupported key type tendermint/PrivKeySecp256k1",
+            ),
+            (
+                good.replace(&value, &B64.encode(&key.private_key[..32])),
+                "node key format: private key length 32",
+            ),
+            (
+                good.replace(&value, &B64.encode(mismatched)),
+                "node key format: malformed Ed25519 private key",
+            ),
+            (good.replace(&value, "not base64!"), "node key format: "),
+            (good[..good.len() / 2].to_owned(), "node key format: "),
+            (String::new(), "node key format: "),
+            ("{}".to_owned(), "node key format: "),
+        ];
+        for (bad, want) in cases {
+            std::fs::write(&path, &bad).unwrap();
+            for error in [
+                NodeKey::load(&path).unwrap_err(),
+                NodeKey::load_or_generate(&path).unwrap_err(),
+            ] {
+                assert!(matches!(error, NodeKeyError::Format(_)), "{error}");
+                assert!(error.to_string().starts_with(want), "{error} (want {want})");
+            }
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+        }
+        // A missing file is an I/O error for `load`.
+        std::fs::remove_file(&path).unwrap();
+        let error = NodeKey::load(&path).unwrap_err();
+        assert!(matches!(error, NodeKeyError::Io(_)), "{error}");
+        assert!(error.to_string().starts_with("node key io: "), "{error}");
+        assert!(!path.exists());
+    }
+
+    /// The first start writes a key and later starts load the same one.
+    #[test]
+    fn load_or_generate_keeps_the_generated_identity() {
+        let dir = TempDir::new("generate");
+        let path = dir.path().join("config").join("node_key.json");
+        let first = NodeKey::load_or_generate(&path).unwrap();
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(on_disk, first.to_json());
+        let second = NodeKey::load_or_generate(&path).unwrap();
+        assert_eq!(second.id(), first.id());
+        assert_eq!(second.public_key(), first.public_key());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), on_disk);
+        // Two generated keys differ.
+        assert_ne!(NodeKey::generate().id(), first.id());
+        // The ID is the address of the public key, and signatures verify.
+        assert_eq!(first.id(), NodeId::from_pubkey(&first.public_key()));
+        let signature = first.sign(b"challenge");
+        assert!(crypto::ed25519::verify(
+            &first.public_key(),
+            b"challenge",
+            &signature
+        ));
+    }
+
+    /// The key file is private to its owner, also when it replaces a file
+    /// that was not, and no old bytes remain after a shorter write.
+    #[cfg(unix)]
+    #[test]
+    fn saved_key_file_is_owner_only_and_fully_replaced() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = TempDir::new("save");
+        let path = dir.path().join("node_key.json");
+        let key = NodeKey::from_seed(&[7; 32]);
+        std::fs::write(&path, "x".repeat(4096)).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        key.save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), key.to_json());
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(NodeKey::load(&path).unwrap().id(), key.id());
+        // A directory in the file's place is an I/O error.
+        let blocked = dir.path().join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(matches!(key.save(&blocked), Err(NodeKeyError::Io(_))));
+    }
+
+    /// Log output names the node ID, never the private key.
+    #[test]
+    fn debug_output_never_contains_the_private_key() {
+        let key = NodeKey::from_seed(&[7; 32]);
+        let debug = format!("{key:?}");
+        assert_eq!(debug, format!("NodeKey({})", key.id()));
+        assert_eq!(format!("{:?}", key.id()), format!("NodeId({})", key.id()));
+        for secret in [
+            B64.encode(key.private_key),
+            hex::encode(&key.private_key[..32]),
+            hex::encode_upper(&key.private_key[..32]),
+        ] {
+            assert!(!debug.contains(&secret));
+        }
+    }
+
+    /// Node IDs in JSON are 40 hex characters; anything else is refused.
+    #[test]
+    fn node_id_json() {
+        let id = NodeKey::from_seed(&[7; 32]).id();
+        let json = serde_json::to_string(&id).unwrap();
+        assert_eq!(json, format!("\"{id}\""));
+        assert_eq!(serde_json::from_str::<NodeId>(&json).unwrap(), id);
+        for bad in [
+            "\"\"",
+            "\"abcd\"",
+            "\"zz45672041203730a6b339f884ce6d91bb4cc163a7\"",
+            "\"724567204120373 a6b339f884ce6d91bb4cc163a7\"",
+            "12",
+            "null",
+        ] {
+            assert!(serde_json::from_str::<NodeId>(bad).is_err(), "{bad}");
+        }
+    }
 }
