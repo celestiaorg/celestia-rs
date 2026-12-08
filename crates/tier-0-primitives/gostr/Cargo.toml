@@ -11,3 +11,6 @@ publish = false
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+proptest = "1"

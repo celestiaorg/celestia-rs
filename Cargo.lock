@@ -1788,6 +1788,7 @@ dependencies = [
  "hash",
  "hex",
  "k256",
+ "proptest",
  "rand 0.8.8",
  "rayon",
  "secp256k1",
@@ -1873,6 +1874,7 @@ dependencies = [
  "hex",
  "merkle",
  "pbjson-types",
+ "proptest",
  "prost 0.13.5",
  "serde",
  "serde_json",
@@ -2883,6 +2885,9 @@ dependencies = [
 [[package]]
 name = "gostr"
 version = "0.0.1"
+dependencies = [
+ "proptest",
+]
 
 [[package]]
 name = "group"
@@ -3774,6 +3779,7 @@ name = "kvdb"
 version = "0.0.1"
 dependencies = [
  "libc",
+ "proptest",
  "redb",
  "rocksdb",
  "tempfile",
