@@ -1088,3 +1088,258 @@ fn reports_a_lack_of_serving_peers_to_discovery() {
     assert_eq!(starved.first(), Some(&true), "{starved:?}");
     assert_eq!(starved.last(), Some(&false), "{starved:?}");
 }
+
+/// Runs block sync until a peer is disconnected (or 20 s pass).
+fn sync_until_a_peer_is_stopped(
+    client: &mut Node,
+    reactor: &Reactor,
+    net: &Arc<Net>,
+) -> blocksync::SyncOutcome {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let state = client.state.clone();
+    reactor
+        .run_sync(state, &mut client.exec, false, true, &mut |_| {
+            !net.stopped.lock().unwrap().is_empty() || std::time::Instant::now() > deadline
+        })
+        .unwrap()
+}
+
+/// Changes every `BlockResponse` the server sends.
+fn tamper_block_responses(
+    net: &Arc<Net>,
+    f: impl Fn(&mut celestia_core_proto::tendermint::blocksync::BlockResponse) + Send + 'static,
+) {
+    *net.tamper.lock().unwrap() = Some(Box::new(move |from: &str, msg: Vec<u8>| {
+        use celestia_core_proto::tendermint::blocksync as bc;
+        use prost::Message as _;
+        if from != "server" {
+            return msg;
+        }
+        let mut m = bc::Message::decode(msg.as_slice()).unwrap();
+        if let Some(bc::message::Sum::BlockResponse(br)) = &mut m.sum {
+            f(br);
+        }
+        m.encode_to_vec()
+    }));
+}
+
+#[test]
+fn block_without_its_extended_commit_stops_the_peer() {
+    // TestCheckExtendedCommitMissing: vote extensions are enabled from
+    // height 5. A peer that leaves the extended commit out is
+    // disconnected and banned, and no block from height 5 on is applied
+    // or saved.
+    let (g, server, _) = chain(10, 5);
+    let mut client = open_node(&g, TestApp::default());
+    let net = Arc::new(Net::default());
+    reactor_for(&server, "server", &net);
+    let rc = reactor_for(&client, "client", &net);
+    tamper_block_responses(&net, |br| br.ext_commit = None);
+    connect(&net, "server", "client");
+    let out = sync_until_a_peer_is_stopped(&mut client, &rc, &net);
+    assert_eq!(out.state.last_block_height, 4);
+    assert_eq!(client.bs.height(), 4);
+    assert!(client.bs.load_block(5).unwrap().is_none());
+    let stopped = net.stopped.lock().unwrap().clone();
+    assert!(
+        stopped.iter().any(|(p, r)| p == "server"
+            && r.contains(
+                "non-nil extended commit must be received iff vote extensions are enabled for its height (height 5, non-nil extended commit false, extensions enabled true)"
+            )),
+        "{stopped:?}"
+    );
+    assert!(
+        rc.pool()
+            .is_peer_banned("server", std::time::Instant::now())
+    );
+}
+
+#[test]
+fn block_with_an_unexpected_extended_commit_stops_the_peer() {
+    // TestCheckExtendedCommitExtra: vote extensions are disabled. A peer
+    // that adds a (correctly signed) extended commit is disconnected and
+    // nothing is applied.
+    let (g, server, _) = chain(6, 0);
+    let mut client = open_node(&g, TestApp::default());
+    let net = Arc::new(Net::default());
+    reactor_for(&server, "server", &net);
+    let rc = reactor_for(&client, "client", &net);
+    let bs = server.bs.clone();
+    tamper_block_responses(&net, move |br| {
+        let height = br.block.as_ref().unwrap().header.as_ref().unwrap().height;
+        let seen = bs.load_seen_commit(height).unwrap().unwrap();
+        br.ext_commit = Some(seen.wrapped_extended_commit().to_proto());
+    });
+    connect(&net, "server", "client");
+    let out = sync_until_a_peer_is_stopped(&mut client, &rc, &net);
+    assert_eq!(out.state.last_block_height, 0);
+    assert_eq!(out.blocks_synced, 0);
+    assert_eq!(client.bs.height(), 0);
+    let stopped = net.stopped.lock().unwrap().clone();
+    assert!(
+        stopped.iter().any(|(p, r)| p == "server"
+            && r.contains("(height 1, non-nil extended commit true, extensions enabled false)")),
+        "{stopped:?}"
+    );
+}
+
+#[test]
+fn extended_commit_without_extension_signatures_stops_the_peer() {
+    // The extended commit is present where it must be, but one of its
+    // signatures has no extension signature: the block is not applied.
+    let (g, server, _) = chain(10, 5);
+    let mut client = open_node(&g, TestApp::default());
+    let net = Arc::new(Net::default());
+    reactor_for(&server, "server", &net);
+    let rc = reactor_for(&client, "client", &net);
+    tamper_block_responses(&net, |br| {
+        if let Some(sig) = br
+            .ext_commit
+            .as_mut()
+            .and_then(|ec| ec.extended_signatures.first_mut())
+        {
+            sig.extension_signature.clear();
+        }
+    });
+    connect(&net, "server", "client");
+    let out = sync_until_a_peer_is_stopped(&mut client, &rc, &net);
+    assert_eq!(out.state.last_block_height, 4);
+    assert_eq!(client.bs.height(), 4);
+    let stopped = net.stopped.lock().unwrap().clone();
+    assert!(
+        stopped
+            .iter()
+            .any(|(p, r)| p == "server" && r.contains("reactor validation error")),
+        "{stopped:?}"
+    );
+}
+
+#[test]
+fn extended_commit_signed_for_another_block_stops_the_peer() {
+    // The extended commit of height 6 is sent with block 5: the pool
+    // refuses the response (heights differ) and reports the peer.
+    let (g, server, _) = chain(10, 5);
+    let mut client = open_node(&g, TestApp::default());
+    let net = Arc::new(Net::default());
+    reactor_for(&server, "server", &net);
+    let rc = reactor_for(&client, "client", &net);
+    let bs = server.bs.clone();
+    tamper_block_responses(&net, move |br| {
+        let height = br.block.as_ref().unwrap().header.as_ref().unwrap().height;
+        if height == 5 {
+            let other = bs.load_block_extended_commit(6).unwrap().unwrap();
+            br.ext_commit = Some(other.to_proto());
+        }
+    });
+    connect(&net, "server", "client");
+    let out = sync_until_a_peer_is_stopped(&mut client, &rc, &net);
+    assert!(out.state.last_block_height <= 4);
+    assert!(client.bs.load_block(5).unwrap().is_none());
+    let stopped = net.stopped.lock().unwrap().clone();
+    assert!(
+        stopped
+            .iter()
+            .any(|(p, r)| p == "server" && r.contains("block height 5 != extCommit height 6")),
+        "{stopped:?}"
+    );
+}
+
+#[test]
+fn malformed_block_responses_are_errors_and_unsolicited_blocks_change_nothing() {
+    use celestia_core_proto::tendermint::blocksync as bc;
+    let (g, server, _) = chain(6, 5);
+    let client = open_node(&g, TestApp::default());
+    let net = Arc::new(Net::default());
+    let rc = reactor_for(&client, "client", &net);
+    let response = |block: Option<ctypes::proto::types::Block>,
+                    ext_commit: Option<ctypes::proto::types::ExtendedCommit>| {
+        blocksync::msgs::encode(bc::message::Sum::BlockResponse(bc::BlockResponse {
+            block,
+            ext_commit,
+        }))
+    };
+    let block = |h: i64| {
+        server
+            .bs
+            .load_block(h)
+            .unwrap()
+            .unwrap()
+            .to_proto()
+            .unwrap()
+    };
+
+    // No block at all.
+    assert!(rc.receive_bytes("p", &response(None, None)).is_err());
+
+    // A block that fails its basic checks.
+    let mut bad = block(2);
+    bad.header.as_mut().unwrap().validators_hash = vec![1, 2, 3];
+    let err = rc
+        .receive_bytes("p", &response(Some(bad), None))
+        .unwrap_err();
+    assert!(err.contains("ValidatorsHash"), "{err}");
+
+    // A good block with an extended commit that fails its basic checks.
+    let mut ec = server
+        .bs
+        .load_block_extended_commit(5)
+        .unwrap()
+        .unwrap()
+        .to_proto();
+    ec.extended_signatures.clear();
+    let err = rc
+        .receive_bytes("p", &response(Some(block(5)), Some(ec)))
+        .unwrap_err();
+    assert!(err.contains("no signatures"), "{err}");
+
+    // A good block that nobody asked for: the message is accepted, but
+    // the pool does not keep the block.
+    rc.receive_bytes("p", &response(Some(block(1)), None))
+        .unwrap();
+    rc.receive_bytes("p", &response(Some(block(2)), None))
+        .unwrap();
+    let (first, second, ext) = rc.pool().peek_two_blocks();
+    assert!(first.is_none() && second.is_none() && ext.is_none());
+    assert!(!rc.pool().has_two_blocks());
+    assert_eq!(rc.pool().height(), 1);
+    assert_eq!(client.bs.height(), 0);
+}
+
+#[test]
+fn peer_that_lowers_its_reported_range_is_dropped_and_banned() {
+    let (g, _server, _) = chain(1, 0);
+    let client = open_node(&g, TestApp::default());
+    let net = Arc::new(Net::default());
+    let rc = reactor_for(&client, "client", &net);
+    rc.receive_bytes("p", &blocksync::msgs::status_response(1, 10))
+        .unwrap();
+    assert_eq!(rc.pool().num_peers(), 1);
+    assert_eq!(rc.pool().max_peer_height(), 10);
+    // A status with base above height is refused before it reaches the
+    // pool: the peer is disconnected by the caller.
+    assert!(
+        rc.receive_bytes("p", &blocksync::msgs::status_response(11, 10))
+            .is_err()
+    );
+    assert_eq!(rc.pool().num_peers(), 1);
+    // A lower height than before: the peer lied at least once.
+    rc.receive_bytes("p", &blocksync::msgs::status_response(1, 9))
+        .unwrap();
+    assert_eq!(rc.pool().num_peers(), 0);
+    assert_eq!(rc.pool().max_peer_height(), 0);
+    assert!(rc.pool().is_peer_banned("p", std::time::Instant::now()));
+    // A banned peer cannot rejoin with a new status.
+    rc.receive_bytes("p", &blocksync::msgs::status_response(1, 20))
+        .unwrap();
+    assert_eq!(rc.pool().num_peers(), 0);
+    // Discovery was told every range the peer claimed.
+    let ranges = net.ranges.lock().unwrap().clone();
+    assert_eq!(
+        ranges,
+        vec![
+            ("client".to_owned(), "p".to_owned(), 1, 10),
+            ("client".to_owned(), "p".to_owned(), 1, 9),
+            ("client".to_owned(), "p".to_owned(), 1, 20),
+        ]
+    );
+}
