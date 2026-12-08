@@ -14,7 +14,7 @@ is a safety mechanism. Do not remove these stops to improve uptime.
 | Signing and recovery invariants | Hard failure. No signature before durable state; refuse conflicting votes/proposals after restart; refuse missing/corrupt state. Test failed writes as well as successful restarts. | `privval` tests, consensus WAL tests, mixed-validator and double-sign devnets |
 | Uncovered lines, regions, and functions by crate/file | Worth tracking to locate gaps. Prefer tests of adversarial inputs and failure/recovery behavior. A workspace average can hide an untested signer; function/region counts are not branch coverage. | Nightly `coverage`: JSON, Markdown and annotated HTML artifacts |
 | Critical-file uncovered-line budgets | Worth gating after measuring a reproducible baseline. Counts cannot be improved merely by adding covered boilerplate. Any budget increase needs a reason in the PR; decreases should accompany meaningful tests. | PR `coverage-critical` and nightly `coverage`; `scripts/quality/coverage-budgets.json` |
-| Fuzz completion, executions, edges/features, throughput, peak RSS, corpus size | Worth tracking per target and build. Fail on crashes, timeout/OOM exits, or incomplete evidence. Use plateauing exploration to improve seeds and generators; do not optimize raw executions or corpus size as a product goal. | Twelve nightly `cargo-fuzz` jobs: `metrics.json`, logs, toolchain, and corpora |
+| Fuzz completion, executions, edges/features, throughput, peak RSS, corpus size | Worth tracking per target and build. Fail on crashes, timeout/OOM exits, or incomplete evidence. Use plateauing exploration to improve seeds and generators; do not optimize raw executions or corpus size as a product goal. | Fourteen nightly `cargo-fuzz` jobs: `metrics.json`, logs, toolchain, and corpora |
 | Protocol/scenario coverage | More useful than the number of fuzz targets. Track successful/rejected messages, authority execution, app versions, upgrades and adversarial consensus sequences. Distinguish unreachable messages from harness gaps. | `docs/fuzz-coverage.md`, `crates/fuzz-diff/coverage-table.py`, `saturation-report.py` |
 | Lint violations and dependency advisories | Existing strict Clippy and RustSec gates are useful maintainability/security controls. Fix causes; document justified exceptions. Do not replace well-tested dependencies merely to reduce a count. | PR `clippy` / `deny`, nightly `advisories`, `docs/security.md` |
 | Height/signing lag, signed share, app-hash agreement, restart/recovery time and resource use | Closest operational evidence for validator reliability. Interpret against network conditions, catch-up, version and hardware. Track unplanned incidents separately from required safety stops. | Existing operator monitoring and soak reports; `packaging/macos/monitoring/README.md` |
@@ -79,7 +79,7 @@ target/quality/html` produces the annotated source without rerunning tests.
 
 Each target keeps the existing 600-second fuzzing budget and 60-minute job limit
 (which includes compilation), with a 2 GiB RSS limit and a 30-second per-input
-timeout. These are per-target limits: twelve targets consume up to 120 minutes of
+timeout. These are per-target limits: fourteen targets consume up to 140 minutes of
 fuzz execution per night, plus compilation. The workspace coverage job is capped
 at 90 minutes; the additional PR coverage job at 20 minutes. There is no paid
 coverage service or new live-mainnet CI dependency.
