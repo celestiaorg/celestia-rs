@@ -726,6 +726,11 @@ async fn state_machine_announcements_reach_the_peer() {
     let mut bits = consensus::BitArray::new(VALIDATORS);
     bits.set(2, true);
 
+    // A broadcast goes only to the peers the switch has finished adding,
+    // and `pair` returns before that. The switch hands the node a peer's
+    // messages only after it has finished, so wait for one.
+    p.settle(0).await;
+
     p.reactor.broadcast_has_vote(HEIGHT, 0, PRECOMMIT_TYPE, 3);
     p.reactor
         .broadcast_new_valid_block(HEIGHT, 1, &header, &parts, true);
