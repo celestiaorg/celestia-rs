@@ -807,6 +807,32 @@ mod tests {
         assert_eq!(ca.closed().await, ConnState::Errored("pong timeout".into()));
     }
 
+    /// Two connections ping each other on the interval and answer in time:
+    /// neither fails with a pong timeout. The clock is paused, so a pong is
+    /// never late because the machine is busy.
+    #[tokio::test(start_paused = true)]
+    async fn pings_flow_between_two_connections_without_a_disconnect() {
+        let (a, b) = tokio::io::duplex(1 << 16);
+        let (ar, aw) = tokio::io::split(a);
+        let (br, bw) = tokio::io::split(b);
+        let c = MConnConfig {
+            ping_interval: Duration::from_millis(500),
+            pong_timeout: Duration::from_millis(300),
+            ..cfg()
+        };
+        let descs = [ChannelDescriptor::new(1, 1)];
+        let (ca, _ra) = MConnection::start(Plain(ar), Plain(aw), &descs, c.clone()).unwrap();
+        let (cb, _rb) = MConnection::start(Plain(br), Plain(bw), &descs, c).unwrap();
+        // Pings go out at 500, 1000 and 1500 ms.
+        tokio::time::sleep(Duration::from_millis(1_700)).await;
+        for conn in [&ca, &cb] {
+            let status = conn.status();
+            assert_eq!((status.pings_received, status.pongs_received), (3, 3));
+            assert!(conn.is_running());
+            assert_eq!(conn.state(), ConnState::Running);
+        }
+    }
+
     type PeerReader = Plain<tokio::io::ReadHalf<tokio::io::DuplexStream>>;
     type PeerWriter = Plain<tokio::io::WriteHalf<tokio::io::DuplexStream>>;
     type RawPeer = (
