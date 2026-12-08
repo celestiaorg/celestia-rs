@@ -8,6 +8,14 @@
 //! another length, in any order, and when to try to decode. The harness
 //! follows the reactor's `handle_recovery_part` and `try_decode`.
 //!
+//! A shape byte of 128 or more selects a large proposal instead, of 129
+//! to 200 parts (8 to 13 MB). Above 256 parts in total the erasure code is
+//! not the GF(2^8) code but leopard over GF(2^16) (`reed-solomon-simd`),
+//! so these shapes run that encoder and decoder. For them an index has
+//! two bytes, and an operation can add a run of honest parts (a start, a
+//! step and a count), so that an input of a few bytes chooses which
+//! parts the node has when it decodes.
+//!
 //! Input: `[shape, operations...]`, each operation `[op, arguments...]`.
 //!
 //! Checked beyond "does not panic":
@@ -27,6 +35,8 @@ use propagation::types::{CombinedPartSet, CompactBlock, RecoveryPart};
 const MAX_PARTS: usize = 5;
 const LAST_LENGTHS: [usize; 4] = [1, 777, 65_535, 65_536];
 const MAX_OPS: usize = 48;
+/// Original parts and last part length of the large shapes.
+const LARGE: [(usize, usize); 4] = [(129, 65_536), (129, 777), (160, 65_535), (200, 1)];
 
 struct Honest {
     data: Vec<u8>,
@@ -89,6 +99,12 @@ fn build(originals: usize, last_len: usize) -> Honest {
 fn honest(shape: u8) -> &'static Honest {
     const SHAPES: usize = MAX_PARTS * LAST_LENGTHS.len();
     static BUILT: [OnceLock<Honest>; SHAPES] = [const { OnceLock::new() }; SHAPES];
+    static BUILT_LARGE: [OnceLock<Honest>; LARGE.len()] = [const { OnceLock::new() }; LARGE.len()];
+    if shape >= 128 {
+        let (originals, last_len) = LARGE[usize::from(shape) % LARGE.len()];
+        return BUILT_LARGE[usize::from(shape) % LARGE.len()]
+            .get_or_init(|| build(originals, last_len));
+    }
     let shape = usize::from(shape) % SHAPES;
     BUILT[shape].get_or_init(|| {
         build(
@@ -103,6 +119,7 @@ fn run(data: &[u8]) -> Option<()> {
     let honest = honest(shape);
     let total = honest.parts.len();
     let originals = total / 2;
+    let large = shape >= 128;
     let mut byte = || {
         let (&first, rest) = script.split_first()?;
         script = rest;
@@ -145,7 +162,39 @@ fn run(data: &[u8]) -> Option<()> {
             }
             continue;
         }
-        let index = usize::from(byte()?) % (total + 1);
+        let mut index = usize::from(byte()?);
+        if large {
+            index = index << 8 | usize::from(byte()?);
+        }
+        if large && op % 8 < 2 {
+            // A run of honest parts.
+            let step = 1 + usize::from(op >> 3);
+            let count = usize::from(byte()?);
+            for i in 0..count {
+                let at = (index + i * step) % total;
+                if block.has_part(at) || block.is_complete() {
+                    continue;
+                }
+                let at32 = u32::try_from(at).expect("few parts");
+                let part = RecoveryPart {
+                    height: compact_block.proposal.height,
+                    round: compact_block.proposal.round,
+                    index: at32,
+                    data: honest.parts[at].clone(),
+                    proof: None,
+                };
+                let proof = compact_block
+                    .get_proof(at32)
+                    .expect("a proof for each part");
+                assert_eq!(
+                    block.add_part(&part, proof).ok(),
+                    Some(true),
+                    "the proposal's part {at} was not added"
+                );
+            }
+            continue;
+        }
+        let index = index % (total + 1);
         let mut bytes = honest.parts.get(index).cloned().unwrap_or_default();
         match op % 8 {
             // The honest part.
