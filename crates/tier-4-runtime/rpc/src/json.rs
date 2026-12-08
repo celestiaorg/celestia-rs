@@ -363,6 +363,12 @@ struct Parser<'a> {
 
 const EOF: &str = "unexpected end of JSON input";
 
+/// What Go's scanner reads at the end of the input: `scanner.eof` feeds
+/// one space to the current state. Between tokens and in a string body
+/// the space is accepted and the error is [`EOF`]; inside a literal, a
+/// number or an escape it is the invalid character of the error.
+const AT_END: u8 = b' ';
+
 /// Go `encoding/json` `maxNestingDepth`.
 const MAX_NESTING_DEPTH: usize = 10_000;
 
@@ -537,10 +543,9 @@ impl<'a> Parser<'a> {
         let lb = lit.as_bytes();
         self.i += 1;
         for &want in &lb[1..] {
-            match self.peek() {
-                None => return Err(EOF.into()),
-                Some(c) if c == want => self.i += 1,
-                Some(c) => {
+            match self.peek().unwrap_or(AT_END) {
+                c if c == want => self.i += 1,
+                c => {
                     return Err(invalid(
                         c,
                         &format!("in literal {lit} (expecting {})", quote_char(want)),
@@ -560,10 +565,9 @@ impl<'a> Parser<'a> {
     fn number(&mut self) -> Result<(), String> {
         if self.peek() == Some(b'-') {
             self.i += 1;
-            match self.peek() {
-                None => return Err(EOF.into()),
-                Some(b'0'..=b'9') => {}
-                Some(c) => return Err(invalid(c, "in numeric literal")),
+            match self.peek().unwrap_or(AT_END) {
+                b'0'..=b'9' => {}
+                c => return Err(invalid(c, "in numeric literal")),
             }
         }
         if self.peek() == Some(b'0') {
@@ -573,10 +577,9 @@ impl<'a> Parser<'a> {
         }
         if self.peek() == Some(b'.') {
             self.i += 1;
-            match self.peek() {
-                None => return Err(EOF.into()),
-                Some(b'0'..=b'9') => self.digits(),
-                Some(c) => return Err(invalid(c, "after decimal point in numeric literal")),
+            match self.peek().unwrap_or(AT_END) {
+                b'0'..=b'9' => self.digits(),
+                c => return Err(invalid(c, "after decimal point in numeric literal")),
             }
         }
         if matches!(self.peek(), Some(b'e' | b'E')) {
@@ -584,10 +587,9 @@ impl<'a> Parser<'a> {
             if matches!(self.peek(), Some(b'+' | b'-')) {
                 self.i += 1;
             }
-            match self.peek() {
-                None => return Err(EOF.into()),
-                Some(b'0'..=b'9') => self.digits(),
-                Some(c) => return Err(invalid(c, "in exponent of numeric literal")),
+            match self.peek().unwrap_or(AT_END) {
+                b'0'..=b'9' => self.digits(),
+                c => return Err(invalid(c, "in exponent of numeric literal")),
             }
         }
         Ok(())
@@ -596,7 +598,7 @@ impl<'a> Parser<'a> {
     fn hex4(&mut self) -> Result<u32, String> {
         let mut v = 0u32;
         for _ in 0..4 {
-            let c = self.peek().ok_or(EOF)?;
+            let c = self.peek().unwrap_or(AT_END);
             let d = char::from(c)
                 .to_digit(16)
                 .ok_or_else(|| invalid(c, "in \\u hexadecimal character escape"))?;
@@ -618,7 +620,7 @@ impl<'a> Parser<'a> {
                 }
                 b'\\' => {
                     self.i += 1;
-                    let e = self.peek().ok_or(EOF)?;
+                    let e = self.peek().unwrap_or(AT_END);
                     self.i += 1;
                     match e {
                         b'"' | b'\\' | b'/' => out.push(e),
@@ -751,7 +753,6 @@ mod tests {
             parse("1 2").unwrap_err(),
             "invalid character '2' after top-level value"
         );
-        assert_eq!(parse("tru").unwrap_err(), "unexpected end of JSON input");
         assert_eq!(
             parse("trx").unwrap_err(),
             "invalid character 'x' in literal true (expecting 'u')"
@@ -783,5 +784,91 @@ mod tests {
         let n = parse(r#" {"a": {"b": [1, "x"]}, "c": 5} "#).unwrap();
         assert_eq!(n.get("a").unwrap().raw, r#"{"b": [1, "x"]}"#);
         assert_eq!(n.get("c").unwrap().raw, "5");
+    }
+
+    /// Input that ends inside a token. Go's scanner feeds one space at the
+    /// end of the input (`scanner.eof`), so a literal, a number or an
+    /// escape that is not complete reports that space. The expected texts
+    /// are the output of `json.Unmarshal` (Go 1.24).
+    #[test]
+    fn input_that_ends_inside_a_token_has_gos_error_text() {
+        let cases = [
+            ("t", "invalid character ' ' in literal true (expecting 'r')"),
+            (
+                "tru",
+                "invalid character ' ' in literal true (expecting 'e')",
+            ),
+            (
+                "f",
+                "invalid character ' ' in literal false (expecting 'a')",
+            ),
+            (
+                "fals",
+                "invalid character ' ' in literal false (expecting 'e')",
+            ),
+            ("n", "invalid character ' ' in literal null (expecting 'u')"),
+            (
+                "nul",
+                "invalid character ' ' in literal null (expecting 'l')",
+            ),
+            ("-", "invalid character ' ' in numeric literal"),
+            (
+                "1.",
+                "invalid character ' ' after decimal point in numeric literal",
+            ),
+            ("1e", "invalid character ' ' in exponent of numeric literal"),
+            (
+                "1e+",
+                "invalid character ' ' in exponent of numeric literal",
+            ),
+            (
+                "1E-",
+                "invalid character ' ' in exponent of numeric literal",
+            ),
+            ("\"\\", "invalid character ' ' in string escape code"),
+            (
+                "\"\\u",
+                "invalid character ' ' in \\u hexadecimal character escape",
+            ),
+            (
+                "\"\\u12",
+                "invalid character ' ' in \\u hexadecimal character escape",
+            ),
+            (
+                "\"\\ud83d\\u",
+                "invalid character ' ' in \\u hexadecimal character escape",
+            ),
+            (
+                "[tru",
+                "invalid character ' ' in literal true (expecting 'e')",
+            ),
+            (
+                "{\"a\":fals",
+                "invalid character ' ' in literal false (expecting 'e')",
+            ),
+            (
+                "[1.",
+                "invalid character ' ' after decimal point in numeric literal",
+            ),
+            ("[-", "invalid character ' ' in numeric literal"),
+            ("{\"a\\", "invalid character ' ' in string escape code"),
+            // The input ends between tokens or inside a string body.
+            ("\"abc", "unexpected end of JSON input"),
+            ("", "unexpected end of JSON input"),
+            (" ", "unexpected end of JSON input"),
+            ("[", "unexpected end of JSON input"),
+            ("{", "unexpected end of JSON input"),
+            ("{\"a\"", "unexpected end of JSON input"),
+            ("{\"a\":", "unexpected end of JSON input"),
+            ("[1,", "unexpected end of JSON input"),
+            ("[1", "unexpected end of JSON input"),
+            ("{\"a\":1", "unexpected end of JSON input"),
+        ];
+        for (input, want) in cases {
+            assert_eq!(parse(input).unwrap_err(), want, "input {input:?}");
+        }
+        for complete in ["1", "0", "-0", "1.5", "1e5"] {
+            assert!(parse(complete).is_ok(), "input {complete:?}");
+        }
     }
 }
