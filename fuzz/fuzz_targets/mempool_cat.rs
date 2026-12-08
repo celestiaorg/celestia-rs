@@ -23,6 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use celestia_core_proto::abci::{ExecTxResult, RequestCheckTx, ResponseCheckTx};
 use celestia_core_proto::tendermint::mempool::{Message, SeenTx, Txs, WantTx, message::Sum};
@@ -38,6 +39,13 @@ use prost::Message as _;
 const PEERS: [&str; 3] = ["peer-a", "peer-b", "peer-c"];
 const CHANNELS: [u8; 3] = [MEMPOOL_CHANNEL, MEMPOOL_DATA_CHANNEL, MEMPOOL_WANTS_CHANNEL];
 const MAX_OPS: usize = 64;
+/// Shorter and longer than the reactor's request timeouts.
+const PAUSES: [Duration; 4] = [
+    Duration::from_millis(200),
+    Duration::from_secs(3),
+    Duration::from_secs(70),
+    Duration::from_secs(4000),
+];
 const REJECTED_PRIORITY: u8 = 255;
 
 #[derive(Default)]
@@ -153,8 +161,9 @@ impl Node {
         self.peers[index].clone()
     }
 
-    /// One operation; `None` when the script ends.
-    fn step(&mut self, script: &mut Script<'_>) -> Option<()> {
+    /// One operation; `None` when the script ends. Returns the time that
+    /// passes after it.
+    fn step(&mut self, script: &mut Script<'_>) -> Option<Duration> {
         let op = script.byte()?;
         match op % 8 {
             // A peer announces a transaction.
@@ -259,15 +268,19 @@ impl Node {
                     );
                 }
             }
-            // A peer disconnects and connects again.
+            // Time passes, or a peer disconnects and connects again.
             _ => {
-                let peer = usize::from(script.byte()?) % PEERS.len();
+                let choice = script.byte()?;
+                if choice >= 128 {
+                    return Some(PAUSES[usize::from(choice >> 4) % PAUSES.len()]);
+                }
+                let peer = usize::from(choice) % PEERS.len();
                 self.reactor.remove_peer(PEERS[peer]);
                 self.announced[peer].clear();
                 self.reactor.init_peer(self.peer(peer));
             }
         }
-        Some(())
+        Some(Duration::ZERO)
     }
 
     fn check(&mut self) {
@@ -317,7 +330,7 @@ impl Node {
     }
 }
 
-fn run(data: &[u8]) {
+async fn run(data: &[u8]) {
     let app = Arc::new(App::default());
     let pool = Arc::new(TxPool::new(MempoolConfig::celestia_app(), app.clone(), 1));
     let reactor = Reactor::new(pool.clone(), ReactorOptions::default()).expect("reactor");
@@ -343,20 +356,27 @@ fn run(data: &[u8]) {
     }
     let mut script = Script(data);
     for _ in 0..MAX_OPS {
-        if node.step(&mut script).is_none() {
+        let Some(pause) = node.step(&mut script) else {
             break;
+        };
+        if !pause.is_zero() {
+            tokio::time::advance(pause).await;
         }
+        // Lets the reactor's tasks run: the timers that are due and the
+        // refresh after a block. The paused clock moves on only when
+        // these tasks and their blocking calls are done.
+        tokio::time::sleep(Duration::from_millis(1)).await;
         node.check();
     }
 }
 
 fuzz_target!(|data: &[u8]| {
     // The reactor's request timers are tasks of this runtime. Its clock is
-    // paused, so no timer fires; they end with the runtime.
+    // paused: it moves only when an operation says so.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .start_paused(true)
         .build()
         .expect("runtime");
-    runtime.block_on(async { run(data) });
+    runtime.block_on(run(data));
 });
