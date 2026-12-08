@@ -43,6 +43,8 @@ blocksync = { path = "../crates/tier-4-runtime/blocksync", optional = true }
 light = { path = "../crates/tier-4-runtime/light", optional = true }
 ctypes = { path = "../crates/tier-1-protocol-types/ctypes", optional = true }
 evidence = { path = "../crates/tier-4-runtime/evidence", optional = true }
+mempool = { path = "../crates/tier-4-runtime/mempool", optional = true }
+crypto = { path = "../crates/tier-0-primitives/crypto", optional = true }
 nodestore = { path = "../crates/tier-4-runtime/nodestore", optional = true }
 sdk = { path = "../crates/tier-3-app-modules/sdk", optional = true }
 x-hyperlane = { path = "../crates/tier-3-app-modules/x/hyperlane", optional = true }
@@ -64,6 +66,9 @@ hyperlane = ["dep:sdk", "dep:x-hyperlane", "dep:x-warp", "dep:x-zkism"]
 abci = ["dep:abci-server", "dep:tokio", "dep:celestia-core-proto"]
 net = ["abci", "dep:p2p", "dep:consensus", "dep:propagation", "dep:statesync", "dep:blocksync"]
 rpc = ["dep:light", "dep:rpc"]
+# Block transfer and voting between in-memory nodes: block sync, block
+# propagation, vote sets.
+sync = ["dep:blocksync", "dep:propagation", "dep:consensus", "dep:celestia-core-proto", "dep:ctypes", "dep:nodestore", "dep:mempool", "dep:crypto", "dep:hash", "dep:kvdb"]
 # The state store without RocksDB (in-memory backends).
 store = ["dep:hash", "dep:kvdb", "dep:multistore", "dep:snapshots", "dep:flate2"]
 # IBC modules (no app, no RocksDB).
@@ -125,6 +130,30 @@ bench = false
 name = "mconn_recv"
 path = "fuzz_targets/mconn_recv.rs"
 required-features = ["net"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "blocksync_peers"
+path = "fuzz_targets/blocksync_peers.rs"
+required-features = ["sync"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "propagation_parts"
+path = "fuzz_targets/propagation_parts.rs"
+required-features = ["sync"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "consensus_votes"
+path = "fuzz_targets/consensus_votes.rs"
+required-features = ["sync"]
 test = false
 doc = false
 bench = false

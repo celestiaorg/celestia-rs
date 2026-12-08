@@ -948,6 +948,9 @@ needs.
 | `p2p_handshake` | `net` | SecretConnection handshake with a hostile remote |
 | `mconn_recv` | `net` | MConnection packet parsing and chunk reassembly |
 | `p2p_msgs` | `net` | every reactor's message decoding + `ValidateBasic` (consensus, propagation, state sync, block sync), node info, net addresses, PEX |
+| `blocksync_peers` | `sync` | block sync of a signed six-block chain from three scripted peers (honest blocks, blocks mixed from two heights, flipped bytes, raw bytes, status and no-block messages) through `Reactor::receive_bytes`, the block pool and `try_sync_one`. Asserts that a sync step never returns an error and that every applied block is the honest block of its height (block ID and app hash) |
+| `propagation_parts` | `sync` | recovery parts for a proposal of one to five 64 KiB parts (honest, changed, wrong index, wrong length) through `CombinedPartSet::add_part` and the erasure decoding. Asserts that only the proposal's parts are added and that half of them decode to the proposal's bytes and parts |
+| `consensus_votes` | `sync` | a height's vote sets with votes of real validators for three blocks or nil (equivocation included), flawed signatures, raw vote bytes, peers' +2/3 claims and round changes. Asserts that no vote with a bad signature is added, that a +2/3 majority is reported only when validators with that power signed the block, and that the commit of a precommit majority passes `verify_commit` |
 | `light_json` | `rpc` | light / state-sync RPC client: HTTP framing, CometBFT JSON |
 | `light_verify` | `comet` | light client verification of decoded light blocks (`verify`, adjacent, non-adjacent, backwards) and the client with a primary and witnesses (bisection, witness comparison, attack evidence). Asserts that `verify` returns what the function it picks returns, and that a returned light block has the requested height, is valid and is the stored one |
 | `evidence` | `comet` | evidence lists from peers and blocks: decoding, `ValidateBasic`, `verify` against the node's state, headers, commits and validator sets. Asserts that evidence re-encodes to an equal value with the same hash, and that `verify` accepts no duplicate-vote evidence that `verify_duplicate_vote` rejects |
@@ -1036,6 +1039,9 @@ libFuzzer's `cov` and `ft` counters: comparable only for the same target.
 
 | Target | Time | Executions (per second) | Edges / features | Exploration | Result |
 |---|---|---|---|---|---|
+| `blocksync_peers` | 25 min | 2.56 M (1 707) | 6 568 / 29 475 | slowing (6 257 edges after 12 min, 6 537 after 21 min); each execution starts a fresh node | clean |
+| `propagation_parts` | 15 min | 1.13 M (1 252) | 791 / 2 599 | flat from the first minute: the part-set and decoding code is small, and only the GF(2^8) codec for up to five parts is reached, not the `reed-solomon-simd` path for large blocks | clean |
+| `consensus_votes` | 20 min | 0.35 M (292) | 2 055 / 9 332 | nearly flat after 10 min (2 042 edges); slow because every vote is signed and verified | clean |
 | `light_verify` | 20 min | 4.84 M (4 025) | 4 707 / 16 790 | slowing (4 655 edges after 10 min); the seeds are Go's verifier and client vectors, so signed chains that verify are in the corpus | clean |
 | `evidence` | 20 min | 32.5 M (27 088) | 4 841 / 14 742 | nearly flat at the end (4 801 edges after 12 min); 10 of the 40 Go vectors are evidence that verifies | clean |
 | `hyperlane_zk` | 20 min | 5.76 M (4 793) | 4 074 / 11 004 | slowing (4 024 edges after 10 min); four signed multisig seeds and four real SP1 proofs verify | clean |
