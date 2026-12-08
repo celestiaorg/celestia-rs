@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 20f628ee7ea6ecaaeb2446c80e26a7c0150a01dcc2aaec85f24b32a666e8c8da # shrinks to members = {1: 1}, block_id = BlockId { hash: Some([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), part_set_header: PartSetHeader { total: 1, hash: Some([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) } }, sigs = [(0, (1600000000, 0), [0])], (height, round) = (1, 0)
+cc d37d91e778d58a79857c3f20600faa97d7fe78ab3fc539fe82eb0c20f523627c # shrinks to (precommit, height, round, pol_round) = (false, 0, 0, 0), block_id = BlockId { hash: Some([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), part_set_header: PartSetHeader { total: 1, hash: Some([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) } }, time = None, chain_id = "", extension = []
