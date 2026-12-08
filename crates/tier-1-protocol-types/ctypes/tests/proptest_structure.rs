@@ -232,7 +232,8 @@ fn valid_header() -> impl Strategy<Value = Header> {
     (
         (
             0u64..5,
-            1i64..1_000_000,
+            // Height 1 has a last commit at height 0.
+            prop_oneof![1 => Just(1i64), 6 => 2i64..1_000_000],
             time(),
             any_block_id().prop_filter("valid", block_id_is_valid),
         ),
@@ -606,14 +607,21 @@ proptest! {
         prop_assert!(Block::decode(&bad.to_proto().unwrap().encode_to_vec()).is_err());
 
         // The last commit itself must be valid, also when its hash is the
-        // one in the header.
+        // one in the header. A commit at height 0 (the last commit of the
+        // block at height 1) is the exception: its signatures are not
+        // checked.
         let mut unsigned = commit;
         unsigned.signatures[0] = CommitSig { block_id_flag: BLOCK_ID_FLAG_COMMIT, ..CommitSig::absent() };
         let mut bad = Block::new(block.header.clone(), block.data.clone(), block.evidence.clone(), None);
         bad.header.last_commit_hash = unsigned.hash();
         bad.last_commit = Some(unsigned);
-        let error = bad.validate_basic().unwrap_err().to_string();
-        prop_assert!(error.starts_with("wrong LastCommit: "), "{}", error);
+        let result = bad.validate_basic();
+        if block.header.height == 1 {
+            prop_assert!(result.is_ok(), "{:?}", result);
+        } else {
+            let error = result.unwrap_err().to_string();
+            prop_assert!(error.starts_with("wrong LastCommit: "), "{}", error);
+        }
 
         let mut orphan = Block::new(block.header.clone(), block.data.clone(), block.evidence.clone(), None);
         prop_assert_eq!(orphan.validate_basic().unwrap_err().to_string(), "nil LastCommit");
