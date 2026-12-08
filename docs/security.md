@@ -936,7 +936,9 @@ does not satisfy the per-message success requirement of F1.3.
 libFuzzer targets for untrusted input; a panic, stack overflow, allocation
 above `-rss_limit_mb` or a timeout is a bug. Not a workspace member (needs
 nightly); targets are grouped by feature so a build compiles only what it
-needs.
+needs. The nightly workflow runs every target for 60 s in one job
+(`scripts/fuzz/run-all.sh`, which builds all targets with all features);
+long runs are done on demand (`docs/fuzz-coverage.md`).
 
 | target | feature | surface |
 |---|---|---|
@@ -1162,9 +1164,9 @@ edges it found after half of its executions.
 
 Not at a plateau after 170 minutes: `rest_gateway` (17% of its edges
 came in the second half), `evidence_pool`, `p2p_msgs`, `square`,
-`ibc_solomachine`, `ibc_msgs` and `rpc_request` (3% to 8%). The
-nightly jobs keep their corpus between runs, so these targets continue
-from where the last night stopped. Flat: `bridge_proofs`, `leopard`,
+`ibc_solomachine`, `ibc_msgs` and `rpc_request` (3% to 8%). These
+targets need long runs to find the rest; the nightly job gives each
+target only 60 s (it keeps its corpus between runs). Flat: `bridge_proofs`, `leopard`,
 `mconn_recv`, `nmt`, `p2p_handshake`, `propagation_parts` and
 `shares_parse`.
 
@@ -1416,6 +1418,7 @@ and the rejected pull request.
 | `MsgTryUpgrade` accepts a tally for the running or a lower app version, and a reached non-raising upgrade stays pending | `x/signal` `try_upgrade`, `upgrade_to_apply` | For app versions 4 to 11, Go compares with the block header's app version, which is always 0, and leaves the upgrade pending. Changing either step changes tx results and the app hash on those versions. From app version 12 the stricter rules apply. | celestiaorg/celestia-rs#876 |
 | A failed forwarded PFM packet does not refund the forwarding fee | `app/src/legacy/pfm.rs` `write_ack_for_forwarded_packet` | packet-forward-middleware v6.1.2 moves only the forwarded amount back to the refund escrow. The code runs only for app versions 2 and 3, so a fee refund would change historical state. | celestiaorg/celestia-rs#851 |
 | RocksDB blob garbage collection is disabled, so blob files may never be reclaimed | `kvdb/src/rocks.rs` (`MIN_BLOB_SIZE`) | Commits are smaller than `MIN_BLOB_SIZE` and stay in the LSM tree. Only full block parts reach blob files, and pruning frees them whole, oldest first. The test `blob_files_are_removed_when_pruning_keeps_commits` covers this. | celestiaorg/celestia-rs#857 |
+| `BitArray` is not an exact port of Go's `libs/bits`: `or` and `update` on arrays of two sizes, and bits past the size (after `not` or from a peer), give other results than Go | `ctypes/src/bits.rs`; `consensus` `PeerState::apply_vote_set_bits` | Bit arrays are gossip bookkeeping; no hash or signed message holds one. For two arrays of one size the bits are the same as Go's. Go's word results would let a peer clear the record of votes it claimed or put bits past the size on the wire. `ctypes/tests/proptest_bits.rs` records each difference and compares the equal case with results recorded from celestia-core v0.42.8. | celestiaorg/celestia-rs#966 |
 | Block sync runs the committed data check before the block's commit is verified | `blocksync` `CommittedDataCheck`, `lookahead.rs` | The check is pure and bounded by the block size limit, its result is used only after the commit verifies, and a peer that sends a bad commit is banned after one check. Running it in parallel keeps block sync fast. | celestiaorg/celestia-rs#844 |
 
 ## Re-running the triage
