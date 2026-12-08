@@ -913,6 +913,7 @@ dependencies = [
  "nodestore",
  "p2p",
  "prost 0.13.5",
+ "tokio",
  "tracing",
 ]
 
