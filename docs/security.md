@@ -950,6 +950,8 @@ needs.
 | `p2p_msgs` | `net` | every reactor's message decoding + `ValidateBasic` (consensus, propagation, state sync, block sync), node info, net addresses, PEX |
 | `light_json` | `rpc` | light / state-sync RPC client: HTTP framing, CometBFT JSON |
 | `rpc_request` | `rpc` | JSON-RPC bodies, params of every type, URI args, event queries |
+| `leopard` | | Leopard Reed-Solomon encode, erase and reconstruct with every shard count; SIMD kernels against the scalar one |
+| `snapshot_restore` | `store` | state-sync snapshot restore: chunk metadata, zlib stream and trailer, item stream, IAVL import |
 
 ```bash
 rustup toolchain install nightly --profile minimal && cargo install cargo-fuzz
@@ -972,7 +974,18 @@ cargo +nightly fuzz run --sanitizer address square /tmp/square-asan-corpus fuzz/
 
 Seed corpora (`fuzz/corpus/<target>`, < 1 MB) come from
 `fuzz-diff seed-corpus fuzz/corpus` (devnet txs, amino vectors, blocks) and
-hand-written network messages.
+hand-written network messages. The `snapshot_restore` seeds are the
+recorded Go and Rust snapshot chunks of `conformance/` (formats 2 and 3),
+both as sent and inflated.
+
+Some targets assert more than "no panic". `leopard` requires every kernel
+to encode the same parity as the scalar kernel and to reconstruct the
+original shards after erasures. `snapshot_restore` requires the chunked
+restore into a storage-backed store and `read_items` into an in-memory
+store to agree on accept or reject and on the commit ID, requires a
+restored store to export a stream that restores to the same commit ID, and
+requires that bytes after the zlib stream are refused (except Go's
+duplicated Adler-32 trailer).
 
 ### Runs (2026-10-15)
 
@@ -1004,6 +1017,18 @@ hand-written network messages.
 | `DELIVER_SCRIPT` gov proposals (2026-10-17; fuzz accounts delegate, one proposal each of `MsgExecLegacyContent` (text) and staking `MsgUpdateParams`, all accounts vote yes) | `gov`, `v9-gov`, 40 blocks | both proposals pass and execute on v10 (Go and Rust alike); on v9 the staking one does, the text proposal fails identically (no legacy handler for it). Never reachable in either version: ICS-27 controller messages (celestia-app wires no controller), mint `MsgUpdateParams` (celestia's mint has no `Msg` service), crisis (not wired), `MsgChannelUpgradeInit` / `Ack` and the other IBC `MsgUpdateParams` / `MsgRecoverClient` / `MsgIBCSoftwareUpgrade` except through gov |
 | `fuzz-diff --ops aminosign` (2026-10-16; seeds: the delivery generator's amino-JSON-signed txs, nested messages included) | v10, v9: 1 400 000 inputs (~110 000 decodable); a second round with the multisig signers and new flows: 1 200 000 more | finding 46 fixed; then clean (the second round's only differences were Go's `GetSigningTxData` dereferencing a nil fee, which the ante handler reaches first on chain; the harness models it) |
 | `utf8` / `v9-utf8` devnet scenarios (Go v10.4.0 / v9.0.8 behind celestia-core) | 17 workload txs each, 62 / 57 heights | full parity (app hash, tx results, CheckTx, proposals, logs and events byte for byte); `utf8` query corpus (3 537 ABCI + 2 264 REST) identical |
+
+### Runs (2026-12-08)
+
+New cargo-fuzz targets, each run on one core of a 4-vCPU container with
+`--sanitizer none` and the checked-in seeds. Edges and features are
+libFuzzer's `cov` and `ft` counters: comparable only for the same target.
+
+| Target | Time | Executions (per second) | Edges / features | Exploration | Result |
+|---|---|---|---|---|---|
+| `leopard` | 20 min | 1.54 M (1 283) | 550 / 2 245 | edges flat after the first 50 000 executions; the codec is small and every shard count from 0 to 255 data and parity shards is reached | finding 127 on the first run (a checked-in seed), fixed; then clean |
+| `leopard` with AddressSanitizer (local run only; not a nightly job) | 10 min | 0.14 M (226) | 1 076 / 4 494 (other instrumentation: not comparable with the row above) | started from the corpus of the run above | clean: no memory error in the SIMD kernels |
+| `snapshot_restore` | 25 min | 0.47 M (313) | 3 087 / 10 843 | still growing slowly at the end (3 008 edges after 5 min, 3 074 after 19 min); slow because each input is restored two or three times and the real snapshots are 14 to 64 KB inflated | clean |
 
 ### Findings (2026-10-15)
 
@@ -1138,6 +1163,7 @@ Fixed (each pinned by a test; consensus-relevant ones also by
 | 124 | 07-tendermint `ClientState.Validate` revision and period text (all versions) | ibc-go v8.7.2 and v6.3.0 print `(%d != %d)` for the revision numbers and both `time.Duration`s in `trusting period (%s) should be < unbonding period (%s)`; Rust omitted them. `VerifyUpgradeAndUpdateState` runs `Validate` in the handler | a passed proposal whose `MsgUpgradeClient` builds an invalid upgraded client records another `failed_reason`: app-hash split at the end of the voting period | format both with Go's text (`sdk::time::go_duration_string`); `delay_tests::validate_errors_print_go_values`. Found by the #898 typed format-argument check |
 | 125 | module-query request decode error text (v4+) | Go's `GRPCQueryRouter` handler unmarshals the request with gogoproto's generated `Unmarshal` and returns its error (`unexpected EOF`, `proto: illegal wireType`, ...); Rust returned prost's description for anything but truncation | a passed proposal whose ICA host `MsgModuleQuerySafe` carries malformed request data records another `failed_reason`: app-hash split at the end of the voting period | `grpc_query::decode_request` reports txdecode's gogoproto port error when prost rejects the bytes; `decode_tests::request_decode_errors_are_gogoproto_s`; `ibc-upgrades` seed 96073 pinned in `crates/fuzz-diff/deliver-regressions.txt`. Found by the scheduled `fuzz-exec` ([#902](https://github.com/celestiaorg/celestia-rs/issues/902)) |
 | 126 | hyperlane hex decode error text (v9+) | `util.DecodeHexAddress` / `DecodeEthHex` return Go's `hex.DecodeString` error (`encoding/hex: invalid byte: U+0067 'g'`, `encoding/hex: odd length hex string`); Rust returned the `hex` crate's text. `MsgForward.ValidateBasic` checks only `dest_recipient` and `token_id` | a passed proposal whose forwarding `MsgForward` carries a bad `custom_hook_id` or `custom_hook_metadata` records another `failed_reason`: app-hash split at the end of the voting period | `x_hyperlane::util::go_hex_decode` ports `hex.DecodeString` over the Go bytes (warp and zkism use it too); `util::tests::hex_errors_are_go_s`, strings checked against Go 1.24. Found by the #886 library-error audit |
+| 127 | `leopard::reconstruct_with` | no check for the shard counts `encode_with` rejects (`UnsupportedShardsAmounts`, for example 200 data + 56 parity): `m + data_shards` exceeds the 256-entry error locator and the decoder indexed out of bounds | panic in the codec's public API only: the square codec always passes equal data and parity counts, which never reach it | the same error as the encoder; `reconstruct_rejects_the_counts_encode_rejects` (#909) |
 
 Open:
 

@@ -20,7 +20,12 @@ celestia-core-proto = { path = "../crates/tier-1-protocol-types/celestia-core-pr
 legacy-amino = { path = "../crates/tier-1-protocol-types/legacy-amino" }
 shares = { path = "../crates/tier-1-protocol-types/shares" }
 square = { path = "../crates/tier-1-protocol-types/square" }
+leopard = { path = "../crates/tier-1-protocol-types/leopard" }
 txdecode = { path = "../crates/tier-3-app-modules/txdecode" }
+hash = { path = "../crates/tier-0-primitives/hash", optional = true }
+kvdb = { path = "../crates/tier-2-state-and-store/kvdb", optional = true }
+multistore = { path = "../crates/tier-2-state-and-store/multistore", optional = true }
+snapshots = { path = "../crates/tier-2-state-and-store/snapshots", optional = true }
 abci-server = { path = "../crates/tier-4-runtime/abci-server", optional = true }
 p2p = { path = "../crates/tier-4-runtime/p2p", optional = true }
 consensus = { path = "../crates/tier-4-runtime/consensus", optional = true }
@@ -30,6 +35,8 @@ blocksync = { path = "../crates/tier-4-runtime/blocksync", optional = true }
 light = { path = "../crates/tier-4-runtime/light", optional = true }
 rpc = { path = "../crates/tier-4-runtime/rpc", optional = true }
 prost = "0.13"
+# The version and backend the snapshots crate pins.
+flate2 = { version = "=1.1.2", default-features = false, features = ["rust_backend"], optional = true }
 tokio = { version = "1", features = ["rt", "io-util", "macros", "time", "sync", "test-util"], optional = true }
 
 [features]
@@ -38,6 +45,8 @@ tokio = { version = "1", features = ["rt", "io-util", "macros", "time", "sync", 
 abci = ["dep:abci-server", "dep:tokio", "dep:celestia-core-proto"]
 net = ["abci", "dep:p2p", "dep:consensus", "dep:propagation", "dep:statesync", "dep:blocksync"]
 rpc = ["dep:light", "dep:rpc"]
+# The state store without RocksDB (in-memory backends).
+store = ["dep:hash", "dep:kvdb", "dep:multistore", "dep:snapshots", "dep:flate2"]
 
 [workspace]
 
@@ -119,6 +128,21 @@ bench = false
 name = "rpc_request"
 path = "fuzz_targets/rpc_request.rs"
 required-features = ["rpc"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "leopard"
+path = "fuzz_targets/leopard.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "snapshot_restore"
+path = "fuzz_targets/snapshot_restore.rs"
+required-features = ["store"]
 test = false
 doc = false
 bench = false

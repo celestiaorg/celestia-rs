@@ -302,7 +302,7 @@ Harnesses (details: `docs/security.md`, "Fuzzing"):
 | `fuzz-diff exec` (Simulate: ante + handlers, no signatures, no commit) | code, gas, data, events of mutated / nil / synthesized messages | **manual only**, ~26 000 txs | 12–23 |
 | `fuzz-diff pp` | ProcessProposal of mutated proposals | **manual only**, 6 scenarios, ~5 300 proposals | none |
 | `fuzz-diff deliver` (signed, finalized, app hash) | CheckTx, Prepare / ProcessProposal, every tx result, app hash | **manual only**, one pass: 23 scenarios × 300 blocks, ~9 000 finalized txs | **36–45** (all ten from the first pass) |
-| cargo-fuzz (10 targets) | crashes only (p2p, ABCI, RPC, light client, decoders, square) | nightly (600 s each) | 6, 9, 10 |
+| cargo-fuzz (12 targets) | crashes and harness assertions (p2p, ABCI, RPC, light client, decoders, square, erasure codec, snapshot restore) | nightly (600 s each) | 6, 9, 10, 127 |
 | Devnet replays, mixed Go + Rust soaks, `follow` on Mocha / mainnet | recorded and real blocks | CI / manual | 11, 26, 27, 35 + the four S3 bugs |
 
 At that baseline, `deliver` found ten splits in its first pass and the
