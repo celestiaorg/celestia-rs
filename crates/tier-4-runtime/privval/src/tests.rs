@@ -652,3 +652,549 @@ fn failed_atomic_rename_removes_only_its_unpublished_temporary_file() {
     assert_eq!(fs::read(&sentinel).unwrap(), b"preserve");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
+
+fn proposal(h: i64, r: i32, b: u8) -> pb::Proposal {
+    pb::Proposal {
+        r#type: ctypes::vote::PROPOSAL_TYPE,
+        height: h,
+        round: r,
+        pol_round: -1,
+        block_id: Some(block_id(b)),
+        timestamp: ts(1_700_000_000, 0),
+        signature: vec![],
+    }
+}
+
+fn paths(dir: &tempfile::TempDir) -> (PathBuf, PathBuf) {
+    (dir.path().join("key.json"), dir.path().join("state.json"))
+}
+
+/// A restarted signer refuses every vote and proposal below its persisted
+/// height / round / step, with Go's error strings, and leaves the state
+/// file as it was.
+#[test]
+fn restarted_signer_refuses_height_round_and_step_regressions() {
+    let (mut pv, dir) = temp_pv();
+    let (key_path, state_path) = paths(&dir);
+    let mut signed = vote(&pv, PRECOMMIT_TYPE, 5, 1, 1);
+    pv.sign_vote("c", &mut signed).unwrap();
+    let persisted = fs::read(&state_path).unwrap();
+
+    let mut restarted = FilePv::load(&key_path, &state_path).unwrap();
+    let before = restarted.last_sign_state.clone();
+    for (mut bad, want) in [
+        (
+            vote(&restarted, PREVOTE_TYPE, 5, 1, 1),
+            "error signing vote: step regression at height 5 round 1. Got 2, last step 3",
+        ),
+        (
+            vote(&restarted, PRECOMMIT_TYPE, 5, 0, 1),
+            "error signing vote: round regression at height 5. Got 0, last round 1",
+        ),
+        (
+            vote(&restarted, PRECOMMIT_TYPE, 4, 9, 1),
+            "error signing vote: height regression. Got 4, last height 5",
+        ),
+    ] {
+        assert_eq!(restarted.sign_vote("c", &mut bad).unwrap_err().0, want);
+        assert!(bad.signature.is_empty(), "{want}");
+        assert!(bad.extension_signature.is_empty(), "{want}");
+    }
+    for (mut bad, want) in [
+        (
+            proposal(5, 1, 1),
+            "error signing proposal: step regression at height 5 round 1. Got 1, last step 3",
+        ),
+        (
+            proposal(5, 0, 1),
+            "error signing proposal: round regression at height 5. Got 0, last round 1",
+        ),
+        (
+            proposal(4, 9, 1),
+            "error signing proposal: height regression. Got 4, last height 5",
+        ),
+    ] {
+        assert_eq!(restarted.sign_proposal("c", &mut bad).unwrap_err().0, want);
+        assert!(bad.signature.is_empty(), "{want}");
+    }
+    assert_eq!(restarted.last_sign_state, before);
+    assert_eq!(fs::read(&state_path).unwrap(), persisted);
+    // The next round is still signable after the refusals.
+    let mut next = proposal(5, 2, 1);
+    restarted.sign_proposal("c", &mut next).unwrap();
+    assert!(
+        restarted
+            .key
+            .pub_key()
+            .verify_signature(&proposal_sign_bytes("c", &next).unwrap(), &next.signature)
+    );
+}
+
+/// A crash between signing and the WAL: the restarted signer hands back the
+/// stored signature and the stored timestamp, never a second signature.
+#[test]
+fn restarted_signer_reuses_the_stored_signature_for_a_new_timestamp() {
+    let (mut pv, dir) = temp_pv();
+    let (key_path, state_path) = paths(&dir);
+    let mut first_proposal = proposal(5, 0, 1);
+    pv.sign_proposal("c", &mut first_proposal).unwrap();
+    let mut restarted = FilePv::load(&key_path, &state_path).unwrap();
+    let mut again = proposal(5, 0, 1);
+    again.timestamp = ts(1_700_000_099, 7);
+    restarted.sign_proposal("c", &mut again).unwrap();
+    assert_eq!(again.signature, first_proposal.signature);
+    assert_eq!(again.timestamp, first_proposal.timestamp);
+
+    let mut first_vote = vote(&restarted, PRECOMMIT_TYPE, 5, 0, 1);
+    restarted.sign_vote("c", &mut first_vote).unwrap();
+    let persisted = fs::read(&state_path).unwrap();
+    let mut restarted = FilePv::load(&key_path, &state_path).unwrap();
+    let mut again = vote(&restarted, PRECOMMIT_TYPE, 5, 0, 1);
+    again.timestamp = ts(1_700_000_099, 7);
+    restarted.sign_vote("c", &mut again).unwrap();
+    assert_eq!(again.signature, first_vote.signature);
+    assert_eq!(again.timestamp, first_vote.timestamp);
+    assert!(
+        restarted
+            .key
+            .pub_key()
+            .verify_signature(&vote_sign_bytes("c", &again).unwrap(), &again.signature)
+    );
+    // Re-signing writes nothing.
+    assert_eq!(fs::read(&state_path).unwrap(), persisted);
+}
+
+/// A state file that records a height / round / step without usable sign
+/// bytes or signature cannot prove what was signed there. The signer must
+/// refuse that height / round / step instead of signing it again.
+#[test]
+fn state_without_usable_sign_bytes_refuses_the_same_height_round_step() {
+    let (pv, dir) = temp_pv();
+    let (key_path, state_path) = paths(&dir);
+    let sig = B64.encode([9u8; 64]);
+    for (state, want) in [
+        (
+            "{\"height\":\"5\",\"round\":0,\"step\":2}".to_owned(),
+            "no SignBytes found",
+        ),
+        (
+            "{\"height\":\"5\",\"round\":0,\"step\":2,\"signbytes\":\"0A\"}".to_owned(),
+            "pv: Signature is nil but SignBytes is not!",
+        ),
+        (
+            // Sign bytes that are not a canonical vote.
+            format!(
+                "{{\"height\":\"5\",\"round\":0,\"step\":2,\"signature\":\"{sig}\",\"signbytes\":\"FFFF\"}}"
+            ),
+            "LastSignBytes cannot be unmarshalled into vote",
+        ),
+    ] {
+        fs::write(&state_path, &state).unwrap();
+        let mut restarted = FilePv::load(&key_path, &state_path).unwrap();
+        let before = restarted.last_sign_state.clone();
+        let mut v = vote(&pv, PREVOTE_TYPE, 5, 0, 1);
+        let error = restarted.sign_vote("c", &mut v).unwrap_err();
+        assert!(error.0.starts_with("error signing vote: "), "{error}");
+        assert!(error.0.contains(want), "{error}");
+        assert!(v.signature.is_empty(), "{want}");
+        assert_eq!(restarted.last_sign_state, before, "{want}");
+        assert_eq!(fs::read(&state_path).unwrap(), state.as_bytes(), "{want}");
+    }
+    for (state, want) in [
+        (
+            "{\"height\":\"5\",\"round\":0,\"step\":1}".to_owned(),
+            "no SignBytes found",
+        ),
+        (
+            "{\"height\":\"5\",\"round\":0,\"step\":1,\"signbytes\":\"0A\"}".to_owned(),
+            "pv: Signature is nil but SignBytes is not!",
+        ),
+        (
+            format!(
+                "{{\"height\":\"5\",\"round\":0,\"step\":1,\"signature\":\"{sig}\",\"signbytes\":\"FFFF\"}}"
+            ),
+            "LastSignBytes cannot be unmarshalled into proposal",
+        ),
+    ] {
+        fs::write(&state_path, &state).unwrap();
+        let mut restarted = FilePv::load(&key_path, &state_path).unwrap();
+        let before = restarted.last_sign_state.clone();
+        let mut p = proposal(5, 0, 1);
+        let error = restarted.sign_proposal("c", &mut p).unwrap_err();
+        assert!(error.0.starts_with("error signing proposal: "), "{error}");
+        assert!(error.0.contains(want), "{error}");
+        assert!(p.signature.is_empty(), "{want}");
+        assert_eq!(restarted.last_sign_state, before, "{want}");
+        assert_eq!(fs::read(&state_path).unwrap(), state.as_bytes(), "{want}");
+    }
+}
+
+/// A height, round or step that does not fit its Go type must fail the
+/// load. Reading it as zero would reset the double-sign guard.
+#[test]
+fn out_of_range_or_mistyped_state_numbers_fail_the_load() {
+    let (mut pv, dir) = temp_pv();
+    let (key_path, state_path) = paths(&dir);
+    let mut signed = vote(&pv, PREVOTE_TYPE, 5, 0, 1);
+    pv.sign_vote("c", &mut signed).unwrap();
+    let key = fs::read(&key_path).unwrap();
+    for malformed in [
+        r#"{"height":"five","round":0,"step":2}"#,
+        r#"{"height":"9223372036854775808","round":0,"step":2}"#,
+        r#"{"height":9223372036854775808,"round":0,"step":2}"#,
+        r#"{"height":5.5,"round":0,"step":2}"#,
+        r#"{"height":true,"round":0,"step":2}"#,
+        r#"{"height":["5"],"round":0,"step":2}"#,
+        r#"{"height":"5","round":"0","step":2}"#,
+        r#"{"height":"5","round":2147483648,"step":2}"#,
+        r#"{"height":"5","round":0.5,"step":2}"#,
+        r#"{"height":"5","round":0,"step":128}"#,
+        r#"{"height":"5","round":0,"step":-129}"#,
+        r#"{"height":"5","round":0,"step":{}}"#,
+        r#"{"height":"5","round":0,"step":2,"signbytes":17}"#,
+        r#"{"height":"5","round":0,"step":2,"signbytes":"0G"}"#,
+    ] {
+        assert!(
+            LastSignState::from_json(malformed.as_bytes()).is_err(),
+            "{malformed}"
+        );
+        fs::write(&state_path, malformed).unwrap();
+        let error = FilePv::load(&key_path, &state_path).unwrap_err();
+        assert!(
+            error.0.starts_with(&format!(
+                "Error reading PrivValidator state from {}: ",
+                state_path.display()
+            )),
+            "{malformed}: {error}"
+        );
+        assert!(
+            FilePv::load_or_generate(&key_path, &state_path).is_err(),
+            "{malformed}"
+        );
+        assert_eq!(fs::read(&state_path).unwrap(), malformed.as_bytes());
+        assert_eq!(fs::read(&key_path).unwrap(), key);
+    }
+}
+
+/// An existing key file that cannot be used is reported and kept. It must
+/// never be replaced by a fresh key, and the state file is not touched.
+#[test]
+fn unusable_key_files_fail_the_load_and_are_not_replaced() {
+    let (pv, dir) = temp_pv();
+    let (key_path, state_path) = paths(&dir);
+    let state = fs::read(&state_path).unwrap();
+    let good = pv.key.to_json();
+    let priv_b64 = B64.encode(pv.key.priv_key);
+    // A private key whose public half does not belong to its seed.
+    let mut mismatched = pv.key.priv_key;
+    mismatched[63] ^= 1;
+    for (bad, want) in [
+        (
+            good.replace(PRIV_KEY_ED25519_NAME, "tendermint/PrivKeySecp256k1"),
+            "unsupported private key type \"tendermint/PrivKeySecp256k1\"",
+        ),
+        (good.replace(&priv_b64, "not base64!"), "Invalid"),
+        (
+            good.replace(&priv_b64, &B64.encode(&pv.key.priv_key[..32])),
+            "invalid Ed25519 private key length",
+        ),
+        (
+            good.replace(&priv_b64, &B64.encode(mismatched)),
+            "malformed Ed25519 private key",
+        ),
+        (good[..good.len() / 2].to_owned(), "EOF"),
+        ("{}".to_owned(), "unsupported private key type null"),
+    ] {
+        assert!(FilePvKey::from_json(bad.as_bytes()).is_err(), "{bad}");
+        fs::write(&key_path, &bad).unwrap();
+        for error in [
+            FilePv::load(&key_path, &state_path).unwrap_err(),
+            FilePv::load_empty_state(&key_path, &state_path).unwrap_err(),
+            FilePv::load_or_generate(&key_path, &state_path).unwrap_err(),
+        ] {
+            assert!(
+                error.0.starts_with(&format!(
+                    "Error reading PrivValidator key from {}: ",
+                    key_path.display()
+                )),
+                "{error}"
+            );
+            assert!(error.0.contains(want), "{error}");
+        }
+        assert_eq!(fs::read(&key_path).unwrap(), bad.as_bytes());
+        assert_eq!(fs::read(&state_path).unwrap(), state);
+    }
+    // A key path that cannot be read is an error that names the path.
+    fs::remove_file(&key_path).unwrap();
+    for error in [
+        FilePv::load(&key_path, &state_path).unwrap_err(),
+        FilePv::load_empty_state(&key_path, &state_path).unwrap_err(),
+    ] {
+        assert!(
+            error.0.starts_with(&format!("{}: ", key_path.display())),
+            "{error}"
+        );
+    }
+    assert!(!key_path.exists());
+    assert_eq!(fs::read(&state_path).unwrap(), state);
+}
+
+/// `LoadFilePVEmptyState` ignores the state file's content but keeps its
+/// path, so the next signature is persisted there.
+#[test]
+fn empty_state_load_ignores_the_state_file_and_persists_to_its_path() {
+    let (pv, dir) = temp_pv();
+    let (key_path, state_path) = paths(&dir);
+    fs::write(&state_path, b"{truncated").unwrap();
+    let mut loaded = FilePv::load_empty_state(&key_path, &state_path).unwrap();
+    assert_eq!(loaded.key, pv.key);
+    assert_eq!(
+        (
+            loaded.last_sign_state.height,
+            loaded.last_sign_state.round,
+            loaded.last_sign_state.step,
+            loaded.last_sign_state.signature.clone(),
+            loaded.last_sign_state.sign_bytes.clone(),
+        ),
+        (0, 0, STEP_NONE, None, None)
+    );
+    // Loading alone writes nothing.
+    assert_eq!(fs::read(&state_path).unwrap(), b"{truncated");
+    let mut v = vote(&loaded, PREVOTE_TYPE, 3, 0, 1);
+    loaded.sign_vote("c", &mut v).unwrap();
+    let mut restarted = FilePv::load(&key_path, &state_path).unwrap();
+    assert_eq!(restarted.last_sign_state, loaded.last_sign_state);
+    let mut conflict = vote(&restarted, PREVOTE_TYPE, 3, 0, 2);
+    assert!(restarted.sign_vote("c", &mut conflict).is_err());
+    assert!(conflict.signature.is_empty());
+}
+
+/// Votes the signer must never sign: an unknown type, and an extension on
+/// anything but a non-nil precommit. Nothing is signed or persisted.
+#[test]
+fn invalid_vote_types_and_extensions_are_refused_before_any_state_change() {
+    let (mut pv, dir) = temp_pv();
+    let (_, state_path) = paths(&dir);
+    let persisted = fs::read(&state_path).unwrap();
+    let before = pv.last_sign_state.clone();
+    let with_extension = |mut v: pb::Vote| {
+        v.extension = b"extension".to_vec();
+        v
+    };
+    for (mut bad, want) in [
+        (
+            vote(&pv, ctypes::vote::PROPOSAL_TYPE, 5, 0, 1),
+            "error signing vote: Unknown vote type: 32",
+        ),
+        (
+            vote(&pv, 0, 5, 0, 1),
+            "error signing vote: Unknown vote type: 0",
+        ),
+        (
+            with_extension(vote(&pv, PREVOTE_TYPE, 5, 0, 1)),
+            "error signing vote: unexpected vote extension - extensions are only allowed in non-nil precommits",
+        ),
+        (
+            with_extension(vote(&pv, PRECOMMIT_TYPE, 5, 0, 0)),
+            "error signing vote: unexpected vote extension - extensions are only allowed in non-nil precommits",
+        ),
+    ] {
+        assert_eq!(pv.sign_vote("c", &mut bad).unwrap_err().0, want);
+        assert!(bad.signature.is_empty(), "{want}");
+        assert!(bad.extension_signature.is_empty(), "{want}");
+        assert_eq!(pv.last_sign_state, before, "{want}");
+        assert_eq!(fs::read(&state_path).unwrap(), persisted, "{want}");
+    }
+    // A nil precommit without an extension is signed, with no extension signature.
+    let mut nil = vote(&pv, PRECOMMIT_TYPE, 5, 0, 0);
+    pv.sign_vote("c", &mut nil).unwrap();
+    assert!(!nil.signature.is_empty());
+    assert!(nil.extension_signature.is_empty());
+}
+
+/// Without a state path nothing can be saved, but the in-memory guard still
+/// refuses a conflicting vote. Saving reports which path is missing.
+#[test]
+fn signer_without_file_paths_keeps_its_guard_and_reports_failed_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key_path, state_path) = paths(&dir);
+    let key = FilePvKey::from_priv_key(crypto::ed25519::private_key_from_seed(&[3; 32])).unwrap();
+    let mut pv = FilePv::new(key.clone(), None, None);
+    let mut v = vote(&pv, PREVOTE_TYPE, 5, 0, 1);
+    pv.sign_vote("c", &mut v).unwrap();
+    let mut conflict = vote(&pv, PREVOTE_TYPE, 5, 0, 2);
+    assert_eq!(
+        pv.sign_vote("c", &mut conflict).unwrap_err().0,
+        "error signing vote: conflicting data"
+    );
+    assert!(conflict.signature.is_empty());
+    assert_eq!(
+        pv.save().unwrap_err().0,
+        "cannot save PrivValidator key: filePath not set"
+    );
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+
+    // A key path without a state path: the key is written, the state is refused.
+    let pv = FilePv::new(key.clone(), Some(key_path.clone()), None);
+    assert_eq!(
+        pv.save().unwrap_err().0,
+        "cannot save FilePVLastSignState: filePath not set"
+    );
+    assert_eq!(fs::read(&key_path).unwrap(), key.to_json().as_bytes());
+    assert!(!state_path.exists());
+
+    // A failed reset is reported; the caller must not assume it reached disk.
+    let mut pv = FilePv::new(key, None, Some(state_path.clone()));
+    let mut v = vote(&pv, PREVOTE_TYPE, 5, 0, 1);
+    pv.sign_vote("c", &mut v).unwrap();
+    let persisted = fs::read(&state_path).unwrap();
+    assert!(pv.reset().is_err());
+    assert_eq!(fs::read(&state_path).unwrap(), persisted);
+}
+
+/// A first start in a directory that cannot be written reports the failure
+/// and leaves no partial key or state file behind.
+#[test]
+fn first_start_in_a_missing_directory_fails_without_partial_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing");
+    let error =
+        FilePv::load_or_generate(missing.join("key.json"), missing.join("state.json")).unwrap_err();
+    assert!(
+        error
+            .0
+            .starts_with(&format!("{}: ", missing.join("key.json").display())),
+        "{error}"
+    );
+    assert!(!missing.exists());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// Raw-bytes signatures verify under the validator key over Go's
+/// `RawBytesMessageSignBytes`, reject empty inputs, and never move the
+/// height / round / step guard.
+#[test]
+fn raw_bytes_signing_verifies_and_leaves_the_sign_state_alone() {
+    let (mut pv, dir) = temp_pv();
+    let (_, state_path) = paths(&dir);
+    let mut v = vote(&pv, PREVOTE_TYPE, 5, 0, 1);
+    pv.sign_vote("c", &mut v).unwrap();
+    let before = pv.last_sign_state.clone();
+    let persisted = fs::read(&state_path).unwrap();
+
+    let sig = pv.sign_raw_bytes("c", "compact-block", b"payload").unwrap();
+    let sign_bytes =
+        ctypes::canonical::raw_bytes_message_sign_bytes("c", "compact-block", b"payload").unwrap();
+    assert!(pv.key.pub_key().verify_signature(&sign_bytes, &sig));
+    // The chain ID and the unique ID are both bound by the signature.
+    for (chain, id) in [("d", "compact-block"), ("c", "other")] {
+        let other = ctypes::canonical::raw_bytes_message_sign_bytes(chain, id, b"payload").unwrap();
+        assert!(!pv.key.pub_key().verify_signature(&other, &sig));
+    }
+    for (chain, id, raw, want) in [
+        (
+            "",
+            "id",
+            &b"x"[..],
+            "error signing raw bytes: chainID cannot be empty",
+        ),
+        (
+            "c",
+            "",
+            &b"x"[..],
+            "error signing raw bytes: uniqueID cannot be empty",
+        ),
+        (
+            "c",
+            "id",
+            &b""[..],
+            "error signing raw bytes: rawBytes cannot be empty",
+        ),
+    ] {
+        assert_eq!(pv.sign_raw_bytes(chain, id, raw).unwrap_err().0, want);
+    }
+    assert_eq!(pv.last_sign_state, before);
+    assert_eq!(fs::read(&state_path).unwrap(), persisted);
+}
+
+/// A signer that does not implement `SignRawBytes` refuses the request
+/// instead of returning an empty or made-up signature.
+#[test]
+fn signers_without_raw_bytes_support_refuse_the_request() {
+    struct VotesOnly(FilePv);
+    impl PrivValidator for VotesOnly {
+        fn pub_key(&self) -> Result<PubKey> {
+            self.0.pub_key()
+        }
+        fn sign_vote(&mut self, chain_id: &str, vote: &mut pb::Vote) -> Result<()> {
+            self.0.sign_vote(chain_id, vote)
+        }
+        fn sign_proposal(&mut self, chain_id: &str, proposal: &mut pb::Proposal) -> Result<()> {
+            self.0.sign_proposal(chain_id, proposal)
+        }
+    }
+    let (pv, _dir) = temp_pv();
+    let mut signer = VotesOnly(pv);
+    assert_eq!(signer.pub_key().unwrap(), signer.0.key.pub_key());
+    let mut v = vote(&signer.0, PREVOTE_TYPE, 1, 0, 1);
+    signer.sign_vote("c", &mut v).unwrap();
+    let mut p = proposal(2, 0, 1);
+    signer.sign_proposal("c", &mut p).unwrap();
+    let error = signer.sign_raw_bytes("c", "id", b"payload").unwrap_err();
+    assert_eq!(error.0, "SignRawBytes is not supported by this signer");
+    assert_eq!(error.to_string(), error.0);
+}
+
+/// Log output of the signer shows the address and the last-sign position
+/// in Go's format, and never the private key.
+#[test]
+fn debug_and_display_output_never_contains_the_private_key() {
+    let (mut pv, _dir) = temp_pv();
+    let mut v = vote(&pv, PREVOTE_TYPE, 5, 1, 1);
+    pv.sign_vote("c", &mut v).unwrap();
+    let address = hex::encode_upper(pv.address());
+    assert_eq!(
+        pv.to_string(),
+        format!("PrivValidator{{{address} LH:5, LR:1, LS:2}}")
+    );
+    let debug = format!("{pv:?} {:?} {:#?}", pv.key, pv.key);
+    assert!(debug.contains(&address), "{debug}");
+    let seed = &pv.key.priv_key[..32];
+    for secret in [
+        B64.encode(pv.key.priv_key),
+        B64.encode(seed),
+        hex::encode(seed),
+        hex::encode_upper(seed),
+        format!("{seed:?}"),
+        format!("{:?}", pv.key.priv_key),
+    ] {
+        assert!(!debug.contains(&secret), "private key in debug output");
+    }
+}
+
+/// A private key that no longer matches its public half must not sign, and
+/// the failed attempt must not advance the persisted height / round / step.
+#[test]
+fn malformed_in_memory_key_signs_nothing_and_persists_nothing() {
+    let (mut pv, dir) = temp_pv();
+    let (_, state_path) = paths(&dir);
+    let persisted = fs::read(&state_path).unwrap();
+    let before = pv.last_sign_state.clone();
+    pv.key.priv_key[63] ^= 1;
+    let mut v = vote(&pv, PRECOMMIT_TYPE, 5, 0, 1);
+    assert_eq!(
+        pv.sign_vote("c", &mut v).unwrap_err().0,
+        "error signing vote: malformed Ed25519 private key"
+    );
+    assert!(v.signature.is_empty());
+    assert!(v.extension_signature.is_empty());
+    let mut p = proposal(5, 0, 1);
+    assert_eq!(
+        pv.sign_proposal("c", &mut p).unwrap_err().0,
+        "error signing proposal: malformed Ed25519 private key"
+    );
+    assert!(p.signature.is_empty());
+    assert!(pv.sign_raw_bytes("c", "id", b"payload").is_err());
+    assert_eq!(pv.last_sign_state, before);
+    assert_eq!(fs::read(&state_path).unwrap(), persisted);
+}
