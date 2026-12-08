@@ -221,6 +221,9 @@ jobs:
           - { target: mconn_recv, features: net }
           - { target: p2p_msgs, features: net }
           - { target: light_json, features: rpc }
+          - { target: light_verify, features: comet }
+          - { target: evidence, features: comet }
+          - { target: hyperlane_zk, features: hyperlane }
           - { target: rpc_request, features: rpc }
           - { target: leopard, features: "" }
           - { target: snapshot_restore, features: store }

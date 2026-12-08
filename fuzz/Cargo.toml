@@ -33,6 +33,13 @@ propagation = { path = "../crates/tier-4-runtime/propagation", optional = true }
 statesync = { path = "../crates/tier-4-runtime/statesync", optional = true }
 blocksync = { path = "../crates/tier-4-runtime/blocksync", optional = true }
 light = { path = "../crates/tier-4-runtime/light", optional = true }
+ctypes = { path = "../crates/tier-1-protocol-types/ctypes", optional = true }
+evidence = { path = "../crates/tier-4-runtime/evidence", optional = true }
+nodestore = { path = "../crates/tier-4-runtime/nodestore", optional = true }
+sdk = { path = "../crates/tier-3-app-modules/sdk", optional = true }
+x-hyperlane = { path = "../crates/tier-3-app-modules/x/hyperlane", optional = true }
+x-warp = { path = "../crates/tier-3-app-modules/x/warp", optional = true }
+x-zkism = { path = "../crates/tier-3-app-modules/x/zkism", optional = true }
 rpc = { path = "../crates/tier-4-runtime/rpc", optional = true }
 prost = "0.13"
 # The version and backend the snapshots crate pins.
@@ -42,6 +49,10 @@ tokio = { version = "1", features = ["rt", "io-util", "macros", "time", "sync", 
 [features]
 # Targets are grouped so one build does not compile every crate (rpc pulls
 # in the app and RocksDB): `cargo +nightly fuzz build --features net`.
+# CometBFT verification: evidence and the light client.
+comet = ["dep:ctypes", "dep:evidence", "dep:nodestore", "dep:light"]
+# Hyperlane, warp and ZK interchain security modules.
+hyperlane = ["dep:sdk", "dep:x-hyperlane", "dep:x-warp", "dep:x-zkism"]
 abci = ["dep:abci-server", "dep:tokio", "dep:celestia-core-proto"]
 net = ["abci", "dep:p2p", "dep:consensus", "dep:propagation", "dep:statesync", "dep:blocksync"]
 rpc = ["dep:light", "dep:rpc"]
@@ -112,6 +123,30 @@ bench = false
 name = "p2p_msgs"
 path = "fuzz_targets/p2p_msgs.rs"
 required-features = ["net"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "evidence"
+path = "fuzz_targets/evidence.rs"
+required-features = ["comet"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "light_verify"
+path = "fuzz_targets/light_verify.rs"
+required-features = ["comet"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hyperlane_zk"
+path = "fuzz_targets/hyperlane_zk.rs"
+required-features = ["hyperlane"]
 test = false
 doc = false
 bench = false
