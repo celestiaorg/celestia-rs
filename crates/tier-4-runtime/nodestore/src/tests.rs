@@ -1624,3 +1624,194 @@ fn init_chain_validators_and_params_seed_the_genesis_state() {
     );
     assert!(store.load().unwrap().is_none());
 }
+
+// ---------------------------------------------------------------------
+// Block store: damaged records and refused saves
+
+fn put_raw(db: &Arc<dyn kvdb::KvBackend>, key: &str, value: Option<&[u8]>) {
+    let mut batch = WriteBatch::new();
+    match value {
+        Some(v) => batch.put(key.as_bytes().to_vec(), v.to_vec()),
+        None => batch.delete(key.as_bytes().to_vec()),
+    }
+    db.write(batch).unwrap();
+}
+
+/// A damaged record in the block store is an error that names the record
+/// kind, and a missing part means the block is absent. The node never
+/// panics on such a store and other heights still load.
+#[test]
+fn damaged_block_store_records_are_errors_and_other_heights_still_load() {
+    let (bdb, _sdb, _disk) = chain(5);
+    let bs = BlockStore::new(bdb.clone()).unwrap();
+    let original = |key: &str| bdb.get(key.as_bytes()).unwrap().unwrap();
+    let junk: &[u8] = &[0xff, 0xff, 0xff];
+    let mut block3 = bs.load_block(3).unwrap().unwrap();
+    let hash3 = block3.hash().unwrap();
+    let message = |r: Result<()>| r.unwrap_err().to_string();
+
+    // Block meta.
+    let saved = original("H:3");
+    put_raw(&bdb, "H:3", Some(junk));
+    for error in [
+        message(bs.load_block_meta(3).map(|_| ())),
+        message(bs.load_block(3).map(|_| ())),
+        message(bs.load_part_set(3).map(|_| ())),
+        message(bs.load_block_by_hash(&hash3).map(|_| ())),
+    ] {
+        assert!(
+            error.starts_with("block meta: data has been corrupted: "),
+            "{error}"
+        );
+    }
+    put_raw(&bdb, "H:3", Some(&saved));
+
+    // A block part: damaged, then missing.
+    let saved = original("P:3:0");
+    put_raw(&bdb, "P:3:0", Some(junk));
+    for error in [
+        message(bs.load_block_part(3, 0).map(|_| ())),
+        message(bs.load_block(3).map(|_| ())),
+        message(bs.load_part_set(3).map(|_| ())),
+    ] {
+        assert!(
+            error.starts_with("block part: data has been corrupted: "),
+            "{error}"
+        );
+    }
+    put_raw(&bdb, "P:3:0", None);
+    assert!(bs.load_block_part(3, 0).unwrap().is_none());
+    assert!(bs.load_block(3).unwrap().is_none());
+    assert!(bs.load_part_set(3).unwrap().is_none());
+    // A part of another block does not fit this block's part set header.
+    put_raw(&bdb, "P:3:0", Some(&original("P:4:0")));
+    assert!(bs.load_part_set(3).is_err());
+    put_raw(&bdb, "P:3:0", Some(&saved));
+
+    // The commits.
+    for (key, kind) in [("C:3", "block"), ("SC:3", "seen")] {
+        let saved = original(key);
+        put_raw(&bdb, key, Some(junk));
+        let result = if kind == "block" {
+            bs.load_block_commit(3)
+        } else {
+            bs.load_seen_commit(3)
+        };
+        let error = message(result.map(|_| ()));
+        assert!(
+            error.starts_with("commit: data has been corrupted: "),
+            "{error}"
+        );
+        put_raw(&bdb, key, Some(&saved));
+    }
+
+    // The height index by hash.
+    let hash_key = format!("BH:{}", hex::encode(&hash3));
+    let saved = original(&hash_key);
+    put_raw(&bdb, &hash_key, Some(b"three"));
+    let error = message(bs.load_block_meta_by_hash(&hash3).map(|_| ()));
+    assert!(
+        error.starts_with("failed to extract height from "),
+        "{error}"
+    );
+    assert!(bs.load_block_by_hash(&hash3).is_err());
+    put_raw(&bdb, &hash_key, Some(&saved));
+    assert!(bs.load_block_by_hash(&[9; 32]).unwrap().is_none());
+
+    // The store's own base/height record: the store does not open.
+    let saved = original("blockStore");
+    put_raw(&bdb, "blockStore", Some(junk));
+    let error = BlockStore::new(bdb.clone()).unwrap_err().to_string();
+    assert!(
+        error.starts_with("block store state: data has been corrupted: "),
+        "{error}"
+    );
+    put_raw(&bdb, "blockStore", Some(&saved));
+
+    // Everything is back and every height loads.
+    let bs = BlockStore::new(bdb).unwrap();
+    assert_eq!((bs.base(), bs.height(), bs.size()), (1, 5, 5));
+    assert!(!bs.is_empty());
+    for h in 1..=5 {
+        assert_eq!(bs.load_block(h).unwrap().unwrap().header.height, h);
+        assert!(bs.load_part_set(h).unwrap().is_some());
+    }
+    assert_eq!(bs.load_base_meta().unwrap().unwrap().header.height, 1);
+    assert_eq!(bs.load_block(3).unwrap().unwrap().hash(), Some(hash3));
+    assert!(bs.load_block(6).unwrap().is_none());
+}
+
+/// A replay that needs a block the store has lost stops with the height,
+/// after the blocks before it and before any later block.
+#[test]
+fn handshake_stops_at_a_block_that_is_missing_from_the_store() {
+    let (bdb, sdb, _disk) = chain(5);
+    let before = saved_state(&sdb);
+    put_raw(&bdb, "H:3", None);
+    let (result, finalized, disk) = restart(&bdb, &sdb, AppDisk::default(), (None, None));
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "block 3 missing from the block store"
+    );
+    assert_eq!(finalized, vec![1, 2]);
+    assert_eq!(disk.height, 2);
+    assert_eq!(saved_state(&sdb), before);
+}
+
+/// A save that would break the store's invariants is refused and writes
+/// nothing: a block that is not the next height, an incomplete part set,
+/// and a seen commit of another height.
+#[test]
+fn block_store_refuses_saves_that_break_its_invariants() {
+    let (bdb, _sdb, _disk) = chain(3);
+    let bs = BlockStore::new(bdb.clone()).unwrap();
+    let mut block3 = bs.load_block(3).unwrap().unwrap();
+    let (parts3, meta3) = bs.load_part_set(3).unwrap().unwrap();
+    let seen3 = bs.load_seen_commit(3).unwrap().unwrap();
+    let seen2 = bs.load_seen_commit(2).unwrap().unwrap();
+
+    // Height 3 again while the store is at 3.
+    let before = dump(bdb.as_ref());
+    assert_eq!(
+        bs.save_block(&mut block3, &parts3, &seen3)
+            .unwrap_err()
+            .to_string(),
+        "BlockStore can only save contiguous blocks. Wanted 4, got 3"
+    );
+    assert_eq!(dump(bdb.as_ref()), before);
+
+    // Back to height 2: block 3 is the next block again.
+    bs.delete_latest_block().unwrap();
+    assert_eq!(bs.height(), 2);
+    assert!(bs.load_block(3).unwrap().is_none());
+    let before = dump(bdb.as_ref());
+    let incomplete = ctypes::PartSet::from_header(
+        &meta3.block_id.part_set_header,
+        ctypes::BLOCK_PART_SIZE_BYTES,
+    );
+    assert_eq!(
+        bs.save_block(&mut block3, &incomplete, &seen3)
+            .unwrap_err()
+            .to_string(),
+        "BlockStore can only save complete block part sets"
+    );
+    assert_eq!(
+        bs.save_block(&mut block3, &parts3, &seen2)
+            .unwrap_err()
+            .to_string(),
+        "BlockStore cannot save seen commit of a different height (block: 3, commit: 2)"
+    );
+    assert_eq!(dump(bdb.as_ref()), before);
+    assert_eq!(bs.height(), 2);
+    assert!(bs.load_block(3).unwrap().is_none());
+
+    // The valid save works, and a reopened store sees it.
+    bs.save_block(&mut block3, &parts3, &seen3).unwrap();
+    let reopened = BlockStore::new(bdb).unwrap();
+    assert_eq!((reopened.base(), reopened.height()), (1, 3));
+    assert_eq!(
+        reopened.load_block(3).unwrap().unwrap().hash(),
+        block3.hash()
+    );
+    assert_eq!(reopened.load_seen_commit(3).unwrap().unwrap(), seen3);
+}
