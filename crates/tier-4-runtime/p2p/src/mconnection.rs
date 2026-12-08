@@ -314,7 +314,10 @@ impl MConnection {
         };
         let (pong_req_tx, pong_req_rx) = mpsc::channel(1);
         let (pong_got_tx, pong_got_rx) = mpsc::channel(1);
-        tokio::spawn(sender.run(pong_req_rx, pong_got_rx));
+        // Both routines watch `quit` from here, before they are spawned. A
+        // routine that subscribed when it first ran would take a stop made
+        // before that as the starting value and never see it.
+        tokio::spawn(sender.run(shared.quit.subscribe(), pong_req_rx, pong_got_rx));
         let recv = RecvRoutine {
             recving: shared
                 .channels
@@ -327,7 +330,7 @@ impl MConnection {
             pong_req: pong_req_tx,
             pong_got: pong_got_tx,
         };
-        tokio::spawn(recv.run());
+        tokio::spawn(recv.run(shared.quit.subscribe()));
         Ok((Self { shared }, rx))
     }
 
@@ -466,9 +469,13 @@ struct SendRoutine<W> {
 }
 
 impl<W: ByteWrite> SendRoutine<W> {
-    async fn run(mut self, mut pong_req: mpsc::Receiver<()>, mut pong_got: mpsc::Receiver<()>) {
+    async fn run(
+        mut self,
+        mut quit: watch::Receiver<Quit>,
+        mut pong_req: mpsc::Receiver<()>,
+        mut pong_got: mpsc::Receiver<()>,
+    ) {
         let cfg = self.shared.config.clone();
-        let mut quit = self.shared.quit.subscribe();
         let mut ping =
             tokio::time::interval_at(Instant::now() + cfg.ping_interval, cfg.ping_interval);
         let mut stats = tokio::time::interval_at(Instant::now() + UPDATE_STATS, UPDATE_STATS);
@@ -529,7 +536,11 @@ impl<W: ByteWrite> SendRoutine<W> {
                 self.shared.stop_for_error(e);
                 break;
             }
-            if !self.shared.running.load(Ordering::SeqCst) && *quit.borrow() != Quit::FlushStop {
+            // Only `quit` says how to stop. `stop_with` clears `running`
+            // just before it sets `quit`: between the two, a check of
+            // `running` took a `flush_stop` for a plain stop and dropped
+            // the queued messages.
+            if *quit.borrow() == Quit::Stop {
                 break;
             }
         }
@@ -648,8 +659,7 @@ struct RecvRoutine<R> {
 }
 
 impl<R: ByteRead> RecvRoutine<R> {
-    async fn run(mut self) {
-        let mut quit = self.shared.quit.subscribe();
+    async fn run(mut self, mut quit: watch::Receiver<Quit>) {
         loop {
             if *quit.borrow_and_update() != Quit::Running {
                 break;
@@ -1043,6 +1053,78 @@ mod tests {
         assert_eq!(conn.closed().await, ConnState::Stopped);
         assert_eq!(conn.state(), ConnState::Stopped);
         assert!(!conn.try_send(1, vec![1]));
+    }
+
+    /// A stop is not lost when it comes before the connection's routines
+    /// first run: the peer sees the close at once. (It used to see it only
+    /// when the next statistics tick ended the send routine.)
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_right_after_start_closes_the_connection() {
+        let (conn, _rx, mut pr, _pw) = with_raw_peer(&[ChannelDescriptor::new(1, 1)], cfg());
+        // No await since the start: neither routine has run yet.
+        conn.stop();
+        let stopped = Instant::now();
+        let err = read_delimited(&mut pr, 1024).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+        assert_eq!(stopped.elapsed(), Duration::ZERO);
+        assert_eq!(conn.closed().await, ConnState::Stopped);
+    }
+
+    /// Likewise for `flush_stop`: the queued message goes out and the peer
+    /// sees the close at once. (The send routine used to miss the stop and
+    /// keep the connection open until a ping went without its pong.)
+    #[tokio::test(start_paused = true)]
+    async fn a_flush_stop_right_after_start_sends_the_queue_and_closes() {
+        let descs = [ChannelDescriptor {
+            send_queue_capacity: 10,
+            ..ChannelDescriptor::new(1, 1)
+        }];
+        let (conn, _rx, mut pr, _pw) = with_raw_peer(&descs, cfg());
+        // No await since the start: neither routine has run yet.
+        assert!(conn.try_send(1, b"last".to_vec()));
+        conn.flush_stop();
+        let stopped = Instant::now();
+        let (body, _) = read_delimited(&mut pr, 1024).await.unwrap();
+        let mut expected = msg_packet(1, true, b"last".to_vec());
+        expected.remove(0);
+        assert_eq!(body, expected);
+        let err = read_delimited(&mut pr, 1024).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+        // The rate limiter may take its 1 ms step after the message.
+        assert!(stopped.elapsed() <= Duration::from_millis(1));
+        assert_eq!(conn.closed().await, ConnState::Stopped);
+    }
+
+    /// `flush_stop` never drops the message queued just before it. The
+    /// send routine used to lose it when it looked at the stop between the
+    /// two steps of `stop_with`, about once in 20,000 tries here. The test
+    /// cannot fail by chance; without the fix it fails most of the time.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn flush_stop_never_drops_the_message_queued_before_it() {
+        let descs = [ChannelDescriptor {
+            send_queue_capacity: 10,
+            ..ChannelDescriptor::new(1, 1)
+        }];
+        let mut expected = msg_packet(1, true, b"last".to_vec());
+        expected.remove(0);
+        for i in 0..30_000u32 {
+            let (conn, _rx, mut pr, _pw) = with_raw_peer(&descs, cfg());
+            // Let the routines start, so the stop below meets the send
+            // routine at work on the message.
+            tokio::task::yield_now().await;
+            assert!(conn.send(1, b"last".to_vec()).await);
+            // Vary the distance between the message and the stop.
+            match i % 3 {
+                0 => tokio::task::yield_now().await,
+                1 => (0..i % 200).for_each(|_| std::hint::spin_loop()),
+                _ => {}
+            }
+            conn.flush_stop();
+            let (body, _) = read_delimited(&mut pr, 1024)
+                .await
+                .unwrap_or_else(|e| panic!("try {i}: the message was dropped: {e}"));
+            assert_eq!(body, expected, "try {i}");
+        }
     }
 
     /// `flush_stop` sends what is queued before the connection stops.
