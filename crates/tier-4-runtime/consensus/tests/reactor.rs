@@ -19,10 +19,10 @@ use consensus::reactor::{
     VOTE_SET_BITS_CHANNEL, validate_height,
 };
 use consensus::service::Input;
-use consensus::{ConsensusMessage, RoundState, RoundStep};
+use consensus::{ConsensusMessage, RoundState, RoundStep, VoteSet};
 use ctypes::part_set::PartSetHeader;
 use ctypes::vote::{PRECOMMIT_TYPE, PREVOTE_TYPE};
-use ctypes::{BlockId, Proposal, PubKey, Time, Vote};
+use ctypes::{BlockId, Proposal, PubKey, Time, ValidatorSet, Vote};
 use kvdb::MemBackend;
 use nodestore::genesis::GenesisValidator;
 use nodestore::{BlockStore, GenesisDoc};
@@ -92,7 +92,11 @@ fn switch(seed: u8) -> Switch {
     Switch::new(cfg, key, info).unwrap()
 }
 
-fn round_state() -> RoundState {
+fn seed(i: usize) -> [u8; 32] {
+    [u8::try_from(i).unwrap() + 1; 32]
+}
+
+fn validators() -> ValidatorSet {
     let mut genesis = GenesisDoc {
         genesis_time: Time::from_unix(1_700_000_000, 0),
         chain_id: CHAIN_ID.into(),
@@ -100,8 +104,7 @@ fn round_state() -> RoundState {
         consensus_params: ctypes::ConsensusParams::default_params(),
         validators: (0..VALIDATORS)
             .map(|i| {
-                let seed = [u8::try_from(i).unwrap() + 1; 32];
-                let pk = crypto::ed25519::private_key_from_seed(&seed);
+                let pk = crypto::ed25519::private_key_from_seed(&seed(i));
                 GenesisValidator {
                     address: Vec::new(),
                     pub_key: PubKey::Ed25519(
@@ -116,9 +119,34 @@ fn round_state() -> RoundState {
         app_state: b"{}".to_vec(),
     };
     genesis.validate_and_complete(Time::ZERO).unwrap();
-    let validators = nodestore::state::make_genesis_state(&genesis)
+    nodestore::state::make_genesis_state(&genesis)
         .unwrap()
-        .validators;
+        .validators
+}
+
+/// A vote for `block_id()` at round 0, signed by the validator of key `i`.
+fn signed_vote(i: usize, height: i64, vote_type: i32) -> Vote {
+    let key = crypto::ed25519::private_key_from_seed(&seed(i));
+    let address =
+        PubKey::Ed25519(crypto::ed25519::public_key_from_private_key(&key).unwrap()).address();
+    let (index, _) = validators().get_by_address(&address).unwrap();
+    let mut vote = Vote {
+        vote_type,
+        height,
+        round: 0,
+        block_id: block_id(),
+        timestamp: Time::from_unix(1_700_000_200, 0),
+        validator_address: address,
+        validator_index: index,
+        ..Default::default()
+    };
+    let bytes = ctypes::canonical::vote_sign_bytes(CHAIN_ID, &vote.to_proto()).unwrap();
+    vote.signature = crypto::ed25519::sign(&key, &bytes).unwrap().to_vec();
+    vote
+}
+
+fn round_state() -> RoundState {
+    let validators = validators();
     RoundState {
         height: HEIGHT,
         round: 0,
@@ -166,20 +194,28 @@ async fn wait_for(mut f: impl FnMut() -> bool) {
 }
 
 async fn pair(wait_sync: bool) -> Pair {
+    // The gossip routines stay quiet.
+    pair_with(wait_sync, Duration::from_secs(3600)).await
+}
+
+fn snapshot(rs: RoundState) -> Snapshot {
+    Snapshot {
+        rs,
+        initial_height: INITIAL_HEIGHT,
+        abci: ctypes::ConsensusParams::default_params().abci,
+    }
+}
+
+async fn pair_with(wait_sync: bool, gossip_sleep: Duration) -> Pair {
     let node = switch(1);
     let reactor = Reactor::new(
         ReactorConfig {
             gossip_data_enabled: true,
-            // The gossip routines stay quiet during a test.
-            peer_gossip_sleep: Duration::from_secs(3600),
-            peer_query_maj23_sleep: Duration::from_secs(3600),
+            peer_gossip_sleep: gossip_sleep,
+            peer_query_maj23_sleep: gossip_sleep,
         },
         BlockStore::new(Arc::new(MemBackend::new())).unwrap(),
-        Snapshot {
-            rs: round_state(),
-            initial_height: INITIAL_HEIGHT,
-            abci: ctypes::ConsensusParams::default_params().abci,
-        },
+        snapshot(round_state()),
         wait_sync,
     );
     let (tx, inputs) = std::sync::mpsc::channel();
@@ -243,6 +279,30 @@ impl Pair {
             Err(TryRecvError::Empty) => {}
             other => panic!("the state machine got {other:?}"),
         }
+    }
+
+    /// The messages the peer got on `ch`, without the round step
+    /// announcements.
+    fn received(&self, ch: u8) -> Vec<ConsensusMessage> {
+        self.hostile
+            .got
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(c, _)| *c == ch)
+            .map(|(_, bytes)| ConsensusMessage::decode(bytes).unwrap())
+            .filter(|m| !matches!(m, ConsensusMessage::NewRoundStep { .. }))
+            .collect()
+    }
+
+    fn received_votes(&self) -> Vec<Vote> {
+        self.received(VOTE_CHANNEL)
+            .into_iter()
+            .map(|m| match m {
+                ConsensusMessage::Vote(v) => v,
+                other => panic!("{other:?}"),
+            })
+            .collect()
     }
 
     fn stop(&self) {
@@ -528,6 +588,124 @@ async fn majority_claims_and_misplaced_messages() {
         }
         other => panic!("{other:?}"),
     }
+    p.no_input();
+    p.stop();
+}
+
+fn sorted(mut votes: Vec<Vote>) -> Vec<Vote> {
+    votes.sort_by_key(|v| v.validator_index);
+    votes
+}
+
+/// The node sends a peer at its height and round the votes the peer does
+/// not have: each vote once, and not a vote the peer said it has. With
+/// +2/3 prevotes for a block it also tells the peer which block.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn votes_the_peer_lacks_are_gossiped_once() {
+    let p = pair_with(false, Duration::from_millis(20)).await;
+    let id = p.peer_id();
+    let prevotes: Vec<Vote> = (0..3)
+        .map(|i| signed_vote(i, HEIGHT, PREVOTE_TYPE))
+        .collect();
+
+    // The peer is at our height and round and has the first prevote. As
+    // in Go, a `HasVote` counts only after the gossip routine has made
+    // the peer's vote bit arrays for this height.
+    p.send(STATE_CHANNEL, &new_round_step(HEIGHT, 0, 0)).await;
+    wait_for(|| {
+        p.reactor
+            .peer_state(&id)
+            .unwrap()
+            .round_state()
+            .prevotes
+            .size()
+            == VALIDATORS
+    })
+    .await;
+    p.send(
+        STATE_CHANNEL,
+        &ConsensusMessage::HasVote {
+            height: HEIGHT,
+            round: 0,
+            vote_type: PREVOTE_TYPE,
+            index: prevotes[0].validator_index,
+        },
+    )
+    .await;
+    wait_for(|| {
+        p.reactor
+            .peer_state(&id)
+            .unwrap()
+            .round_state()
+            .prevotes
+            .count()
+            == 1
+    })
+    .await;
+    assert!(p.received_votes().is_empty());
+
+    // Now the node gets three prevotes.
+    let mut rs = round_state();
+    for v in &prevotes {
+        assert!(rs.votes.add_vote(v, "").unwrap());
+    }
+    p.reactor.set_snapshot(snapshot(rs));
+    wait_for(|| p.received_votes().len() >= 2).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        sorted(p.received_votes()),
+        sorted(prevotes[1..].to_vec()),
+        "each missing vote once, and not the one the peer has"
+    );
+    let prs = p.reactor.peer_state(&id).unwrap().round_state();
+    assert_eq!(prs.prevotes.count(), 3);
+
+    // The claim of the majority, for the peer to answer with its votes.
+    let claims = p.received(STATE_CHANNEL);
+    assert!(!claims.is_empty());
+    for c in claims {
+        match c {
+            ConsensusMessage::VoteSetMaj23 {
+                height,
+                round,
+                vote_type,
+                block_id: claimed,
+            } => {
+                assert_eq!((height, round, vote_type), (HEIGHT, 0, PREVOTE_TYPE));
+                assert_eq!(claimed, block_id());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    p.no_input();
+    p.stop();
+}
+
+/// A peer one height behind gets the precommits of the last commit, so
+/// it can commit that block. A peer at an unknown height gets nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_peer_one_height_behind_gets_the_last_commit() {
+    let p = pair_with(false, Duration::from_millis(20)).await;
+    let precommits: Vec<Vote> = (0..VALIDATORS)
+        .map(|i| signed_vote(i, HEIGHT - 1, PRECOMMIT_TYPE))
+        .collect();
+    let mut last_commit = VoteSet::new(CHAIN_ID, HEIGHT - 1, 0, PRECOMMIT_TYPE, validators());
+    for v in &precommits {
+        assert!(last_commit.add_vote(v).unwrap());
+    }
+    let mut rs = round_state();
+    rs.last_commit = Some(last_commit);
+    p.reactor.set_snapshot(snapshot(rs));
+
+    // The peer has not said where it is.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(p.received_votes().is_empty());
+
+    p.send(STATE_CHANNEL, &new_round_step(HEIGHT - 1, 0, 0))
+        .await;
+    wait_for(|| p.received_votes().len() >= VALIDATORS).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(sorted(p.received_votes()), sorted(precommits));
     p.no_input();
     p.stop();
 }
