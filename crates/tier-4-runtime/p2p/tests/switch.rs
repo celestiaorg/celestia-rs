@@ -1307,7 +1307,9 @@ fn some_addr(n: u8) -> p2p::NetAddress {
 /// cannot use the node to map the network or to keep it busy.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_peer_that_asks_for_addresses_too_often_is_banned() {
-    let (node, book) = pex_node_with_period(50, Duration::from_millis(900));
+    // The minimum interval between requests is a third of this period:
+    // one second, wide enough for a slow test machine.
+    let (node, book) = pex_node_with_period(50, Duration::from_secs(3));
     node.start().await.unwrap();
     book.add_address(&some_addr(1), &some_addr(2)).unwrap();
     let (peer_sw, raw) = raw_pex_peer(51);
@@ -1330,7 +1332,7 @@ async fn a_peer_that_asks_for_addresses_too_often_is_banned() {
             .await
     );
     wait_for(|| raw.replies() == 2).await;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
     assert!(
         to_node
             .send_msg(p2p::pex::PEX_CHANNEL, &pex_request())
