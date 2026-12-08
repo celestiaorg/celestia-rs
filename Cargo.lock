@@ -6823,6 +6823,7 @@ dependencies = [
  "encoding",
  "hash",
  "hex",
+ "proptest",
  "prost 0.13.5",
  "serde",
  "serde_json",
