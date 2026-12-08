@@ -24,8 +24,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
+use consensus::wal::{TimedWalMessage, WalError, WalMessage, decode_all};
 use consensus::{
-    ConsensusConfig, ConsensusMessage, ConsensusState, Event, Gossip, MemWal, Network,
+    ConsensusConfig, ConsensusMessage, ConsensusState, Event, Gossip, MemWal, Network, Wal,
 };
 use ctypes::proto::abci;
 use ctypes::vote::{PRECOMMIT_TYPE, PREVOTE_TYPE};
@@ -290,6 +291,8 @@ struct CountingPv {
     inner: FilePv,
     refusals: Arc<Mutex<usize>>,
     live: Arc<std::sync::atomic::AtomicBool>,
+    /// The fault log of this boot's [`FaultyWal`], if it has one.
+    wal_log: Option<Arc<Mutex<WalFaultLog>>>,
 }
 
 impl CountingPv {
@@ -310,6 +313,12 @@ impl privval::PrivValidator for CountingPv {
         chain_id: &str,
         vote: &mut ctypes::proto::types::Vote,
     ) -> privval::Result<()> {
+        if let Some(log) = &self.wal_log {
+            let mut log = log.lock().unwrap();
+            if log.unflushed {
+                log.votes_signed_while_unflushed += 1;
+            }
+        }
         let r = self.inner.sign_vote(chain_id, vote);
         self.count(r)
     }
@@ -321,6 +330,124 @@ impl privval::PrivValidator for CountingPv {
         let r = self.inner.sign_proposal(chain_id, proposal);
         self.count(r)
     }
+}
+
+/// What a node's WAL does wrong during one boot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WalFault {
+    /// `WriteSync` of `#ENDHEIGHT h` fails, and every write after it (the
+    /// disk is gone).
+    EndHeight(i64),
+    /// `WriteSync` of the node's own precommit at this height fails, and
+    /// every write after it.
+    OwnPrecommit(i64),
+    /// `FlushAndSync` fails while the node is at this height; `WriteSync`
+    /// of own messages still works.
+    FlushAt(i64),
+    /// Every search that finds its `#ENDHEIGHT` reports corruption after
+    /// it, and repair does not help (damage outside the head file).
+    Unrepairable,
+}
+
+#[derive(Default)]
+struct WalFaultLog {
+    /// The first record whose `WriteSync` failed.
+    failed_write: Option<WalMessage>,
+    flush_failures: usize,
+    /// The last `FlushAndSync` failed and nothing was synced since.
+    unflushed: bool,
+    votes_signed_while_unflushed: usize,
+}
+
+/// A [`MemWal`] with an injected [`WalFault`].
+struct FaultyWal {
+    inner: MemWal,
+    fault: WalFault,
+    /// The height of the last round-state record.
+    height: i64,
+    dead: bool,
+    log: Arc<Mutex<WalFaultLog>>,
+}
+
+fn injected() -> WalError {
+    WalError::Io("injected WAL failure".into())
+}
+
+impl Wal for FaultyWal {
+    fn write(&mut self, m: &TimedWalMessage) -> Result<(), WalError> {
+        if let WalMessage::RoundState { height, .. } = &m.msg {
+            self.height = *height;
+        }
+        if self.dead {
+            return Err(injected());
+        }
+        self.inner.write(m)
+    }
+
+    fn write_sync(&mut self, m: &TimedWalMessage) -> Result<(), WalError> {
+        let hit = match (&self.fault, &m.msg) {
+            (WalFault::EndHeight(h), WalMessage::EndHeight(got)) => h == got,
+            (
+                WalFault::OwnPrecommit(h),
+                WalMessage::MsgInfo {
+                    msg: ConsensusMessage::Vote(v),
+                    peer_id,
+                },
+            ) => peer_id.is_empty() && v.vote_type == PRECOMMIT_TYPE && v.height == *h,
+            _ => false,
+        };
+        if hit || self.dead {
+            self.dead = true;
+            self.log
+                .lock()
+                .unwrap()
+                .failed_write
+                .get_or_insert_with(|| m.msg.clone());
+            return Err(injected());
+        }
+        self.inner.write_sync(m)?;
+        self.log.lock().unwrap().unflushed = false;
+        Ok(())
+    }
+
+    fn flush_and_sync(&mut self) -> Result<(), WalError> {
+        let mut log = self.log.lock().unwrap();
+        if self.dead || self.fault == WalFault::FlushAt(self.height) {
+            log.flush_failures += 1;
+            log.unflushed = true;
+            return Err(injected());
+        }
+        self.inner.flush_and_sync()?;
+        log.unflushed = false;
+        Ok(())
+    }
+
+    fn search_for_end_height(
+        &mut self,
+        height: i64,
+    ) -> Result<Option<Vec<TimedWalMessage>>, WalError> {
+        match self.inner.search_for_end_height(height)? {
+            Some(_) if self.fault == WalFault::Unrepairable => Err(WalError::Corruption(
+                "injected damage after the marker".into(),
+            )),
+            found => Ok(found),
+        }
+    }
+
+    fn repair(&mut self) -> Result<(), WalError> {
+        self.inner.repair()
+    }
+}
+
+/// Damage to the tail of a crashed node's WAL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WalDamage {
+    /// The last record lost its last three bytes (a torn write).
+    TornTail,
+    /// One bit of the last record flipped.
+    BitFlip,
+    /// Bytes that are not a record follow the last record.
+    Garbage,
 }
 
 struct Running {
@@ -339,6 +466,8 @@ struct Node {
     seed: [u8; 32],
     /// The next boot gets a stop request during its first precommit wait.
     stop_next_boot: bool,
+    /// Boots so far.
+    boots: usize,
 }
 
 fn seed_for(i: usize) -> [u8; 32] {
@@ -391,6 +520,14 @@ struct Scenario {
     /// non-nil precommit at `height` reaches its WAL, before the block
     /// commits (SIGTERM between precommit and commit), and restarts.
     crash_after_precommit: Option<(usize, i64, i64)>,
+    /// With `crash_after_precommit`: the crash also damages the tail of
+    /// the node's WAL, unless the tail is an `#ENDHEIGHT` record.
+    wal_damage: Option<WalDamage>,
+    /// (node, boot number from 0, fault, down for s): that boot of the node
+    /// runs on a [`FaultyWal`]. A consensus failure or a failed start takes
+    /// the node down; it restarts with a healthy WAL after `down` seconds
+    /// (never, if 0).
+    wal_fault: Option<(usize, usize, WalFault, i64)>,
 }
 
 #[derive(Default)]
@@ -411,6 +548,24 @@ struct Outcome {
     /// Votes or proposals an honest node's privval refused to sign after
     /// its WAL replay (the node logs these; replay refusals are silent).
     sign_refusals: usize,
+    /// Consensus failures of the node with a `wal_fault`, each with the
+    /// node's state height and block store height at that time.
+    failures: Vec<(String, i64, i64)>,
+    /// Whether the own vote whose WAL write failed reached the node's vote
+    /// sets anyway. The reactor gossips votes from these sets, so a vote
+    /// that is not in them never leaves the node.
+    failed_vote_in_vote_set: bool,
+    /// Errors of `ConsensusState::start` on a boot with a `wal_fault`.
+    start_errors: Vec<String>,
+    /// The fault log of the boot with a `wal_fault`.
+    wal_log: Option<Arc<Mutex<WalFaultLog>>>,
+    /// `wal_damage` was applied (the WAL tail was not an `#ENDHEIGHT`).
+    wal_damaged: bool,
+    /// Each node's durable WAL bytes at the end of the run.
+    wals: Vec<Vec<u8>>,
+    /// Every (validator address, height, round, type) an honest node signed
+    /// and broadcast.
+    signed_keys: Vec<SignKey>,
 }
 
 struct Sim {
@@ -500,6 +655,7 @@ impl Sim {
                 running: None,
                 seed: seed_for(i),
                 stop_next_boot: sc.stop_in_precommit_wait == Some(i),
+                boots: 0,
             });
         }
         let rng = Rng(sc.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
@@ -569,11 +725,28 @@ impl Sim {
         let mut hs = Handshaker::new(ss, state, bs, &self.genesis, now);
         let state = hs.handshake(&mut exec).unwrap();
         let wal = MemWal::open(node.disks.wal.clone(), now).unwrap();
+        let fault = self
+            .sc
+            .wal_fault
+            .filter(|(n, boot, _, _)| *n == i && *boot == node.boots)
+            .map(|(_, _, fault, _)| fault);
+        let wal_log = fault.map(|_| Arc::new(Mutex::new(WalFaultLog::default())));
+        let wal: Box<dyn Wal> = match (fault, &wal_log) {
+            (Some(fault), Some(log)) => Box::new(FaultyWal {
+                inner: wal,
+                fault,
+                height: 0,
+                dead: false,
+                log: log.clone(),
+            }),
+            _ => Box::new(wal),
+        };
         let live = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let pv = CountingPv {
             inner: FilePv::load(&node.disks.key_path, &node.disks.state_path).unwrap(),
             refusals: node.disks.refusals.clone(),
             live: live.clone(),
+            wal_log: wal_log.clone(),
         };
         let interrupted = std::mem::take(&mut self.nodes[i].stop_next_boot);
         let clock = SimClock {
@@ -585,7 +758,7 @@ impl Sim {
             ConsensusConfig::default(),
             state,
             exec,
-            Box::new(wal),
+            wal,
             Box::new(clock),
             Some(Box::new(pv)),
         )
@@ -595,7 +768,18 @@ impl Sim {
             format!("tx-{name}-{height}").as_bytes(),
             mempool::TxInfo::default(),
         );
-        cs.start().unwrap();
+        self.nodes[i].boots += 1;
+        if wal_log.is_some() {
+            self.outcome.wal_log.clone_from(&wal_log);
+            if let Err(e) = cs.start() {
+                // The node does not come up; it restarts later, if at all.
+                self.outcome.start_errors.push(e);
+                self.restart_after_wal_fault(i);
+                return;
+            }
+        } else {
+            cs.start().unwrap();
+        }
         live.store(true, std::sync::atomic::Ordering::Relaxed);
         self.outcome.replayed += cs.replayed_messages;
         self.nodes[i].running = Some(Running {
@@ -608,6 +792,16 @@ impl Sim {
         self.after(i);
         let at = self.now_ns() + 50_000_000;
         self.push(at, Ev::GossipTick(i));
+    }
+
+    /// Schedules the restart of the node whose `wal_fault` boot ended.
+    fn restart_after_wal_fault(&mut self, i: usize) {
+        if let Some((_, _, _, down)) = self.sc.wal_fault
+            && down > 0
+        {
+            let at = self.now_ns() + i128::from(down) * 1_000_000_000;
+            self.push(at, Ev::Restart(i));
+        }
     }
 
     fn partitioned(&self, a: usize, b: usize, at_s: i64) -> bool {
@@ -704,7 +898,15 @@ impl Sim {
         let Some(run) = self.nodes[i].running.as_mut() else {
             return;
         };
-        if let Some(f) = run.cs.failure() {
+        let failure = run.cs.failure().map(str::to_owned);
+        let expected_failure = self
+            .sc
+            .wal_fault
+            .is_some_and(|(n, boot, _, _)| n == i && boot + 1 == self.nodes[i].boots);
+        let run = self.nodes[i].running.as_mut().unwrap();
+        if let Some(f) = &failure
+            && !expected_failure
+        {
             panic!("node {i} consensus failure: {f}");
         }
         let events = run.cs.take_events();
@@ -735,6 +937,39 @@ impl Sim {
         self.outcome.max_round = self.outcome.max_round.max(round);
         let _ = height;
         self.record_events(i, &events);
+        if let Some(f) = failure {
+            // The consensus failure stops the node: nothing more is sent.
+            let run = self.nodes[i].running.take().unwrap();
+            let store_height = BlockStore::new(self.nodes[i].disks.block_db.clone())
+                .unwrap()
+                .height();
+            self.outcome
+                .failures
+                .push((f, run.cs.state().last_block_height, store_height));
+            let failed = self
+                .outcome
+                .wal_log
+                .as_ref()
+                .and_then(|log| log.lock().unwrap().failed_write.clone());
+            if let Some(WalMessage::MsgInfo {
+                msg: ConsensusMessage::Vote(failed),
+                ..
+            }) = failed
+            {
+                let votes = &run.cs.round_state().votes;
+                let set = if failed.vote_type == PRECOMMIT_TYPE {
+                    votes.precommits(failed.round)
+                } else {
+                    votes.prevotes(failed.round)
+                };
+                self.outcome.failed_vote_in_vote_set |= run.cs.round_state().height
+                    == failed.height
+                    && set.is_some_and(|s| s.get_by_address(&failed.validator_address).is_some());
+            }
+            drop(run);
+            self.restart_after_wal_fault(i);
+            return;
+        }
         if let Some((node, h, down)) = self.sc.crash_after_precommit
             && node == i
             && events.iter().any(|ev| {
@@ -746,6 +981,24 @@ impl Sim {
             // is handled); nothing after it reaches the network.
             self.sc.crash_after_precommit = None;
             self.nodes[i].running = None;
+            if let Some(damage) = self.sc.wal_damage {
+                let mut disk = self.nodes[i].disks.wal.lock().unwrap();
+                let (records, _, err) = decode_all(&disk);
+                assert!(err.is_none(), "the WAL was clean before the crash");
+                let tail_is_marker = matches!(
+                    records.last().map(|m| &m.msg),
+                    Some(WalMessage::EndHeight(_))
+                );
+                if !tail_is_marker {
+                    let len = disk.len();
+                    match damage {
+                        WalDamage::TornTail => disk.truncate(len - 3),
+                        WalDamage::BitFlip => disk[len - 1] ^= 1,
+                        WalDamage::Garbage => disk.extend_from_slice(&[0xff; 12]),
+                    }
+                    self.outcome.wal_damaged = true;
+                }
+            }
             let at = self.now_ns() + i128::from(down) * 1_000_000_000;
             self.push(at, Ev::Restart(i));
             return;
@@ -906,6 +1159,12 @@ impl Sim {
             })
             .collect();
         let _ = &mut self.commits;
+        self.outcome.wals = self
+            .nodes
+            .iter()
+            .map(|n| n.disks.wal.lock().unwrap().clone())
+            .collect();
+        self.outcome.signed_keys = self.signed.keys().cloned().collect();
         self.outcome.sign_refusals = self
             .nodes
             .iter()
@@ -1220,4 +1479,184 @@ fn randomized_faults() {
         let o = Sim::new(sc).run();
         assert_live(&o, 15, &[0, 1, 2, 3]);
     }
+}
+
+/// Whether every record of a node's durable WAL decodes.
+fn wal_is_clean(wal: &[u8]) -> bool {
+    let (_, good, err) = decode_all(wal);
+    err.is_none() && good == wal.len()
+}
+
+#[test]
+fn wal_damaged_at_a_crash_is_repaired_before_replay() {
+    // The validator crashes right after its precommit reached the WAL, and
+    // the crash damages the WAL tail. The restart must repair the WAL
+    // (truncate it at the first bad record), replay what is left, and go on
+    // without a double sign. An unrepaired WAL would keep the bad bytes
+    // in front of every later record.
+    for damage in [WalDamage::TornTail, WalDamage::BitFlip, WalDamage::Garbage] {
+        let mut damaged = 0;
+        for seed in 30..36u64 {
+            let sc = Scenario {
+                n: 4,
+                seed,
+                duration_s: 120,
+                target_height: 8,
+                max_delay_ms: 40,
+                crash_after_precommit: Some((0, 4, 1)),
+                wal_damage: Some(damage),
+                ..Scenario::default()
+            };
+            let o = Sim::new(sc).run();
+            assert_eq!(o.restarts, 1, "{damage:?} seed {seed}");
+            assert_live(&o, 8, &[0, 1, 2, 3]);
+            if o.wal_damaged {
+                damaged += 1;
+                assert!(
+                    wal_is_clean(&o.wals[0]),
+                    "{damage:?} seed {seed}: the damage is still in the WAL"
+                );
+                assert!(o.replayed > 0, "{damage:?} seed {seed}");
+            }
+        }
+        assert!(damaged >= 3, "{damage:?}: only {damaged} runs were damaged");
+    }
+}
+
+#[test]
+fn failed_end_height_write_stops_the_node_and_the_restart_recovers() {
+    // The block is in the block store, but `#ENDHEIGHT` cannot be written.
+    // The node must stop before it applies the block. After a restart with
+    // a working disk the handshake applies the stored block, the WAL has no
+    // marker for it, and the node carries on with the others.
+    let sc = Scenario {
+        n: 4,
+        seed: 41,
+        duration_s: 200,
+        target_height: 10,
+        max_delay_ms: 40,
+        wal_fault: Some((0, 0, WalFault::EndHeight(3), 5)),
+        ..Scenario::default()
+    };
+    let o = Sim::new(sc).run();
+    assert_eq!(o.failures.len(), 1, "{:?}", o.failures);
+    let (failure, state_height, store_height) = &o.failures[0];
+    assert_eq!(
+        failure,
+        "failed to write EndHeight 3 msg to consensus WAL due to injected WAL failure; \
+         check your file system and restart the node"
+    );
+    assert_eq!((*state_height, *store_height), (2, 3));
+    assert_eq!(o.restarts, 1);
+    assert!(o.start_errors.is_empty(), "{:?}", o.start_errors);
+    assert_live(&o, 10, &[0, 1, 2, 3]);
+    // The failed boot wrote no marker for height 3; the restart did not
+    // need one.
+    let (records, _, _) = decode_all(&o.wals[0]);
+    assert!(!records.iter().any(|m| m.msg == WalMessage::EndHeight(3)));
+    assert!(records.iter().any(|m| m.msg == WalMessage::EndHeight(4)));
+}
+
+#[test]
+fn failed_wal_write_of_an_own_vote_stops_the_node_before_the_vote_is_counted() {
+    // An own vote is written to the WAL (with fsync) before it is handled.
+    // If that write fails the node must stop before the vote reaches its
+    // vote sets, which is where the reactor takes the votes it gossips.
+    let sc = Scenario {
+        n: 4,
+        seed: 42,
+        duration_s: 200,
+        target_height: 10,
+        max_delay_ms: 40,
+        wal_fault: Some((0, 0, WalFault::OwnPrecommit(3), 5)),
+        ..Scenario::default()
+    };
+    let o = Sim::new(sc).run();
+    assert_eq!(o.failures.len(), 1, "{:?}", o.failures);
+    let (failure, state_height, _) = &o.failures[0];
+    assert!(failure.starts_with("failed to write "), "{failure}");
+    assert!(
+        failure.ends_with(
+            " msg to consensus WAL due to injected WAL failure; \
+             check your file system and restart the node"
+        ),
+        "{failure}"
+    );
+    assert_eq!(*state_height, 2);
+    assert!(!o.failed_vote_in_vote_set);
+    let log = o.wal_log.as_ref().unwrap().lock().unwrap();
+    assert!(matches!(
+        &log.failed_write,
+        Some(WalMessage::MsgInfo {
+            msg: ConsensusMessage::Vote(v),
+            ..
+        }) if v.vote_type == PRECOMMIT_TYPE && v.height == 3
+    ));
+    drop(log);
+    // The restarted node has the precommit in its privval state but not in
+    // its WAL. It rejoins without a double sign (checked by the harness).
+    assert_eq!(o.restarts, 1);
+    assert_live(&o, 10, &[0, 1, 2, 3]);
+}
+
+#[test]
+fn no_vote_is_signed_while_the_wal_cannot_be_flushed() {
+    // `signVote` flushes the WAL first. While the flush fails, the node
+    // signs no prevote and no precommit; the others commit without it and
+    // it signs again once the flush works.
+    let sc = Scenario {
+        n: 4,
+        seed: 43,
+        duration_s: 200,
+        target_height: 10,
+        max_delay_ms: 40,
+        wal_fault: Some((0, 0, WalFault::FlushAt(3), 0)),
+        ..Scenario::default()
+    };
+    let o = Sim::new(sc).run();
+    assert!(o.failures.is_empty(), "{:?}", o.failures);
+    assert_eq!(o.restarts, 0);
+    let log = o.wal_log.as_ref().unwrap().lock().unwrap();
+    assert!(log.flush_failures > 0);
+    assert_eq!(log.votes_signed_while_unflushed, 0);
+    drop(log);
+    let address = pub_key(&seed_for(0)).address();
+    let votes_at = |height: i64| {
+        o.signed_keys
+            .iter()
+            .filter(|(addr, h, _, t)| {
+                *addr == address && *h == height && [PREVOTE_TYPE, PRECOMMIT_TYPE].contains(t)
+            })
+            .count()
+    };
+    assert_eq!(votes_at(3), 0);
+    assert!(votes_at(2) >= 2);
+    assert!(votes_at(4) >= 2);
+    assert_live(&o, 10, &[0, 1, 2, 3]);
+}
+
+#[test]
+fn start_refuses_a_wal_that_repair_cannot_fix() {
+    // Corruption after the replay marker that is still there after one
+    // repair: the node must refuse to start instead of running without its
+    // replay. The other validators go on.
+    let sc = Scenario {
+        n: 4,
+        seed: 44,
+        duration_s: 120,
+        target_height: 8,
+        max_delay_ms: 40,
+        crashes: vec![(0, 6, 2)],
+        wal_fault: Some((0, 1, WalFault::Unrepairable, 0)),
+        ..Scenario::default()
+    };
+    let o = Sim::new(sc).run();
+    assert_eq!(
+        o.start_errors,
+        ["DataCorruptionError[injected damage after the marker]"]
+    );
+    assert_eq!(o.restarts, 1);
+    assert!(o.failures.is_empty());
+    assert_live(&o, 8, &[1, 2, 3]);
+    assert!(o.heights[0] < 8, "{:?}", o.heights);
 }

@@ -802,3 +802,408 @@ fn wal_vectors_write_rust_group() {
     let dir = std::env::var("WAL_VECTORS_RUST_DIR").expect("WAL_VECTORS_RUST_DIR");
     write_rust_group(&vectors(), Path::new(&dir));
 }
+
+// ---------------------------------------------------------------------------
+// Failure and recovery behaviour
+
+/// One raw record: `crc32c(data) || len(data) || data`.
+fn raw_record(data: &[u8]) -> Vec<u8> {
+    let mut out = crc32c(data).to_be_bytes().to_vec();
+    out.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+    out.extend_from_slice(data);
+    out
+}
+
+fn encode_all(msgs: &[TimedWalMessage]) -> Vec<u8> {
+    msgs.iter().flat_map(|m| encode(m).unwrap()).collect()
+}
+
+fn mem_wal(bytes: &[u8]) -> (MemWal, MemWalDisk) {
+    let disk: MemWalDisk = Arc::new(Mutex::new(bytes.to_vec()));
+    (MemWal::open(disk.clone(), t(0)).unwrap(), disk)
+}
+
+/// A record over the size limit is refused before anything reaches the
+/// buffer or the file, and the WAL keeps working.
+#[test]
+fn oversized_record_is_refused_and_leaves_the_wal_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wal");
+    let mut wal = FileWal::open_with(&path, t(0), manual(0, 0)).unwrap();
+    let before = fs::read(&path).unwrap();
+    let huge = TimedWalMessage {
+        time: t(1),
+        msg: WalMessage::RoundState {
+            height: 1,
+            round: 0,
+            step: "x".repeat(MAX_MSG_SIZE_BYTES as usize),
+        },
+    };
+    for result in [wal.write(&huge), wal.write_sync(&huge)] {
+        let Err(WalError::Io(e)) = result else {
+            panic!("expected an error");
+        };
+        assert!(e.starts_with("msg is too big: "), "{e}");
+        assert!(e.ends_with(", max: 524312 bytes"), "{e}");
+    }
+    assert_eq!(wal.buffered().unwrap(), 0);
+    wal.flush_and_sync().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let recs = height_records(1);
+    for m in &recs {
+        wal.write_sync(m).unwrap();
+    }
+    assert_eq!(wal.search_for_end_height(0).unwrap(), Some(recs));
+}
+
+/// Damaged records after the searched `#ENDHEIGHT` are reported as Go's
+/// `DataCorruptionError`, with the records before the damage. Repair keeps
+/// exactly the bytes before the first damaged record.
+#[test]
+fn damaged_records_after_the_marker_are_corruption_and_repair_cuts_them_off() {
+    use pbc::wal_message::Sum;
+    let timed = |msg| pbc::TimedWalMessage {
+        time: Some(t(1).to_proto()),
+        msg,
+    };
+    let nil_message = timed(None).encode_to_vec();
+    let nil_msg_info = timed(Some(pbc::WalMessage {
+        sum: Some(Sum::MsgInfo(pbc::MsgInfo {
+            msg: None,
+            peer_id: "peer".into(),
+        })),
+    }))
+    .encode_to_vec();
+    let bad_timeout_step = timed(Some(pbc::WalMessage {
+        sum: Some(Sum::TimeoutInfo(pbc::TimeoutInfo {
+            duration: None,
+            height: 2,
+            round: 0,
+            step: 99,
+        })),
+    }))
+    .encode_to_vec();
+    let mut bad_checksum = encode(&end(7)).unwrap();
+    *bad_checksum.last_mut().unwrap() ^= 1;
+    let mut too_long = vec![0u8; 4];
+    too_long.extend_from_slice(&(MAX_MSG_SIZE_BYTES + 1).to_be_bytes());
+    too_long.extend_from_slice(&[0u8; 16]);
+    let mut zero_length = crc32c(&[]).to_be_bytes().to_vec();
+    zero_length.extend_from_slice(&0u32.to_be_bytes());
+    let mut torn = encode(&end(7)).unwrap();
+    torn.truncate(torn.len() - 2);
+
+    // (damaged record, the decoder error, whether records after it still
+    // line up for the group reader)
+    let cases: [(Vec<u8>, &str, bool); 8] = [
+        (
+            raw_record(&[0xff, 0xff, 0xff]),
+            "failed to decode data: ",
+            true,
+        ),
+        (
+            raw_record(&nil_message),
+            "failed to convert from proto: nil WAL message",
+            true,
+        ),
+        (
+            raw_record(&nil_msg_info),
+            "failed to convert from proto: nil msg",
+            true,
+        ),
+        (
+            raw_record(&bad_timeout_step),
+            "failed to convert from proto: invalid timeout info",
+            true,
+        ),
+        (bad_checksum, "checksums do not match: read: ", true),
+        (
+            too_long,
+            "length 524313 exceeded maximum possible value of 524312 bytes",
+            false,
+        ),
+        (
+            zero_length,
+            "failed to read data: given empty slice (read: 0, wanted: 0)",
+            true,
+        ),
+        (torn, "failed to read data: EOF (read: ", false),
+    ];
+    for (damaged, want, aligned) in cases {
+        let before = [
+            vec![end(0)],
+            height_records(1),
+            vec![end(1)],
+            height_records(2),
+        ]
+        .concat();
+        let prefix = encode_all(&before);
+        let mut bytes = prefix.clone();
+        bytes.extend_from_slice(&damaged);
+        let tail = [vec![end(2)], height_records(3)].concat();
+        if aligned {
+            bytes.extend(encode_all(&tail));
+        }
+        let (mut wal, disk) = mem_wal(&bytes);
+
+        // After the marker: an error, in Go's format.
+        let error = wal.search_for_end_height(1).unwrap_err();
+        let WalError::Corruption(message) = &error else {
+            panic!("{want}: {error:?}");
+        };
+        assert!(message.starts_with(want), "{message} (want {want})");
+        assert_eq!(error.to_string(), format!("DataCorruptionError[{message}]"));
+        // The records up to the damage are still returned to the replay.
+        let found = search_group(&[Source::Bytes(&bytes)], 0, 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.msgs, height_records(2), "{want}");
+        assert_eq!(found.err, Some(error), "{want}");
+        // Before a later marker the damage is skipped, as Go's
+        // `IgnoreDataCorruptionErrors` does.
+        if aligned {
+            assert_eq!(
+                wal.search_for_end_height(2).unwrap(),
+                Some(height_records(3)),
+                "{want}"
+            );
+        }
+
+        // `decode_all` (repair's view) stops at the same record.
+        let (msgs, good, err) = decode_all(&bytes);
+        assert_eq!(msgs, before, "{want}");
+        assert_eq!(good, prefix.len(), "{want}");
+        assert!(matches!(err, Some(WalError::Corruption(_))), "{want}");
+
+        wal.repair().unwrap();
+        assert_eq!(*disk.lock().unwrap(), prefix, "{want}");
+        assert_eq!(
+            wal.search_for_end_height(1).unwrap(),
+            Some(height_records(2)),
+            "{want}"
+        );
+        // The repaired WAL takes new records.
+        wal.write_sync(&end(2)).unwrap();
+        assert_eq!(wal.search_for_end_height(2).unwrap(), Some(vec![]));
+    }
+}
+
+/// Fewer than eight trailing bytes cannot be a record header for repair.
+#[test]
+fn decode_all_reports_a_torn_header() {
+    let good = encode_all(&[end(0), end(1)]);
+    for extra in 1..8 {
+        let mut bytes = good.clone();
+        bytes.extend(vec![0xab; extra]);
+        let (msgs, n, err) = decode_all(&bytes);
+        assert_eq!(msgs, vec![end(0), end(1)]);
+        assert_eq!(n, good.len());
+        assert_eq!(
+            err,
+            Some(WalError::Corruption(
+                "failed to read length: unexpected EOF".into()
+            ))
+        );
+    }
+    assert_eq!(decode_all(&good), (vec![end(0), end(1)], good.len(), None));
+    assert_eq!(decode_all(&[]), (vec![], 0, None));
+}
+
+/// A failed rotation leaves the WAL unusable (Go panics): every later
+/// write, flush and search is an error, so consensus cannot continue
+/// without a WAL. Nothing written before is lost.
+#[test]
+fn failed_rotation_makes_every_later_operation_fail_and_loses_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wal");
+    let mut wal = FileWal::open_with(&path, t(0), manual(0, 0)).unwrap();
+    let recs = height_records(1);
+    for m in &recs {
+        wal.write(m).unwrap();
+    }
+    // The rotation target exists as a non-empty directory.
+    let obstacle = dir.path().join("wal.000");
+    fs::create_dir(&obstacle).unwrap();
+    fs::write(obstacle.join("keep"), b"x").unwrap();
+
+    let Err(WalError::Io(cause)) = wal.rotate_file() else {
+        panic!("rotation should fail");
+    };
+    assert!(
+        cause.starts_with(&format!("rotate {}: ", path.display())),
+        "{cause}"
+    );
+    let unusable = WalError::Io(format!("WAL group is unusable: {cause}"));
+    assert_eq!(wal.write(&end(1)), Err(unusable.clone()));
+    assert_eq!(wal.write_sync(&end(1)), Err(unusable.clone()));
+    assert_eq!(wal.flush_and_sync(), Err(unusable.clone()));
+    assert_eq!(wal.search_for_end_height(0), Err(unusable.clone()));
+    assert_eq!(wal.rotate_file(), Err(unusable.clone()));
+    assert_eq!(wal.check_head_size_limit(), Err(unusable.clone()));
+    assert_eq!(wal.check_total_size_limit(), Err(unusable));
+    drop(wal);
+    assert_eq!(fs::read(obstacle.join("keep")).unwrap(), b"x");
+
+    // The records buffered before the failure were flushed by the rotation
+    // attempt. After the operator removes the obstacle, a restart finds them.
+    fs::remove_dir_all(&obstacle).unwrap();
+    let mut wal = FileWal::open_with(&path, t(0), manual(0, 0)).unwrap();
+    assert_eq!(wal.search_for_end_height(0).unwrap(), Some(recs));
+    assert_eq!(wal.search_for_end_height(1).unwrap(), None);
+}
+
+/// The size check that the background ticker runs reports a failed
+/// rotation too.
+#[test]
+fn head_size_check_reports_a_failed_rotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wal");
+    let mut wal = FileWal::open_with(&path, t(0), manual(1, 0)).unwrap();
+    fs::create_dir(dir.path().join("wal.000")).unwrap();
+    fs::write(dir.path().join("wal.000").join("keep"), b"x").unwrap();
+    let Err(WalError::Io(e)) = wal.check_head_size_limit() else {
+        panic!("the check should report the failed rotation");
+    };
+    assert!(e.starts_with("WAL group is unusable: rotate "), "{e}");
+    assert!(wal.write_sync(&end(1)).is_err());
+}
+
+/// A WAL that cannot be opened is an error that says why.
+#[test]
+fn open_fails_when_the_directory_or_head_cannot_be_created() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("not-a-directory");
+    fs::write(&file, b"x").unwrap();
+    let Err(WalError::Io(e)) = FileWal::open_with(file.join("wal"), t(0), manual(0, 0)) else {
+        panic!("a file as the WAL directory should fail");
+    };
+    assert!(
+        e.starts_with("failed to ensure WAL directory is in place: "),
+        "{e}"
+    );
+    // The head path is a directory.
+    let head = dir.path().join("cs.wal").join("wal");
+    fs::create_dir_all(&head).unwrap();
+    assert!(matches!(
+        FileWal::open_with(&head, t(0), manual(0, 0)),
+        Err(WalError::Io(_))
+    ));
+    assert_eq!(fs::read(&file).unwrap(), b"x");
+}
+
+/// A rotated file that is missing reads as empty, like Go's `GroupReader`
+/// (and is not created). A rotated file that cannot be read is an I/O
+/// error: the search must not go on as if the file held nothing.
+#[cfg(unix)]
+#[test]
+fn missing_group_file_reads_as_empty_but_unreadable_one_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wal");
+    let mut wal = FileWal::open_with(&path, t(0), manual(1500, 0)).unwrap();
+    let mut stream = vec![end(0)];
+    stream.extend(write_heights(&mut wal, 1, 30));
+    // The current height's records, so that the head exists.
+    for m in height_records(31) {
+        wal.write_sync(&m).unwrap();
+        stream.push(m);
+    }
+    let max = wal.max_index().unwrap();
+    assert!(max >= 3);
+    // The heights whose markers are in wal.001.
+    let victim = dir.path().join("wal.001");
+    let (in_victim, _, _) = decode_all(&fs::read(&victim).unwrap());
+    let heights_in_victim: Vec<i64> = in_victim
+        .iter()
+        .filter_map(|m| match m.msg {
+            WalMessage::EndHeight(h) => Some(h),
+            _ => None,
+        })
+        .collect();
+    assert!(!heights_in_victim.is_empty());
+    let last_in_victim = *heights_in_victim.last().unwrap();
+
+    fs::remove_file(&victim).unwrap();
+    let files = names(dir.path());
+    for &h in &heights_in_victim {
+        assert_eq!(wal.search_for_end_height(h).unwrap(), None, "{h}");
+    }
+    // Later heights are found and replay as before.
+    for h in last_in_victim + 1..=30 {
+        assert_eq!(
+            wal.search_for_end_height(h).unwrap(),
+            after(&stream, h),
+            "{h}"
+        );
+    }
+    assert_eq!(names(dir.path()), files);
+
+    // A directory in the file's place opens but cannot be read.
+    fs::create_dir(&victim).unwrap();
+    for &h in &heights_in_victim {
+        assert!(
+            matches!(wal.search_for_end_height(h), Err(WalError::Io(_))),
+            "{h}"
+        );
+    }
+    // Searches that stop in a newer file do not touch it.
+    assert_eq!(wal.search_for_end_height(30).unwrap(), after(&stream, 30));
+}
+
+/// Repair rewrites the head only. Damage in a rotated file after the
+/// searched marker is still reported after a repair, so the node does not
+/// start from a silently shortened replay.
+#[test]
+fn repair_does_not_touch_rotated_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wal");
+    let mut wal = FileWal::open_with(&path, t(0), manual(1500, 0)).unwrap();
+    write_heights(&mut wal, 1, 30);
+    for m in height_records(31) {
+        wal.write_sync(&m).unwrap();
+    }
+    let max = wal.max_index().unwrap();
+    assert!(max >= 3);
+    let rotated = dir.path().join("wal.001");
+    let mut bytes = fs::read(&rotated).unwrap();
+    // The first marker in wal.001, then damage the last record of the file.
+    let (msgs, _, _) = decode_all(&bytes);
+    let first = msgs
+        .iter()
+        .find_map(|m| match m.msg {
+            WalMessage::EndHeight(h) => Some(h),
+            _ => None,
+        })
+        .unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&rotated, &bytes).unwrap();
+    let head = fs::read(&path).unwrap();
+
+    let before = wal.search_for_end_height(first).unwrap_err();
+    assert!(matches!(before, WalError::Corruption(_)), "{before:?}");
+    wal.repair().unwrap();
+    assert_eq!(fs::read(&rotated).unwrap(), bytes);
+    assert_eq!(fs::read(&path).unwrap(), head);
+    assert_eq!(fs::read(dir.path().join("wal.CORRUPTED")).unwrap(), head);
+    assert_eq!(wal.search_for_end_height(first).unwrap_err(), before);
+    assert_eq!(wal.max_index().unwrap(), max);
+}
+
+/// Pruning skips an index whose file is gone and never removes the head.
+#[test]
+fn group_total_size_limit_skips_a_missing_file() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in [0, 2, 3, 4, 5] {
+        fs::write(dir.path().join(format!("wal.{i:03}")), [0u8; 100]).unwrap();
+    }
+    fs::write(dir.path().join("wal"), [0u8; 50]).unwrap();
+    let mut g = Group::open(dir.path().join("wal"), &manual(0, 200)).unwrap();
+    assert_eq!(g.read_group_info().unwrap(), info(0, 6, 550, 50));
+    // Four indexes per check: 0 removed, 1 missing, 2 and 3 removed.
+    g.check_total_size_limit();
+    assert_eq!(names(dir.path()), ["wal", "wal.004", "wal.005"]);
+    g.check_total_size_limit();
+    assert_eq!(names(dir.path()), ["wal", "wal.005"]);
+    // Below the limit: nothing more is removed.
+    g.check_total_size_limit();
+    assert_eq!(names(dir.path()), ["wal", "wal.005"]);
+}
