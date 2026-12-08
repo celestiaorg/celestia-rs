@@ -245,6 +245,9 @@ jobs:
           - { target: blob_tx, features: blob }
           - { target: gojson, features: json }
           - { target: snapshot_restore, features: store }
+          - { target: share_proof_queries, features: queries }
+          - { target: bridge_proofs, features: queries }
+          - { target: fibre_upload, features: fibre-upload }
           - { target: ibc_proof, features: ibc }
           - { target: ibc_msgs, features: ibc }
           - { target: ibc_solomachine, features: ibc }
