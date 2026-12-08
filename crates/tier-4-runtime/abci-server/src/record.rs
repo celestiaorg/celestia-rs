@@ -282,4 +282,248 @@ mod tests {
         assert!(parse(&[0, 0]).is_err());
         assert!(parse(&[0, 0, 0, 0, 7, 0, 0, 0, 0]).is_err());
     }
+
+    fn rec(conn: u32, dir: Direction, bytes: Vec<u8>) -> Record {
+        Record { conn, dir, bytes }
+    }
+
+    fn echo_request(message: &str) -> Vec<u8> {
+        Request {
+            value: Some(request::Value::Echo(RequestEcho {
+                message: message.into(),
+            })),
+        }
+        .encode_to_vec()
+    }
+
+    fn echo_response(message: &str) -> Vec<u8> {
+        Response {
+            value: Some(response::Value::Echo(ResponseEcho {
+                message: message.into(),
+            })),
+        }
+        .encode_to_vec()
+    }
+
+    fn echoed(response: &Response) -> &str {
+        match &response.value {
+            Some(response::Value::Echo(e)) => &e.message,
+            other => panic!("not an echo response: {other:?}"),
+        }
+    }
+
+    /// Replaces the one occurrence of `marker` in `bytes` with bytes of the
+    /// same length that are not UTF-8.
+    fn corrupt_marker(mut bytes: Vec<u8>, marker: &str) -> Vec<u8> {
+        let at = bytes
+            .windows(marker.len())
+            .position(|w| w == marker.as_bytes())
+            .expect("marker present");
+        for b in &mut bytes[at..at + marker.len()] {
+            *b = 0xff;
+        }
+        bytes
+    }
+
+    #[test]
+    fn parse_errors_name_the_damage() {
+        let message = |data: &[u8]| parse(data).unwrap_err().to_string();
+        assert_eq!(message(&[0; 8]), "truncated record header");
+        assert_eq!(message(&[0, 0, 0, 0, 2, 0, 0, 0, 0]), "bad direction byte");
+        assert_eq!(
+            message(&[0, 0, 0, 0, 1, 2, 0, 0, 0, 0xaa]),
+            "truncated record body"
+        );
+        // A good record followed by a torn one: nothing is returned.
+        let mut wire = rec(7, Direction::Response, vec![1, 2, 3]).encode();
+        wire.extend_from_slice(&[0, 0, 0]);
+        assert_eq!(message(&wire), "truncated record header");
+        // An empty recording and an empty record body are both valid.
+        assert_eq!(parse(&[]).unwrap(), vec![]);
+        let empty = rec(u32::MAX, Direction::Request, vec![]);
+        assert_eq!(parse(&empty.encode()).unwrap(), vec![empty]);
+    }
+
+    #[test]
+    fn responses_pair_with_requests_in_order_per_connection() -> io::Result<()> {
+        // Two pipelined requests on connection 0, interleaved with
+        // connection 1; one request is never answered.
+        let recs = vec![
+            rec(0, Direction::Request, echo_request("a")),
+            rec(0, Direction::Request, echo_request("b")),
+            rec(1, Direction::Request, echo_request("c")),
+            rec(1, Direction::Response, echo_response("C")),
+            rec(0, Direction::Response, echo_response("A")),
+            rec(1, Direction::Request, echo_request("unanswered")),
+            rec(0, Direction::Response, echo_response("B")),
+        ];
+        let ex = exchanges(&recs)?;
+        let got: Vec<(u32, &str)> = ex.iter().map(|e| (e.conn, echoed(&e.response))).collect();
+        // Global request order, each with its own connection's n-th response.
+        assert_eq!(got, vec![(0, "A"), (0, "B"), (1, "C")]);
+        Ok(())
+    }
+
+    #[test]
+    fn unpaired_or_undecodable_records_are_errors() {
+        let error = exchanges(&[rec(3, Direction::Response, echo_response("x"))]).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "response without request on conn 3");
+        // A response on another connection does not consume the request.
+        let error = exchanges(&[
+            rec(0, Direction::Request, echo_request("a")),
+            rec(1, Direction::Response, echo_response("x")),
+        ])
+        .unwrap_err();
+        assert_eq!(error.to_string(), "response without request on conn 1");
+        // More responses than requests on one connection.
+        let error = exchanges(&[
+            rec(0, Direction::Request, echo_request("a")),
+            rec(0, Direction::Response, echo_response("A")),
+            rec(0, Direction::Response, echo_response("again")),
+        ])
+        .unwrap_err();
+        assert_eq!(error.to_string(), "response without request on conn 0");
+        for dir in [Direction::Request, Direction::Response] {
+            let error = exchanges(&[
+                rec(0, Direction::Request, echo_request("a")),
+                rec(0, dir, vec![0xff, 0xff]),
+            ])
+            .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{dir:?}");
+        }
+    }
+
+    #[test]
+    fn sanitize_logs_repairs_only_log_and_info_strings() {
+        use celestia_core_proto::abci::{
+            ExecTxResult, ResponseCheckTx, ResponseException, ResponseFinalizeBlock,
+        };
+        let tx_result = |log: &str, info: &str| ExecTxResult {
+            code: 5,
+            data: vec![0xff, 0xfe],
+            log: log.into(),
+            info: info.into(),
+            gas_wanted: 1000,
+            gas_used: 900,
+            codespace: "sdk".into(),
+            ..Default::default()
+        };
+        let cases = [
+            Response {
+                value: Some(response::Value::CheckTx(ResponseCheckTx {
+                    code: 5,
+                    data: vec![0xff, 0xfe],
+                    log: "LOGMARK".into(),
+                    info: "info".into(),
+                    gas_wanted: 1000,
+                    gas_used: 900,
+                    codespace: "sdk".into(),
+                    ..Default::default()
+                })),
+            },
+            Response {
+                value: Some(response::Value::FinalizeBlock(ResponseFinalizeBlock {
+                    tx_results: vec![tx_result("fine", ""), tx_result("log", "LOGMARK")],
+                    app_hash: vec![0xff; 32],
+                    ..Default::default()
+                })),
+            },
+            Response {
+                value: Some(response::Value::Exception(ResponseException {
+                    error: "LOGMARK".into(),
+                })),
+            },
+        ];
+        for good in cases {
+            let wire = good.encode_to_vec();
+            // Valid responses come back byte for byte.
+            assert_eq!(sanitize_logs(&wire), wire);
+            let raw = corrupt_marker(wire, "LOGMARK");
+            let fixed = Response::decode(sanitize_logs(&raw).as_slice()).unwrap();
+            // Only the damaged string differs: each bad byte became U+FFFD.
+            let mut want = good.clone();
+            let replaced = "\u{fffd}".repeat("LOGMARK".len());
+            match want.value.as_mut().unwrap() {
+                response::Value::CheckTx(r) => r.log = replaced,
+                response::Value::FinalizeBlock(r) => r.tx_results[1].info = replaced,
+                response::Value::Exception(r) => r.error = replaced,
+                other => panic!("unexpected {other:?}"),
+            }
+            assert_eq!(fixed, want);
+            // `exchanges` does not need the repair: the decoder keeps string
+            // bytes as Go wrote them, so the recorded bytes survive.
+            let ex = exchanges(&[
+                rec(0, Direction::Request, echo_request("a")),
+                rec(0, Direction::Response, raw.clone()),
+            ])
+            .unwrap();
+            assert_ne!(ex[0].response, want);
+            assert_eq!(ex[0].response.encode_to_vec(), raw);
+        }
+    }
+
+    #[test]
+    fn sanitize_logs_does_not_touch_other_strings_or_malformed_input() {
+        use celestia_core_proto::abci::ResponseCheckTx;
+        // Invalid UTF-8 in a string that is not a log or info field stays
+        // as recorded.
+        let wire = Response {
+            value: Some(response::Value::CheckTx(ResponseCheckTx {
+                log: "log".into(),
+                codespace: "LOGMARK".into(),
+                ..Default::default()
+            })),
+        }
+        .encode_to_vec();
+        let raw = corrupt_marker(wire, "LOGMARK");
+        assert_eq!(sanitize_logs(&raw), raw);
+        // Input that is not a protobuf message is returned unchanged:
+        // a truncated varint, a length past the end, an unknown wire type,
+        // truncated fixed-width fields, and a varint longer than ten bytes.
+        let mut long_varint = vec![0x08];
+        long_varint.extend_from_slice(&[0x80; 10]);
+        long_varint.push(1);
+        for bad in [
+            vec![0x80],
+            vec![0x0a, 0x05, b'a'],
+            vec![0x0b, 0x00],
+            vec![0x09, 1, 2, 3],
+            vec![0x0d, 1, 2],
+            vec![0x4a, 0x02, 0x1a, 0x09],
+            long_varint,
+        ] {
+            assert_eq!(sanitize_logs(&bad), bad, "{bad:?}");
+        }
+        // Unknown fields of every wire type survive, in order.
+        let mut mixed = vec![0x08, 0x96, 0x01]; // field 1, varint 150
+        mixed.extend_from_slice(&[0x11, 1, 2, 3, 4, 5, 6, 7, 8]); // field 2, fixed64
+        mixed.extend_from_slice(&[0x1d, 9, 8, 7, 6]); // field 3, fixed32
+        mixed.extend_from_slice(&[0x22, 0x02, 0xff, 0xfe]); // field 4, bytes
+        assert_eq!(sanitize_logs(&mixed), mixed);
+    }
+
+    #[test]
+    fn sanitize_logs_keeps_unknown_fields_next_to_a_repaired_log() {
+        // A CheckTx response (field 9) with unknown fixed32, fixed64 and
+        // varint fields around a log (field 3) that is not UTF-8.
+        let unknown_before = [0xf5, 0x01, 1, 2, 3, 4]; // field 30, fixed32
+        let unknown_after = [
+            0xf9, 0x01, 1, 2, 3, 4, 5, 6, 7, 8, // field 31, fixed64
+            0x80, 0x02, 0x96, 0x01, // field 32, varint 150
+        ];
+        let message = |log: &[u8]| {
+            let mut inner = unknown_before.to_vec();
+            inner.extend_from_slice(&[0x1a, u8::try_from(log.len()).unwrap()]);
+            inner.extend_from_slice(log);
+            inner.extend_from_slice(&unknown_after);
+            let mut outer = vec![0x4a, u8::try_from(inner.len()).unwrap()];
+            outer.extend_from_slice(&inner);
+            outer
+        };
+        assert_eq!(
+            sanitize_logs(&message(&[b'a', 0xff, b'b'])),
+            message("a\u{fffd}b".as_bytes())
+        );
+    }
 }
