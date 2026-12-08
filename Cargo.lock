@@ -6927,6 +6927,7 @@ dependencies = [
  "iavl",
  "kvdb",
  "multistore",
+ "proptest",
  "prost 0.13.5",
  "tempfile",
  "tracing",

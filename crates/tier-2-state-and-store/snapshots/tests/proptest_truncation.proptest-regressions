@@ -1,0 +1,2 @@
+# Seeds for failure cases proptest has generated in the past.
+cc 2687d061cd3d1df81576fcc6057539e8aa306c35dc390fe75e5f2d996e07560b # writes = [], cut = Err(1), chunk_size = 4: the last trailer byte is missing
