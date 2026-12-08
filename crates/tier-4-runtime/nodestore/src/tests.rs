@@ -2469,3 +2469,115 @@ fn prune_states_refuses_bad_ranges_and_deletes_nothing() {
     }
     ss.load_consensus_params(4).unwrap();
 }
+
+/// The commit info sent to the app names each validator of the previous
+/// height with its vote. A commit that does not line up with that
+/// validator set is an error, not a shifted list: the app pays rewards
+/// and slashes downtime from it.
+#[test]
+fn commit_info_must_line_up_with_the_validator_set() {
+    let (_node, _, (state, two)) = blocks_one_and_two();
+    let vals = &state.last_validators;
+    let flag = |f: u8| i32::from(f);
+
+    let info = execution::build_last_commit_info(&two, vals, 1).unwrap();
+    assert_eq!(info.round, 0);
+    let got: Vec<(Vec<u8>, i64, i32)> = info
+        .votes
+        .iter()
+        .map(|v| {
+            let val = v.validator.as_ref().unwrap();
+            (val.address.clone(), val.power, v.block_id_flag)
+        })
+        .collect();
+    let want: Vec<(Vec<u8>, i64, i32)> = vals
+        .validators
+        .iter()
+        .map(|v| {
+            (
+                v.address.clone(),
+                v.voting_power,
+                flag(BLOCK_ID_FLAG_COMMIT),
+            )
+        })
+        .collect();
+    assert_eq!(got, want);
+
+    // The first block has no last commit to report.
+    assert_eq!(
+        execution::build_last_commit_info(&two, vals, 2).unwrap(),
+        abci::CommitInfo::default()
+    );
+    let mut none = two.clone();
+    none.last_commit = None;
+    assert_eq!(
+        execution::build_last_commit_info(&none, vals, 1)
+            .unwrap_err()
+            .to_string(),
+        "nil LastCommit"
+    );
+    let mut short = two.clone();
+    short.last_commit.as_mut().unwrap().signatures.pop();
+    assert_eq!(
+        execution::build_last_commit_info(&short, vals, 1)
+            .unwrap_err()
+            .to_string(),
+        "commit size (1) doesn't match validator set length (2) at height 2"
+    );
+
+    // The extended form, for PrepareProposal.
+    let abci_params = state.consensus_params.abci;
+    let ec = two.last_commit.as_ref().unwrap().wrapped_extended_commit();
+    let build = |ec: &ExtendedCommit, initial: i64, params: &ctypes::params::AbciParams| {
+        execution::build_extended_commit_info(ec, vals, initial, params).map_err(|e| e.to_string())
+    };
+    let info = build(&ec, 1, &abci_params).unwrap();
+    assert_eq!(info.votes.len(), 2);
+    for (vote, val) in info.votes.iter().zip(&vals.validators) {
+        assert_eq!(vote.validator.as_ref().unwrap().address, val.address);
+        assert_eq!(vote.block_id_flag, flag(BLOCK_ID_FLAG_COMMIT));
+        assert!(vote.vote_extension.is_empty() && vote.extension_signature.is_empty());
+    }
+    assert_eq!(
+        build(&ec, 2, &abci_params).unwrap(),
+        abci::ExtendedCommitInfo::default()
+    );
+
+    let mut short = ec.clone();
+    short.extended_signatures.pop();
+    assert_eq!(
+        build(&short, 1, &abci_params).unwrap_err(),
+        "extended commit size (1) does not match validator set length (2) at height 1"
+    );
+    let mut swapped = ec.clone();
+    swapped.extended_signatures.swap(0, 1);
+    assert_eq!(
+        build(&swapped, 1, &abci_params).unwrap_err(),
+        "validator address of extended commit signature in position 0 does not match the corresponding validator's at height 1"
+    );
+    // An absent signature has no address to compare.
+    let mut absent = ec.clone();
+    absent.extended_signatures[0] = ctypes::ExtendedCommitSig::absent();
+    let info = build(&absent, 1, &abci_params).unwrap();
+    assert_eq!(
+        info.votes[0].validator.as_ref().unwrap().address,
+        vals.validators[0].address
+    );
+    assert_ne!(info.votes[0].block_id_flag, flag(BLOCK_ID_FLAG_COMMIT));
+
+    // Vote extension data must be there exactly when extensions are on.
+    let mut extra = ec.clone();
+    extra.extended_signatures[0].extension = b"extension".to_vec();
+    let err = build(&extra, 1, &abci_params).unwrap_err();
+    assert!(
+        err.starts_with("commit at height 1 has problems with vote extension data; err "),
+        "{err}"
+    );
+    let mut enabled = abci_params;
+    enabled.vote_extensions_enable_height = 1;
+    let err = build(&ec, 1, &enabled).unwrap_err();
+    assert!(
+        err.starts_with("commit at height 1 has problems with vote extension data; err "),
+        "{err}"
+    );
+}
