@@ -170,6 +170,8 @@ jobs:
           bash scripts/bench/checkpoints-test.sh
           shellcheck -x -S warning scripts/vmexec/*.sh scripts/vmexec/vmexec
           bash scripts/vmexec/test.sh
+          shellcheck -x scripts/fuzz/*.sh
+          bash scripts/fuzz/test.sh
       - name: Mixed devnet crash-boundary checks
         run: python3 -m unittest discover -s conformance/devnet/tests -v
       - name: gRPC limit evidence integrity

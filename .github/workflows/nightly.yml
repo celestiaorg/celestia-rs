@@ -8,6 +8,9 @@ on:
       soak_secs:
         description: "Soak duration in seconds (conformance/devnet/soak.sh)"
         default: "1800"
+      fuzz_seconds:
+        description: "Seconds of fuzzing for each cargo-fuzz target (scripts/fuzz/run-all.sh)"
+        default: "60"
 
 env:
   CARGO_TERM_COLOR: always
@@ -205,52 +208,16 @@ jobs:
 
   # Crash-only libFuzzer targets (fuzz/, cargo-fuzz on nightly Rust): panics,
   # stack overflows, OOM (> 2 GB) and timeouts from untrusted input.
+  #
+  # This is a short smoke run of every target, in one job: one build with
+  # all features, then each target for `fuzz_seconds` (60 s) on its seeds
+  # and its kept corpus. The long runs are on demand, on a cloud VM
+  # (scripts/fuzz/README.md).
   cargo-fuzz:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { target: txdecode, features: "" }
-          - { target: amino, features: "" }
-          - { target: square, features: "" }
-          - { target: shares_parse, features: "" }
-          - { target: abci_frame, features: abci }
-          - { target: p2p_handshake, features: net }
-          - { target: consensus_peers, features: validator }
-          - { target: consensus_recovery, features: validator }
-          - { target: privval_signer, features: validator }
-          - { target: mconn_recv, features: net }
-          - { target: mempool_cat, features: mempool }
-          - { target: statesync_queue, features: ssync }
-          - { target: p2p_msgs, features: net }
-          - { target: blocksync_peers, features: sync }
-          - { target: propagation_parts, features: sync }
-          - { target: consensus_votes, features: sync }
-          - { target: light_json, features: rpc }
-          - { target: light_verify, features: comet }
-          - { target: evidence, features: comet }
-          - { target: evidence_pool, features: evpool }
-          - { target: consensus_reactor, features: gossip }
-          - { target: propagation_reactor, features: recovery }
-          - { target: hyperlane_zk, features: hyperlane }
-          - { target: rpc_request, features: rpc }
-          - { target: rest_gateway, features: rest }
-          - { target: fibre_inputs, features: fibre }
-          - { target: leopard, features: "" }
-          - { target: nmt, features: trees }
-          - { target: iavl_proofs, features: trees }
-          - { target: pex_addrbook, features: pex }
-          - { target: blob_tx, features: blob }
-          - { target: gojson, features: json }
-          - { target: snapshot_restore, features: store }
-          - { target: share_proof_queries, features: queries }
-          - { target: bridge_proofs, features: queries }
-          - { target: fibre_upload, features: fibre-upload }
-          - { target: ibc_proof, features: ibc }
-          - { target: ibc_msgs, features: ibc }
-          - { target: ibc_solomachine, features: ibc }
+    timeout-minutes: 90
+    env:
+      FUZZ_SECONDS: ${{ inputs.fuzz_seconds || '60' }}
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@nightly
@@ -262,48 +229,32 @@ jobs:
       # The run suffix makes each save immutable; the prefix restores the latest.
       - uses: actions/cache/restore@v6
         with:
-          path: fuzz/corpus-cache/${{ matrix.target }}
-          key: fuzz-corpus-v1-${{ runner.os }}-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: fuzz-corpus-v1-${{ runner.os }}-${{ matrix.target }}-
-      - name: Fuzz ${{ matrix.target }}
+          path: fuzz/corpus-cache
+          key: fuzz-corpus-v2-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-v2-${{ runner.os }}-
+      - name: Build all targets and fuzz each one
         run: |
-          features=""
-          if [ -n "${{ matrix.features }}" ]; then features="--features ${{ matrix.features }}"; fi
-          mkdir -p fuzz/corpus/${{ matrix.target }}
-          mkdir -p fuzz/corpus-cache/${{ matrix.target }} ${{ runner.temp }}/fuzz-metrics
-          rustc -Vv > ${{ runner.temp }}/fuzz-metrics/toolchain.txt
-          cargo fuzz --version >> ${{ runner.temp }}/fuzz-metrics/toolchain.txt
-          # Capture failure status even through tee; do not turn a crash green.
-          set +e
-          cargo fuzz run --sanitizer none $features ${{ matrix.target }} \
-            fuzz/corpus-cache/${{ matrix.target }} fuzz/corpus/${{ matrix.target }} -- \
-            -max_total_time=600 -rss_limit_mb=2048 -timeout=30 -print_final_stats=1 \
-            2>&1 | tee ${{ runner.temp }}/fuzz-metrics/fuzz.log
-          rc=${PIPESTATUS[0]}
-          echo "$rc" > ${{ runner.temp }}/fuzz-metrics/exit-code
-          exit "$rc"
-      - name: Record fuzz evidence
-        if: always()
-        run: >-
-          python3 scripts/quality/fuzz_stats.py '${{ matrix.target }}'
-          --out ${{ runner.temp }}/fuzz-metrics --corpus fuzz/corpus-cache/${{ matrix.target }}
-          --budget-seconds 600
+          mkdir -p ${{ runner.temp }}/fuzz-out
+          rustc +nightly -Vv > ${{ runner.temp }}/fuzz-out/toolchain.txt
+          cargo fuzz --version >> ${{ runner.temp }}/fuzz-out/toolchain.txt
+          # A failed target fails the step: the script exits with status 1.
+          scripts/fuzz/run-all.sh --out ${{ runner.temp }}/fuzz-out --corpus fuzz/corpus-cache
       - if: always()
-        run: test ! -f ${{ runner.temp }}/fuzz-metrics/metrics.md || cat ${{ runner.temp }}/fuzz-metrics/metrics.md >> "$GITHUB_STEP_SUMMARY"
+        run: test ! -f ${{ runner.temp }}/fuzz-out/summary.md || cat ${{ runner.temp }}/fuzz-out/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/cache/save@v6
         if: success()
         with:
-          path: fuzz/corpus-cache/${{ matrix.target }}
-          key: fuzz-corpus-v1-${{ runner.os }}-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: fuzz/corpus-cache
+          key: fuzz-corpus-v2-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+      # Logs, metrics and crash inputs of every target (not the corpus: it
+      # is in the cache, and a crash input is enough to reproduce).
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: cargo-fuzz-${{ matrix.target }}
+          name: cargo-fuzz
           path: |
-            ${{ runner.temp }}/fuzz-metrics
-            fuzz/artifacts
+            ${{ runner.temp }}/fuzz-out
             fuzz/Cargo.lock
-            fuzz/corpus-cache/${{ matrix.target }}
           retention-days: 30
 
   coverage:
