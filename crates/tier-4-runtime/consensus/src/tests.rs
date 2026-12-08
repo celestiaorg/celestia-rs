@@ -1083,3 +1083,36 @@ fn a_peer_cannot_claim_two_majorities_in_one_vote_set() {
     assert!(set.bit_array_by_block_id(&block_id(&b)).is_none());
     assert_eq!(set.all_votes().len(), 1);
 }
+
+/// A peer's round-step message must name a height the chain can have, with
+/// a last-commit round that fits it (`NewRoundStepMessage.ValidateHeight`).
+#[test]
+fn round_step_heights_from_peers_are_checked_against_the_initial_height() {
+    use crate::reactor::validate_height;
+    let initial = 10;
+    assert_eq!(validate_height(10, -1, initial), Ok(()));
+    assert_eq!(validate_height(11, 0, initial), Ok(()));
+    assert_eq!(validate_height(i64::MAX, i32::MAX, initial), Ok(()));
+    for height in [9, 0, -1, i64::MIN] {
+        assert_eq!(
+            validate_height(height, -1, initial),
+            Err(format!(
+                "invalid Height {height} (lower than initial height 10)"
+            ))
+        );
+    }
+    for last_commit_round in [0, 1, -2] {
+        assert_eq!(
+            validate_height(10, last_commit_round, initial),
+            Err(format!(
+                "invalid LastCommitRound {last_commit_round} (must be -1 for initial height 10)"
+            ))
+        );
+    }
+    for last_commit_round in [-1, -2, i32::MIN] {
+        assert_eq!(
+            validate_height(11, last_commit_round, initial),
+            Err("LastCommitRound can only be negative for initial height 10".into())
+        );
+    }
+}
