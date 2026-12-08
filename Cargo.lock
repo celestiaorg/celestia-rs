@@ -3784,6 +3784,7 @@ version = "0.0.1"
 dependencies = [
  "hex",
  "iavl",
+ "proptest",
  "serde",
  "serde_json",
 ]
