@@ -29,6 +29,7 @@ prost-types = "0.13"
 rocksdb = ["kvdb/rocksdb"]
 
 [dev-dependencies]
+proptest = "1"
 anyhow.workspace = true
 tempfile = "3"
 hex = "0.4"

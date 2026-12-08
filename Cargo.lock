@@ -3328,6 +3328,7 @@ dependencies = [
  "hex",
  "iavl",
  "ics23",
+ "proptest",
  "prost 0.13.5",
  "serde",
  "serde_json",
@@ -4824,6 +4825,7 @@ dependencies = [
  "kvdb",
  "kvstore",
  "merkle",
+ "proptest",
  "prost 0.13.5",
  "prost-types 0.13.5",
  "serde",
@@ -4951,6 +4953,7 @@ version = "0.0.1"
 dependencies = [
  "hash",
  "hex",
+ "proptest",
  "serde",
  "serde_json",
 ]
