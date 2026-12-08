@@ -53,6 +53,10 @@ mempool = { path = "../crates/tier-4-runtime/mempool", optional = true }
 crypto = { path = "../crates/tier-0-primitives/crypto", optional = true }
 nodestore = { path = "../crates/tier-4-runtime/nodestore", optional = true }
 sdk = { path = "../crates/tier-3-app-modules/sdk", optional = true }
+x-blob = { path = "../crates/tier-3-app-modules/x/blob", optional = true }
+merkle = { path = "../crates/tier-0-primitives/merkle", optional = true }
+gojson = { path = "../crates/tier-0-primitives/gojson", optional = true }
+serde = { version = "1", optional = true }
 x-hyperlane = { path = "../crates/tier-3-app-modules/x/hyperlane", optional = true }
 x-warp = { path = "../crates/tier-3-app-modules/x/warp", optional = true }
 x-zkism = { path = "../crates/tier-3-app-modules/x/zkism", optional = true }
@@ -85,12 +89,16 @@ sync = ["dep:blocksync", "dep:propagation", "dep:consensus", "dep:celestia-core-
 # The state store without RocksDB (in-memory backends).
 store = ["dep:hash", "dep:kvdb", "dep:multistore", "dep:snapshots", "dep:flate2"]
 # IBC modules (no app, no RocksDB).
-ibc = ["dep:multistore", "dep:gostr", "dep:x-ibc", "dep:ics23", "dep:x-transfer", "dep:x-icahost", "dep:x-packetforward", "dep:pbjson-types"]
+ibc = ["dep:multistore", "dep:gostr", "dep:x-ibc", "dep:ics23", "dep:x-transfer", "dep:x-icahost", "dep:x-packetforward", "dep:pbjson-types", "dep:crypto"]
 # Fibre server and client inputs.
 fibre = ["dep:fibre-server", "dep:x-fibre"]
 # The REST gateway and the module query handlers (builds the app, without
 # RocksDB).
 rest = ["dep:api-server", "dep:grpc-query", "dep:sdk", "dep:serde_json"]
+# Blob transaction validation (MsgPayForBlobs against its blobs).
+blob = ["dep:sdk", "dep:x-blob", "dep:merkle"]
+# The Go encoding/json port, with serde_json as a second opinion.
+json = ["dep:gojson", "dep:serde_json", "dep:serde"]
 
 [workspace]
 
@@ -273,6 +281,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "blob_tx"
+path = "fuzz_targets/blob_tx.rs"
+required-features = ["blob"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gojson"
+path = "fuzz_targets/gojson.rs"
+required-features = ["json"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "rpc_request"
 path = "fuzz_targets/rpc_request.rs"
 required-features = ["rpc"]
@@ -298,6 +322,14 @@ bench = false
 [[bin]]
 name = "ibc_proof"
 path = "fuzz_targets/ibc_proof.rs"
+required-features = ["ibc"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ibc_solomachine"
+path = "fuzz_targets/ibc_solomachine.rs"
 required-features = ["ibc"]
 test = false
 doc = false

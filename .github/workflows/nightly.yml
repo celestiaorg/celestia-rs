@@ -236,9 +236,12 @@ jobs:
           - { target: rest_gateway, features: rest }
           - { target: fibre_inputs, features: fibre }
           - { target: leopard, features: "" }
+          - { target: blob_tx, features: blob }
+          - { target: gojson, features: json }
           - { target: snapshot_restore, features: store }
           - { target: ibc_proof, features: ibc }
           - { target: ibc_msgs, features: ibc }
+          - { target: ibc_solomachine, features: ibc }
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@nightly

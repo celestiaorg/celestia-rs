@@ -964,9 +964,12 @@ needs.
 | `rest_gateway` | `rest` | the public REST gateway: route matching, path variables, query string and JSON body to the protobuf request, the protobuf response to JSON. The backend is the case's response bytes, a gRPC error, or the real module query handler over an empty state. Asserts that the gateway calls the backend at most once and that the reply is JSON with an HTTP status |
 | `fibre_inputs` | `fibre` | Fibre TLS identity certificates (as a server presents them, and built here then verified), `UploadShardRequest` bytes through the raw-bytes row and proof limits, the payment promise and the shard shape checks. Asserts that a certificate verifies for no other validator key or chain, that a certificate built here verifies inside its window only, and that the raw-bytes limits agree with the decoded message |
 | `leopard` | | Leopard Reed-Solomon encode, erase and reconstruct with every shard count; SIMD kernels against the scalar one |
+| `blob_tx` | `blob` | blob transaction validation (`ValidateBlobTx`, run by `CheckTx`, `PrepareProposal` and `ProcessProposal`): raw transactions through the app's decoder, and generated transactions of 1 to 4 blobs with real share commitments. Asserts that an accepted `BlobTx` is canonical and that the v9 parser agrees, that a transaction that passes with the commitment check passes without it and carries the commitments `create_commitment` computes, that the gas matches the share count of the real share splitter, and that a generated transaction with one changed commitment bit, blob byte, size, namespace, share version or signer, or with a blob removed, is refused |
+| `gojson` | `json` | the Go `encoding/json` port behind amino JSON, IBC packet data and key files: the validity scanner, the tree builder, the first-value scanner, nesting up to 12 000 levels, base64. Asserts that the scanner accepts what serde_json accepts (valid UTF-8, no surrogate escapes, fewer than 100 levels) with the same strings, keys and literals, that a written tree parses to the same tree, that nesting stops at exactly 10 000 levels, and that base64 text and bytes round-trip |
 | `snapshot_restore` | `store` | state-sync snapshot restore: chunk metadata, zlib stream and trailer, item stream, IAVL import |
 | `ibc_proof` | `ibc` | IBC ICS-23 proof verification with relayer-chosen proof bytes, proof specs, root, path and value; proofs of a generated two-level store |
 | `ibc_msgs` | `ibc` | IBC message `ValidateBasic`, 07-tendermint and solo machine client messages and client states, ICS-20 and ICS-27 packet data, packet-forward memos, the Go-JSON helpers |
+| `ibc_solomachine` | `ibc` | the 06-solomachine light client: headers, misbehaviour, membership proofs and client recovery from the input, and messages signed here with ed25519, secp256k1 and 2-of-3 multisig keys. Asserts that the signed messages verify, that a header or proof that verified does not verify again on the state it produced, that an accepted proof moves the sequence by one, and that a message with one changed field (sequence, timestamp, diversifier, key, path, value, data, one signature bit) is refused |
 
 ```bash
 rustup toolchain install nightly --profile minimal && cargo install cargo-fuzz
@@ -1064,6 +1067,9 @@ libFuzzer's `cov` and `ft` counters: comparable only for the same target.
 | `snapshot_restore` | 25 min | 0.47 M (313) | 3 087 / 10 843 | still growing slowly at the end (3 008 edges after 5 min, 3 074 after 19 min); slow because each input is restored two or three times and the real snapshots are 14 to 64 KB inflated | clean |
 | `ibc_proof` | 20 min | 19.6 M (16 339) | 2 733 / 8 349 | still growing slowly at the end (2 563 edges after 3 min, 2 644 after 11 min) | clean |
 | `ibc_msgs` | 20 min | 19.0 M (15 820) | 10 063 / 24 164 | still growing at the end (9 029 edges after 2 min, 9 911 after 15 min) | findings 128 and 129 in the first two minutes, fixed; then clean |
+| `ibc_solomachine` | 20 min | 1.40 M (1 168) | 3 173 / 10 324 | still growing at the end (2 782 edges after 2 min, 2 926 after 9 min, 3 151 after 15 min) | clean |
+| `blob_tx` | 20 min | 30.3 M (25 188) | 2 503 / 7 635 | flat at the end (2 444 edges after 5 min, 2 502 after 17 min) | clean |
+| `gojson` | 20 min | 9.28 M (7 727) | 1 770 / 8 784 | edges nearly flat (1 731 after 5 min, 1 750 after 9 min), features still growing; no difference from serde_json found | clean |
 
 ### Findings (2026-10-15)
 
