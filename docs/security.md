@@ -1103,6 +1103,71 @@ one continued from the corpus of its run above, on one core:
 `rest_gateway` gained the most (15 453 to 19 404 edges): it was not at a
 plateau after one hour. The other four gained 1% to 3%.
 
+### Run of all targets, 170 minutes each (2026-12-08)
+
+All 39 targets ran at the same time on one VM (n2-standard-32, 32 vCPUs
+for 39 processes and their threads, so the executions per second are
+lower than in the one-core runs above). Each target ran for 10 200 s
+with `--sanitizer none` and the nightly flags, and started from the
+checked-in seeds only. The tree was `main` at 857a4735 with #946 and
+#950 (without #952, the clock change of `mempool_cat`).
+
+Result: no crash, no failed assertion, no timeout and no out-of-memory
+stop in any target. The peak RSS was 28 to 96 MB.
+
+The last column shows if a target still found new code at the end: the
+edges it found after half of its executions.
+
+| Target | Executions (per second) | Edges / features | Edges gained in the second half of the executions |
+|---|---|---|---|
+| `abci_frame` | 64.4 M (6 316) | 3 859 / 25 562 | +14 edges (0.4%) |
+| `amino` | 116.2 M (11 393) | 2 397 / 10 912 | +8 edges (0.3%) |
+| `blob_tx` | 149.3 M (14 635) | 2 575 / 8 055 | +8 edges (0.3%) |
+| `blocksync_peers` | 6.1 M (597) | 6 785 / 32 493 | +45 edges (0.7%) |
+| `bridge_proofs` | 1.7 M (166) | 772 / 2 442 | flat |
+| `consensus_peers` | 99 087 (10) | 7 496 / 34 076 | +133 edges (1.8%) |
+| `consensus_reactor` | 4.6 M (450) | 10 846 / 40 148 | +159 edges (1.5%) |
+| `consensus_recovery` | 101 494 (10) | 6 979 / 36 030 | +22 edges (0.3%) |
+| `consensus_votes` | 765 923 (75) | 2 316 / 10 850 | +32 edges (1.4%) |
+| `evidence` | 89.6 M (8 780) | 5 054 / 16 405 | +22 edges (0.4%) |
+| `evidence_pool` | 306 639 (30) | 3 743 / 21 795 | +283 edges (7.6%) |
+| `fibre_inputs` | 231.1 M (22 654) | 3 707 / 10 103 | +43 edges (1.2%) |
+| `fibre_upload` | 278 645 (27) | 7 322 / 18 052 | +52 edges (0.7%) |
+| `gojson` | 29.4 M (2 884) | 1 793 / 9 028 | +36 edges (2.0%) |
+| `hyperlane_zk` | 20.7 M (2 031) | 4 094 / 11 381 | +17 edges (0.4%) |
+| `iavl_proofs` | 86.8 M (8 505) | 2 266 / 8 824 | +18 edges (0.8%) |
+| `ibc_msgs` | 40.4 M (3 962) | 10 431 / 25 945 | +352 edges (3.4%) |
+| `ibc_proof` | 93.4 M (9 161) | 2 775 / 9 066 | +1 edges (0.0%) |
+| `ibc_solomachine` | 6.5 M (633) | 3 131 / 10 586 | +114 edges (3.6%) |
+| `leopard` | 5.3 M (519) | 550 / 2 246 | flat |
+| `light_json` | 354.1 M (34 709) | 1 564 / 6 585 | +8 edges (0.5%) |
+| `light_verify` | 9.6 M (937) | 4 990 / 18 198 | +30 edges (0.6%) |
+| `mconn_recv` | 24.0 M (2 351) | 1 537 / 5 065 | flat |
+| `mempool_cat` | 24.0 M (2 354) | 3 503 / 17 882 | +7 edges (0.2%) |
+| `nmt` | 107.3 M (10 516) | 577 / 1 709 | flat |
+| `p2p_handshake` | 18.5 M (1 811) | 962 / 1 556 | flat |
+| `p2p_msgs` | 371.0 M (36 370) | 6 820 / 23 294 | +444 edges (6.5%) |
+| `pex_addrbook` | 1.2 M (121) | 2 320 / 15 677 | +10 edges (0.4%) |
+| `privval_signer` | 448 785 (44) | 3 944 / 16 465 | +76 edges (1.9%) |
+| `propagation_parts` | 1.6 M (159) | 790 / 2 646 | flat |
+| `propagation_reactor` | 755 277 (74) | 5 366 / 31 463 | +87 edges (1.6%) |
+| `rest_gateway` | 71.1 M (6 969) | 20 545 / 30 704 | +3443 edges (16.8%) |
+| `rpc_request` | 29.0 M (2 846) | 1 791 / 7 413 | +58 edges (3.2%) |
+| `share_proof_queries` | 38.7 M (3 791) | 2 932 / 13 732 | +19 edges (0.6%) |
+| `shares_parse` | 853.7 M (83 688) | 277 / 633 | flat |
+| `snapshot_restore` | 1.4 M (134) | 3 155 / 11 582 | +25 edges (0.8%) |
+| `square` | 56.4 M (5 526) | 910 / 2 971 | +46 edges (5.1%) |
+| `statesync_queue` | 2.2 M (215) | 1 753 / 8 616 | +47 edges (2.7%) |
+| `txdecode` | 95.5 M (9 365) | 2 210 / 8 570 | +14 edges (0.6%) |
+
+Not at a plateau after 170 minutes: `rest_gateway` (17% of its edges
+came in the second half), `evidence_pool`, `p2p_msgs`, `square`,
+`ibc_solomachine`, `ibc_msgs` and `rpc_request` (3% to 8%). The
+nightly jobs keep their corpus between runs, so these targets continue
+from where the last night stopped. Flat: `bridge_proofs`, `leopard`,
+`mconn_recv`, `nmt`, `p2p_handshake`, `propagation_parts` and
+`shares_parse`.
+
 ### Findings (2026-10-15)
 
 Fixed (each pinned by a test; consensus-relevant ones also by

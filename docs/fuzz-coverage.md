@@ -646,6 +646,12 @@ reason:
   NMT code is in `app::inclusion_proof` and `square`
   (`share_proof_queries`, `bridge_proofs`, `square`).
 
+Longest run. All 39 targets ran for 170 minutes each on 2026-12-08 with
+no failure (`docs/security.md`, "Run of all targets"). After that time
+`rest_gateway` still found much new code (17% of its edges in the second
+half of its executions), and six more targets found 3% to 8%. Seven
+targets were flat.
+
 Nightly cost. Each target is one job of the `cargo-fuzz` matrix in
 `.github/workflows/nightly.yml`: 600 s of fuzzing plus the build. In the
 nightly run of 2026-12-08 (10 targets) a job took 14 to 16 minutes, so
@@ -654,10 +660,10 @@ about 590 runner-minutes for each night, if the new jobs take the same
 time; the jobs of the targets with the most dependencies (`rest_gateway`,
 `fibre_upload`, the reactor targets) will take longer to build. The jobs
 run in parallel, so the nightly workflow does not take longer. If the
-cost is too high, the targets that reached a plateau in the first
-minutes are the first to remove or to run less often: `nmt` (no user in
-the node), `propagation_parts` (its code is also reached by
-`propagation_reactor`), `leopard`, `bridge_proofs`, `statesync_queue`.
+cost is too high, the targets that were flat in the 170-minute run are the first to remove
+or to run less often: `nmt` (no user in the node), `propagation_parts`
+(its code is also reached by `propagation_reactor`), `leopard` and
+`bridge_proofs`.
 
 Throughput limits. Six targets run a real validator, reactor or signer
 and execute fewer than 1 000 inputs per second, because the instrumented
