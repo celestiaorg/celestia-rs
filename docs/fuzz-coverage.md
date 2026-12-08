@@ -530,6 +530,155 @@ F1.3: error reachability, uncovered branches and panic paths still need evidence
   enrolled on a token the signer owns (first Go success in a local
   `hyperlane` run, seed 4243, after this report).
 
+## cargo-fuzz targets outside the differential fuzzer (2026-12-08)
+
+The differential fuzzer above compares transaction execution with Go. The
+cargo-fuzz targets in `fuzz/` cover untrusted input that it does not
+reach: peer messages, proofs, client requests and files. On 2026-12-08
+the number of targets went from 10 to 39 (the list, the inputs and
+the assertions of each target are in `docs/security.md`, "Crash-only
+fuzzing"; the measured runs are in its "Runs (2026-12-08)" table).
+
+A low figure in the table does not always mean a shallow target. Several
+files hold stateless checks and store-bound handlers together; the
+targets reach the stateless part only. Example: `x/hyperlane/src/ism.rs`
+is at 30%, and every function of its signature and metadata checks is at
+100%; the other 70% are the keeper's handlers.
+
+How the numbers below were measured: each target ran for 15 to 40 minutes
+on one core with the checked-in seeds (`--sanitizer none`, the nightly
+flags). The corpus of that run then went through
+`cargo +nightly fuzz coverage --sanitizer none`, and `llvm-cov report`
+gave the line coverage of the files that the target is for. The figures
+are for one corpus of one run: they show which code a target reaches, not
+how well the code is tested. Targets that run work on other threads
+(`propagation_reactor`, `consensus_reactor`, `privval_signer`) give
+slightly different figures from run to run.
+
+| target | files (under `crates/`) | lines | line cover |
+|---|---|---:|---:|
+| `leopard` | `leopard/src/{lib,kernel}.rs` | 614 | 94.6% |
+| `gojson` | `gojson/src/lib.rs` | 527 | 98.5% |
+| `nmt` | `nmt/src/*.rs` | 768 | 86.7% |
+| `iavl_proofs` | `ics23-proofs/src/lib.rs` | 222 | 83.8% |
+| `iavl_proofs` | `iavl/src/{lib,mutate}.rs` | 1 155 | 63.9% |
+| `snapshot_restore` | `snapshots/src/lib.rs` | 904 | 35.8% |
+| `blob_tx` | `x/blob/src/lib.rs`, `txdecode/src/wrappers.rs`, `square/src/commitment.rs` | 771 | 62.5% |
+| `ibc_proof` | `x/ibc/src/commitment.rs`, `ics23` 0.12 (`api`, `verify`, `ops`, `host_functions`) | 900 | 81.9% |
+| `ibc_msgs` | `x/ibc/src/gojson.rs`, `x/ibc/src/lightclients/light.rs`, `x/packetforward/src/memo.rs` | 1 145 | 80.7% |
+| `ibc_msgs` | `x/ibc/src/msgs.rs`, `x/ibc/src/lightclients/tendermint.rs`, `x/transfer/src/relay.rs`, `x/icahost/src/host.rs` | 4 250 | 15.7% |
+| `ibc_solomachine` | `x/ibc/src/lightclients/solomachine.rs` | 350 | 92.6% |
+| `hyperlane_zk` | `x/hyperlane/src/{ism,util}.rs`, `x/zkism/src/{groth16,msgs}.rs` | 1 702 | 48.9% |
+| `evidence` | `ctypes/src/evidence.rs`, `evidence/src/verify.rs` | 620 | 85.6% |
+| `evidence_pool` | `evidence/src/{pool,reactor}.rs` | 595 | 67.4% |
+| `light_verify` | `light/src/{client,detector,verifier,store,provider}.rs`, `ctypes/src/{light,validation}.rs` | 1 824 | 74.8% |
+| `blocksync_peers` | `blocksync/src/{pool,reactor,msgs}.rs` | 1 593 | 54.4% |
+| `propagation_parts` | `propagation/src/{erasure,gf8,types}.rs` | 862 | 44.2% |
+| `propagation_reactor` | `propagation/src/*.rs` | 2 390 | 75.3% |
+| `consensus_votes` | `consensus/src/{vote_set,height_vote_set}.rs` | 548 | 62.0% |
+| `consensus_peers` | `consensus/src/{state,vote_set,height_vote_set,types}.rs` | 2 460 | 62.9% |
+| `consensus_recovery` | `consensus/src/{state,wal}.rs` | 2 310 | 57.4% |
+| `consensus_reactor` | `consensus/src/{reactor,peer_state}.rs` | 1 033 | 85.0% |
+| `privval_signer` | `privval/src/remote.rs` | 478 | 85.8% |
+| `mempool_cat` | `mempool/src/cat/*.rs` | 2 107 | 63.6% |
+| `statesync_queue` | `statesync/src/{chunks,snapshots}.rs` | 426 | 67.6% |
+| `pex_addrbook` | `p2p/src/pex/{addrbook,gotime}.rs` | 768 | 73.7% |
+| `rest_gateway` | `api-server/src/rest.rs` | 387 | 87.9% |
+| `rest_gateway` | `grpc-query/src/*.rs` | 5 086 | 50.4% |
+| `fibre_inputs` | `fibre-server/src/{tlsid,codec}.rs` | 803 | 79.6% |
+| `share_proof_queries` | `app/src/inclusion_proof.rs` | 640 | 47.2% |
+| `bridge_proofs` | `app/src/inclusion_proof.rs` | 640 | 52.7% |
+| `fibre_upload` | `fibre-server/src/{service,server,verify}.rs` | 1 132 | 65.9% |
+| `fibre_upload` | `fibre-server/src/store.rs`, `fibre-server/src/store/*.rs` | 1 000 | 46.4% |
+
+What the coverage runs changed. The first runs showed 0% to 2% for four
+files that take peer or relayer input and had only decode-level targets.
+A target was then written for each:
+
+| file | lines | before | after | target |
+|---|---:|---:|---:|---|
+| `propagation/src/reactor.rs` | 1 310 | 0.0% | 71.8% | `propagation_reactor` |
+| `consensus/src/reactor.rs` | 700 | 0.0% | 80.6% | `consensus_reactor` |
+| `consensus/src/peer_state.rs` | 333 | 0.0% | 94.3% | `consensus_reactor` |
+| `evidence/src/pool.rs` | 393 | 0.0% | 73.8% | `evidence_pool` |
+| `x/ibc/src/lightclients/solomachine.rs` | 350 | 2.0% | 92.6% | `ibc_solomachine` |
+
+Code with untrusted input that these targets do not reach, with the
+reason:
+
+- `statesync/src/{syncer,reactor,stateprovider}.rs` (991 lines, 0%). The
+  syncer runs chunk fetchers on threads with sleeps of 100 ms and real
+  timeouts, so one run takes more than 100 ms; a target needs a clock
+  that the harness can move. The reactor only passes messages to the
+  syncer or the app.
+- `p2p/src/pex/reactor.rs` (437 lines, 2.5%) and the reactors'
+  `stop_peer_for_error` paths need a running switch. `pex_addrbook`
+  follows the `PexAddrs` path by hand.
+- `consensus/src/gossip.rs`, `consensus/src/service.rs` (239 lines) and
+  the consensus thread that joins reactor and state machine: the two
+  halves have targets (`consensus_reactor`, `consensus_peers`), the join
+  has none.
+- `blocksync/src/reactor.rs` (786 lines, 33%): `blocksync_peers` reaches
+  the code that takes peer input (`receive_bytes` 82%, `respond_to_peer`
+  72%, `try_sync_one` 61%). Not reached: `run_sync` and `sync_loop`, the
+  timed loop that calls them, the switch adapter, and
+  `blocksync/src/lookahead.rs` (15%).
+- `mempool_cat`: the time limits of the pool and of the seen-transaction
+  tracker read the system clock, which the target does not move. (The
+  request timeouts use the runtime's clock; the target moves that one
+  since #952, which took the line cover from 60.0% to 63.6%.)
+- `fibre-server/src/transport.rs` (423 lines, 9%): `fibre_upload` calls
+  the upload and download handlers of a real server, not its gRPC and
+  TLS transport. The store's maintenance code (pruning by time) is not
+  reached either, because the target's clock does not move.
+- Stateful message handlers (`x/ibc/src/{channel,connection,upgrade}.rs`,
+  `x/warp`, `x/hyperlane/src/{core,post_dispatch}.rs`, ...): the
+  differential fuzzer above executes them against Go; the cargo-fuzz
+  targets stop at stateless validation.
+- `snapshots/src/lib.rs` at 36%: the rest is snapshot creation, which
+  takes no untrusted input.
+- gRPC framing is tonic's; `rest_gateway` and `rpc_request` start after
+  it.
+- The erasure codec of block propagation for large blocks
+  (`propagation/src/erasure.rs` uses `reed-solomon-simd` above 256
+  shards, that is from 129 original parts): `propagation_parts` reaches
+  it since #965, with proposals of 129 to 200 parts (`erasure.rs` 60.9%
+  to 76.2%; in `reed-solomon-simd` the AVX2 engine 96% and the decoder
+  82%). Not reached: its SSSE3 and non-SIMD engines, which need a CPU
+  without AVX2. `propagation_reactor` makes at most three parts.
+  `leopard` is for this repository's own codec, not this one.
+- `nmt` (8-byte namespaces) has no user in the node. The node's 29-byte
+  NMT code is in `app::inclusion_proof` and `square`
+  (`share_proof_queries`, `bridge_proofs`, `square`).
+
+Longest run. All 39 targets ran for 170 minutes each on 2026-12-08 with
+no failure (`docs/security.md`, "Run of all targets"). After that time
+`rest_gateway` still found much new code (17% of its edges in the second
+half of its executions), and six more targets found 3% to 8%. Seven
+targets were flat.
+
+Nightly cost. Each target is one job of the `cargo-fuzz` matrix in
+`.github/workflows/nightly.yml`: 600 s of fuzzing plus the build. In the
+nightly run of 2026-12-08 (10 targets) a job took 14 to 16 minutes, so
+that run used about 150 runner-minutes. With 39 targets the matrix uses
+about 590 runner-minutes for each night, if the new jobs take the same
+time; the jobs of the targets with the most dependencies (`rest_gateway`,
+`fibre_upload`, the reactor targets) will take longer to build. The jobs
+run in parallel, so the nightly workflow does not take longer. If the
+cost is too high, the targets that were flat in the 170-minute run are the first to remove
+or to run less often: `nmt` (no user in the node), `leopard` and `bridge_proofs`.
+(`propagation_parts` was flat too, but since #965 it is the only target
+for the large-block erasure codec.)
+
+Throughput limits. Six targets run a real validator, reactor or signer
+and execute fewer than 1 000 inputs per second, because the instrumented
+ed25519 code signs and verifies in every run: `consensus_peers` (22/s),
+`consensus_recovery` (26/s), `privval_signer` (80/s), `evidence_pool`
+(93/s), `pex_addrbook` (190 to 630/s), `propagation_reactor` (250/s). A
+nightly job of 600 s gives them 13 000 to 380 000 executions. Their
+inputs are short scripts, so one execution does much work, but they need
+more nights than the byte-level targets to reach a plateau.
+
 ## Status against the F1.3 exit
 
 Not met yet: the per-type outcome table exists and every handler module
