@@ -1089,6 +1089,20 @@ libFuzzer's `cov` and `ft` counters: comparable only for the same target.
 | `blob_tx` | 20 min | 30.3 M (25 188) | 2 503 / 7 635 | flat at the end (2 444 edges after 5 min, 2 502 after 17 min) | clean |
 | `gojson` | 20 min | 9.28 M (7 727) | 1 770 / 8 784 | edges nearly flat (1 731 after 5 min, 1 750 after 9 min), features still growing; no difference from serde_json found | clean |
 
+Longer runs of the targets that still found new edges at the end. Each
+one continued from the corpus of its run above, on one core:
+
+| Target | More time | Executions (per second) | Edges / features at the end | Result |
+|---|---|---|---|---|
+| `snapshot_restore` | 45 min | 0.77 M (284) | 3 122 / 11 374 | clean |
+| `ibc_msgs` | 40 min | 16.4 M (6 850) | 10 358 / 25 892 | clean |
+| `ibc_proof` | 30 min | 21.9 M (12 170) | 2 753 / 8 527 | clean |
+| `rest_gateway` | 40 min | 29.2 M (12 152) | 19 404 / 27 853 | clean |
+| `blocksync_peers` | 30 min | 2.88 M (1 600) | 6 790 / 32 229 | clean |
+
+`rest_gateway` gained the most (15 453 to 19 404 edges): it was not at a
+plateau after one hour. The other four gained 1% to 3%.
+
 ### Findings (2026-10-15)
 
 Fixed (each pinned by a test; consensus-relevant ones also by
