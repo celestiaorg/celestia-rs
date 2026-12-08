@@ -560,3 +560,298 @@ fn consensus_message_wire_round_trip() {
         assert_eq!(ConsensusMessage::decode(&m.encode()).unwrap(), m);
     }
 }
+
+// ---------------------------------------------------------------------
+// Reactor messages from peers
+
+fn valid_block_id() -> BlockId {
+    block_id(b"some-block-hash-0000000000000000")
+}
+
+fn first_part() -> ctypes::Part {
+    let block = ctypes::Block::make(
+        1,
+        ctypes::Data::default(),
+        Some(ctypes::Commit::default()),
+        Vec::new(),
+    );
+    let parts = block.make_part_set(ctypes::BLOCK_PART_SIZE_BYTES).unwrap();
+    parts.get_part(0).unwrap()
+}
+
+/// Every reactor message a peer can send that `ValidateBasic` must refuse,
+/// with Go's reason. The reactor disconnects the sender on any of them.
+#[test]
+fn invalid_reactor_messages_are_refused_like_go() {
+    use ctypes::commit::MAX_VOTES_COUNT;
+    use ctypes::part_set::MAX_BLOCK_PARTS_COUNT;
+    let bid = valid_block_id();
+    let mut bad_id = bid.clone();
+    bad_id.hash.pop();
+    let header = |total: u32| PartSetHeader {
+        total,
+        hash: hash::sha256(b"parts").to_vec(),
+    };
+    let step = |height, round, last_commit_round| ConsensusMessage::NewRoundStep {
+        height,
+        round,
+        step: RoundStep::Prevote,
+        seconds_since_start_time: 1,
+        last_commit_round,
+    };
+    let valid_block = |height, round, total: u32, bits: usize| ConsensusMessage::NewValidBlock {
+        height,
+        round,
+        block_part_set_header: header(total),
+        block_parts: BitArray::new(bits),
+        is_commit: false,
+    };
+    let pol = |height, proposal_pol_round, bits: usize| ConsensusMessage::ProposalPol {
+        height,
+        proposal_pol_round,
+        proposal_pol: BitArray::new(bits),
+    };
+    let has_vote = |height, round, vote_type, index| ConsensusMessage::HasVote {
+        height,
+        round,
+        vote_type,
+        index,
+    };
+    let maj23 = |height, round, vote_type, block_id: &BlockId| ConsensusMessage::VoteSetMaj23 {
+        height,
+        round,
+        vote_type,
+        block_id: block_id.clone(),
+    };
+    let bits =
+        |height, vote_type, block_id: &BlockId, votes: usize| ConsensusMessage::VoteSetBits {
+            height,
+            round: 0,
+            vote_type,
+            block_id: block_id.clone(),
+            votes: BitArray::new(votes),
+        };
+    let part = |height, round| ConsensusMessage::BlockPart {
+        height,
+        round,
+        part: first_part(),
+    };
+    let too_many_parts = MAX_BLOCK_PARTS_COUNT + 1;
+
+    let good = [
+        step(0, 0, -1),
+        step(i64::MAX, i32::MAX, i32::MAX),
+        valid_block(1, 0, 3, 3),
+        valid_block(1, 0, MAX_BLOCK_PARTS_COUNT, MAX_BLOCK_PARTS_COUNT as usize),
+        pol(1, 0, 1),
+        pol(1, 0, MAX_VOTES_COUNT),
+        has_vote(1, 0, PREVOTE_TYPE, 0),
+        has_vote(1, 0, PRECOMMIT_TYPE, i32::MAX),
+        maj23(1, 0, PRECOMMIT_TYPE, &bid),
+        maj23(1, 0, PREVOTE_TYPE, &BlockId::default()),
+        bits(1, PREVOTE_TYPE, &bid, 0),
+        bits(1, PRECOMMIT_TYPE, &bid, MAX_VOTES_COUNT),
+        part(1, 0),
+    ];
+    for (i, msg) in good.into_iter().enumerate() {
+        assert_eq!(msg.validate_basic(), Ok(()), "valid message {i}");
+        // What is valid survives the wire unchanged.
+        assert!(
+            ConsensusMessage::decode(&msg.encode()) == Ok(msg),
+            "valid message {i} changed on the wire"
+        );
+    }
+
+    let bad: Vec<(ConsensusMessage, String)> = vec![
+        (step(-1, 0, 0), "negative Height".into()),
+        (step(1, -1, 0), "negative Round".into()),
+        (
+            step(1, 0, -2),
+            "invalid LastCommitRound (cannot be < -1)".into(),
+        ),
+        (valid_block(-1, 0, 3, 3), "negative Height".into()),
+        (valid_block(1, -1, 3, 3), "negative Round".into()),
+        (valid_block(1, 0, 3, 0), "empty blockParts".into()),
+        (
+            valid_block(1, 0, 3, 4),
+            "blockParts bit array size 4 not equal to BlockPartSetHeader.Total 3".into(),
+        ),
+        (
+            valid_block(1, 0, too_many_parts, too_many_parts as usize),
+            // The header's own limit is checked first.
+            format!(
+                "wrong BlockPartSetHeader: total {too_many_parts} exceeds MaxBlockPartsCount {MAX_BLOCK_PARTS_COUNT}"
+            ),
+        ),
+        (part(-1, 0), "negative Height".into()),
+        (part(1, -1), "negative Round".into()),
+        (pol(-1, 0, 1), "negative Height".into()),
+        (pol(1, -1, 1), "negative ProposalPOLRound".into()),
+        (pol(1, 0, 0), "empty ProposalPOL bit array".into()),
+        (
+            pol(1, 0, MAX_VOTES_COUNT + 1),
+            format!(
+                "proposalPOL bit array is too big: {}, max: {MAX_VOTES_COUNT}",
+                MAX_VOTES_COUNT + 1
+            ),
+        ),
+        (has_vote(-1, 0, PREVOTE_TYPE, 0), "negative Height".into()),
+        (has_vote(1, -1, PREVOTE_TYPE, 0), "negative Round".into()),
+        (has_vote(1, 0, 0, 0), "invalid Type".into()),
+        (
+            has_vote(1, 0, ctypes::vote::PROPOSAL_TYPE, 0),
+            "invalid Type".into(),
+        ),
+        (has_vote(1, 0, PREVOTE_TYPE, -1), "negative Index".into()),
+        (maj23(-1, 0, PREVOTE_TYPE, &bid), "negative Height".into()),
+        (maj23(1, -1, PREVOTE_TYPE, &bid), "negative Round".into()),
+        (maj23(1, 0, 3, &bid), "invalid Type".into()),
+        (bits(-1, PREVOTE_TYPE, &bid, 1), "negative Height".into()),
+        (bits(1, 0, &bid, 1), "invalid Type".into()),
+        (
+            bits(1, PREVOTE_TYPE, &bid, MAX_VOTES_COUNT + 1),
+            format!(
+                "votes bit array is too big: {}, max: {MAX_VOTES_COUNT}",
+                MAX_VOTES_COUNT + 1
+            ),
+        ),
+    ];
+    for (i, (msg, want)) in bad.into_iter().enumerate() {
+        assert_eq!(msg.validate_basic(), Err(want), "invalid message {i}");
+    }
+    // A block ID or part set header of the wrong shape.
+    for msg in [
+        maj23(1, 0, PREVOTE_TYPE, &bad_id),
+        bits(1, PREVOTE_TYPE, &bad_id, 1),
+    ] {
+        let error = msg.validate_basic().unwrap_err();
+        assert!(error.starts_with("wrong BlockID: "), "{error}");
+    }
+    let mut short_hash = valid_block(1, 0, 3, 3);
+    if let ConsensusMessage::NewValidBlock {
+        block_part_set_header,
+        ..
+    } = &mut short_hash
+    {
+        block_part_set_header.hash.pop();
+    }
+    let error = short_hash.validate_basic().unwrap_err();
+    assert!(error.starts_with("wrong BlockPartSetHeader: "), "{error}");
+    // A vote is checked with the vote's own rules.
+    let (vs, keys) = val_set(1, 1);
+    let mut vote = signed_vote(&vs, &keys, 0, PREVOTE_TYPE, 1, 0, &[]);
+    assert_eq!(
+        ConsensusMessage::Vote(vote.clone()).validate_basic(),
+        Ok(())
+    );
+    vote.validator_index = -1;
+    assert!(ConsensusMessage::Vote(vote).validate_basic().is_err());
+}
+
+/// Bytes from a peer that are not a reactor message, or that carry a
+/// bit array whose size does not match its contents, do not decode.
+#[test]
+fn undecodable_reactor_messages_are_refused() {
+    use ctypes::proto::consensus as pbc;
+    use ctypes::proto::libs::bits as pbbits;
+    use pbc::message::Sum;
+    use prost::Message as _;
+    let decode =
+        |sum: Sum| ConsensusMessage::decode(&pbc::Message { sum: Some(sum) }.encode_to_vec());
+    let lying_bits = |bits: i64, elems: usize| pbbits::BitArray {
+        bits,
+        elems: vec![0; elems],
+    };
+
+    assert_eq!(ConsensusMessage::decode(&[]), Err("nil message".into()));
+    for step in [0, 9, u32::MAX] {
+        assert_eq!(
+            decode(Sum::NewRoundStep(pbc::NewRoundStep {
+                height: 1,
+                round: 0,
+                step,
+                seconds_since_start_time: 0,
+                last_commit_round: -1,
+            })),
+            Err("invalid Step".into()),
+            "{step}"
+        );
+    }
+    assert_eq!(
+        decode(Sum::Proposal(pbc::Proposal { proposal: None })),
+        Err("nil proposal".into())
+    );
+    assert_eq!(
+        decode(Sum::BlockPart(pbc::BlockPart {
+            height: 1,
+            round: 0,
+            part: None,
+        })),
+        Err("nil part".into())
+    );
+    assert_eq!(
+        decode(Sum::Vote(pbc::Vote { vote: None })),
+        Err("nil vote".into())
+    );
+
+    // A bit array that claims more (or fewer, or a negative number of) bits
+    // than it carries cannot make the node allocate or index by the claim.
+    for (bits, elems, reason) in [
+        (
+            65,
+            1,
+            "mismatch between specified number of bits 65, and number of elements 1, expected 2 elements",
+        ),
+        (
+            i64::MAX,
+            1,
+            "mismatch between specified number of bits 9223372036854775807, and number of elements 1, expected 144115188075855872 elements",
+        ),
+        (
+            0,
+            1,
+            "mismatch between specified number of bits 0, and number of elements 1, expected 0 elements",
+        ),
+        (-1, 0, "negative bits"),
+    ] {
+        assert_eq!(
+            decode(Sum::NewValidBlock(pbc::NewValidBlock {
+                height: 1,
+                round: 0,
+                block_part_set_header: None,
+                block_parts: Some(lying_bits(bits, elems)),
+                is_commit: false,
+            })),
+            Err(format!("validating BlockParts: {reason}"))
+        );
+        assert_eq!(
+            decode(Sum::ProposalPol(pbc::ProposalPol {
+                height: 1,
+                proposal_pol_round: 0,
+                proposal_pol: Some(lying_bits(bits, elems)),
+            })),
+            Err(format!("validating ProposalPOL: {reason}"))
+        );
+        assert_eq!(
+            decode(Sum::VoteSetBits(pbc::VoteSetBits {
+                height: 1,
+                round: 0,
+                r#type: PREVOTE_TYPE,
+                block_id: None,
+                votes: Some(lying_bits(bits, elems)),
+            })),
+            Err(format!("validating Votes: {reason}"))
+        );
+    }
+
+    // Garbage and truncated messages.
+    assert!(ConsensusMessage::decode(&[0xff, 0xff, 0xff]).is_err());
+    let wire = ConsensusMessage::HasVote {
+        height: 5,
+        round: 1,
+        vote_type: PREVOTE_TYPE,
+        index: 3,
+    }
+    .encode();
+    assert!(ConsensusMessage::decode(&wire[..wire.len() - 1]).is_err());
+}
