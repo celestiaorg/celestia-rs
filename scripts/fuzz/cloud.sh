@@ -89,6 +89,7 @@ case $cmd in
     trap 'rc=$?; if ((rc != 0 && created)); then echo "cloud.sh: start failed, deleting $name" >&2; remove_vm "$name"; fi' EXIT
     "$vmexec" create "$name" --purpose fuzz --machine-type "$machine" --boot-gb 100 \
       --hours "$(fuzz_vm_hours "$minutes")" --gcs
+    # shellcheck disable=SC2034
     created=1
     "$vmexec" ship "$name" --repo "$repo"
     # Installs the build tools and rustup; `--version` in place of a build.
@@ -103,6 +104,8 @@ case $cmd in
   status)
     name_arg "${1:-}"
     "$vmexec" job "$1" status fuzz
+    # This script runs on the VM.
+    # shellcheck disable=SC2016
     "$vmexec" exec "$1" -- 'if [ -f /root/fuzz-out/finished ]; then echo "finished, exit status $(cat /root/fuzz-out/finished)"; elif [ -f /root/fuzz-out/started ]; then echo "fuzzing since $(date -u -d @"$(cat /root/fuzz-out/started)" +%H:%M) UTC"; else echo "installing the toolchain or getting the corpora"; fi; find /root/fuzz-out -path "*/artifacts/*" -type f 2>/dev/null | head -20'
     ;;
   collect)
