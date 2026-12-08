@@ -82,15 +82,17 @@ case $cmd in
     shift
     parse "$@"
     estimate
-    # A start that fails does not leave a VM behind. The trap reads
+    # Never touch a VM that is there already.
+    existing=$("$gcloud" compute instances list --project "$project" --filter="name=$name" --format='value(name)' 2>/dev/null || true)
+    [[ -z $existing ]] || die "a VM named $name exists already; delete it first or use another name"
+    # A start that fails does not leave a VM behind, also if `create` fails
+    # after it made the instance (the agent did not answer). The trap reads
     # `created` and `name` when it runs.
     # shellcheck disable=SC2034
-    created=0
+    created=1
     trap 'rc=$?; if ((rc != 0 && created)); then echo "cloud.sh: start failed, deleting $name" >&2; remove_vm "$name"; fi' EXIT
     "$vmexec" create "$name" --purpose fuzz --machine-type "$machine" --boot-gb 100 \
       --hours "$(fuzz_vm_hours "$minutes")" --gcs
-    # shellcheck disable=SC2034
-    created=1
     "$vmexec" ship "$name" --repo "$repo"
     # Installs the build tools and rustup; `--version` in place of a build.
     "$vmexec" build "$name" -- --version

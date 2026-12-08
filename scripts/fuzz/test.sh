@@ -106,6 +106,18 @@ check "crash: the other target still ran" grep -q '^| `square` | ok ' "$t/o2/sum
 refute "an incomplete run fails" run --only txdecode --out "$t/o3"
 check "incomplete: summary says FAILED" grep -q '^| `txdecode` | FAILED ' "$t/o3/summary.md"
 
+# An output directory that is used again: old metrics must not make a failed
+# target look good, also if the metrics script itself fails.
+check "first run into a directory" run --only square --out "$t/o7"
+cp "$t/bin/square" "$t/bin/square.good"
+cp "$t/bin/amino" "$t/bin/square"
+mkdir -p "$t/nopython"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$t/nopython/python3"
+chmod +x "$t/nopython/python3"
+refute "old metrics do not hide a crash" env PATH="$t/nopython:$PATH" FUZZ_BIN_DIR="$t/bin" "$here/run-all.sh" --no-build --only square --out "$t/o7" --corpus "$t/corpus"
+check "the crash is in the summary" grep -q '^| `square` | FAILED ' "$t/o7/summary.md"
+cp "$t/bin/square.good" "$t/bin/square"
+
 refute "unknown target" run --only no_such_target --out "$t/o4"
 refute "seconds 0" run --only square --seconds 0 --out "$t/o4"
 refute "unknown argument" run --frobnicate
@@ -139,7 +151,10 @@ FAKE
 cat >"$t/gcloud" <<'FAKE'
 #!/usr/bin/env bash
 echo "gcloud $*" >>"$FAKE_LOG"
-case "$*" in *describe*) date -u -d '2 hours ago' +%FT%TZ ;; esac
+case "$*" in
+  *describe*) date -u -d '2 hours ago' +%FT%TZ ;;
+  *list*) [[ -z ${FAKE_EXISTS:-} ]] || echo "$FAKE_EXISTS" ;;
+esac
 FAKE
 chmod +x "$t/vmexec" "$t/gsutil" "$t/gcloud"
 export FAKE_LOG=$t/calls FUZZ_VMEXEC=$t/vmexec FUZZ_GSUTIL=$t/gsutil FUZZ_GCLOUD=$t/gcloud
@@ -155,8 +170,9 @@ refute "collect refuses a bad name" cloud collect 'x;y'
 eq "a refused call reaches no tool" "" "$(cat "$FAKE_LOG")"
 
 check "start" cloud start "$vm" --minutes 10 --repo /some/repo
-eq "start: create" "vmexec create $vm --purpose fuzz --machine-type n2-standard-32 --boot-gb 100 --hours 2 --gcs" "$(sed -n 1p "$FAKE_LOG")"
-eq "start: ship" "vmexec ship $vm --repo /some/repo" "$(sed -n 2p "$FAKE_LOG")"
+eq "start: create" "vmexec create $vm --purpose fuzz --machine-type n2-standard-32 --boot-gb 100 --hours 2 --gcs" "$(sed -n 2p "$FAKE_LOG")"
+eq "start: ship" "vmexec ship $vm --repo /some/repo" "$(sed -n 3p "$FAKE_LOG")"
+check "start: looks for the name first" grep -q "^gcloud compute instances list .*--filter=name=$vm " <<<"$(sed -n 1p "$FAKE_LOG")"
 check "start: the job runs each target for 600 s" grep -q "^vmexec job $vm start fuzz .*/scripts/fuzz/vm-run.sh 600$" "$FAKE_LOG"
 refute "start: a good start deletes nothing" grep -q "delete" "$FAKE_LOG"
 
@@ -165,8 +181,13 @@ FAKE_FAIL=ship refute "start fails if ship fails" cloud start "$vm"
 check "start: a failed start deletes the VM" grep -q "^vmexec delete $vm$" "$FAKE_LOG"
 check "start: and its transfer files" grep -q "^gsutil -q rm -r gs://fibreda-celestia-rs-genesis/vmexec/$vm/$" "$FAKE_LOG"
 : >"$FAKE_LOG"
+# `vmexec create` can fail after the instance exists (its agent does not
+# answer): the VM must go too.
 FAKE_FAIL=create refute "start fails if create fails" cloud start "$vm"
-refute "start: nothing to delete if the VM was not made" grep -q "delete" "$FAKE_LOG"
+check "start: a failed create deletes the VM" grep -q "^vmexec delete $vm$" "$FAKE_LOG"
+: >"$FAKE_LOG"
+FAKE_EXISTS=$vm refute "start refuses a name that is in use" cloud start "$vm"
+refute "start: a VM that was there before is not touched" grep -q "^vmexec" "$FAKE_LOG"
 
 : >"$FAKE_LOG"
 out=$(cloud delete "$vm")

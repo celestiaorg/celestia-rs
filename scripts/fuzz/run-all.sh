@@ -65,6 +65,8 @@ fi
 run_one() {
   local t=$1 dir=$out/$1 rc=0
   mkdir -p "$dir/artifacts" "$corpus/$t" "$root/fuzz/corpus/$t"
+  # Nothing of an earlier run in this directory counts for this run.
+  rm -f "$dir/metrics.json" "$dir/metrics.md" "$dir/fuzz.log" "$dir/exit-code"
   "$bin_dir/$t" "$corpus/$t" "$root/fuzz/corpus/$t" \
     -max_total_time="$seconds" -rss_limit_mb=2048 -timeout=30 -print_final_stats=1 \
     -artifact_prefix="$dir/artifacts/" >"$dir/fuzz.log" 2>&1 || rc=$?
@@ -97,7 +99,12 @@ failed=()
   echo "|---|---|---:|---:|---:|---:|---:|---:|"
   for t in "${targets[@]}"; do
     m=$out/$t/metrics.json
-    if [[ -f $m ]] && [[ $(jq -r .completed "$m") == true ]]; then result=ok; else result=FAILED; failed+=("$t"); fi
+    if [[ -f $m ]] && [[ $(jq -r .completed "$m") == true ]] && [[ $(cat "$out/$t/exit-code" 2>/dev/null) == 0 ]]; then
+      result=ok
+    else
+      result=FAILED
+      failed+=("$t")
+    fi
     if [[ -f $m ]]; then
       jq -r --arg t "$t" --arg r "$result" \
         '"| `\($t)` | \($r) | \(.executions // "?") | \(.average_exec_per_sec // "?") | \(.edges // "?") | \(.features // "?") | \(.peak_rss_mb // "?") | \(.corpus_files // "?") |"' "$m"
