@@ -34,7 +34,7 @@ use ctypes::{BlockId, PubKey, Time, Vote};
 use kvdb::{KvBackend, MemBackend};
 use nodestore::genesis::GenesisValidator;
 use nodestore::{
-    AppConn, BlockExecutor, BlockStore, GenesisDoc, Handshaker, MemEvidencePool, StateStore,
+    AppConn, BlockExecutor, BlockStore, GenesisDoc, Handshaker, MemEvidencePool, State, StateStore,
 };
 use privval::FilePv;
 
@@ -1767,7 +1767,8 @@ struct Service {
     cs: ConsensusState,
     reactor: Arc<consensus::reactor::Reactor>,
     wal_log: Arc<Mutex<WalFaultLog>>,
-    _sim: Sim,
+    /// The disks (taken to boot the node again).
+    sim: Option<Sim>,
 }
 
 fn service(fault: Option<WalFault>) -> Service {
@@ -1776,6 +1777,13 @@ fn service(fault: Option<WalFault>) -> Service {
         seed: 3,
         ..Scenario::default()
     });
+    service_on(sim, fault, None)
+}
+
+/// The validator of `sim` on its disks. With `waiting_at`, the state
+/// machine is built at that (older) state and not started, and the
+/// reactor waits for sync: a node that block sync is still feeding.
+fn service_on(sim: Sim, fault: Option<WalFault>, waiting_at: Option<State>) -> Service {
     let node = &sim.nodes[0];
     let bs = BlockStore::new(node.disks.block_db.clone()).unwrap();
     let ss = StateStore::new(node.disks.state_db.clone());
@@ -1783,7 +1791,7 @@ fn service(fault: Option<WalFault>) -> Service {
     let pool = Arc::new(mempool::TxPool::new(
         mempool::MempoolConfig::celestia_app(),
         Arc::new(AcceptAll),
-        0,
+        node.disks.app.lock().unwrap().height,
     ));
     let mut exec = BlockExecutor::new(
         ss.clone(),
@@ -1813,9 +1821,10 @@ fn service(fault: Option<WalFault>) -> Service {
         None => Box::new(wal),
     };
     let pv = FilePv::load(&node.disks.key_path, &node.disks.state_path).unwrap();
+    let waiting = waiting_at.is_some();
     let mut cs = ConsensusState::new(
         ConsensusConfig::default(),
-        state,
+        waiting_at.unwrap_or(state),
         exec,
         wal,
         Box::new(WarpClock {
@@ -1824,29 +1833,58 @@ fn service(fault: Option<WalFault>) -> Service {
         Some(Box::new(pv)),
     )
     .unwrap();
-    cs.start().unwrap();
+    if !waiting {
+        cs.start().unwrap();
+    }
     let reactor = consensus::reactor::Reactor::new(
         consensus::reactor::ReactorConfig::default(),
         bs,
         consensus::service::snapshot_of(&cs),
-        false,
+        waiting,
     );
     Service {
         cs,
         reactor,
         wal_log,
-        _sim: sim,
+        sim: Some(sim),
     }
 }
 
+type Inputs = (
+    std::sync::mpsc::Sender<consensus::service::Input>,
+    std::sync::mpsc::Receiver<consensus::service::Input>,
+);
+
 /// Runs the consensus thread until `stop_at` is committed (or the thread
 /// ends by itself). Returns its result and the heights it committed.
-fn run_service(
+///
+/// A thread that does not end is told to stop after 20 s, so a
+/// regression fails an assertion and does not hang the test run.
+fn run_service(s: &mut Service, inputs: &Inputs, stop_at: i64) -> (Result<(), String>, Vec<i64>) {
+    run_service_with(s, Some(&inputs.0), &inputs.1, stop_at)
+}
+
+fn run_service_with(
     s: &mut Service,
+    watchdog_tx: Option<&std::sync::mpsc::Sender<consensus::service::Input>>,
     inputs: &std::sync::mpsc::Receiver<consensus::service::Input>,
     stop_at: i64,
 ) -> (Result<(), String>, Vec<i64>) {
-    use consensus::service::Flow;
+    use consensus::service::{Flow, Input};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let done = Arc::new(AtomicBool::new(false));
+    let watchdog = watchdog_tx.cloned().map(|tx| {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            for _ in 0..400 {
+                if done.load(Ordering::SeqCst) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            let _ = tx.send(Input::Stop);
+        })
+    });
     let mut committed = Vec::new();
     let result = consensus::service::run(&mut s.cs, &s.reactor, inputs, |_, ev| {
         if let Event::NewBlock { height, .. } = ev {
@@ -1858,6 +1896,10 @@ fn run_service(
         }
         Flow::Continue
     });
+    done.store(true, Ordering::SeqCst);
+    if let Some(w) = watchdog {
+        w.join().unwrap();
+    }
     (result, committed)
 }
 
@@ -1868,7 +1910,8 @@ fn run_service(
 fn consensus_thread_commits_blocks_and_stops_on_request() {
     use consensus::service::Input;
     let mut s = service(None);
-    let (tx, inputs) = std::sync::mpsc::channel();
+    let inputs: Inputs = std::sync::mpsc::channel();
+    let tx = inputs.0.clone();
     s.reactor.set_inputs(tx.clone());
 
     let (result, committed) = run_service(&mut s, &inputs, 3);
@@ -1897,7 +1940,9 @@ fn consensus_thread_commits_blocks_and_stops_on_request() {
     let (other, _unused) = std::sync::mpsc::channel();
     s.reactor.set_inputs(other);
     drop(tx);
-    let (result, committed) = run_service(&mut s, &inputs, i64::MAX);
+    let (last_sender, inputs) = inputs;
+    drop(last_sender);
+    let (result, committed) = run_service_with(&mut s, None, &inputs, i64::MAX);
     result.unwrap();
     assert_eq!(committed, Vec::<i64>::new());
 }
@@ -1908,8 +1953,8 @@ fn consensus_thread_commits_blocks_and_stops_on_request() {
 #[test]
 fn consensus_thread_ends_with_the_consensus_failure() {
     let mut s = service(Some(WalFault::OwnPrecommit(2)));
-    let (tx, inputs) = std::sync::mpsc::channel();
-    s.reactor.set_inputs(tx);
+    let inputs: Inputs = std::sync::mpsc::channel();
+    s.reactor.set_inputs(inputs.0.clone());
     let (result, committed) = run_service(&mut s, &inputs, 5);
     let err = result.unwrap_err();
     assert!(
@@ -1934,7 +1979,8 @@ fn consensus_thread_ends_with_the_consensus_failure() {
 fn consensus_thread_survives_a_bad_majority_claim() {
     use consensus::service::Input;
     let mut s = service(None);
-    let (tx, inputs) = std::sync::mpsc::channel();
+    let inputs: Inputs = std::sync::mpsc::channel();
+    let tx = inputs.0.clone();
     s.reactor.set_inputs(tx.clone());
     let peer = p2p::NodeKey::from_seed(&[9; 32]).id();
     let claim = |height: i64, vote_type: i32| Input::PeerMaj23 {
@@ -1956,4 +2002,86 @@ fn consensus_thread_survives_a_bad_majority_claim() {
     let (result, committed) = run_service(&mut s, &inputs, 2);
     result.unwrap();
     assert_eq!(committed, vec![1, 2]);
+}
+
+/// A chain of three blocks made by the validator, and its state after
+/// block 1 and after block 3. The validator is stopped; `Sim` has its
+/// disks.
+fn three_blocks() -> (Sim, State, State) {
+    let mut s = service(None);
+    let inputs: Inputs = std::sync::mpsc::channel();
+    let (result, _) = run_service(&mut s, &inputs, 1);
+    result.unwrap();
+    let after_one = s.cs.state().clone();
+    let (result, _) = run_service(&mut s, &inputs, 3);
+    result.unwrap();
+    let after_three = s.cs.state().clone();
+    assert_eq!(
+        (after_one.last_block_height, after_three.last_block_height),
+        (1, 3)
+    );
+    let sim = s.sim.take().unwrap();
+    drop(s);
+    (sim, after_one, after_three)
+}
+
+/// The hand-over from block sync: the state machine was built at an old
+/// state and waits. `SwitchToConsensus` brings the synced state; the
+/// node rebuilds the last commit from the block store, leaves the
+/// waiting mode and goes on with the next height.
+#[test]
+fn switch_to_consensus_continues_from_the_synced_state() {
+    use consensus::service::Input;
+    let (sim, after_one, after_three) = three_blocks();
+    let mut s = service_on(sim, None, Some(after_one));
+    assert!(s.reactor.wait_sync());
+    let inputs: Inputs = std::sync::mpsc::channel();
+    let tx = inputs.0.clone();
+    s.reactor.set_inputs(tx.clone());
+    tx.send(Input::SwitchToConsensus {
+        state: Box::new(after_three),
+        skip_wal: true,
+    })
+    .unwrap();
+    let (result, committed) = run_service(&mut s, &inputs, 5);
+    result.unwrap();
+    assert_eq!(committed, vec![4, 5]);
+    assert!(!s.reactor.wait_sync());
+    assert_eq!(s.reactor.snapshot().rs.height, 6);
+    assert_eq!(s.cs.state().last_block_height, 5);
+}
+
+/// If the commit of the last synced block is not in the block store, the
+/// node cannot prove that block to its peers. The hand-over fails: the
+/// thread ends, the node stays in the waiting mode, and it signs nothing
+/// for the next height.
+#[test]
+fn switch_to_consensus_refuses_a_synced_state_without_its_commit() {
+    use consensus::service::Input;
+    let (sim, after_one, after_three) = three_blocks();
+    let mut batch = kvdb::WriteBatch::new();
+    batch.delete(b"SC:3".to_vec());
+    sim.nodes[0].disks.block_db.write(batch).unwrap();
+    let (key_path, state_path) = (
+        sim.nodes[0].disks.key_path.clone(),
+        sim.nodes[0].disks.state_path.clone(),
+    );
+
+    let mut s = service_on(sim, None, Some(after_one));
+    let inputs: Inputs = std::sync::mpsc::channel();
+    let tx = inputs.0.clone();
+    s.reactor.set_inputs(tx.clone());
+    tx.send(Input::SwitchToConsensus {
+        state: Box::new(after_three),
+        skip_wal: true,
+    })
+    .unwrap();
+    let (result, committed) = run_service(&mut s, &inputs, 5);
+    result.unwrap();
+    assert_eq!(committed, Vec::<i64>::new());
+    assert!(s.reactor.wait_sync());
+    let signed = FilePv::load(&key_path, &state_path)
+        .unwrap()
+        .last_sign_state;
+    assert_eq!(signed.height, 3, "nothing signed after the synced height");
 }
