@@ -186,4 +186,90 @@ mod tests {
             .is_err_and(|e| e.starts_with(ERR_EXCEEDS_MAX_SNAPSHOT_CHUNKS))
         );
     }
+
+    /// Every message a peer can send that the reactor must refuse, with
+    /// Go's reason, and the limits at which a message is still fine.
+    #[test]
+    fn peer_messages_are_validated_like_go() {
+        let offer = |height, chunks, hash: &[u8]| {
+            Msg::SnapshotsResponse(pb::SnapshotsResponse {
+                height,
+                format: 1,
+                chunks,
+                hash: hash.to_vec(),
+                metadata: Vec::new(),
+            })
+        };
+        let chunk = |height, chunk: &[u8], missing| {
+            Msg::ChunkResponse(pb::ChunkResponse {
+                height,
+                format: 1,
+                index: 0,
+                chunk: chunk.to_vec(),
+                missing,
+            })
+        };
+        let request = |height| {
+            Msg::ChunkRequest(pb::ChunkRequest {
+                height,
+                format: 1,
+                index: 0,
+            })
+        };
+        let bad: [(Msg, String); 8] = [
+            (request(0), "height cannot be 0".into()),
+            (chunk(0, b"x", false), "height cannot be 0".into()),
+            (
+                chunk(1, b"x", true),
+                "missing chunk cannot have contents".into(),
+            ),
+            (chunk(1, b"", false), "chunk cannot be nil".into()),
+            (offer(0, 1, b"h"), "height cannot be 0".into()),
+            (offer(1, 1, b""), "snapshot has no hash".into()),
+            (offer(1, 0, b"h"), "snapshot has no chunks".into()),
+            (
+                offer(1, 11, b"h"),
+                format!(
+                    "{ERR_EXCEEDS_MAX_SNAPSHOT_CHUNKS}: snapshot response chunk count: 11, maximum chunks: 10"
+                ),
+            ),
+        ];
+        for (msg, want) in bad {
+            assert_eq!(validate_msg(&msg, 10), Err(want), "{msg:?}");
+        }
+        for good in [
+            Msg::SnapshotsRequest,
+            request(1),
+            request(u64::MAX),
+            chunk(1, b"x", false),
+            chunk(1, b"", true),
+            offer(1, 10, b"h"),
+            offer(u64::MAX, 1, b"h"),
+        ] {
+            assert_eq!(validate_msg(&good, 10), Ok(()), "{good:?}");
+        }
+    }
+
+    /// Bytes that are not one of the four messages do not decode.
+    #[test]
+    fn unknown_or_malformed_messages_do_not_decode() {
+        assert_eq!(Msg::decode(&[]), Err("unknown message: <nil>".into()));
+        // An unknown field number only.
+        assert_eq!(
+            Msg::decode(&[0x7a, 0x00]),
+            Err("unknown message: <nil>".into())
+        );
+        // A truncated chunk response.
+        let mut wire = Msg::ChunkResponse(pb::ChunkResponse {
+            height: 1,
+            format: 2,
+            index: 3,
+            chunk: b"it's a chunk".to_vec(),
+            missing: false,
+        })
+        .encode();
+        wire.truncate(wire.len() - 1);
+        assert!(Msg::decode(&wire).is_err());
+        assert!(Msg::decode(&[0xff]).is_err());
+    }
 }

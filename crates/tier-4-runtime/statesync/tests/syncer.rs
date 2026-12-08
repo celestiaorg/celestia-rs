@@ -26,6 +26,8 @@ struct Script {
     info: Option<abci::ResponseInfo>,
     offered: Vec<(u64, u32, Vec<u8>, u64)>,
     applied: Vec<(u32, Vec<u8>, String)>,
+    /// The app connection fails this call ("offer", "apply" or "info").
+    fail_call: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -46,6 +48,9 @@ impl AppConn for ScriptConn {
         req: abci::RequestOfferSnapshot,
     ) -> Result<abci::ResponseOfferSnapshot, String> {
         let mut s = self.0.lock().unwrap();
+        if s.fail_call == Some("offer") {
+            return Err("app connection lost".into());
+        }
         let snap = req.snapshot.unwrap();
         s.offered
             .push((snap.height, snap.format, req.app_hash, req.app_version));
@@ -57,10 +62,16 @@ impl AppConn for ScriptConn {
         req: abci::RequestApplySnapshotChunk,
     ) -> Result<abci::ResponseApplySnapshotChunk, String> {
         let mut s = self.0.lock().unwrap();
+        if s.fail_call == Some("apply") {
+            return Err("app connection lost".into());
+        }
         s.applied.push((req.index, req.chunk, req.sender));
         Ok(s.applies.pop_front().expect("unexpected apply"))
     }
     fn info(&self, _: abci::RequestInfo) -> Result<abci::ResponseInfo, String> {
+        if self.0.lock().unwrap().fail_call == Some("info") {
+            return Err("app connection lost".into());
+        }
         Ok(self.0.lock().unwrap().info.clone().unwrap())
     }
 }
@@ -132,7 +143,7 @@ struct Harness {
     syncer: Arc<Syncer>,
     conn: Arc<ScriptConn>,
     peers: Vec<PeerRef>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 fn harness(peer_ids: &[&str], fail: Option<light::Error>) -> Harness {
@@ -189,7 +200,7 @@ fn harness_answering(
         syncer,
         conn,
         peers,
-        _dir: dir,
+        dir,
     }
 }
 
@@ -602,4 +613,122 @@ fn stop_interrupts_chunk_wait() {
         "{:?}",
         start.elapsed()
     );
+}
+
+/// A failed call to the app ends the sync with the cause. No chunk files
+/// are left behind.
+#[test]
+fn app_connection_failures_end_the_sync_and_clean_up() {
+    for (call, want) in [
+        (
+            "offer",
+            "snapshot restoration failed: failed to offer snapshot: app connection lost",
+        ),
+        (
+            "apply",
+            "snapshot restoration failed: failed to apply chunk 0: app connection lost",
+        ),
+        (
+            "info",
+            "snapshot restoration failed: failed to query ABCI app for appHash: app connection lost",
+        ),
+    ] {
+        let h = harness(&["aa"], None);
+        h.syncer.add_snapshot(&h.peers[0], snap(1, 1, 1));
+        {
+            let mut s = h.conn.0.lock().unwrap();
+            s.offers = [OfferR::Accept as i32].into();
+            s.applies = [accept()].into();
+            s.fail_call = Some(call);
+        }
+        let error = h.syncer.sync_any(Duration::ZERO, &|| {}).unwrap_err();
+        assert_eq!(error, SyncError::Msg(want.into()), "{call}");
+        assert_eq!(error.to_string(), want);
+        assert_eq!(
+            std::fs::read_dir(h.dir.path()).unwrap().count(),
+            0,
+            "{call}: chunk files left behind"
+        );
+        // A chunk that arrives after the sync ended is refused.
+        let late = statesync::chunks::Chunk {
+            height: 1,
+            format: 1,
+            index: 0,
+            chunk: vec![1],
+            sender: "aa".into(),
+        };
+        assert_eq!(
+            h.syncer.add_chunk(&late),
+            Err("no state sync in progress".into())
+        );
+    }
+}
+
+/// A snapshot whose chunks do not arrive in time is rejected, its files
+/// are removed, and the next best snapshot is restored. The rejected
+/// snapshot is not accepted again.
+#[test]
+fn snapshot_whose_chunks_time_out_is_rejected_and_the_next_is_tried() {
+    // Peers answer chunk 0 only: the two-chunk snapshot cannot complete.
+    let h = harness_answering(&["aa"], None, 1, 0);
+    h.syncer.add_snapshot(&h.peers[0], snap(2, 1, 2));
+    h.syncer.add_snapshot(&h.peers[0], snap(1, 1, 1));
+    {
+        let mut s = h.conn.0.lock().unwrap();
+        s.offers = [OfferR::Accept as i32, OfferR::Accept as i32].into();
+        s.applies = [accept(), accept()].into();
+        s.info = Some(info(1));
+    }
+    let (state, commit) = h.syncer.sync_any(Duration::ZERO, &|| {}).unwrap();
+    assert_eq!((state.last_block_height, commit.height), (1, 1));
+    let s = h.conn.0.lock().unwrap();
+    let offered: Vec<(u64, u32)> = s.offered.iter().map(|o| (o.0, o.1)).collect();
+    assert_eq!(offered, vec![(2, 1), (1, 1)]);
+    let applied: Vec<(u32, Vec<u8>)> = s.applied.iter().map(|a| (a.0, a.1.clone())).collect();
+    assert_eq!(
+        applied,
+        vec![(0, chunk_body(2, 1, 0)), (0, chunk_body(1, 1, 0))]
+    );
+    drop(s);
+    assert!(!h.syncer.add_snapshot(&h.peers[0], snap(2, 1, 2)));
+    assert_eq!(std::fs::read_dir(h.dir.path()).unwrap().count(), 0);
+}
+
+/// Only one restore runs at a time; the second caller gets an error and
+/// does not disturb the first.
+#[test]
+fn a_second_sync_is_refused_while_one_is_in_progress() {
+    // No chunk is ever answered: the first sync waits for chunk 0.
+    let h = harness_answering(&["aa"], None, 0, 0);
+    h.syncer.add_snapshot(&h.peers[0], snap(1, 1, 1));
+    h.conn.0.lock().unwrap().offers = [OfferR::Accept as i32].into();
+    let dir = tempfile::tempdir().unwrap();
+    let queue = |timeout| {
+        Arc::new(
+            ChunkQueue::new(&snap(1, 1, 1), dir.path())
+                .unwrap()
+                .with_chunk_timeout(timeout),
+        )
+    };
+    let first = {
+        let syncer = Arc::clone(&h.syncer);
+        let q = queue(Duration::from_secs(2));
+        std::thread::spawn(move || syncer.sync(&mut snap(1, 1, 1), &q))
+    };
+    // Wait until the first sync has offered the snapshot.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while h.conn.0.lock().unwrap().offered.is_empty() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let second = h
+        .syncer
+        .sync(&mut snap(1, 1, 1), &queue(Duration::from_secs(2)));
+    assert_eq!(
+        second.err(),
+        Some(SyncError::Msg("a state sync is already in progress".into()))
+    );
+    // The app saw one offer, and the first sync ends on its own timeout.
+    assert_eq!(h.conn.0.lock().unwrap().offered.len(), 1);
+    assert_eq!(first.join().unwrap().err(), Some(SyncError::Timeout));
 }
