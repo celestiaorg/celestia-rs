@@ -1214,3 +1214,283 @@ async fn switch_configuration_errors_name_the_bad_entry() {
     let err = sw.add_private_peer_ids(&["zz".into()]).unwrap_err();
     assert!(err.to_string().starts_with("wrong ID #0: "), "{err}");
 }
+
+/// A peer that speaks PEX by hand: it records the messages it gets and
+/// sends what a test tells it to.
+#[derive(Default)]
+struct RawPex {
+    got: Mutex<Vec<celestia_core_proto::tendermint::p2p::Message>>,
+}
+
+impl Reactor for RawPex {
+    fn name(&self) -> String {
+        "RAWPEX".into()
+    }
+    fn channels(&self) -> Vec<ChannelDescriptor> {
+        vec![ChannelDescriptor {
+            send_queue_capacity: 10,
+            recv_message_capacity: p2p::pex::reactor::MAX_MSG_SIZE,
+            ..ChannelDescriptor::new(p2p::pex::PEX_CHANNEL, 1)
+        }]
+    }
+    fn receive(&self, env: Envelope) -> Result<(), String> {
+        use prost::Message as _;
+        let msg = celestia_core_proto::tendermint::p2p::Message::decode(env.message.as_slice())
+            .map_err(|e| e.to_string())?;
+        self.got.lock().unwrap().push(msg);
+        Ok(())
+    }
+}
+
+impl RawPex {
+    fn requests(&self) -> usize {
+        self.count(|m| matches!(m, pex_pb::message::Sum::PexRequest(_)))
+    }
+    fn replies(&self) -> usize {
+        self.count(|m| matches!(m, pex_pb::message::Sum::PexAddrs(_)))
+    }
+    fn count(&self, f: impl Fn(&pex_pb::message::Sum) -> bool) -> usize {
+        self.got
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|m| m.sum.as_ref().is_some_and(&f))
+            .count()
+    }
+}
+
+use celestia_core_proto::tendermint::p2p as pex_pb;
+
+fn pex_request() -> pex_pb::Message {
+    pex_pb::Message {
+        sum: Some(pex_pb::message::Sum::PexRequest(pex_pb::PexRequest {})),
+    }
+}
+
+fn pex_addrs(addrs: Vec<pex_pb::NetAddress>) -> pex_pb::Message {
+    pex_pb::Message {
+        sum: Some(pex_pb::message::Sum::PexAddrs(pex_pb::PexAddrs { addrs })),
+    }
+}
+
+/// A node with the PEX reactor (request interval: `period / 3`) and its
+/// address book.
+fn pex_node_with_period(seed: u8, period: Duration) -> (Switch, Arc<AddrBook>) {
+    let (sw, book, _) = pex_node(
+        seed,
+        PexConfig {
+            ensure_peers_period: period,
+            ..PexConfig::default()
+        },
+    );
+    (sw, book)
+}
+
+/// The hand-driven peer: its switch and reactor.
+fn raw_pex_peer(seed: u8) -> (Switch, Arc<RawPex>) {
+    let (sw, _) = configured_node(seed, |_| {});
+    let raw = Arc::new(RawPex::default());
+    sw.add_reactor(raw.clone()).unwrap();
+    (sw, raw)
+}
+
+fn some_addr(n: u8) -> p2p::NetAddress {
+    p2p::NetAddress::with_id(
+        NodeKey::from_seed(&[200 + n; 32]).id(),
+        std::net::IpAddr::from([8, 8, n, 1]),
+        26656,
+    )
+}
+
+/// A peer may ask for addresses, but not faster than the node itself
+/// would. A peer that asks too soon is disconnected and banned, so it
+/// cannot use the node to map the network or to keep it busy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_peer_that_asks_for_addresses_too_often_is_banned() {
+    let (node, book) = pex_node_with_period(50, Duration::from_millis(900));
+    node.start().await.unwrap();
+    book.add_address(&some_addr(1), &some_addr(2)).unwrap();
+    let (peer_sw, raw) = raw_pex_peer(51);
+    peer_sw.start().await.unwrap();
+    let addr = node.net_address().unwrap();
+    peer_sw.dial_peer_with_address(&addr).await.unwrap();
+    let to_node = peer_sw.get_peer(&node.node_id()).unwrap();
+    let peer_addr = peer_sw.net_address().unwrap();
+
+    // The first two requests may come at once (as in Go). A third after
+    // the interval is fine too.
+    assert!(
+        to_node
+            .send_msg(p2p::pex::PEX_CHANNEL, &pex_request())
+            .await
+    );
+    assert!(
+        to_node
+            .send_msg(p2p::pex::PEX_CHANNEL, &pex_request())
+            .await
+    );
+    wait_for(|| raw.replies() == 2).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(
+        to_node
+            .send_msg(p2p::pex::PEX_CHANNEL, &pex_request())
+            .await
+    );
+    wait_for(|| raw.replies() == 3).await;
+    assert_eq!(node.peers().len(), 1);
+    assert!(!book.is_banned(&peer_addr));
+    // Each reply has the address the node knows.
+    match &raw.got.lock().unwrap()[0].sum {
+        Some(pex_pb::message::Sum::PexAddrs(a)) => {
+            assert!(a.addrs.contains(&some_addr(1).to_proto()), "{a:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // The fourth comes too soon.
+    assert!(
+        to_node
+            .send_msg(p2p::pex::PEX_CHANNEL, &pex_request())
+            .await
+    );
+    wait_for(|| node.peers().is_empty()).await;
+    assert_eq!(raw.replies(), 3);
+    wait_for(|| book.is_banned(&peer_addr)).await;
+    assert!(!book.has_address(&peer_addr));
+    node.stop();
+    peer_sw.stop();
+}
+
+/// Addresses that the node did not ask for are not taken, and the sender
+/// is disconnected and banned: a peer cannot push addresses into the
+/// book.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn addresses_the_node_did_not_ask_for_are_refused() {
+    let (node, book) = pex_node_with_period(52, Duration::from_secs(600));
+    node.start().await.unwrap();
+    let (peer_sw, _raw) = raw_pex_peer(53);
+    peer_sw.start().await.unwrap();
+    peer_sw
+        .dial_peer_with_address(&node.net_address().unwrap())
+        .await
+        .unwrap();
+    let to_node = peer_sw.get_peer(&node.node_id()).unwrap();
+    wait_for(|| node.peers().len() == 1).await;
+
+    let pushed: Vec<pex_pb::NetAddress> = (1..=5).map(|n| some_addr(n).to_proto()).collect();
+    assert!(
+        to_node
+            .send_msg(p2p::pex::PEX_CHANNEL, &pex_addrs(pushed))
+            .await
+    );
+    wait_for(|| node.peers().is_empty()).await;
+    for n in 1..=5 {
+        assert!(!book.has_address(&some_addr(n)));
+    }
+    node.stop();
+    peer_sw.stop();
+}
+
+/// A node that dialed a hand-driven peer from its book and asked it for
+/// addresses.
+struct Asked {
+    node: Switch,
+    book: Arc<AddrBook>,
+    peer_sw: Switch,
+    peer_addr: p2p::NetAddress,
+    to_node: Arc<p2p::Peer>,
+}
+
+async fn asked(node_seed: u8, peer_seed: u8) -> Asked {
+    let (peer_sw, raw) = raw_pex_peer(peer_seed);
+    peer_sw.start().await.unwrap();
+    let peer_addr = peer_sw.net_address().unwrap();
+    // The peer's address is in the book: the node's first PEX round
+    // dials it and asks it for more addresses.
+    let (node, book) = pex_node_with_period(node_seed, Duration::from_secs(600));
+    book.add_address(&peer_addr, &peer_addr).unwrap();
+    node.start().await.unwrap();
+    wait_for(|| raw.requests() == 1).await;
+    let to_node = peer_sw.get_peer(&node.node_id()).unwrap();
+    Asked {
+        node,
+        book,
+        peer_sw,
+        peer_addr,
+        to_node,
+    }
+}
+
+impl Asked {
+    async fn reply(&self, addrs: Vec<pex_pb::NetAddress>) {
+        assert!(
+            self.to_node
+                .send_msg(p2p::pex::PEX_CHANNEL, &pex_addrs(addrs))
+                .await
+        );
+    }
+    async fn wait_banned(&self) {
+        wait_for(|| self.node.peers().is_empty()).await;
+        wait_for(|| self.book.is_banned(&self.peer_addr)).await;
+    }
+    fn stop(&self) {
+        self.node.stop();
+        self.peer_sw.stop();
+    }
+}
+
+/// The node asks a peer it dialed for addresses. A good reply fills the
+/// book. A second reply to the one request is unsolicited: the peer is
+/// disconnected and banned. So is a peer whose reply has an IP address or
+/// port that does not decode, and nothing of that reply is kept. As in
+/// Go, an address with a malformed ID is only left out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replies_to_an_address_request() {
+    let good: Vec<pex_pb::NetAddress> = (1..=3).map(|n| some_addr(n).to_proto()).collect();
+    let with = |extra: pex_pb::NetAddress| {
+        let mut v = good.clone();
+        v.push(extra);
+        v
+    };
+
+    // A good reply with one malformed ID, then one more reply.
+    let a = asked(54, 55).await;
+    a.reply(with(pex_pb::NetAddress {
+        id: "not-a-node-id".into(),
+        ip: "8.8.8.8".into(),
+        port: 26656,
+    }))
+    .await;
+    wait_for(|| (1..=3).all(|n| a.book.has_address(&some_addr(n)))).await;
+    assert_eq!(a.book.size(), 4, "the three good addresses and the peer");
+    assert_eq!(a.node.peers().len(), 1);
+    a.reply(vec![some_addr(9).to_proto()]).await;
+    a.wait_banned().await;
+    assert!(!a.book.has_address(&some_addr(9)));
+    a.stop();
+
+    // A reply with an IP address or a port that does not decode.
+    let broken = [
+        pex_pb::NetAddress {
+            id: some_addr(8).id.unwrap().to_string(),
+            ip: "not-an-ip".into(),
+            port: 26656,
+        },
+        pex_pb::NetAddress {
+            id: some_addr(8).id.unwrap().to_string(),
+            ip: "8.8.8.8".into(),
+            port: 65536,
+        },
+    ];
+    for (i, bad) in broken.into_iter().enumerate() {
+        let seed = 56 + 2 * u8::try_from(i).unwrap();
+        let a = asked(seed, seed + 1).await;
+        a.reply(with(bad)).await;
+        a.wait_banned().await;
+        for n in 1..=3 {
+            assert!(!a.book.has_address(&some_addr(n)));
+        }
+        assert!(a.book.is_empty());
+        a.stop();
+    }
+}
