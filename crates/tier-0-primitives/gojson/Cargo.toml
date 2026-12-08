@@ -9,5 +9,11 @@ authors.workspace = true
 description = "Go encoding/json decoding (the scanner and its 10 000-level nesting limit, unquoting, json.Decoder's first value) without recursion."
 publish = false
 
+[dev-dependencies]
+base64 = "0.23"
+proptest = "1"
+serde = "1"
+serde_json = "1"
+
 [lints]
 workspace = true

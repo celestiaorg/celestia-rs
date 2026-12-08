@@ -2872,6 +2872,12 @@ dependencies = [
 [[package]]
 name = "gojson"
 version = "0.0.1"
+dependencies = [
+ "base64 0.23.1",
+ "proptest",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "gostr"
