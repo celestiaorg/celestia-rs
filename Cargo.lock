@@ -1873,6 +1873,7 @@ dependencies = [
  "hex",
  "merkle",
  "pbjson-types",
+ "proptest",
  "prost 0.13.5",
  "serde",
  "serde_json",
