@@ -212,7 +212,7 @@ jobs:
   # This is a short smoke run of every target, in one job: one build with
   # all features, then each target for `fuzz_seconds` (60 s) on its seeds
   # and its kept corpus. The long runs are on demand, on a cloud VM
-  # (scripts/fuzz/README.md).
+  # (docs/fuzz-coverage.md, "Long runs").
   cargo-fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 90
