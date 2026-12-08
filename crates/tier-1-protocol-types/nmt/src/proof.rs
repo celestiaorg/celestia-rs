@@ -152,6 +152,12 @@ impl Proof {
         root: &NamespacedHash,
         verify_completeness: bool,
     ) -> Result<bool> {
+        // Go's `VerifyLeafHashes` refuses `start >= end` first. An empty
+        // proof passes `validate_basic`, and the root computation below
+        // has no meaning for an empty range.
+        if self.start >= self.end {
+            return Err(Error::InvalidRange);
+        }
         self.validate_proof_structure(namespace, leaf_hashes)?;
         root.validate_basic()?;
 
