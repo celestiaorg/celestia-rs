@@ -7,3 +7,4 @@
 cc dbff1a2d095aec0aed5843b80d71a00cf02705cb14faed5c4427988c448b139a # fibre_share_with_another_length_is_rejected
 cc feb23b1206ca6ea2ba0289a3de48c1a94efb8e76b73c66f9eed06c92494dbe38 # continuation_share_of_another_namespace_is_rejected
 cc 20ab7eb006f7da748694651d878fafba6f7b240525ab0a3dfd272dfe81b115ac # fibre_blobs_round_trip_through_shares
+cc 882fa4cde9c29ac5140ced3bf816fb59a643d690e4ebdc12773748f1904e1b03 # shrinks to namespace = Namespace([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]), share_version = 0, count = 0

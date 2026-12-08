@@ -14,8 +14,9 @@ use shares::{
     Blob, CompactShareSplitter, Error, IndexWrapper, InfoByte, NAMESPACE_SIZE, Namespace,
     PAY_FOR_BLOB_NAMESPACE, PRIMARY_RESERVED_PADDING_NAMESPACE, ReservedBytes, SHARE_SIZE, Share,
     ShareRange, SparseShareSplitter, TAIL_PADDING_NAMESPACE, TX_NAMESPACE,
-    get_share_range_for_namespace, marshal_delimited_tx, parse_blobs, parse_txs,
-    reserved_padding_shares, split_blobs, split_txs, tail_padding_shares,
+    get_share_range_for_namespace, marshal_delimited_tx, namespace_padding_share,
+    namespace_padding_shares, parse_blobs, parse_txs, reserved_padding_shares, split_blobs,
+    split_txs, tail_padding_shares,
 };
 
 /// Bytes of a sparse share before the data: namespace and info byte.
@@ -669,5 +670,33 @@ proptest! {
         let at = 1 + at.index(shares.len() - 1);
         shares[at] = other_shares[1].clone();
         prop_assert_eq!(parse_blobs(&shares), Err(Error::InvalidSparseShare));
+    }
+
+    /// A namespace padding share exists for every valid namespace and
+    /// supported share version, also for the namespaces of compact shares
+    /// (transactions, pay-for-blob, pay-for-fibre): it is the namespace,
+    /// the info byte of a sequence start, and zeros (go-square
+    /// `NamespacePaddingShare`, which drops the padding that does not fit
+    /// after the reserved bytes of a compact share).
+    #[test]
+    fn namespace_padding_share_is_a_start_share_of_zeros(
+        namespace in prop_oneof![
+            3 => user_namespace(),
+            1 => Just(TX_NAMESPACE),
+            1 => Just(PAY_FOR_BLOB_NAMESPACE),
+            1 => Just(shares::PAY_FOR_FIBRE_NAMESPACE),
+            1 => Just(PRIMARY_RESERVED_PADDING_NAMESPACE),
+            1 => Just(TAIL_PADDING_NAMESPACE),
+        ],
+        share_version in 0u8..3,
+        count in 0usize..4,
+    ) {
+        let share = namespace_padding_share(namespace, share_version).unwrap();
+        let mut expected = namespace.into_bytes().to_vec();
+        expected.push(share_version << 1 | 1);
+        expected.resize(SHARE_SIZE, 0);
+        prop_assert_eq!(share.as_bytes().to_vec(), expected);
+        let many = namespace_padding_shares(namespace, share_version, count).unwrap();
+        prop_assert_eq!(many, vec![share; count]);
     }
 }
