@@ -515,8 +515,9 @@ async fn parts_that_do_not_match_the_compact_block_are_dropped() {
     p.send_block(&compact_block(|_| {})).await;
     let mut forged = recovery_part(1);
     forged.data[100] ^= 1;
+    // The data of another part of the same size.
     let mut swapped = recovery_part(2);
-    swapped.data = part_bytes(3);
+    swapped.data = part_bytes(0);
     let mut outside = recovery_part(0);
     outside.index = 2 * PARTS;
     let mut other_round = recovery_part(3);
@@ -531,6 +532,14 @@ async fn parts_that_do_not_match_the_compact_block_are_dropped() {
     wait_for(|| !p.parts().is_empty()).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(p.parts(), vec![1]);
+    // The part that reached consensus is the real one, not the forged
+    // one that came first.
+    let (original, _, _) = block();
+    assert!(p.outputs().contains(&Output::Part {
+        height: HEIGHT,
+        round: ROUND,
+        part: original.get_part(1).unwrap(),
+    }));
     assert_eq!(
         p.reactor
             .cached_parts(HEIGHT, ROUND)
@@ -980,5 +989,94 @@ async fn parts_are_rebuilt_from_the_mempool_only_when_they_match() {
     let mut built = p.parts();
     built.sort_unstable();
     assert_eq!(built, (1..total).collect::<Vec<u32>>());
+    p.stop();
+}
+
+/// Catch-up: consensus saw a commit for a block that the node does not
+/// have, and gives the reactor the part-set header. There is no compact
+/// block, so the node asks peers for the parts with proofs, and each
+/// part must prove itself against that header.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_node_that_catches_up_accepts_only_parts_proven_against_the_commit() {
+    // The stand-in for the consensus peer state says the peer is at
+    // height 1, so the node asks it for a block at height 2.
+    const BEHIND: i64 = 2;
+    let (original, _, _) = block();
+    let p = pair().await;
+    p.reactor.add_commitment(BEHIND, 0, &original.header());
+
+    wait_for(|| {
+        p.hostile
+            .got
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, m)| matches!(m, Message::WantParts(_)))
+    })
+    .await;
+    let asked: Vec<WantParts> = p
+        .take_received()
+        .into_iter()
+        .filter_map(|(ch, m)| match m {
+            Message::WantParts(w) => {
+                assert_eq!(ch, WANT_CHANNEL);
+                Some(w)
+            }
+            _ => None,
+        })
+        .collect();
+    let w = &asked[0];
+    assert!(w.prove, "a catch-up request asks for proofs");
+    assert_eq!((w.height, w.round), (BEHIND, 0));
+    assert_eq!(w.parts.true_indices(), vec![0, 1, 2, 3]);
+    assert_eq!(w.missing_parts_count, i32::try_from(PARTS).unwrap());
+
+    let proven = |set: &PartSet, index: u32| {
+        let part = set.get_part(index as usize).unwrap();
+        Message::RecoveryPart(RecoveryPart {
+            height: BEHIND,
+            round: 0,
+            index,
+            data: part.bytes,
+            proof: Some(part.proof),
+        })
+    };
+    // No proof: the part cannot be checked.
+    let mut unproven = recovery_part(0);
+    unproven.height = BEHIND;
+    unproven.round = 0;
+    p.send(DATA_CHANNEL, &Message::RecoveryPart(unproven)).await;
+    // A part of another block, with a proof that is right for that
+    // block.
+    let other_data: Vec<u8> = vec![7; 4 * BLOCK_PART_SIZE_BYTES as usize];
+    let other = PartSet::from_data(&other_data, BLOCK_PART_SIZE_BYTES).unwrap();
+    p.send(DATA_CHANNEL, &proven(&other, 2)).await;
+    // The right part.
+    p.send(DATA_CHANNEL, &proven(&original, 1)).await;
+    wait_for(|| !p.parts().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(p.parts(), vec![1]);
+
+    for index in [0, 2, 3] {
+        p.send(DATA_CHANNEL, &proven(&original, index)).await;
+    }
+    wait_for(|| p.parts().len() == PARTS as usize).await;
+    for o in p.outputs() {
+        match o {
+            Output::Part {
+                height,
+                round,
+                part,
+            } => {
+                assert_eq!((height, round), (BEHIND, 0));
+                assert_eq!(part, original.get_part(part.index as usize).unwrap());
+            }
+            other @ Output::Proposal { .. } => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        p.reactor.cached_parts(BEHIND, 0).unwrap().true_indices(),
+        vec![0, 1, 2, 3]
+    );
     p.stop();
 }
