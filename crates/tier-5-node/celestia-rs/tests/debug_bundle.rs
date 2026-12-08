@@ -4,6 +4,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "support/ports.rs"]
+mod ports;
+
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -328,11 +331,7 @@ fn unreachable_node_is_an_error_entry_not_a_failure() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     init_home(home);
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = ports::node_ports(1)[0].port();
     let mut opts = options(home);
     opts.rpc = true;
     opts.node = format!("tcp://127.0.0.1:{port}");

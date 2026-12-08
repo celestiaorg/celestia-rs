@@ -266,3 +266,6 @@ ibc 200 8 1 DELIVER_IBC=1 DELIVER_GOVPASS=1 DELIVER_GOV_FAIL_REQUIRE=/cosmos.ban
 # A module query's request decode error is gogoproto's Unmarshal text; an ICA
 # MsgModuleQuerySafe proposal stores it as failed_reason (#902).
 ibc-upgrades 300 8 96073 DELIVER_IBC=1 DELIVER_RECHECK=1 DELIVER_GOVPASS=1 DELIVER_GOV_REQUIRE=/ibc.applications.interchain_accounts.host.v1.MsgUpdateParams
+# bank's send-disabled error wraps `send transactions are disabled`; a passed
+# MsgSend proposal stores the text as failed_reason (fuzz-exec 2026-12-06).
+fibre 300 8 95059 DELIVER_IBC=1 DELIVER_GOVPASS=1 DELIVER_GOV_REQUIRE=/ibc.applications.interchain_accounts.host.v1.MsgUpdateParams

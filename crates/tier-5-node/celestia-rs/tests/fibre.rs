@@ -17,6 +17,9 @@
     clippy::too_many_lines
 )]
 
+#[path = "support/ports.rs"]
+mod ports;
+
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
@@ -38,11 +41,7 @@ const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/home"
 const ESCROW_SECRET: [u8; 32] = [0x11; 32];
 
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    ports::node_ports(1)[0].port()
 }
 
 // --- TLS identity client --------------------------------------------------
