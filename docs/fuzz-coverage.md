@@ -669,10 +669,27 @@ seeds and the kept corpus each night. It does not explore much: the
 table of the 170-minute run in `docs/security.md` shows that many
 targets still find new code after hours.
 
-Long runs. The exploration is done on demand, not each night: all
-targets in parallel for some hours on one cloud VM, as in the run of
-2026-12-08 (39 targets for 170 minutes each on one n2-standard-32 VM,
-about 5 USD).
+Long runs. The exploration is done on demand, not each night: about
+each week and before a release, and after a change to a target. One
+cloud VM runs all targets at the same time for some hours:
+
+```sh
+VM=rootulp-<first 8 characters of the session id>-fuzz-$(date -u +%Y%m%d)
+scripts/fuzz/cloud.sh estimate --minutes 180
+scripts/fuzz/cloud.sh start $VM --minutes 180
+scripts/fuzz/cloud.sh status $VM
+scripts/fuzz/cloud.sh collect $VM
+scripts/fuzz/cloud.sh delete $VM
+```
+
+`scripts/fuzz/README.md` explains each step, how to read the results,
+what to do with a finding, and has a prompt to give a Claude session for
+the whole task. Expected cost: about 5 USD for 39 targets at 170 to 180
+minutes each on one n2-standard-32 VM (measured on 2026-12-08: 3.1 VM
+hours). `collect` saves the corpus of each target, made minimal, in the
+project bucket (`fuzz-corpus/<target>.tgz`), and the next long run
+starts from it. The nightly job keeps its own small cache and does not
+read the bucket.
 
 Throughput limits. Six targets run a real validator, reactor or signer
 and execute fewer than 1 000 inputs per second, because the instrumented

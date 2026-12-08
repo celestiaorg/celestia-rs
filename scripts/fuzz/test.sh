@@ -108,5 +108,68 @@ refute "unknown argument" run --frobnicate
 FUZZ_SECONDS=9 FUZZ_BIN_DIR=$t/bin "$here/run-all.sh" --no-build --only square --out "$t/o5" --corpus "$t/corpus" >/dev/null
 eq "FUZZ_SECONDS is the default" 9 "$(jq -r .budget_seconds "$t/o5/square/metrics.json")"
 
+# --- cloud helpers ------------------------------------------------------------
+check  "vm name ok"            fuzz_valid_vm_name rootulp-01k7rnxx-fuzz-20261208
+refute "vm name: other purpose" fuzz_valid_vm_name rootulp-01k7rnxx-bench-20261208
+refute "vm name: no session"   fuzz_valid_vm_name rootulp-fuzz-20261208
+refute "vm name: short date"   fuzz_valid_vm_name rootulp-01k7rnxx-fuzz-261208
+refute "vm name: upper case"   fuzz_valid_vm_name Rootulp-01k7rnxx-fuzz-20261208
+refute "vm name: injection"    fuzz_valid_vm_name 'rootulp-01k7;id-fuzz-20261208'
+refute "vm name: 64 characters" fuzz_valid_vm_name "rootulp-$(printf 'a%.0s' {1..42})-fuzz-20261208"
+eq "self-delete after 180 min" 5 "$(fuzz_vm_hours 180)"
+eq "self-delete after 10 min" 2 "$(fuzz_vm_hours 10)"
+eq "self-delete after 30 min" 2 "$(fuzz_vm_hours 30)"
+eq "cost of 200 min" 5.17 "$(fuzz_cost_usd n2-standard-32 200)"
+eq "cost of an unknown type" unknown "$(fuzz_cost_usd z9-mega-1 200)"
+
+# --- cloud.sh with fake tools -------------------------------------------------
+cat >"$t/vmexec" <<'FAKE'
+#!/usr/bin/env bash
+echo "vmexec $*" >>"$FAKE_LOG"
+[[ $1 != "${FAKE_FAIL:-}" ]]
+FAKE
+cat >"$t/gsutil" <<'FAKE'
+#!/usr/bin/env bash
+echo "gsutil $*" >>"$FAKE_LOG"
+FAKE
+cat >"$t/gcloud" <<'FAKE'
+#!/usr/bin/env bash
+echo "gcloud $*" >>"$FAKE_LOG"
+case "$*" in *describe*) date -u -d '2 hours ago' +%FT%TZ ;; esac
+FAKE
+chmod +x "$t/vmexec" "$t/gsutil" "$t/gcloud"
+export FAKE_LOG=$t/calls FUZZ_VMEXEC=$t/vmexec FUZZ_GSUTIL=$t/gsutil FUZZ_GCLOUD=$t/gcloud
+cloud() { "$here/cloud.sh" "$@"; }
+vm=rootulp-01k7rnxx-fuzz-20261208
+
+eq "estimate" "estimated cost: 5.42 USD for about 210 min of VM time (at most 7.75 USD if it runs until it deletes itself)" \
+  "$(cloud estimate | tail -n 1)"
+: >"$FAKE_LOG"
+refute "start refuses a bad name" cloud start my-vm
+refute "start refuses 0 minutes" cloud start "$vm" --minutes 0
+refute "collect refuses a bad name" cloud collect 'x;y'
+eq "a refused call reaches no tool" "" "$(cat "$FAKE_LOG")"
+
+check "start" cloud start "$vm" --minutes 10 --repo /some/repo
+eq "start: create" "vmexec create $vm --purpose fuzz --machine-type n2-standard-32 --boot-gb 100 --hours 2 --gcs" "$(sed -n 1p "$FAKE_LOG")"
+eq "start: ship" "vmexec ship $vm --repo /some/repo" "$(sed -n 2p "$FAKE_LOG")"
+check "start: the job runs each target for 600 s" grep -q "^vmexec job $vm start fuzz .*/scripts/fuzz/vm-run.sh 600$" "$FAKE_LOG"
+refute "start: a good start deletes nothing" grep -q "delete" "$FAKE_LOG"
+
+: >"$FAKE_LOG"
+FAKE_FAIL=ship refute "start fails if ship fails" cloud start "$vm"
+check "start: a failed start deletes the VM" grep -q "^vmexec delete $vm$" "$FAKE_LOG"
+check "start: and its transfer files" grep -q "^gsutil -q rm -r gs://fibreda-celestia-rs-genesis/vmexec/$vm/$" "$FAKE_LOG"
+: >"$FAKE_LOG"
+FAKE_FAIL=create refute "start fails if create fails" cloud start "$vm"
+refute "start: nothing to delete if the VM was not made" grep -q "delete" "$FAKE_LOG"
+
+: >"$FAKE_LOG"
+out=$(cloud delete "$vm")
+check "delete: the VM" grep -q "^vmexec delete $vm$" "$FAKE_LOG"
+check "delete: the transfer files" grep -q "^gsutil -q rm -r gs://fibreda-celestia-rs-genesis/vmexec/$vm/$" "$FAKE_LOG"
+check "delete: prints the VM time" grep -q "^VM time: 2.00 h (about 3.10 USD at 1.55 USD/h)$" <<<"$out"
+check "delete: confirms" grep -q "^deleted $vm " <<<"$out"
+
 if ((fails)); then echo "$fails failed"; exit 1; fi
 echo "all passed"
