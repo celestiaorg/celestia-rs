@@ -90,36 +90,12 @@ fn fmt_frac(mut v: u64, prec: u32) -> (String, u64) {
     (s, v)
 }
 
-/// `strconv.Quote` (what `%q` prints for a string).
+/// `strconv.Quote` (what `%q` prints for a string) of a Go string in the
+/// Go form of `gostr`: text that Go cannot print and bytes that are not
+/// UTF-8 are escaped.
 #[must_use]
 pub fn quote(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{7}' => out.push_str("\\a"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{b}' => out.push_str("\\v"),
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
-                let _ = write!(out, "\\x{:02x}", c as u32);
-            }
-            c if c.is_control() || c.is_whitespace() && c != ' ' => {
-                if (c as u32) < 0x10000 {
-                    let _ = write!(out, "\\u{:04x}", c as u32);
-                } else {
-                    let _ = write!(out, "\\U{:08x}", c as u32);
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+    gostr::quote(s)
 }
 
 #[cfg(test)]
