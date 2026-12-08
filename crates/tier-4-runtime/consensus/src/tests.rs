@@ -855,3 +855,231 @@ fn undecodable_reactor_messages_are_refused() {
     .encode();
     assert!(ConsensusMessage::decode(&wire[..wire.len() - 1]).is_err());
 }
+
+// ---------------------------------------------------------------------
+// Vote sets: votes that must not be counted
+
+fn signed_extended_precommit(
+    vs: &ValidatorSet,
+    keys: &Keys,
+    idx: usize,
+    hash: &[u8],
+    extension: &[u8],
+) -> Vote {
+    let mut v = signed_vote(vs, keys, idx, PRECOMMIT_TYPE, 1, 0, hash);
+    v.extension = extension.to_vec();
+    let sb = ctypes::canonical::vote_extension_sign_bytes(CHAIN, &v.to_proto());
+    v.extension_signature = crypto::ed25519::sign(&keys.0[idx], &sb).unwrap().to_vec();
+    v
+}
+
+/// A vote that fails a check is not counted, whatever the check is, and
+/// the error says which one failed.
+#[test]
+fn votes_that_fail_a_check_are_not_counted() {
+    let (vs, keys) = val_set(4, 1);
+    let h = [1u8; 32];
+    let mut set = VoteSet::new(CHAIN, 1, 0, PRECOMMIT_TYPE, vs.clone());
+    let good = signed_vote(&vs, &keys, 0, PRECOMMIT_TYPE, 1, 0, &h);
+    assert_eq!(set.add_vote(&good), Ok(true));
+
+    let mut negative = signed_vote(&vs, &keys, 1, PRECOMMIT_TYPE, 1, 0, &h);
+    negative.validator_index = -1;
+    assert_eq!(
+        set.add_vote(&negative),
+        Err((
+            false,
+            VoteError::InvalidValidatorIndex("index < 0: invalid validator index".into())
+        ))
+    );
+    let mut no_address = signed_vote(&vs, &keys, 1, PRECOMMIT_TYPE, 1, 0, &h);
+    no_address.validator_address.clear();
+    assert_eq!(
+        set.add_vote(&no_address),
+        Err((
+            false,
+            VoteError::InvalidValidatorAddress("empty address: invalid validator address".into())
+        ))
+    );
+    let mut beyond = signed_vote(&vs, &keys, 1, PRECOMMIT_TYPE, 1, 0, &h);
+    beyond.validator_index = 4;
+    assert_eq!(
+        set.add_vote(&beyond),
+        Err((
+            false,
+            VoteError::InvalidValidatorIndex(
+                "cannot find validator 4 in valSet of size 4: invalid validator index".into()
+            )
+        ))
+    );
+
+    // The same vote of a validator with another signature. Ed25519 is
+    // deterministic, so this is not a second honest vote.
+    let mut resigned = good.clone();
+    resigned.signature[0] ^= 1;
+    assert!(matches!(
+        set.add_vote(&resigned),
+        Err((false, VoteError::NonDeterministicSignature(_)))
+    ));
+    assert_eq!(set.get_by_index(0), Some(&good));
+
+    // Extension data in a set that does not use extensions.
+    let with_extension = signed_extended_precommit(&vs, &keys, 1, &h, b"ext");
+    assert_eq!(
+        set.add_vote(&with_extension),
+        Err((
+            false,
+            VoteError::Other(
+                "unexpected vote extension data present in vote; ext_len 3, sig_len 64".into()
+            )
+        ))
+    );
+    let mut only_data = signed_vote(&vs, &keys, 1, PRECOMMIT_TYPE, 1, 0, &h);
+    only_data.extension = b"ext".to_vec();
+    assert!(matches!(
+        set.add_vote(&only_data),
+        Err((false, VoteError::Other(_)))
+    ));
+
+    // Nothing but the first vote was counted.
+    assert_eq!(set.sum(), 1);
+    assert_eq!(set.bit_array().0, [true, false, false, false]);
+    assert_eq!(set.list().len(), 1);
+    assert!(set.get_by_index(1).is_none());
+    assert_eq!(set.get_by_address(&vs.validators[0].address), Some(&good));
+}
+
+/// With vote extensions enabled, a non-nil precommit counts only with a
+/// valid extension signature.
+#[test]
+fn extended_vote_set_requires_a_valid_extension_signature() {
+    let (vs, keys) = val_set(4, 1);
+    let h = [1u8; 32];
+    let mut set = VoteSet::new_extended(CHAIN, 1, 0, PRECOMMIT_TYPE, vs.clone());
+
+    // No extension signature.
+    let bare = signed_vote(&vs, &keys, 0, PRECOMMIT_TYPE, 1, 0, &h);
+    assert!(matches!(
+        set.add_vote(&bare),
+        Err((false, VoteError::InvalidSignature(_)))
+    ));
+    // An extension signature over another extension.
+    let mut swapped = signed_extended_precommit(&vs, &keys, 0, &h, b"signed");
+    swapped.extension = b"other".to_vec();
+    assert!(matches!(
+        set.add_vote(&swapped),
+        Err((false, VoteError::InvalidSignature(_)))
+    ));
+    // An extension signature of another validator.
+    let mut foreign = signed_extended_precommit(&vs, &keys, 0, &h, b"ext");
+    foreign.extension_signature =
+        signed_extended_precommit(&vs, &keys, 1, &h, b"ext").extension_signature;
+    assert!(matches!(
+        set.add_vote(&foreign),
+        Err((false, VoteError::InvalidSignature(_)))
+    ));
+    assert_eq!(set.sum(), 0);
+
+    for i in 0..3 {
+        let vote = signed_extended_precommit(&vs, &keys, i, &h, b"ext");
+        assert_eq!(set.add_vote(&vote), Ok(true));
+    }
+    assert_eq!(set.two_thirds_majority(), Some(block_id(&h)));
+    // The extended commit keeps the extensions, and a vote set rebuilt
+    // from it checks them again.
+    let enabled = ctypes::params::AbciParams {
+        vote_extensions_enable_height: 1,
+    };
+    let ec = set.make_extended_commit(&enabled).unwrap();
+    assert_eq!(ec.extended_signatures[0].extension, b"ext");
+    let back = VoteSet::from_extended_commit(CHAIN, &ec, vs.clone()).unwrap();
+    assert_eq!(back.two_thirds_majority(), Some(block_id(&h)));
+    let mut tampered = ec.clone();
+    tampered.extended_signatures[1].extension = b"changed".to_vec();
+    let error = VoteSet::from_extended_commit(CHAIN, &tampered, vs.clone()).unwrap_err();
+    assert!(
+        error.starts_with("failed to reconstruct vote set from extended commit: "),
+        "{error}"
+    );
+    // A precommit set without a majority, or a prevote set, makes no commit.
+    let mut prevotes = VoteSet::new(CHAIN, 1, 0, PREVOTE_TYPE, vs.clone());
+    for i in 0..3 {
+        prevotes
+            .add_vote(&signed_vote(&vs, &keys, i, PREVOTE_TYPE, 1, 0, &h))
+            .unwrap();
+    }
+    assert_eq!(
+        prevotes.make_extended_commit(&enabled).unwrap_err(),
+        "Cannot MakeExtendCommit() unless VoteSet.Type is PrecommitType"
+    );
+    let empty = VoteSet::new_extended(CHAIN, 1, 0, PRECOMMIT_TYPE, vs);
+    assert_eq!(
+        empty.make_extended_commit(&enabled).unwrap_err(),
+        "Cannot MakeExtendCommit() unless a blockhash has +2/3"
+    );
+}
+
+/// A stored commit with a signature that does not verify cannot become a
+/// vote set: the node must not start a height from a commit it cannot
+/// check.
+#[test]
+fn a_commit_with_a_bad_signature_does_not_become_a_vote_set() {
+    let (vs, keys) = val_set(4, 1);
+    let h = [7u8; 32];
+    let mut set = VoteSet::new(CHAIN, 1, 0, PRECOMMIT_TYPE, vs.clone());
+    for i in 0..4 {
+        set.add_vote(&signed_vote(&vs, &keys, i, PRECOMMIT_TYPE, 1, 0, &h))
+            .unwrap();
+    }
+    let commit = set
+        .make_extended_commit(&ctypes::params::AbciParams::default())
+        .unwrap()
+        .to_commit();
+    VoteSet::from_commit(CHAIN, &commit, vs.clone()).unwrap();
+
+    let mut bad_signature = commit.clone();
+    bad_signature.signatures[2].signature[0] ^= 1;
+    let error = VoteSet::from_commit(CHAIN, &bad_signature, vs.clone()).unwrap_err();
+    assert!(
+        error.starts_with("failed to reconstruct vote set from commit: failed to verify vote"),
+        "{error}"
+    );
+    // A commit for another chain ID does not verify either.
+    assert!(VoteSet::from_commit("other-chain", &commit, vs.clone()).is_err());
+    // A signature from a validator the set does not have.
+    let (fewer, _) = val_set(3, 1);
+    assert!(VoteSet::from_commit(CHAIN, &commit, fewer).is_err());
+}
+
+/// A peer may claim a +2/3 majority for one block per vote set. A second,
+/// different claim is an error (the reactor disconnects the peer) and
+/// does not replace the first.
+#[test]
+fn a_peer_cannot_claim_two_majorities_in_one_vote_set() {
+    let (vs, keys) = val_set(4, 1);
+    let (a, b) = ([1u8; 32], [2u8; 32]);
+    let mut set = VoteSet::new(CHAIN, 1, 0, PREVOTE_TYPE, vs.clone());
+    set.set_peer_maj23("peer", block_id(&a)).unwrap();
+    set.set_peer_maj23("peer", block_id(&a)).unwrap();
+    let error = set.set_peer_maj23("peer", block_id(&b)).unwrap_err();
+    assert!(
+        error.starts_with("setPeerMaj23: Received conflicting blockID from peer peer. Got "),
+        "{error}"
+    );
+    assert_eq!(set.peer_maj23s().len(), 1);
+    assert_eq!(set.peer_maj23s()["peer"], block_id(&a));
+    // The claim alone counts no vote and makes no majority.
+    assert_eq!(set.sum(), 0);
+    assert!(!set.has_two_thirds_any());
+    assert_eq!(set.two_thirds_majority(), None);
+    // Votes for the claimed block are tracked per block; a block nobody
+    // claimed or voted for has no array.
+    set.add_vote(&signed_vote(&vs, &keys, 2, PREVOTE_TYPE, 1, 0, &a))
+        .unwrap();
+    assert_eq!(
+        set.bit_array_by_block_id(&block_id(&a)).unwrap().0,
+        [false, false, true, false]
+    );
+    assert!(set.bit_array_by_block_id(&block_id(&b)).is_none());
+    assert_eq!(set.all_votes().len(), 1);
+}
