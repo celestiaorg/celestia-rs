@@ -99,7 +99,7 @@ case $cmd in
   status)
     name_arg "${1:-}"
     "$vmexec" job "$1" status fuzz
-    "$vmexec" exec "$1" -- 'if [ -f /root/fuzz-out/finished ]; then echo "finished, exit status $(cat /root/fuzz-out/finished)"; else echo "running since $(date -u -d @"$(cat /root/fuzz-out/started 2>/dev/null || echo 0)" +%H:%M) UTC, or still building"; fi; find /root/fuzz-out -path "*/artifacts/*" -type f 2>/dev/null | head -20'
+    "$vmexec" exec "$1" -- 'if [ -f /root/fuzz-out/finished ]; then echo "finished, exit status $(cat /root/fuzz-out/finished)"; elif [ -f /root/fuzz-out/started ]; then echo "fuzzing since $(date -u -d @"$(cat /root/fuzz-out/started)" +%H:%M) UTC"; else echo "installing the toolchain or getting the corpora"; fi; find /root/fuzz-out -path "*/artifacts/*" -type f 2>/dev/null | head -20'
     ;;
   collect)
     name_arg "${1:-}"
