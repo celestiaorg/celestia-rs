@@ -1119,6 +1119,15 @@ impl Rpc {
     }
 }
 
+/// The port picker of the integration tests: ports below the kernel's
+/// ephemeral range. `Rpc::spawn` binds its private listener on port 0
+/// after a test picks its ports. A port from "bind port 0 and drop the
+/// listener" is in the ephemeral range, so the kernel could give the same
+/// port to that private listener.
+#[cfg(test)]
+#[path = "../tests/support/ports.rs"]
+mod test_ports;
+
 #[cfg(test)]
 mod grpc_limit_tests {
     #![allow(clippy::unwrap_used)]
@@ -1155,13 +1164,6 @@ mod grpc_limit_tests {
         fn drop(&mut self) {
             app::comet::set_rpc_address(None);
         }
-    }
-
-    fn free_address() -> SocketAddr {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
     }
 
     #[test]
@@ -1342,9 +1344,8 @@ mod grpc_limit_tests {
             1,
         ));
         let bus = Arc::new(EventBus::new());
-        let public = free_address();
-        let grpc = free_address();
-        let rest = free_address();
+        let [public, grpc, rest]: [SocketAddr; 3] =
+            super::test_ports::node_ports(3).try_into().unwrap();
         let config = RpcConfig {
             laddr: format!("tcp://{public}"),
             tls_cert_file: CERT.into(),
