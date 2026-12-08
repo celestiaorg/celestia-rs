@@ -1198,6 +1198,7 @@ dependencies = [
  "ics23",
  "pbjson",
  "pbjson-types",
+ "proptest",
  "prost-gostr",
  "serde",
  "serde_json",

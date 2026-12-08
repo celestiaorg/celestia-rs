@@ -22,3 +22,6 @@ serde_json = "1"
 [lib]
 # Generated code: proto comments are not Rust doctests.
 doctest = false
+
+[dev-dependencies]
+proptest = "1"
