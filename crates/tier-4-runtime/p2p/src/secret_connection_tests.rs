@@ -632,3 +632,27 @@ async fn uvarint_and_delimited_limits() {
         "message exceeds max size (4 > 3)"
     );
 }
+
+/// After a frame fails authentication the stream is broken for good, as in
+/// Go, which increments its receive nonce only after a successful open. A
+/// reader that moved on to the next nonce would accept the following frame
+/// and silently lose the failed one.
+#[tokio::test]
+async fn no_frame_is_accepted_after_a_failed_frame() {
+    let (_ar, mut aw, mut br, _bw) = connected_pair().await;
+    let mut damaged = aw.seal(b"first").unwrap();
+    damaged[DATA_LEN_SIZE] ^= 1;
+    let second = aw.seal(b"second").unwrap();
+    let third = aw.seal(b"third").unwrap();
+    aw.inner.write_all(&damaged).await.unwrap();
+    aw.inner.write_all(&second).await.unwrap();
+    aw.inner.write_all(&third).await.unwrap();
+    for _ in 0..3 {
+        assert_eq!(
+            read_error(&mut br).await.to_string(),
+            "failed to decrypt SecretConnection"
+        );
+    }
+    // The receive nonce did not move: one handshake frame was read.
+    assert_eq!(format!("{br:?}"), "SecretReader { nonce: 1, .. }");
+}
