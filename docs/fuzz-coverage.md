@@ -657,27 +657,30 @@ no failure (`docs/security.md`, "Run of all targets"). After that time
 half of its executions), and six more targets found 3% to 8%. Seven
 targets were flat.
 
-Nightly cost. Each target is one job of the `cargo-fuzz` matrix in
-`.github/workflows/nightly.yml`: 600 s of fuzzing plus the build. In the
-nightly run of 2026-12-08 (10 targets) a job took 14 to 16 minutes, so
-that run used about 150 runner-minutes. With 39 targets the matrix uses
-about 590 runner-minutes for each night, if the new jobs take the same
-time; the jobs of the targets with the most dependencies (`rest_gateway`,
-`fibre_upload`, the reactor targets) will take longer to build. The jobs
-run in parallel, so the nightly workflow does not take longer. If the
-cost is too high, the targets that were flat in the 170-minute run are the first to remove
-or to run less often: `nmt` (no user in the node), `leopard` and `bridge_proofs`.
-(`propagation_parts` was flat too, but since #965 it is the only target
-for the large-block erasure codec.)
+Nightly cost and long runs. Until 2026-12-08 each target was one job of
+the `cargo-fuzz` matrix in `.github/workflows/nightly.yml`: 600 s of
+fuzzing plus the build, 14 to 16 minutes for each job, so about 590
+runner-minutes for each night with 39 targets. The repository has a
+limited number of runner minutes, so the nightly job is now a smoke run
+of every target: one build of all targets, then 60 s for each target
+(`scripts/fuzz/run-all.sh`; 16 minutes in total on a 4-core machine with
+a warm dependency cache). It keeps the targets building and replays the
+seeds and the kept corpus each night. It does not explore much: the
+table of the 170-minute run in `docs/security.md` shows that many
+targets still find new code after hours.
+
+Long runs. The exploration is done on demand, not each night: all
+targets in parallel for some hours on one cloud VM, as in the run of
+2026-12-08 (39 targets for 170 minutes each on one n2-standard-32 VM,
+about 5 USD).
 
 Throughput limits. Six targets run a real validator, reactor or signer
 and execute fewer than 1 000 inputs per second, because the instrumented
 ed25519 code signs and verifies in every run: `consensus_peers` (22/s),
 `consensus_recovery` (26/s), `privval_signer` (80/s), `evidence_pool`
-(93/s), `pex_addrbook` (190 to 630/s), `propagation_reactor` (250/s). A
-nightly job of 600 s gives them 13 000 to 380 000 executions. Their
+(93/s), `pex_addrbook` (190 to 630/s), `propagation_reactor` (250/s). The nightly run of 60 s gives them 1 300 to 38 000 executions. Their
 inputs are short scripts, so one execution does much work, but they need
-more nights than the byte-level targets to reach a plateau.
+long runs more than the byte-level targets do.
 
 ## Status against the F1.3 exit
 

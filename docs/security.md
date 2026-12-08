@@ -936,7 +936,9 @@ does not satisfy the per-message success requirement of F1.3.
 libFuzzer targets for untrusted input; a panic, stack overflow, allocation
 above `-rss_limit_mb` or a timeout is a bug. Not a workspace member (needs
 nightly); targets are grouped by feature so a build compiles only what it
-needs.
+needs. The nightly workflow runs every target for 60 s in one job
+(`scripts/fuzz/run-all.sh`, which builds all targets with all features);
+long runs are done on demand (`docs/fuzz-coverage.md`).
 
 | target | feature | surface |
 |---|---|---|
@@ -1162,9 +1164,9 @@ edges it found after half of its executions.
 
 Not at a plateau after 170 minutes: `rest_gateway` (17% of its edges
 came in the second half), `evidence_pool`, `p2p_msgs`, `square`,
-`ibc_solomachine`, `ibc_msgs` and `rpc_request` (3% to 8%). The
-nightly jobs keep their corpus between runs, so these targets continue
-from where the last night stopped. Flat: `bridge_proofs`, `leopard`,
+`ibc_solomachine`, `ibc_msgs` and `rpc_request` (3% to 8%). These
+targets need long runs to find the rest; the nightly job gives each
+target only 60 s (it keeps its corpus between runs). Flat: `bridge_proofs`, `leopard`,
 `mconn_recv`, `nmt`, `p2p_handshake`, `propagation_parts` and
 `shares_parse`.
 

@@ -14,7 +14,7 @@ is a safety mechanism. Do not remove these stops to improve uptime.
 | Signing and recovery invariants | Hard failure. No signature before durable state; refuse conflicting votes/proposals after restart; refuse missing/corrupt state. Test failed writes as well as successful restarts. | `privval` tests, consensus WAL tests, mixed-validator and double-sign devnets |
 | Uncovered lines, regions, and functions by crate/file | Worth tracking to locate gaps. Prefer tests of adversarial inputs and failure/recovery behavior. A workspace average can hide an untested signer; function/region counts are not branch coverage. | Nightly `coverage`: JSON, Markdown and annotated HTML artifacts |
 | Critical-file uncovered-line budgets | Worth gating after measuring a reproducible baseline. Counts cannot be improved merely by adding covered boilerplate. Any budget increase needs a reason in the PR; decreases should accompany meaningful tests. | PR `coverage-critical` and nightly `coverage`; `scripts/quality/coverage-budgets.json` |
-| Fuzz completion, executions, edges/features, throughput, peak RSS, corpus size | Worth tracking per target and build. Fail on crashes, timeout/OOM exits, or incomplete evidence. Use plateauing exploration to improve seeds and generators; do not optimize raw executions or corpus size as a product goal. | Thirty-nine nightly `cargo-fuzz` jobs: `metrics.json`, logs, toolchain, and corpora |
+| Fuzz completion, executions, edges/features, throughput, peak RSS, corpus size | Worth tracking per target and build. Fail on crashes, timeout/OOM exits, or incomplete evidence. Use plateauing exploration to improve seeds and generators; do not optimize raw executions or corpus size as a product goal. | The nightly `cargo-fuzz` job (a short run of each of the 39 targets): `metrics.json` and log for each target, `summary.md`, toolchain; long runs on demand (`docs/fuzz-coverage.md`) |
 | Protocol/scenario coverage | More useful than the number of fuzz targets. Track successful/rejected messages, authority execution, app versions, upgrades and adversarial consensus sequences. Distinguish unreachable messages from harness gaps. | `docs/fuzz-coverage.md`, `crates/fuzz-diff/coverage-table.py`, `saturation-report.py` |
 | Lint violations and dependency advisories | Existing strict Clippy and RustSec gates are useful maintainability/security controls. Fix causes; document justified exceptions. Do not replace well-tested dependencies merely to reduce a count. | PR `clippy` / `deny`, nightly `advisories`, `docs/security.md` |
 | Height/signing lag, signed share, app-hash agreement, restart/recovery time and resource use | Closest operational evidence for validator reliability. Interpret against network conditions, catch-up, version and hardware. Track unplanned incidents separately from required safety stops. | Existing operator monitoring and soak reports; `packaging/macos/monitoring/README.md` |
@@ -110,18 +110,33 @@ target/quality/html` produces the annotated source without rerunning tests.
 
 ## Fuzz evidence and cost
 
-Each target keeps the existing 600-second fuzzing budget and 60-minute job limit
-(which includes compilation), with a 2 GiB RSS limit and a 30-second per-input
-timeout. These are per-target limits: 39 targets consume up to 390 minutes of
-fuzz execution per night, plus compilation. The workspace coverage job is capped
-at 90 minutes; the additional PR coverage job at 20 minutes. There is no paid
-coverage service or new live-mainnet CI dependency.
+The repository has a limited number of GitHub runner minutes, so the nightly
+workflow spends few of them on fuzzing. The nightly `cargo-fuzz` job is a smoke
+run: one job builds all 39 targets one time (all features in one build) and then
+runs each target for 60 seconds (`scripts/fuzz/run-all.sh`), as many at a time as
+the runner has cores, with a 2 GiB RSS limit and a 30-second per-input timeout.
+It shows that each target still builds, replays its seeds and its kept corpus
+without a failure, and fuzzes for a short time. A crash, a failed assertion, a
+timeout, an out-of-memory stop or a run that does not complete fails the job. On
+a 4-core machine the script took 16 minutes (6 minutes of build with a warm
+dependency cache, 10 minutes of fuzzing); the job limit is 90 minutes. Before
+2026-12-08 the workflow had one job of 600 seconds for each target: about 590
+runner-minutes for each night with 39 targets. A manual run of the workflow can
+set `fuzz_seconds` for a longer run.
+
+Long runs are not a nightly task. They are done on demand on a cloud VM, where
+all targets run in parallel for hours (`docs/fuzz-coverage.md`, "Long runs").
+
+The workspace coverage job is capped at 90 minutes; the additional PR coverage
+job at 20 minutes. There is no paid coverage service or new live-mainnet CI
+dependency.
 
 Checked-in seeds are always supplied. Newly discovered inputs go to a separate
-cached corpus; successful runs save it under a new immutable cache key. Cache
-eviction can reset discovery, so the committed regression seeds remain the minimum
-reproducible corpus. All runs upload logs, metrics, corpus, and available crash
-artifacts for 30 days; failures do not overwrite the successful corpus cache.
+cached corpus (one cache for all targets); successful runs save it under a new
+immutable cache key. Cache eviction can reset discovery, so the committed
+regression seeds remain the minimum reproducible corpus. All runs upload the
+log and the metrics of each target and available crash inputs for 30 days;
+failures do not overwrite the successful corpus cache.
 The compiler and cargo-fuzz versions accompany each report. A missing final
 libFuzzer summary cannot become a successful zero-findings run.
 
@@ -193,7 +208,7 @@ bounded matrix does not complete the other F1 gates or the live observation.
 ## Reviewing progress
 
 GitHub job summaries give the current results; download `workspace-coverage`,
-`critical-coverage` or `cargo-fuzz-<target>` artifacts to compare revisions. JSON
+`critical-coverage` or `cargo-fuzz` artifacts to compare revisions. JSON
 uses `schema_version: 1`. Thirty-day retention supports short-term comparisons;
 archive artifacts alongside a release for longer history. This PR does not create
 a permanent metrics database or claim a live-mainnet reliability baseline.
