@@ -618,9 +618,11 @@ reason:
   the consensus thread that joins reactor and state machine: the two
   halves have targets (`consensus_reactor`, `consensus_peers`), the join
   has none.
-- `blocksync/src/reactor.rs` (786 lines, 33%) and
-  `blocksync/src/lookahead.rs` (15%): `blocksync_peers` drives the pool
-  through a network trait, not the switch-facing reactor paths.
+- `blocksync/src/reactor.rs` (786 lines, 33%): `blocksync_peers` reaches
+  the code that takes peer input (`receive_bytes` 82%, `respond_to_peer`
+  72%, `try_sync_one` 61%). Not reached: `run_sync` and `sync_loop`, the
+  timed loop that calls them, the switch adapter, and
+  `blocksync/src/lookahead.rs` (15%).
 - `mempool_cat`: the time limits of the pool and of the seen-transaction
   tracker read the system clock, which the target does not move. (The
   request timeouts use the runtime's clock; the target moves that one
