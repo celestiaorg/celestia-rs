@@ -222,6 +222,8 @@ jobs:
           - { target: p2p_msgs, features: net }
           - { target: light_json, features: rpc }
           - { target: rpc_request, features: rpc }
+          - { target: leopard, features: "" }
+          - { target: snapshot_restore, features: store }
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@nightly
