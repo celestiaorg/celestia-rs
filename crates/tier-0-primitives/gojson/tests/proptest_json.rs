@@ -207,6 +207,23 @@ fn rendered() -> impl Strategy<Value = (Doc, String)> {
     })
 }
 
+/// Arrays as a Go `[]byte` is written: mostly small integers and `null`,
+/// with integers just past a byte and other values among them.
+fn rendered_byte_array() -> impl Strategy<Value = (Doc, String)> {
+    let element = prop_oneof![
+        6 => (0u32..=255).prop_map(|n| Doc::Number(n.to_string())),
+        2 => prop_oneof![256u32..=300, 256u32..70_000].prop_map(|n| Doc::Number(n.to_string())),
+        1 => Just(Doc::Null),
+        1 => doc(),
+    ];
+    (proptest::collection::vec(element, 0..6), style()).prop_map(|(items, mut style)| {
+        let doc = Doc::Array(items);
+        let mut out = String::new();
+        render(&doc, &mut style, &mut out);
+        (doc, out)
+    })
+}
+
 /// The parsed tree as a model document.
 fn to_doc(value: &Value) -> Doc {
     match &value.kind {
@@ -623,7 +640,9 @@ proptest! {
     /// A value that is not a byte string is the type error Go reports:
     /// for the element type inside an array, for the slice type otherwise.
     #[test]
-    fn bytes_value_reports_go_type_errors((doc, text) in rendered()) {
+    fn bytes_value_reports_go_type_errors(
+        (doc, text) in prop_oneof![rendered(), rendered_byte_array()],
+    ) {
         let value = parse(text.as_bytes()).unwrap();
         let result = bytes_value(&value);
         let name = |doc: &Doc| match doc {
