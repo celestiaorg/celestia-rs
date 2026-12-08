@@ -2348,3 +2348,124 @@ fn extend_vote_refuses_a_vote_for_another_block() {
         vec![(s.block_id.hash.clone(), 2)]
     );
 }
+
+/// `Bootstrap` (state sync) on an empty store saves the state and the
+/// three validator sets and the params that the next block needs, and
+/// nothing for earlier heights.
+#[test]
+fn bootstrap_saves_what_the_next_block_needs() {
+    let (_bdb, sdb, _disk) = chain(3);
+    let mut state = saved_state(&sdb);
+    assert_eq!(state.last_block_height, 3);
+
+    // As in Go, the params are saved only if the state says they changed
+    // at the bootstrap height. The state provider sets that height; a
+    // state that does not have it gives a store without loadable params.
+    let ss = StateStore::new(mem());
+    ss.bootstrap(&state).unwrap();
+    assert_eq!(
+        ss.load_consensus_params(4).unwrap_err().to_string(),
+        "couldn't find consensus params at height 1 as last changed from height 4"
+    );
+    state.last_height_consensus_params_changed = 4;
+
+    let fresh = mem();
+    let ss = StateStore::new(fresh.clone());
+    assert!(ss.load().unwrap().is_none());
+    ss.bootstrap(&state).unwrap();
+
+    let loaded = saved_state(&fresh);
+    assert_eq!(
+        (
+            loaded.last_block_height,
+            &loaded.last_block_id,
+            &loaded.app_hash
+        ),
+        (3, &state.last_block_id, &state.app_hash)
+    );
+    for (height, want) in [
+        (3, &state.last_validators),
+        (4, &state.validators),
+        (5, &state.next_validators),
+    ] {
+        assert_eq!(
+            ss.load_validators(height).unwrap().validators,
+            want.validators,
+            "height {height}"
+        );
+    }
+    assert_eq!(ss.load_consensus_params(4).unwrap(), state.consensus_params);
+    for height in [2, 6] {
+        assert_eq!(
+            ss.load_validators(height).unwrap_err().to_string(),
+            format!("could not find validator set for height #{height}")
+        );
+    }
+}
+
+/// The handshake uses the last `FinalizeBlock` response when the app
+/// committed a block that the state did not. The store gives it for that
+/// one height only.
+#[test]
+fn last_finalize_block_response_is_for_one_height_only() {
+    let empty = StateStore::new(mem());
+    assert_eq!(
+        empty
+            .load_last_finalize_block_response(1)
+            .unwrap_err()
+            .to_string(),
+        "no last ABCI response has been persisted"
+    );
+
+    let (_bdb, sdb, disk) = chain(2);
+    let ss = StateStore::new(sdb.clone());
+    let resp = ss.load_last_finalize_block_response(2).unwrap();
+    assert_eq!(resp.app_hash, disk.hash);
+    assert_eq!(resp.app_hash, saved_state(&sdb).app_hash);
+    for height in [1, 3] {
+        assert_eq!(
+            ss.load_last_finalize_block_response(height)
+                .unwrap_err()
+                .to_string(),
+            format!("expected height {height} but last stored abci responses was at height 2")
+        );
+    }
+}
+
+/// `PruneStates` refuses ranges that make no sense or that end at a
+/// height the store has no records for. A refused call deletes nothing.
+#[test]
+fn prune_states_refuses_bad_ranges_and_deletes_nothing() {
+    let (_bdb, sdb, _disk) = chain(4);
+    let ss = StateStore::new(sdb.clone());
+    let before = dump(sdb.as_ref());
+    let cases = [
+        (
+            (0, 3),
+            "from height 0 and to height 3 must be greater than 0",
+        ),
+        (
+            (2, 0),
+            "from height 2 and to height 0 must be greater than 0",
+        ),
+        (
+            (-1, 3),
+            "from height -1 and to height 3 must be greater than 0",
+        ),
+        ((3, 3), "from height 3 must be lower than to height 3"),
+        ((4, 2), "from height 4 must be lower than to height 2"),
+        ((1, 99), "validators at height 99 not found"),
+    ];
+    for ((from, to), want) in cases {
+        assert_eq!(ss.prune_states(from, to, to).unwrap_err().to_string(), want);
+        assert_eq!(dump(sdb.as_ref()), before, "{want}");
+    }
+
+    // A valid range: the records below `to` go, the ones from `to` stay.
+    assert!(ss.prune_states(1, 3, 3).unwrap() > 0);
+    assert_ne!(dump(sdb.as_ref()), before);
+    for height in [3, 4, 5] {
+        ss.load_validators(height).unwrap();
+    }
+    ss.load_consensus_params(4).unwrap();
+}
