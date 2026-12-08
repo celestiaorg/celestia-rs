@@ -13,119 +13,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine as _;
-use ctypes::light::SignedHeader;
-use ctypes::{
-    BLOCK_ID_FLAG_COMMIT, BlockId, Commit, CommitSig, ConsensusParams, Header, LightBlock,
-    PartSetHeader, PubKey, Time, Validator, ValidatorSet, Vote,
-};
+use ctypes::{BlockId, Commit, ConsensusParams, Header, LightBlock, PubKey, Validator};
 use light::{HttpProvider, Provider, ProviderError, RpcClient};
 use serde_json::{Value, json};
 
+mod common;
+use common::{T0, light_block_on, pub_key, validators};
+
 const CHAIN: &str = "http-chain";
-const T0: i64 = 1_800_000_000;
 const LATEST: i64 = 6;
 
-type Key = crypto::ed25519::PrivateKeyBytes;
-
-fn keys(first_seed: u8) -> Vec<Key> {
-    (first_seed..first_seed + 3)
-        .map(|i| crypto::ed25519::private_key_from_seed(&[i; 32]))
-        .collect()
-}
-
-fn pub_key(k: &Key) -> PubKey {
-    PubKey::Ed25519(crypto::ed25519::public_key_from_private_key(k).unwrap())
-}
-
-fn validators(first_seed: u8) -> ValidatorSet {
-    let vals: Vec<Validator> = keys(first_seed)
-        .iter()
-        .map(|k| Validator::new(pub_key(k), 10))
-        .collect();
-    ValidatorSet::new(&vals).unwrap()
-}
-
-/// The light block of `height` on chain `chain_id`, signed by all
-/// validators.
-fn light_block_on(chain_id: &str, height: i64) -> LightBlock {
-    let vals = validators(1);
-    let mark = u8::try_from(height).unwrap();
-    let header = Header {
-        version: ctypes::Consensus {
-            block: ctypes::header::BLOCK_PROTOCOL,
-            app: 10,
-        },
-        chain_id: chain_id.into(),
-        height,
-        time: Time::from_unix(T0 + height, 123_456_789),
-        last_block_id: BlockId {
-            hash: vec![mark; 32],
-            part_set_header: PartSetHeader {
-                total: 3,
-                hash: vec![mark + 1; 32],
-            },
-        },
-        last_commit_hash: vec![mark + 2; 32],
-        data_hash: vec![mark + 3; 32],
-        validators_hash: vals.hash(),
-        next_validators_hash: vals.hash(),
-        consensus_hash: ConsensusParams::default_params().hash(),
-        app_hash: vec![0xa0 + mark; 32],
-        last_results_hash: vec![0x50 + mark; 32],
-        evidence_hash: vec![0; 32],
-        proposer_address: vals.validators[0].address.clone(),
-    };
-    let block_id = BlockId {
-        hash: header.hash().unwrap(),
-        part_set_header: PartSetHeader {
-            total: 1,
-            hash: vec![mark; 32],
-        },
-    };
-    let signatures = vals
-        .validators
-        .iter()
-        .enumerate()
-        .map(|(i, v)| {
-            let key = keys(1)
-                .into_iter()
-                .find(|k| pub_key(k).address() == v.address)
-                .unwrap();
-            let vote = Vote {
-                vote_type: ctypes::vote::PRECOMMIT_TYPE,
-                height,
-                round: 1,
-                block_id: block_id.clone(),
-                timestamp: Time::from_unix(T0 + height + 1, 5),
-                validator_address: v.address.clone(),
-                validator_index: i32::try_from(i).unwrap(),
-                ..Default::default()
-            };
-            let bytes = ctypes::canonical::vote_sign_bytes(chain_id, &vote.to_proto()).unwrap();
-            CommitSig {
-                block_id_flag: BLOCK_ID_FLAG_COMMIT,
-                validator_address: v.address.clone(),
-                timestamp: vote.timestamp,
-                signature: crypto::ed25519::sign(&key, &bytes).unwrap().to_vec(),
-            }
-        })
-        .collect();
-    LightBlock {
-        signed_header: Some(SignedHeader {
-            header: Some(header),
-            commit: Some(Commit {
-                height,
-                round: 1,
-                block_id,
-                signatures,
-            }),
-        }),
-        validator_set: Some(vals),
-    }
-}
-
 fn light_block(height: i64) -> LightBlock {
-    light_block_on(CHAIN, height)
+    light_block_on(CHAIN, height, T0 + height, 0)
 }
 
 // ---- CometBFT JSON, as a Go node writes it ----------------------------------
@@ -421,7 +320,7 @@ fn a_header_of_another_height_or_chain_is_a_bad_light_block() {
     // A correctly signed header of another chain.
     let server = Server::start(|path, _| {
         path.starts_with("/commit")
-            .then(|| Reply::Result(commit_result(&light_block_on("other-chain", 3))))
+            .then(|| Reply::Result(commit_result(&light_block_on("other-chain", 3, T0 + 3, 0))))
     });
     let reason = bad_light_block(server.provider().light_block(3));
     assert!(reason.contains("other-chain"), "{reason}");
