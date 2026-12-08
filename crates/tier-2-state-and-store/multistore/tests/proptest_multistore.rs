@@ -129,6 +129,7 @@ fn new_stores(backend: &Arc<dyn KvBackend>, pruning: PruningOptions) -> (Store, 
             pruning,
             node_cache_size: 64,
             background_pruning: false,
+            ..StoreOptions::default()
         },
     );
     for store in [&mut memory, &mut disk] {
@@ -147,6 +148,7 @@ fn reopen(backend: &Arc<dyn KvBackend>, pruning: PruningOptions) -> Store {
             pruning,
             node_cache_size: 8,
             background_pruning: false,
+            ..StoreOptions::default()
         },
     );
     for name in STORES {
