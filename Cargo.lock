@@ -1788,6 +1788,7 @@ dependencies = [
  "hash",
  "hex",
  "k256",
+ "proptest",
  "rand 0.8.8",
  "rayon",
  "secp256k1",
