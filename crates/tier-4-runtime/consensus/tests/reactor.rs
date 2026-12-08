@@ -195,7 +195,11 @@ async fn wait_for(mut f: impl FnMut() -> bool) {
 
 async fn pair(wait_sync: bool) -> Pair {
     // The gossip routines stay quiet.
-    pair_with(wait_sync, Duration::from_secs(3600)).await
+    pair_with(wait_sync, Duration::from_secs(3600), empty_store()).await
+}
+
+fn empty_store() -> BlockStore {
+    BlockStore::new(Arc::new(MemBackend::new())).unwrap()
 }
 
 fn snapshot(rs: RoundState) -> Snapshot {
@@ -206,7 +210,7 @@ fn snapshot(rs: RoundState) -> Snapshot {
     }
 }
 
-async fn pair_with(wait_sync: bool, gossip_sleep: Duration) -> Pair {
+async fn pair_with(wait_sync: bool, gossip_sleep: Duration, block_store: BlockStore) -> Pair {
     let node = switch(1);
     let reactor = Reactor::new(
         ReactorConfig {
@@ -214,7 +218,7 @@ async fn pair_with(wait_sync: bool, gossip_sleep: Duration) -> Pair {
             peer_gossip_sleep: gossip_sleep,
             peer_query_maj23_sleep: gossip_sleep,
         },
-        BlockStore::new(Arc::new(MemBackend::new())).unwrap(),
+        block_store,
         snapshot(round_state()),
         wait_sync,
     );
@@ -602,7 +606,7 @@ fn sorted(mut votes: Vec<Vote>) -> Vec<Vote> {
 /// +2/3 prevotes for a block it also tells the peer which block.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn votes_the_peer_lacks_are_gossiped_once() {
-    let p = pair_with(false, Duration::from_millis(20)).await;
+    let p = pair_with(false, Duration::from_millis(20), empty_store()).await;
     let id = p.peer_id();
     let prevotes: Vec<Vote> = (0..3)
         .map(|i| signed_vote(i, HEIGHT, PREVOTE_TYPE))
@@ -685,7 +689,7 @@ async fn votes_the_peer_lacks_are_gossiped_once() {
 /// it can commit that block. A peer at an unknown height gets nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_peer_one_height_behind_gets_the_last_commit() {
-    let p = pair_with(false, Duration::from_millis(20)).await;
+    let p = pair_with(false, Duration::from_millis(20), empty_store()).await;
     let precommits: Vec<Vote> = (0..VALIDATORS)
         .map(|i| signed_vote(i, HEIGHT - 1, PRECOMMIT_TYPE))
         .collect();
@@ -789,5 +793,81 @@ async fn state_machine_announcements_reach_the_peer() {
         !p.reactor
             .try_send_to(&id, STATE_CHANNEL, &new_round_step(HEIGHT, 0, 0))
     );
+    p.stop();
+}
+
+/// A block store with blocks 3 and 4. Block 4 carries the commit of
+/// block 3, signed by all validators.
+fn store_with_the_commit_of_height_three(precommits: &[Vote]) -> BlockStore {
+    let store = empty_store();
+    let commit = ctypes::Commit {
+        height: INITIAL_HEIGHT,
+        round: 0,
+        block_id: block_id(),
+        signatures: sorted(precommits.to_vec())
+            .into_iter()
+            .map(|v| ctypes::CommitSig {
+                block_id_flag: ctypes::BLOCK_ID_FLAG_COMMIT,
+                validator_address: v.validator_address,
+                timestamp: v.timestamp,
+                signature: v.signature,
+            })
+            .collect(),
+    };
+    for (height, last_commit) in [
+        (INITIAL_HEIGHT, ctypes::Commit::default()),
+        (INITIAL_HEIGHT + 1, commit),
+    ] {
+        let mut block = ctypes::Block::make(
+            height,
+            ctypes::Data::default(),
+            Some(last_commit),
+            Vec::new(),
+        );
+        block.header.version.block = ctypes::header::BLOCK_PROTOCOL;
+        block.header.chain_id = CHAIN_ID.into();
+        block.header.proposer_address = vec![1; 20];
+        let parts = block.make_part_set(ctypes::BLOCK_PART_SIZE_BYTES).unwrap();
+        let seen = ctypes::Commit {
+            height,
+            ..ctypes::Commit::default()
+        };
+        store.save_block(&mut block, &parts, &seen).unwrap();
+    }
+    store
+}
+
+/// A peer two heights behind gets the commit of its height from the
+/// block store: each precommit once, and the claim of the majority. This
+/// is how a validator that fell behind catches up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_peer_far_behind_gets_the_stored_commit_of_its_height() {
+    let precommits: Vec<Vote> = (0..VALIDATORS)
+        .map(|i| signed_vote(i, INITIAL_HEIGHT, PRECOMMIT_TYPE))
+        .collect();
+    let store = store_with_the_commit_of_height_three(&precommits);
+    let p = pair_with(false, Duration::from_millis(20), store).await;
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(p.received_votes().is_empty());
+
+    p.send(STATE_CHANNEL, &new_round_step(INITIAL_HEIGHT, 0, -1))
+        .await;
+    wait_for(|| p.received_votes().len() >= VALIDATORS).await;
+    wait_for(|| !p.received(STATE_CHANNEL).is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(sorted(p.received_votes()), sorted(precommits));
+    for claim in p.received(STATE_CHANNEL) {
+        assert_eq!(
+            claim,
+            ConsensusMessage::VoteSetMaj23 {
+                height: INITIAL_HEIGHT,
+                round: 0,
+                vote_type: PRECOMMIT_TYPE,
+                block_id: block_id(),
+            }
+        );
+    }
+    p.no_input();
     p.stop();
 }
