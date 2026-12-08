@@ -22,7 +22,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -533,14 +533,74 @@ impl<R: Read> Read for Adler32<R> {
     }
 }
 
+/// Inflates a zlib stream and, unlike `flate2`'s readers, refuses one
+/// that ends early. Go's `compress/zlib` reports `unexpected EOF` when
+/// the deflate data or the Adler-32 trailer is cut short; `flate2`
+/// reports a clean end of file, so a snapshot without its last bytes
+/// would restore.
+struct Inflate<R> {
+    input: R,
+    state: flate2::Decompress,
+    done: bool,
+}
+
+impl<R: BufRead> Inflate<R> {
+    fn new(input: R) -> Self {
+        Self {
+            input,
+            state: flate2::Decompress::new(true),
+            done: false,
+        }
+    }
+
+    /// The reader, positioned after the bytes the zlib stream used.
+    fn into_inner(self) -> R {
+        self.input
+    }
+}
+
+impl<R: BufRead> Read for Inflate<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.done || buf.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            let input = self.input.fill_buf()?;
+            let end_of_input = input.is_empty();
+            let (used_before, made_before) = (self.state.total_in(), self.state.total_out());
+            let status = self
+                .state
+                .decompress(input, buf, flate2::FlushDecompress::None)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+            let used = usize::try_from(self.state.total_in() - used_before).unwrap_or(0);
+            let made = usize::try_from(self.state.total_out() - made_before).unwrap_or(0);
+            self.input.consume(used);
+            if status == flate2::Status::StreamEnd {
+                self.done = true;
+                return Ok(made);
+            }
+            if made > 0 {
+                return Ok(made);
+            }
+            if end_of_input {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "unexpected EOF in the zlib stream",
+                ));
+            }
+        }
+    }
+}
+
 /// The decompressed item stream of a snapshot's chunks. After the zlib
 /// stream only Go's duplicated Adler-32 trailer may follow: cosmos-sdk
 /// `StreamWriter.Close` closes its zlib writer twice (the delimited
 /// writer closes it, then `Close` closes it again), so every Go snapshot
 /// ends with the 4 trailer bytes written a second time. Go's reader stops
-/// at the end of the zlib stream; any other trailing bytes are refused.
+/// at the end of the zlib stream; any other trailing bytes are refused. A
+/// zlib stream that ends early is refused too ([`Inflate`]).
 struct ItemStream<R: Read> {
-    decoder: BufReader<Adler32<flate2::bufread::ZlibDecoder<BufReader<R>>>>,
+    decoder: BufReader<Adler32<Inflate<BufReader<R>>>>,
     remaining: Option<u64>,
 }
 
@@ -552,7 +612,7 @@ impl<R: Read> ItemStream<R> {
     fn with_limit(remaining: Option<u64>, chunks: R) -> Self {
         Self {
             decoder: BufReader::new(Adler32 {
-                inner: flate2::bufread::ZlibDecoder::new(BufReader::new(chunks)),
+                inner: Inflate::new(BufReader::new(chunks)),
                 a: 1,
                 b: 0,
             }),
