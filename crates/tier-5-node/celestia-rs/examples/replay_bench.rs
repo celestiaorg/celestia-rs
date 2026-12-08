@@ -13,7 +13,7 @@
 //! cargo run --release -p celestia-rs --example replay_bench -- \
 //!   [--blocks 1000] [--base target/tmp/replay-base] [--cache DIR] \
 //!   [--iavl-cache 4000000] [--db-cache-mib 512] [--pruning-interval 1] \
-//!   [--value-cache 0 [--value-cache-verify true]] \
+//!   [--value-cache 200000 [--value-cache-verify true]] \
 //!   [--discard-abci-responses true] [--blocks-jsonl a.jsonl.gz,b.jsonl] \
 //!   [--background-pruning true] [--prune-in-place false] \
 //!   [--home DIR [--in-place true]] [--blocks-home DIR] [--save-blocks false] \
@@ -108,8 +108,8 @@ fn args() -> anyhow::Result<Args> {
         // node with another app.toml value (a home made before that
         // default or migrated from Go: 781,250) needs `--iavl-cache`.
         iavl_cache: multistore::DEFAULT_NODE_CACHE_SIZE,
-        // `celestia-rs start --value-cache-size` (off by default).
-        value_cache: 0,
+        // `celestia-rs start --value-cache-size`.
+        value_cache: multistore::DEFAULT_VALUE_CACHE_SIZE,
         value_cache_verify: false,
         db_cache_mib: 512,
         pruning_interval: 1,
@@ -302,6 +302,8 @@ struct Probes {
     remembered_dead: Box<dyn Fn() -> (usize, usize)>,
     /// IAVL node cache: cached nodes and capacity.
     cache_len: Box<dyn Fn() -> (usize, usize)>,
+    /// Latest-value cache: hits and misses (`None`: off).
+    values: Box<dyn Fn() -> Option<(u64, u64)>>,
 }
 
 impl Probes {
@@ -316,6 +318,11 @@ impl Probes {
     fn print_cache(&self) {
         let (len, capacity) = (self.cache_len)();
         println!("node cache: {len} of {capacity} nodes");
+        if let Some((hits, misses)) = (self.values)() {
+            #[allow(clippy::cast_precision_loss)]
+            let rate = 100.0 * hits as f64 / (hits + misses).max(1) as f64;
+            println!("value cache: {hits} hits, {misses} misses ({rate:.1}% hits)");
+        }
         let (dead, dead_bytes) = (self.remembered_dead)();
         println!(
             "remembered children: {dead} evicted nodes still allocated ({} KiB)",
@@ -391,6 +398,7 @@ fn open(home: &Path, a: &Args) -> anyhow::Result<(BlockExecutor, State, Probes)>
     let state = ss.load_from_db_or_genesis(&genesis)?;
     let evpool = sync::open_evidence_pool(home, &ss, &bs, &state)?;
     let cache = Arc::clone(app.multistore().root().node_cache());
+    let values = app.multistore().root().value_cache().cloned();
     let app = Arc::new(Mutex::new(app));
     let probes = Probes {
         commit: {
@@ -404,6 +412,7 @@ fn open(home: &Path, a: &Args) -> anyhow::Result<(BlockExecutor, State, Probes)>
             })
         },
         abci: Arc::default(),
+        values: Box::new(move || values.as_ref().map(|v| v.stats())),
         remembered_dead: {
             let cache = Arc::clone(&cache);
             Box::new(move || cache.remembered_dead_nodes())
@@ -715,9 +724,9 @@ fn print_config(a: &Args) {
         )
     };
     println!(
-        "config: iavl_cache {} nodes, db_cache {} MiB, pruning {pruning}, \
-         discard_abci_responses {}, min_retain_blocks {}",
-        a.iavl_cache, a.db_cache_mib, a.discard_abci_responses, a.min_retain_blocks,
+        "config: iavl_cache {} nodes, value_cache {} entries, db_cache {} MiB, \
+         pruning {pruning}, discard_abci_responses {}, min_retain_blocks {}",
+        a.iavl_cache, a.value_cache, a.db_cache_mib, a.discard_abci_responses, a.min_retain_blocks,
     );
     let allocator = if cfg!(feature = "jemalloc") {
         "jemalloc"

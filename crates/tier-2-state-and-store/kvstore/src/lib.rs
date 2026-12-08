@@ -30,7 +30,7 @@ pub type Result<T> = core::result::Result<T, Error>;
 /// generation, so entries of the old one are never read again. Iteration
 /// does not use it.
 pub struct ValueCache {
-    clock: Mutex<iavl::ClockCache<(u64, Vec<u8>), Option<Arc<[u8]>>>>,
+    clock: Mutex<Clock>,
     verify: bool,
     hits: AtomicU64,
     misses: AtomicU64,
@@ -46,6 +46,9 @@ impl std::fmt::Debug for ValueCache {
             .finish_non_exhaustive()
     }
 }
+
+/// (store generation, key) to the latest value (`None`: no such key).
+type Clock = iavl::ClockCache<(u64, Vec<u8>), Option<Arc<[u8]>>>;
 
 /// Values larger than this are not cached.
 const MAX_CACHED_VALUE: usize = 16 << 10;
@@ -79,9 +82,7 @@ impl ValueCache {
         )
     }
 
-    fn lock(
-        &self,
-    ) -> std::sync::MutexGuard<'_, iavl::ClockCache<(u64, Vec<u8>), Option<Arc<[u8]>>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Clock> {
         self.clock.lock().unwrap_or_else(PoisonError::into_inner)
     }
 

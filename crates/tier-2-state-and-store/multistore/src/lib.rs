@@ -264,6 +264,17 @@ impl PruningOptions {
 /// (celestia-app's default) and as fast as 8,000,000.
 pub const DEFAULT_NODE_CACHE_SIZE: usize = 4_000_000;
 
+/// Default [`StoreOptions::value_cache_size`]: latest values cached across
+/// the IAVL stores, about 300 B each for mainnet's records.
+///
+/// A block reads the same few thousand records every time (each
+/// validator's staking, distribution and slashing records, the module
+/// parameters, the accounts that pay fees), and each read walked its tree
+/// from the root. At mainnet height 16.6M those walks were about 11% of
+/// the block executor's CPU time; 200,000 entries served them as well as
+/// 1,000,000 did.
+pub const DEFAULT_VALUE_CACHE_SIZE: usize = 200_000;
+
 /// Options of a storage-backed multi-store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoreOptions {
@@ -281,6 +292,9 @@ pub struct StoreOptions {
     /// metering ([`kvstore::ValueCache`]).
     pub value_cache_size: usize,
     /// Check every value-cache hit against the tree; a difference panics.
+    /// On by default in debug builds, so every test that reads state
+    /// through a storage-backed multi-store compares the cache with the
+    /// tree.
     pub value_cache_verify: bool,
 }
 
@@ -290,8 +304,8 @@ impl Default for StoreOptions {
             pruning: PruningOptions::validator(),
             node_cache_size: DEFAULT_NODE_CACHE_SIZE,
             background_pruning: false,
-            value_cache_size: 0,
-            value_cache_verify: false,
+            value_cache_size: DEFAULT_VALUE_CACHE_SIZE,
+            value_cache_verify: cfg!(debug_assertions),
         }
     }
 }

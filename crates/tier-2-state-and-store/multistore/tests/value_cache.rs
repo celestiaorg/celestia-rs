@@ -4,6 +4,8 @@
 //! commits (with pruning), rollbacks, reopens, store additions and
 //! removals, and snapshot restores. Every read and commit ID must match.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::sync::Arc;
 
 use multistore::kvdb::{KvBackend, MemBackend};
@@ -77,6 +79,8 @@ fn iterate(s: &Store, store: &str, reverse: bool) -> String {
     format!("{r:?}")
 }
 
+// One loop of random operations over both stores.
+#[allow(clippy::too_many_lines)]
 #[test]
 fn cached_multistore_reads_what_the_plain_multistore_reads() {
     for seed in 1..=12u64 {
@@ -255,4 +259,38 @@ fn commits_and_pruning_keep_cached_values() {
     side.store.rollback_to_version(6).unwrap();
     assert_eq!(get(&side.store, "acc", &k), Ok(Some(b"v".to_vec())));
     assert_eq!(stats(&side), (2, 1), "a rollback starts over");
+}
+
+/// A storage-backed multi-store has the cache with the default options,
+/// and debug builds (these tests) check every hit against the tree.
+#[test]
+fn the_default_options_cache_latest_values() {
+    let options = StoreOptions::default();
+    assert_eq!(
+        options.value_cache_size,
+        multistore::DEFAULT_VALUE_CACHE_SIZE
+    );
+    assert!(options.value_cache_size > 0);
+    assert_eq!(options.value_cache_verify, cfg!(debug_assertions));
+
+    let mut store = Store::open(Arc::new(MemBackend::new()), options);
+    store.mount_store("acc", StoreKind::Iavl).unwrap();
+    store.load_latest_version().unwrap();
+    let k = b"k".to_vec();
+    store
+        .get_store_mut("acc")
+        .unwrap()
+        .set(k.clone(), b"v".to_vec())
+        .unwrap();
+    store.commit().unwrap();
+    for _ in 0..3 {
+        assert_eq!(get(&store, "acc", &k), Ok(Some(b"v".to_vec())));
+    }
+    assert_eq!(get(&store, "acc", b"absent"), Ok(None));
+    assert_eq!(get(&store, "acc", b"absent"), Ok(None));
+    // 3 hits on the written key, 1 miss and 1 hit on the absent one.
+    assert_eq!(store.value_cache().unwrap().stats(), (4, 1));
+
+    // An in-memory multi-store has no cache.
+    assert!(Store::new().value_cache().is_none());
 }

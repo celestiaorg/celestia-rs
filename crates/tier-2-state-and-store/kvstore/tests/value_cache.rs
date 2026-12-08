@@ -2,6 +2,8 @@
 //! (in verify mode, so a stale hit also panics) and a plain store receive
 //! the same random operations and must answer every read identically.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::sync::Arc;
 
 use kvstore::{Store, ValueCache};
