@@ -2,6 +2,8 @@
 # Tests scripts/fuzz offline: the pure helpers in lib.sh, then run-all.sh
 # with fake target binaries (no cargo, no fuzzing). Needs bash, jq, python3
 # and git.
+# Markdown table rows and fake scripts are in single quotes on purpose.
+# shellcheck disable=SC2016
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=scripts/fuzz/lib.sh
