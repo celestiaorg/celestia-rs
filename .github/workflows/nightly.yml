@@ -225,6 +225,8 @@ jobs:
           - { target: evidence, features: comet }
           - { target: hyperlane_zk, features: hyperlane }
           - { target: rpc_request, features: rpc }
+          - { target: rest_gateway, features: rest }
+          - { target: fibre_inputs, features: fibre }
           - { target: leopard, features: "" }
           - { target: snapshot_restore, features: store }
           - { target: ibc_proof, features: ibc }
