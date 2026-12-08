@@ -6,7 +6,12 @@
 //! The node under test runs the real reactor. The peer is a reactor on
 //! the same channels that sends what a test tells it to and records what
 //! it gets.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::too_many_lines
+)]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -692,6 +697,24 @@ async fn invalid_messages_disconnect_the_sender() {
     ];
     let mut no_signature = compact_block(|_| {}).to_proto();
     no_signature.proposal.as_mut().unwrap().signature.clear();
+    let mut empty_range = compact_block(|_| {}).to_proto();
+    empty_range.blobs = vec![pp::TxMetaData {
+        hash: hash.clone(),
+        start: 10,
+        end: 10,
+    }];
+    let mut short_tx_hash = compact_block(|_| {}).to_proto();
+    short_tx_hash.blobs = vec![pp::TxMetaData {
+        hash: vec![1; 31],
+        start: 0,
+        end: 10,
+    }];
+    let mut short_parity_root = compact_block(|_| {}).to_proto();
+    short_parity_root.bp_hash = vec![1; 31];
+    let mut long_signature = compact_block(|_| {}).to_proto();
+    long_signature.signature = vec![1; 65];
+    let mut short_part_hash = compact_block(|_| {}).to_proto();
+    short_part_hash.parts_hashes[0] = vec![1; 31];
     let wrong_leaf = {
         let (original, _, _) = block();
         let mut r = recovery_part(0).to_proto();
@@ -715,6 +738,31 @@ async fn invalid_messages_disconnect_the_sender() {
             "a compact block whose proposal has no signature",
             DATA_CHANNEL,
             wrap(pp::message::Sum::CompactBlock(no_signature)),
+        ),
+        (
+            "a compact block with an empty tx range",
+            DATA_CHANNEL,
+            wrap(pp::message::Sum::CompactBlock(empty_range)),
+        ),
+        (
+            "a compact block with a short tx hash",
+            DATA_CHANNEL,
+            wrap(pp::message::Sum::CompactBlock(short_tx_hash)),
+        ),
+        (
+            "a compact block with a short parity root",
+            DATA_CHANNEL,
+            wrap(pp::message::Sum::CompactBlock(short_parity_root)),
+        ),
+        (
+            "a compact block with a signature over 64 bytes",
+            DATA_CHANNEL,
+            wrap(pp::message::Sum::CompactBlock(long_signature)),
+        ),
+        (
+            "a compact block with a short part hash",
+            DATA_CHANNEL,
+            wrap(pp::message::Sum::CompactBlock(short_part_hash)),
         ),
         (
             "haves without parts",
