@@ -5809,7 +5809,7 @@ pub fn run(
         addr: addr.to_owned(),
         conns: BTreeMap::new(),
     };
-    let mut rust_app = app::App::new();
+    let mut rust_app = crate::rust_app()?;
     if upgrade_halt_required || upgrade_skip_required || upgrade_restart_required {
         let rust_home = std::env::var_os("DELIVER_UPGRADE_RUST_HOME")
             .context("upgrade halt/skip/restart fixture needs DELIVER_UPGRADE_RUST_HOME")?;

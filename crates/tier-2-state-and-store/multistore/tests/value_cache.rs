@@ -294,3 +294,37 @@ fn the_default_options_cache_latest_values() {
     // An in-memory multi-store has no cache.
     assert!(Store::new().value_cache().is_none());
 }
+
+/// A view of an older version (historical queries and proofs) has no
+/// cache: it reads that version from the tree, never a cached latest
+/// value, and it leaves the cache as it was.
+#[test]
+fn a_view_of_an_older_version_does_not_read_the_cache() {
+    let stores = vec!["acc".to_owned()];
+    let mut side = Side::open(Arc::new(MemBackend::new()), 16, &stores);
+    let (changed, deleted, added) = (b"changed".to_vec(), b"deleted".to_vec(), b"added".to_vec());
+    let acc = side.store.get_store_mut("acc").unwrap();
+    acc.set(changed.clone(), b"old".to_vec()).unwrap();
+    acc.set(deleted.clone(), b"old".to_vec()).unwrap();
+    side.store.commit().unwrap();
+    let acc = side.store.get_store_mut("acc").unwrap();
+    acc.set(changed.clone(), b"new".to_vec()).unwrap();
+    acc.delete(&deleted).unwrap();
+    acc.set(added.clone(), b"new".to_vec()).unwrap();
+    side.store.commit().unwrap();
+    // The cache holds the latest value of each key.
+    assert_eq!(get(&side.store, "acc", &changed), Ok(Some(b"new".to_vec())));
+    assert_eq!(get(&side.store, "acc", &deleted), Ok(None));
+    assert_eq!(get(&side.store, "acc", &added), Ok(Some(b"new".to_vec())));
+    let before = side.store.value_cache().unwrap().stats();
+    assert_eq!(before, (3, 0));
+
+    let view = side.store.view_at(1).unwrap();
+    assert!(view.value_cache().is_none(), "a view has no cache");
+    assert_eq!(get(&view, "acc", &changed), Ok(Some(b"old".to_vec())));
+    assert_eq!(get(&view, "acc", &deleted), Ok(Some(b"old".to_vec())));
+    assert_eq!(get(&view, "acc", &added), Ok(None));
+    assert_eq!(side.store.value_cache().unwrap().stats(), before);
+    // The latest version still reads its own values.
+    assert_eq!(get(&side.store, "acc", &changed), Ok(Some(b"new".to_vec())));
+}

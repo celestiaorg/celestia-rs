@@ -146,6 +146,9 @@ deliver_flags() {
   [ $((s % 3)) -eq 0 ] && f+=(DELIVER_SWEEP=1)
   [ $((s % 4)) -eq 1 ] && f+=(DELIVER_RECHECK=1)
   [ $((s % 5)) -eq 2 ] && f+=(DELIVER_SIM=1)
+  # Odd seeds run the Rust app on a storage-backed store: commits write
+  # IAVL nodes and reads go through the latest-value cache in verify mode.
+  [ $((s % 2)) -eq 1 ] && f+=(FUZZ_RUST_STORE=backend)
   if [ $((s % 3)) -eq 1 ]; then
     f+=(DELIVER_GOVPASS=1)
     # The upgrade scenario intentionally stops as soon as the signal is

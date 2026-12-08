@@ -177,7 +177,7 @@ pub fn run(scenario: &str, addr: &str, per_height: usize, seed: u64) -> anyhow::
         addr: addr.to_owned(),
         conns: BTreeMap::new(),
     };
-    let mut rust = app::App::new();
+    let mut rust = crate::rust_app()?;
     let mut m = Mutator::new(seed);
     let mut stats = Stats::default();
     let pool: Vec<Vec<u8>> = crate::corpus::scenario_txs(scenario)?;
