@@ -771,3 +771,69 @@ proptest! {
         prop_assert_eq!(parse(&input).is_ok(), result.is_ok());
     }
 }
+
+// Go parity of `check_valid` at the end of the input.
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(2000))]
+
+    /// Go's `checkValid` ends its scan as if one more space followed the
+    /// input, so an input and the same input with a space after it give
+    /// the same result: the same value, or the same error text. An input
+    /// that stops inside a literal, an escape or a number is therefore
+    /// `invalid character ' ' in ...`, not `unexpected end of JSON input`.
+    #[test]
+    fn a_space_after_the_input_changes_nothing(
+        input in prop_oneof![near_json(), sloppy(), one_doubtful_scalar()],
+        cut in any::<prop::sample::Index>(),
+    ) {
+        for input in [&input[..], &input[..cut.index(input.len() + 1)]] {
+            let spaced = [input, b" "].concat();
+            let (plain, spaced) = (check_valid(input), check_valid(&spaced));
+            prop_assert_eq!(
+                plain.as_ref().map(|scanned| &scanned.span).map_err(Clone::clone),
+                spaced.as_ref().map(|scanned| &scanned.span).map_err(Clone::clone),
+                "{:?}", String::from_utf8_lossy(input)
+            );
+            // The decoder's first value does not see the difference: a
+            // value cut short is `unexpected EOF` whatever is missing.
+            if plain.is_err() && check_valid(&[input, b"0"].concat()).is_ok() {
+                prop_assert!(first_value(input).is_err());
+            }
+        }
+    }
+
+    /// The error for each place a value can stop, as Go words it.
+    #[test]
+    fn truncated_tokens_report_go_errors(
+        (prefix, context) in prop_oneof![
+            "(n|nu|nul)".prop_map(|p| (p, "literal null")),
+            "(t|tr|tru)".prop_map(|p| (p, "literal true")),
+            "(f|fa|fal|fals)".prop_map(|p| (p, "literal false")),
+            Just(("-".to_owned(), "in numeric literal")),
+            "-?(0|[1-9][0-9]{0,2})\\.".prop_map(|p| (p, "after decimal point in numeric literal")),
+            "-?[1-9]\\.?[0-9]{0,2}[eE][+-]?".prop_filter("the dot needs a digit", |p| !p.contains(".e") && !p.contains(".E"))
+                .prop_map(|p| (p, "in exponent of numeric literal")),
+            "\"[a-z]{0,3}\\\\".prop_map(|p| (p, "in string escape code")),
+            "\"[a-z]{0,3}\\\\u[0-9a-f]{0,3}".prop_map(|p| (p, "in \\u hexadecimal character escape")),
+        ],
+        wrapper in prop_oneof![Just(""), Just("["), Just("{\"k\":"), Just("[1, ")],
+    ) {
+        let input = format!("{wrapper}{prefix}");
+        let error = check_valid(input.as_bytes()).unwrap_err();
+        prop_assert!(error.starts_with("invalid character ' ' "), "{:?}: {}", &input, &error);
+        prop_assert!(error.contains(context), "{:?}: {}", &input, &error);
+        if context.starts_with("literal") {
+            // The next letter of the literal is named.
+            let word = context.trim_start_matches("literal ");
+            let expected = word.as_bytes()[prefix.len()] as char;
+            prop_assert_eq!(error, format!("invalid character ' ' in {context} (expecting '{expected}')"));
+        }
+        // A decoder that reads the first value reports the end of input.
+        prop_assert_eq!(first_value(input.as_bytes()), Err("unexpected EOF".to_owned()));
+
+        // Where a space is allowed, the input just ends.
+        for open in ["[", "{", "{\"k\"", "{\"k\":", "[1,", "\"abc", "[\"a\"", " "] {
+            prop_assert_eq!(check_valid(open.as_bytes()), Err(UNEXPECTED_END.to_owned()));
+        }
+    }
+}
