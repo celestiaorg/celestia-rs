@@ -203,7 +203,7 @@ proptest! {
     /// hash. An absent signature has Go's zero time in the commit hash.
     #[test]
     fn validator_set_and_commit_hashes_agree(
-        members in proptest::collection::btree_map(1u8..60, 1i64..1000, 1..8),
+        members in proptest::collection::btree_map(1u8..60, prop_oneof![1i64..4, 1i64..1000], 1..8),
         block_id in block_id(),
         sigs in proptest::collection::vec((0u8..3, time(), proptest::collection::vec(any::<u8>(), 1..65)), 1..6),
         (height, round) in (1i64..1000, 0i32..10),
