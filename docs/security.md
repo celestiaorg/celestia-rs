@@ -949,6 +949,9 @@ needs.
 | `mconn_recv` | `net` | MConnection packet parsing and chunk reassembly |
 | `p2p_msgs` | `net` | every reactor's message decoding + `ValidateBasic` (consensus, propagation, state sync, block sync), node info, net addresses, PEX |
 | `light_json` | `rpc` | light / state-sync RPC client: HTTP framing, CometBFT JSON |
+| `light_verify` | `comet` | light client verification of decoded light blocks (`verify`, adjacent, non-adjacent, backwards) and the client with a primary and witnesses (bisection, witness comparison, attack evidence). Asserts that `verify` returns what the function it picks returns, and that a returned light block has the requested height, is valid and is the stored one |
+| `evidence` | `comet` | evidence lists from peers and blocks: decoding, `ValidateBasic`, `verify` against the node's state, headers, commits and validator sets. Asserts that evidence re-encodes to an equal value with the same hash, and that `verify` accepts no duplicate-vote evidence that `verify_duplicate_vote` rejects |
+| `hyperlane_zk` | `hyperlane` | Hyperlane messages, warp payloads, multisig ISM metadata through `Ism::verify`, Groth16 verifying keys, SP1 proofs against the real keys, ZK ISM public values and messages. Asserts that a message re-encodes to its bytes, that multisig metadata of an ISM with a threshold above zero verifies no other message, and that an SP1 proof verifies for no other public values or program key |
 | `rpc_request` | `rpc` | JSON-RPC bodies, params of every type, URI args, event queries |
 | `leopard` | | Leopard Reed-Solomon encode, erase and reconstruct with every shard count; SIMD kernels against the scalar one |
 | `snapshot_restore` | `store` | state-sync snapshot restore: chunk metadata, zlib stream and trailer, item stream, IAVL import |
@@ -1033,6 +1036,9 @@ libFuzzer's `cov` and `ft` counters: comparable only for the same target.
 
 | Target | Time | Executions (per second) | Edges / features | Exploration | Result |
 |---|---|---|---|---|---|
+| `light_verify` | 20 min | 4.84 M (4 025) | 4 707 / 16 790 | slowing (4 655 edges after 10 min); the seeds are Go's verifier and client vectors, so signed chains that verify are in the corpus | clean |
+| `evidence` | 20 min | 32.5 M (27 088) | 4 841 / 14 742 | nearly flat at the end (4 801 edges after 12 min); 10 of the 40 Go vectors are evidence that verifies | clean |
+| `hyperlane_zk` | 20 min | 5.76 M (4 793) | 4 074 / 11 004 | slowing (4 024 edges after 10 min); four signed multisig seeds and four real SP1 proofs verify | clean |
 | `leopard` | 20 min | 1.54 M (1 283) | 550 / 2 245 | edges flat after the first 50 000 executions; the codec is small and every shard count from 0 to 255 data and parity shards is reached | finding 127 on the first run (a checked-in seed), fixed; then clean |
 | `leopard` with AddressSanitizer (local run only; not a nightly job) | 10 min | 0.14 M (226) | 1 076 / 4 494 (other instrumentation: not comparable with the row above) | started from the corpus of the run above | clean: no memory error in the SIMD kernels |
 | `snapshot_restore` | 25 min | 0.47 M (313) | 3 087 / 10 843 | still growing slowly at the end (3 008 edges after 5 min, 3 074 after 19 min); slow because each input is restored two or three times and the real snapshots are 14 to 64 KB inflated | clean |
