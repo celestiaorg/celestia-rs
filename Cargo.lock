@@ -7028,6 +7028,7 @@ dependencies = [
  "hex",
  "leopard",
  "merkle",
+ "proptest",
  "prost 0.13.5",
  "reed-solomon-simd",
  "serde",
