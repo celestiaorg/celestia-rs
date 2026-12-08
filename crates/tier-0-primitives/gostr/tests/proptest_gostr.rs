@@ -248,7 +248,7 @@ proptest! {
     /// A Go string is read rune by rune as Go reads it: each byte that
     /// does not start a valid sequence is one `RuneError`. The string is
     /// valid exactly when no byte is. `lossy` is `string([]rune(s))`, and
-    /// the JSON forms write the six characters `�` for each such
+    /// the JSON forms write the six characters `\ufffd` for each such
     /// byte and leave everything else.
     #[test]
     fn runes_are_decoded_as_go_decodes_them(bytes in go_bytes()) {
