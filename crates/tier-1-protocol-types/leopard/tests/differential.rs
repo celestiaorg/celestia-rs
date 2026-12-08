@@ -137,3 +137,33 @@ fn a_simd_kernel_is_detected_where_available() {
     }
     assert!(detected.is_supported());
 }
+
+/// Shard counts the encoder rejects have no codeword to rebuild:
+/// `reconstruct` must reject them too, not index past the error locator
+/// (found by the `leopard` fuzz target with 200 data and 56 parity shards).
+#[test]
+fn reconstruct_rejects_the_counts_encode_rejects() {
+    let mut rejected = 0;
+    for data in 1..ORDER {
+        for parity in 1..=(ORDER - data).min(data) {
+            let mut shards = random_shards(data + parity, 64, 7);
+            let Err(encode_err) = leopard::encode_with(Kernel::Scalar, &mut shards, data) else {
+                continue;
+            };
+            rejected += 1;
+            for missing in [0, data + parity - 1] {
+                let mut damaged = shards.clone();
+                damaged[missing].clear();
+                let err = leopard::reconstruct_with(Kernel::Scalar, &mut damaged, data)
+                    .expect_err("no codeword exists for these counts");
+                assert_eq!(err, encode_err, "data {data}, parity {parity}");
+            }
+            // Nothing is missing: still not a shape this codec supports.
+            assert_eq!(
+                leopard::reconstruct_with(Kernel::Scalar, &mut shards, data),
+                Err(encode_err)
+            );
+        }
+    }
+    assert!(rejected > 0, "200 data + 56 parity must be among them");
+}

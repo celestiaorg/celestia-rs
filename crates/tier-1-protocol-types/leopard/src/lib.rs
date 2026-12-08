@@ -204,6 +204,11 @@ pub fn reconstruct_with(
             data_shards,
         ));
     }
+    // The encoder produces no codeword for these counts, and the error
+    // locator below (`ORDER` entries) is too short for them.
+    if parity_shards != 0 && is_encode_buf_overflow(data_shards, parity_shards) {
+        return Err(Error::UnsupportedShardsAmounts(data_shards, parity_shards));
+    }
     let mut shards: Vec<&mut Vec<u8>> = shards.iter_mut().map(AsMut::as_mut).collect();
     let shard_size = check_shards(shards.iter().map(|s| s.len()), true)?;
     let present = shards.iter().filter(|s| !s.is_empty()).count();
