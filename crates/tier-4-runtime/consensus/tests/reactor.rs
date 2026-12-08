@@ -709,3 +709,85 @@ async fn a_peer_one_height_behind_gets_the_last_commit() {
     p.no_input();
     p.stop();
 }
+
+/// What the state machine tells the reactor to send arrives at the peer
+/// as that message, on the right channel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn state_machine_announcements_reach_the_peer() {
+    let p = pair(true).await;
+    let id = p.peer_id();
+    let header = block_id().part_set_header;
+    let mut parts = consensus::BitArray::new(1);
+    parts.set(0, true);
+    let mut bits = consensus::BitArray::new(VALIDATORS);
+    bits.set(2, true);
+
+    p.reactor.broadcast_has_vote(HEIGHT, 0, PRECOMMIT_TYPE, 3);
+    p.reactor
+        .broadcast_new_valid_block(HEIGHT, 1, &header, &parts, true);
+    p.reactor.broadcast_current_round_step();
+    p.reactor
+        .send_vote_set_bits(&id, HEIGHT, 0, PREVOTE_TYPE, block_id(), bits.clone());
+    wait_for(|| p.hostile.got.lock().unwrap().len() == 4).await;
+
+    let got: Vec<(u8, ConsensusMessage)> = p
+        .hostile
+        .got
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(ch, bytes)| (*ch, ConsensusMessage::decode(bytes).unwrap()))
+        .collect();
+    let on = |ch: u8| -> Vec<&ConsensusMessage> {
+        got.iter()
+            .filter(|(c, _)| *c == ch)
+            .map(|(_, m)| m)
+            .collect()
+    };
+    // Broadcasts are sent by one task each, so their order is free.
+    let state = on(STATE_CHANNEL);
+    assert_eq!(state.len(), 3);
+    assert!(state.contains(&&ConsensusMessage::HasVote {
+        height: HEIGHT,
+        round: 0,
+        vote_type: PRECOMMIT_TYPE,
+        index: 3
+    }));
+    assert!(state.contains(&&ConsensusMessage::NewValidBlock {
+        height: HEIGHT,
+        round: 1,
+        block_part_set_header: header,
+        block_parts: parts,
+        is_commit: true
+    }));
+    assert!(state.iter().any(|m| matches!(
+        m,
+        ConsensusMessage::NewRoundStep {
+            height: HEIGHT,
+            round: 0,
+            step: RoundStep::Propose,
+            last_commit_round: -1,
+            ..
+        }
+    )));
+    assert_eq!(
+        on(VOTE_SET_BITS_CHANNEL),
+        vec![&ConsensusMessage::VoteSetBits {
+            height: HEIGHT,
+            round: 0,
+            vote_type: PREVOTE_TYPE,
+            block_id: block_id(),
+            votes: bits
+        }]
+    );
+
+    // The state machine found the peer's message invalid.
+    p.reactor.stop_peer_for_error(&id, "invalid vote signature");
+    p.wait_disconnected().await;
+    // A send to a peer that is gone reports failure.
+    assert!(
+        !p.reactor
+            .try_send_to(&id, STATE_CHANNEL, &new_round_step(HEIGHT, 0, 0))
+    );
+    p.stop();
+}
