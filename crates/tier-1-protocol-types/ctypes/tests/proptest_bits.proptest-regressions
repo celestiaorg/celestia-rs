@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c3fd2f797db3674dcbe9ec1a2237633c06a609351a77ffeb17d82d61a417edc7 # shrinks to (first, second) = (Model { bits: 1, elems: [0] }, Model { bits: 69, elems: [0, 25] }), ops = [Or, Copy]
+cc 68eb9364fe25b212dbd09a9fa2c3ffcd0afd48477e747f3402b34c5b54e3d27c # shrinks to (first, second) = (Model { bits: 129, elems: [0, 0, 0] }, Model { bits: 129, elems: [0, 0, 0] }), ops = [Not, Or, Not, Fill]
