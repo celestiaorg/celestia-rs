@@ -580,7 +580,7 @@ slightly different figures from run to run.
 | `consensus_recovery` | `consensus/src/{state,wal}.rs` | 2 310 | 57.4% |
 | `consensus_reactor` | `consensus/src/{reactor,peer_state}.rs` | 1 033 | 85.0% |
 | `privval_signer` | `privval/src/remote.rs` | 478 | 85.8% |
-| `mempool_cat` | `mempool/src/cat/*.rs` | 2 107 | 60.0% |
+| `mempool_cat` | `mempool/src/cat/*.rs` | 2 107 | 63.6% |
 | `statesync_queue` | `statesync/src/{chunks,snapshots}.rs` | 426 | 67.6% |
 | `pex_addrbook` | `p2p/src/pex/{addrbook,gotime}.rs` | 768 | 73.7% |
 | `rest_gateway` | `api-server/src/rest.rs` | 387 | 87.9% |
@@ -621,8 +621,10 @@ reason:
 - `blocksync/src/reactor.rs` (786 lines, 33%) and
   `blocksync/src/lookahead.rs` (15%): `blocksync_peers` drives the pool
   through a network trait, not the switch-facing reactor paths.
-- `mempool_cat`: request timeouts are never reached, because the target's
-  clock does not move.
+- `mempool_cat`: the time limits of the pool and of the seen-transaction
+  tracker read the system clock, which the target does not move. (The
+  request timeouts use the runtime's clock; the target moves that one
+  since #952, which took the line cover from 60.0% to 63.6%.)
 - `fibre-server/src/transport.rs` (423 lines, 9%): `fibre_upload` calls
   the upload and download handlers of a real server, not its gRPC and
   TLS transport. The store's maintenance code (pruning by time) is not
