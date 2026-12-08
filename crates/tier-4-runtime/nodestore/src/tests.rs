@@ -1815,3 +1815,536 @@ fn block_store_refuses_saves_that_break_its_invariants() {
     );
     assert_eq!(reopened.load_seen_commit(3).unwrap().unwrap(), seen3);
 }
+
+/// A two-validator chain with one block: the node, block 1 with the
+/// genesis state it is valid against, and block 2 with its state.
+fn blocks_one_and_two() -> (Node, (State, ctypes::Block), (State, ctypes::Block)) {
+    let disk = Arc::new(Mutex::new(AppDisk::default()));
+    let mut node = open_node(mem(), mem(), TestApp::new(disk), 2);
+    let genesis_state = node.state.clone();
+    let proposer = genesis_state.validators.peek_proposer().unwrap().address;
+    let (one, _) = node
+        .exec
+        .create_proposal_block(1, &genesis_state, &ExtendedCommit::default(), proposer)
+        .unwrap();
+    node.produce(Stop::Complete);
+    let state = node.state.clone();
+    let lec = node.last_ext_commit();
+    let proposer = state.validators.peek_proposer().unwrap().address;
+    let (two, _) = node
+        .exec
+        .create_proposal_block(2, &state, &lec, proposer)
+        .unwrap();
+    (node, (genesis_state, one), (state, two))
+}
+
+/// The block after `change`, with no cached hashes.
+fn changed(block: &ctypes::Block, change: impl FnOnce(&mut ctypes::Block)) -> ctypes::Block {
+    let mut b = block.clone();
+    change(&mut b);
+    ctypes::Block::new(b.header, b.data, b.evidence, b.last_commit)
+}
+
+const NOW: Time = Time {
+    seconds: 1_900_000_000,
+    nanos: 0,
+};
+
+/// The error `validate_block` gives for the block after `change`.
+fn rejection(
+    state: &State,
+    block: &ctypes::Block,
+    change: impl FnOnce(&mut ctypes::Block),
+) -> String {
+    execution::validate_block(state, &mut changed(block, change), NOW)
+        .unwrap_err()
+        .to_string()
+}
+
+/// `validateBlock` (Go `state/validation.go`): every header field that
+/// the state fixes is checked, and the error names the field. A block
+/// that differs from the state in one field only is refused for that
+/// field.
+#[test]
+fn validate_block_names_the_header_field_that_differs_from_the_state() {
+    let (_node, (genesis_state, one), (state, two)) = blocks_one_and_two();
+    execution::validate_block(&genesis_state, &mut one.clone(), NOW).unwrap();
+    execution::validate_block(&state, &mut two.clone(), NOW).unwrap();
+
+    let cases: Vec<(&str, Mutation)> = vec![
+        (
+            "wrong Block.Header.Version",
+            Box::new(|b| b.header.version.app += 1),
+        ),
+        (
+            "wrong Block.Header.ChainID. Expected test-chain, got other",
+            Box::new(|b| b.header.chain_id = "other".into()),
+        ),
+        (
+            "wrong Block.Header.Height. Expected 2, got 3",
+            Box::new(|b| b.header.height = 3),
+        ),
+        (
+            "wrong Block.Header.LastBlockID",
+            Box::new(|b| b.header.last_block_id.hash = vec![7; 32]),
+        ),
+        (
+            "wrong Block.Header.AppHash",
+            Box::new(|b| b.header.app_hash = vec![1; 32]),
+        ),
+        (
+            "wrong Block.Header.ConsensusHash",
+            Box::new(|b| b.header.consensus_hash = vec![1; 32]),
+        ),
+        (
+            "wrong Block.Header.LastResultsHash",
+            Box::new(|b| b.header.last_results_hash = vec![1; 32]),
+        ),
+        (
+            "wrong Block.Header.ValidatorsHash",
+            Box::new(|b| b.header.validators_hash = vec![9; 32]),
+        ),
+        (
+            "wrong Block.Header.NextValidatorsHash",
+            Box::new(|b| b.header.next_validators_hash = vec![9; 32]),
+        ),
+        (
+            "is not a validator",
+            Box::new(|b| b.header.proposer_address = vec![9; 20]),
+        ),
+    ];
+    for (want, change) in cases {
+        let err = rejection(&state, &two, change);
+        assert!(err.contains(want), "want {want:?}, got {err:?}");
+    }
+
+    // The app hash error shows both hashes, so an operator can see which
+    // side diverged.
+    let err = rejection(&state, &two, |b| b.header.app_hash = vec![0xab; 32]);
+    assert_eq!(
+        err,
+        format!(
+            "wrong Block.Header.AppHash.  Expected {}, got {}",
+            hex::encode_upper(&state.app_hash),
+            "AB".repeat(32)
+        )
+    );
+
+    // Block 2 against the genesis state, and a state that claims a later
+    // initial height.
+    let err = execution::validate_block(&genesis_state, &mut two.clone(), NOW)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("wrong Block.Header.Height. Expected 2 for initial block, got 1"),
+        "{err}"
+    );
+    let mut late = state.clone();
+    late.initial_height = 5;
+    let err = execution::validate_block(&late, &mut two.clone(), NOW)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("block height 2 lower than initial height 5"),
+        "{err}"
+    );
+}
+
+/// The last commit of a block must carry more than 2/3 of the previous
+/// validators' power for the previous block ID. The first block must
+/// carry no signatures at all.
+#[test]
+fn validate_block_checks_the_last_commit() {
+    let (mut node, (genesis_state, one), (state, two)) = blocks_one_and_two();
+
+    // One of two equal validators is absent: 1/2 is not more than 2/3.
+    let half = |b: &mut ctypes::Block| {
+        let c = b.last_commit.as_mut().unwrap();
+        c.signatures[1] = CommitSig::absent();
+        b.header.last_commit_hash = c.hash();
+    };
+    let err = rejection(&state, &two, half);
+    assert!(err.contains("insufficient voting power"), "{err}");
+
+    // A commit for another block ID.
+    let err = rejection(&state, &two, |b| {
+        let c = b.last_commit.as_mut().unwrap();
+        c.block_id.hash = vec![3; 32];
+        b.header.last_commit_hash = c.hash();
+    });
+    assert!(err.contains("invalid commit -- wrong block ID"), "{err}");
+
+    // Block sync verified the commit already and may skip that check
+    // here. Every other rule still applies.
+    let mut unsigned = changed(&two, half);
+    node.exec
+        .validate_block_skip_last_commit(&state, &mut unsigned, NOW)
+        .unwrap();
+    let err = node
+        .exec
+        .validate_block(&state, &mut unsigned, NOW)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("insufficient voting power"), "{err}");
+    let mut wrong_app_hash = changed(&two, |b| {
+        half(b);
+        b.header.app_hash = vec![1; 32];
+    });
+    let err = node
+        .exec
+        .validate_block_skip_last_commit(&state, &mut wrong_app_hash, NOW)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("wrong Block.Header.AppHash"), "{err}");
+
+    // The first block.
+    let signature = two.last_commit.as_ref().unwrap().signatures[0].clone();
+    let err = rejection(&genesis_state, &one, |b| {
+        let c = b.last_commit.get_or_insert_with(Commit::default);
+        c.signatures.push(signature);
+        b.header.last_commit_hash = c.hash();
+    });
+    assert!(
+        err.contains("initial block can't have LastCommit signatures"),
+        "{err}"
+    );
+}
+
+/// Block time rules: the first block has the genesis time, a later block
+/// has the weighted median time of its last commit, time moves forward,
+/// and a block from the future is refused.
+#[test]
+fn validate_block_checks_the_block_time() {
+    let (_node, (genesis_state, one), (state, two)) = blocks_one_and_two();
+
+    let err = rejection(&genesis_state, &one, |b| b.header.time.seconds += 1);
+    assert!(err.contains("is not equal to genesis time"), "{err}");
+
+    let last = state.last_block_time;
+    let err = rejection(&state, &two, |b| b.header.time = last);
+    assert!(err.contains("not greater than last block time"), "{err}");
+
+    let median =
+        state::median_time(two.last_commit.as_ref().unwrap(), &state.last_validators).unwrap();
+    assert_eq!(two.header.time, median);
+    for shift in [-1, 1] {
+        let err = rejection(&state, &two, |b| b.header.time.nanos += shift);
+        assert!(err.contains("invalid block time. Expected"), "{err}");
+    }
+
+    // The local clock is behind the block by the tolerance or more.
+    let tolerance = execution::MAX_BLOCK_TIME_TOLERANCE / 1_000_000_000;
+    let at = |seconds: i64| Time {
+        seconds,
+        nanos: two.header.time.nanos,
+    };
+    let behind = at(two.header.time.seconds - tolerance);
+    let err = execution::validate_block(&state, &mut two.clone(), behind)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("is too far in the future"), "{err}");
+    let just_inside = at(two.header.time.seconds - tolerance + 1);
+    execution::validate_block(&state, &mut two.clone(), just_inside).unwrap();
+}
+
+/// The `ExtendVote` requests an app saw: `(hash, height)`.
+type ExtendRequests = Arc<Mutex<Vec<(Vec<u8>, i64)>>>;
+
+/// An app whose answers a test scripts.
+#[derive(Debug)]
+struct ScriptedApp {
+    inner: TestApp,
+    /// Changes the `FinalizeBlock` response.
+    tweak: Option<fn(&mut abci::ResponseFinalizeBlock)>,
+    fail_commit: bool,
+    proposal_status: i32,
+    verify_status: i32,
+    /// The `ExtendVote` requests seen: `(hash, height)`.
+    extend_requests: ExtendRequests,
+}
+
+impl AppConn for ScriptedApp {
+    fn info(&mut self) -> Result<abci::ResponseInfo> {
+        self.inner.info()
+    }
+    fn init_chain(&mut self, req: abci::RequestInitChain) -> Result<abci::ResponseInitChain> {
+        self.inner.init_chain(req)
+    }
+    fn prepare_proposal(
+        &mut self,
+        req: abci::RequestPrepareProposal,
+    ) -> Result<abci::ResponsePrepareProposal> {
+        self.inner.prepare_proposal(req)
+    }
+    fn process_proposal(
+        &mut self,
+        _: abci::RequestProcessProposal,
+    ) -> Result<abci::ResponseProcessProposal> {
+        Ok(abci::ResponseProcessProposal {
+            status: self.proposal_status,
+        })
+    }
+    fn finalize_block(
+        &mut self,
+        req: abci::RequestFinalizeBlock,
+    ) -> Result<abci::ResponseFinalizeBlock> {
+        let mut resp = self.inner.finalize_block(req)?;
+        if let Some(tweak) = self.tweak {
+            tweak(&mut resp);
+        }
+        Ok(resp)
+    }
+    fn commit(&mut self) -> Result<abci::ResponseCommit> {
+        if self.fail_commit {
+            return Err(Error::new("app is gone"));
+        }
+        self.inner.commit()
+    }
+    fn extend_vote(&mut self, req: abci::RequestExtendVote) -> Result<abci::ResponseExtendVote> {
+        self.extend_requests
+            .lock()
+            .unwrap()
+            .push((req.hash, req.height));
+        Ok(abci::ResponseExtendVote {
+            vote_extension: b"extension".to_vec(),
+        })
+    }
+    fn verify_vote_extension(
+        &mut self,
+        _: abci::RequestVerifyVoteExtension,
+    ) -> Result<abci::ResponseVerifyVoteExtension> {
+        Ok(abci::ResponseVerifyVoteExtension {
+            status: self.verify_status,
+        })
+    }
+}
+
+/// What a scripted restart on a one-block chain gives.
+struct Scripted {
+    exec: BlockExecutor,
+    state: State,
+    sdb: Arc<dyn kvdb::KvBackend>,
+    disk: Arc<Mutex<AppDisk>>,
+    extend_requests: ExtendRequests,
+    /// Block 2 and its ID.
+    block: ctypes::Block,
+    block_id: BlockId,
+}
+
+fn scripted(
+    tweak: Option<fn(&mut abci::ResponseFinalizeBlock)>,
+    fail_commit: bool,
+    statuses: (i32, i32),
+) -> Scripted {
+    let (bdb, sdb, disk) = chain(1);
+    let genesis_doc = genesis(2);
+    let bs = BlockStore::new(bdb).unwrap();
+    let ss = StateStore::new(sdb.clone());
+    let state = ss.load_from_db_or_genesis(&genesis_doc).unwrap();
+    let disk = Arc::new(Mutex::new(disk));
+    let extend_requests = Arc::new(Mutex::new(Vec::new()));
+    let mut exec = BlockExecutor::new(
+        ss.clone(),
+        bs.clone(),
+        Box::new(ScriptedApp {
+            inner: TestApp::new(disk.clone()),
+            tweak,
+            fail_commit,
+            proposal_status: statuses.0,
+            verify_status: statuses.1,
+            extend_requests: extend_requests.clone(),
+        }),
+        Arc::new(NopMempool),
+        Box::new(EmptyEvidencePool),
+    );
+    let mut hs = Handshaker::new(ss, state, bs.clone(), &genesis_doc, NOW);
+    let state = hs.handshake(&mut exec).unwrap();
+    assert_eq!(state.last_block_height, 1);
+    let lec = bs
+        .load_seen_commit(1)
+        .unwrap()
+        .unwrap()
+        .wrapped_extended_commit();
+    let proposer = state.validators.peek_proposer().unwrap().address;
+    let (mut block, parts) = exec
+        .create_proposal_block(2, &state, &lec, proposer)
+        .unwrap();
+    let block_id = execution::block_id_of(&mut block, &parts);
+    Scripted {
+        exec,
+        state,
+        sdb,
+        disk,
+        extend_requests,
+        block,
+        block_id,
+    }
+}
+
+/// `ApplyBlock` stops on a `FinalizeBlock` response that the node cannot
+/// use, or on a failed `Commit`. The node's state is not advanced, so a
+/// restart replays the block. For a bad response the app is not told to
+/// commit.
+#[test]
+fn apply_block_failures_leave_the_saved_state_at_the_previous_block() {
+    type Tweak = fn(&mut abci::ResponseFinalizeBlock);
+    let extra_result: Tweak = |r| r.tx_results.push(abci::ExecTxResult::default());
+    let negative_power: Tweak = |r| {
+        r.validator_updates.push(abci::ValidatorUpdate {
+            pub_key: Some(key(0).pub_key.to_proto()),
+            power: -1,
+        });
+    };
+    let missing_key: Tweak = |r| {
+        r.validator_updates.push(abci::ValidatorUpdate {
+            pub_key: None,
+            power: 5,
+        });
+    };
+    let remove_stranger: Tweak = |r| {
+        r.validator_updates.push(abci::ValidatorUpdate {
+            pub_key: Some(key(9).pub_key.to_proto()),
+            power: 0,
+        });
+    };
+    let remove_everyone: Tweak = |r| {
+        for i in 0..2 {
+            r.validator_updates.push(abci::ValidatorUpdate {
+                pub_key: Some(key(i).pub_key.to_proto()),
+                power: 0,
+            });
+        }
+    };
+    let cases: Vec<(Option<Tweak>, bool, &str)> = vec![
+        (
+            Some(extra_result),
+            false,
+            "expected tx results length to match size of transactions in block. Expected 0, got 1",
+        ),
+        (
+            Some(negative_power),
+            false,
+            "error in validator updates: voting power can't be negative",
+        ),
+        (
+            Some(missing_key),
+            false,
+            "error in validator updates: fromproto: key type <nil> is not supported",
+        ),
+        (
+            Some(remove_stranger),
+            false,
+            "commit failed for application",
+        ),
+        (
+            Some(remove_everyone),
+            false,
+            "commit failed for application",
+        ),
+        (None, true, "commit failed for application: app is gone"),
+    ];
+    for (tweak, fail_commit, want) in cases {
+        let mut s = scripted(tweak, fail_commit, (1, 1));
+        let before = saved_state(&s.sdb);
+        let err = s
+            .exec
+            .apply_verified_block(&s.state, s.block_id.clone(), &mut s.block)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(want), "want {want:?}, got {err:?}");
+        assert_eq!(saved_state(&s.sdb), before, "{want}");
+        assert_eq!(saved_state(&s.sdb).last_block_height, 1, "{want}");
+        assert_eq!(s.disk.lock().unwrap().height, 1, "app committed: {want}");
+    }
+
+    // The same block with a healthy app.
+    let mut s = scripted(None, false, (1, 1));
+    let new_state = s
+        .exec
+        .apply_verified_block(&s.state, s.block_id.clone(), &mut s.block)
+        .unwrap();
+    assert_eq!(new_state.last_block_height, 2);
+    let saved = saved_state(&s.sdb);
+    assert_eq!(
+        (
+            saved.last_block_height,
+            &saved.last_block_id,
+            &saved.app_hash
+        ),
+        (2, &s.block_id, &new_state.app_hash)
+    );
+    assert_eq!(s.disk.lock().unwrap().height, 2);
+}
+
+/// Only `ACCEPT` and `REJECT` are answers. Any other status from the app
+/// is an error for `ProcessProposal` and `VerifyVoteExtension`, never a
+/// silent accept.
+#[test]
+fn unknown_app_statuses_are_errors() {
+    let mut s = scripted(None, false, (1, 1));
+    assert!(s.exec.process_proposal(&mut s.block, &s.state).unwrap());
+    s.exec.verify_vote_extension(&Vote::default()).unwrap();
+
+    let mut s = scripted(None, false, (2, 2));
+    assert!(!s.exec.process_proposal(&mut s.block, &s.state).unwrap());
+    let err = s
+        .exec
+        .verify_vote_extension(&Vote::default())
+        .unwrap_err()
+        .to_string();
+    assert_eq!(err, "invalid vote extension");
+
+    for status in [0, 3, -1] {
+        let mut s = scripted(None, false, (status, status));
+        let err = s
+            .exec
+            .process_proposal(&mut s.block, &s.state)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            err,
+            format!("ProcessProposal responded with status {status}")
+        );
+        let err = s
+            .exec
+            .verify_vote_extension(&Vote::default())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            err,
+            format!("VerifyVoteExtension responded with status {status}")
+        );
+    }
+}
+
+/// `ExtendVote` is for the block the vote names. For another block the
+/// app is not asked.
+#[test]
+fn extend_vote_refuses_a_vote_for_another_block() {
+    let mut s = scripted(None, false, (1, 1));
+    let mut vote = Vote {
+        vote_type: ctypes::vote::PRECOMMIT_TYPE,
+        height: 2,
+        block_id: s.block_id.clone(),
+        ..Default::default()
+    };
+    vote.block_id.hash[0] ^= 1;
+    let err = s
+        .exec
+        .extend_vote(&vote, &mut s.block, &s.state)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        err,
+        "vote's hash does not match the block it is referring to"
+    );
+    assert!(s.extend_requests.lock().unwrap().is_empty());
+
+    vote.block_id = s.block_id.clone();
+    let ext = s.exec.extend_vote(&vote, &mut s.block, &s.state).unwrap();
+    assert_eq!(ext, b"extension");
+    assert_eq!(
+        *s.extend_requests.lock().unwrap(),
+        vec![(s.block_id.hash.clone(), 2)]
+    );
+}
