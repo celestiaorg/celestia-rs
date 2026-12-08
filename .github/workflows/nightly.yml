@@ -219,6 +219,8 @@ jobs:
           - { target: abci_frame, features: abci }
           - { target: p2p_handshake, features: net }
           - { target: mconn_recv, features: net }
+          - { target: mempool_cat, features: mempool }
+          - { target: statesync_queue, features: ssync }
           - { target: p2p_msgs, features: net }
           - { target: blocksync_peers, features: sync }
           - { target: propagation_parts, features: sync }
