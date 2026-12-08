@@ -64,8 +64,21 @@ async fn connect(
     listener_side: &Transport,
     expected: u8,
 ) -> (Upgrade, Upgrade) {
-    let (l, port) = listener().await;
-    let addr = NetAddress::with_id(key(expected).id(), LOCALHOST, port);
+    connect_on(&listener().await, dialer, listener_side, expected).await
+}
+
+/// As [`connect`], on a listener the caller keeps. A test that holds one
+/// connection open and makes another must use one listener, as a node
+/// does: the transport tells connections apart by the remote address, and
+/// the kernel can give two dials the same source port when they go to
+/// different listening ports.
+async fn connect_on(
+    (l, port): &(TcpListener, u16),
+    dialer: &Transport,
+    listener_side: &Transport,
+    expected: u8,
+) -> (Upgrade, Upgrade) {
+    let addr = NetAddress::with_id(key(expected).id(), LOCALHOST, *port);
     tokio::join!(dialer.dial(&addr), async {
         let (stream, _) = l.accept().await.unwrap();
         listener_side.accept(stream).await
@@ -200,10 +213,11 @@ async fn incompatible_and_invalid_node_infos_are_refused() {
 #[tokio::test]
 async fn a_second_connection_from_one_ip_is_filtered_unless_allowed() {
     let b = transport(2);
-    let (first, accepted) = connect(&transport(1), &b, 2).await;
+    let on_b = listener().await;
+    let (first, accepted) = connect_on(&on_b, &transport(1), &b, 2).await;
     let (_first, accepted) = (first.unwrap(), accepted.unwrap());
 
-    let (second, refused) = connect(&transport(3), &b, 2).await;
+    let (second, refused) = connect_on(&on_b, &transport(3), &b, 2).await;
     assert_eq!(
         reason(refused),
         RejectReason::Filtered("ip<127.0.0.1> already connected".into())
@@ -211,7 +225,7 @@ async fn a_second_connection_from_one_ip_is_filtered_unless_allowed() {
     assert!(second.is_err());
 
     b.cleanup(accepted.remote_addr);
-    let (third, accepted) = connect(&transport(4), &b, 2).await;
+    let (third, accepted) = connect_on(&on_b, &transport(4), &b, 2).await;
     third.unwrap();
     assert_eq!(accepted.unwrap().id, key(4).id());
 
@@ -223,8 +237,9 @@ async fn a_second_connection_from_one_ip_is_filtered_unless_allowed() {
             ..config()
         },
     );
-    let (c1, a1) = connect(&transport(6), &open, 5).await;
-    let (c2, a2) = connect(&transport(7), &open, 5).await;
+    let on_open = listener().await;
+    let (c1, a1) = connect_on(&on_open, &transport(6), &open, 5).await;
+    let (c2, a2) = connect_on(&on_open, &transport(7), &open, 5).await;
     for r in [c1, a1, c2, a2] {
         r.unwrap();
     }
