@@ -952,6 +952,8 @@ needs.
 | `rpc_request` | `rpc` | JSON-RPC bodies, params of every type, URI args, event queries |
 | `leopard` | | Leopard Reed-Solomon encode, erase and reconstruct with every shard count; SIMD kernels against the scalar one |
 | `snapshot_restore` | `store` | state-sync snapshot restore: chunk metadata, zlib stream and trailer, item stream, IAVL import |
+| `ibc_proof` | `ibc` | IBC ICS-23 proof verification with relayer-chosen proof bytes, proof specs, root, path and value; proofs of a generated two-level store |
+| `ibc_msgs` | `ibc` | IBC message `ValidateBasic`, 07-tendermint and solo machine client messages and client states, ICS-20 and ICS-27 packet data, packet-forward memos, the Go-JSON helpers |
 
 ```bash
 rustup toolchain install nightly --profile minimal && cargo install cargo-fuzz
@@ -985,7 +987,12 @@ restore into a storage-backed store and `read_items` into an in-memory
 store to agree on accept or reject and on the commit ID, requires a
 restored store to export a stream that restores to the same commit ID, and
 requires that bytes after the zlib stream are refused (except Go's
-duplicated Adler-32 trailer).
+duplicated Adler-32 trailer). `ibc_proof` requires that a proof this node
+generates verifies (membership or non-membership) and does not verify for
+another value, key, root or the opposite claim, and that no relayer-made
+proof verifies two values or both presence and absence. `ibc_msgs` requires
+that `sort_json` output sorts to itself. Its seeds include recorded devnet
+client updates that pass the full signature verification.
 
 ### Runs (2026-10-15)
 
@@ -1029,6 +1036,8 @@ libFuzzer's `cov` and `ft` counters: comparable only for the same target.
 | `leopard` | 20 min | 1.54 M (1 283) | 550 / 2 245 | edges flat after the first 50 000 executions; the codec is small and every shard count from 0 to 255 data and parity shards is reached | finding 127 on the first run (a checked-in seed), fixed; then clean |
 | `leopard` with AddressSanitizer (local run only; not a nightly job) | 10 min | 0.14 M (226) | 1 076 / 4 494 (other instrumentation: not comparable with the row above) | started from the corpus of the run above | clean: no memory error in the SIMD kernels |
 | `snapshot_restore` | 25 min | 0.47 M (313) | 3 087 / 10 843 | still growing slowly at the end (3 008 edges after 5 min, 3 074 after 19 min); slow because each input is restored two or three times and the real snapshots are 14 to 64 KB inflated | clean |
+| `ibc_proof` | 20 min | 19.6 M (16 339) | 2 733 / 8 349 | still growing slowly at the end (2 563 edges after 3 min, 2 644 after 11 min) | clean |
+| `ibc_msgs` | 20 min | 19.0 M (15 820) | 10 063 / 24 164 | still growing at the end (9 029 edges after 2 min, 9 911 after 15 min) | findings 128 and 129 in the first two minutes, fixed; then clean |
 
 ### Findings (2026-10-15)
 
@@ -1164,6 +1173,8 @@ Fixed (each pinned by a test; consensus-relevant ones also by
 | 125 | module-query request decode error text (v4+) | Go's `GRPCQueryRouter` handler unmarshals the request with gogoproto's generated `Unmarshal` and returns its error (`unexpected EOF`, `proto: illegal wireType`, ...); Rust returned prost's description for anything but truncation | a passed proposal whose ICA host `MsgModuleQuerySafe` carries malformed request data records another `failed_reason`: app-hash split at the end of the voting period | `grpc_query::decode_request` reports txdecode's gogoproto port error when prost rejects the bytes; `decode_tests::request_decode_errors_are_gogoproto_s`; `ibc-upgrades` seed 96073 pinned in `crates/fuzz-diff/deliver-regressions.txt`. Found by the scheduled `fuzz-exec` ([#902](https://github.com/celestiaorg/celestia-rs/issues/902)) |
 | 126 | hyperlane hex decode error text (v9+) | `util.DecodeHexAddress` / `DecodeEthHex` return Go's `hex.DecodeString` error (`encoding/hex: invalid byte: U+0067 'g'`, `encoding/hex: odd length hex string`); Rust returned the `hex` crate's text. `MsgForward.ValidateBasic` checks only `dest_recipient` and `token_id` | a passed proposal whose forwarding `MsgForward` carries a bad `custom_hook_id` or `custom_hook_metadata` records another `failed_reason`: app-hash split at the end of the voting period | `x_hyperlane::util::go_hex_decode` ports `hex.DecodeString` over the Go bytes (warp and zkism use it too); `util::tests::hex_errors_are_go_s`, strings checked against Go 1.24. Found by the #886 library-error audit |
 | 127 | `leopard::reconstruct_with` | no check for the shard counts `encode_with` rejects (`UnsupportedShardsAmounts`, for example 200 data + 56 parity): `m + data_shards` exceeds the 256-entry error locator and the decoder indexed out of bounds | panic in the codec's public API only: the square codec always passes equal data and parity counts, which never reach it | the same error as the encoder; `reconstruct_rejects_the_counts_encode_rejects` (#909) |
+| 128 | `x_ibc::gojson::to_serde` (behind `first_value` and `sort_json`) | number literals went through serde_json's default float parser, which is not correctly rounded: `777739888888889000000` became 777739888888889081856; Go's `strconv.ParseFloat` gives the nearest float64, 777739888888888950784 | none on a consensus path today: `sort_json` has no caller outside tests and `first_value`'s callers read strings; the `fuzz-diff` JSON harness reads these values | float literals parsed with Rust's correctly rounded parser; `gojson::tests::go_compatible_output` (#910) |
+| 129 | `x_ibc::gojson::to_serde` object keys | string values were converted to gostr's Go form but object keys were not: a key with a char of the reserved set (U+10FF80 to U+10FFFF) was marshalled as `\ufffd` where Go writes the char's UTF-8 (the same class as findings 111 and 113) | as finding 128 | keys converted like values; the same test (#910) |
 
 Open:
 

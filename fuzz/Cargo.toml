@@ -26,6 +26,14 @@ hash = { path = "../crates/tier-0-primitives/hash", optional = true }
 kvdb = { path = "../crates/tier-2-state-and-store/kvdb", optional = true }
 multistore = { path = "../crates/tier-2-state-and-store/multistore", optional = true }
 snapshots = { path = "../crates/tier-2-state-and-store/snapshots", optional = true }
+gostr = { path = "../crates/tier-0-primitives/gostr", optional = true }
+x-ibc = { path = "../crates/tier-3-app-modules/x/ibc", optional = true }
+x-transfer = { path = "../crates/tier-3-app-modules/x/transfer", optional = true }
+x-icahost = { path = "../crates/tier-3-app-modules/x/icahost", optional = true }
+x-packetforward = { path = "../crates/tier-3-app-modules/x/packetforward", optional = true }
+pbjson-types = { version = "0.7", optional = true }
+# The version x-ibc verifies proofs with.
+ics23 = { version = "0.12", optional = true }
 abci-server = { path = "../crates/tier-4-runtime/abci-server", optional = true }
 p2p = { path = "../crates/tier-4-runtime/p2p", optional = true }
 consensus = { path = "../crates/tier-4-runtime/consensus", optional = true }
@@ -47,6 +55,8 @@ net = ["abci", "dep:p2p", "dep:consensus", "dep:propagation", "dep:statesync", "
 rpc = ["dep:light", "dep:rpc"]
 # The state store without RocksDB (in-memory backends).
 store = ["dep:hash", "dep:kvdb", "dep:multistore", "dep:snapshots", "dep:flate2"]
+# IBC modules (no app, no RocksDB).
+ibc = ["dep:multistore", "dep:gostr", "dep:x-ibc", "dep:ics23", "dep:x-transfer", "dep:x-icahost", "dep:x-packetforward", "dep:pbjson-types"]
 
 [workspace]
 
@@ -143,6 +153,22 @@ bench = false
 name = "snapshot_restore"
 path = "fuzz_targets/snapshot_restore.rs"
 required-features = ["store"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ibc_proof"
+path = "fuzz_targets/ibc_proof.rs"
+required-features = ["ibc"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ibc_msgs"
+path = "fuzz_targets/ibc_msgs.rs"
+required-features = ["ibc"]
 test = false
 doc = false
 bench = false

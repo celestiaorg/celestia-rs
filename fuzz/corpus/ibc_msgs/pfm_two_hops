@@ -1,0 +1,1 @@
+{"forward": {"receiver": "celestia1qqq", "port": "transfer", "channel": "channel-0", "timeout": "10m", "retries": 2, "next": {"forward": {"receiver": "cosmos1zzz", "port": "transfer", "channel": "channel-7", "timeout": 600000000000}}}}

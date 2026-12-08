@@ -224,6 +224,8 @@ jobs:
           - { target: rpc_request, features: rpc }
           - { target: leopard, features: "" }
           - { target: snapshot_restore, features: store }
+          - { target: ibc_proof, features: ibc }
+          - { target: ibc_msgs, features: ibc }
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@nightly
