@@ -1206,3 +1206,421 @@ fn pruning_blocks_saved_without_a_tx_hash_list_reads_them() {
     let hash = ctypes::Tx(b"tx3".to_vec()).hash();
     assert!(bs.load_tx_info(&hash).unwrap().is_some());
 }
+
+// ---------------------------------------------------------------------
+// Handshake safety stops
+
+/// An app whose `Info` or `FinalizeBlock` answers can be made wrong.
+struct FaultyApp {
+    inner: TestApp,
+    /// `Info` reports this height instead of the real one.
+    info_height: Option<i64>,
+    /// `FinalizeBlock` returns a different app hash from this height on.
+    wrong_hash_from: Option<i64>,
+}
+
+impl AppConn for FaultyApp {
+    fn info(&mut self) -> Result<abci::ResponseInfo> {
+        let mut info = self.inner.info()?;
+        if let Some(h) = self.info_height {
+            info.last_block_height = h;
+        }
+        Ok(info)
+    }
+    fn init_chain(&mut self, req: abci::RequestInitChain) -> Result<abci::ResponseInitChain> {
+        self.inner.init_chain(req)
+    }
+    fn prepare_proposal(
+        &mut self,
+        req: abci::RequestPrepareProposal,
+    ) -> Result<abci::ResponsePrepareProposal> {
+        self.inner.prepare_proposal(req)
+    }
+    fn process_proposal(
+        &mut self,
+        req: abci::RequestProcessProposal,
+    ) -> Result<abci::ResponseProcessProposal> {
+        self.inner.process_proposal(req)
+    }
+    fn finalize_block(
+        &mut self,
+        req: abci::RequestFinalizeBlock,
+    ) -> Result<abci::ResponseFinalizeBlock> {
+        let height = req.height;
+        let mut resp = self.inner.finalize_block(req)?;
+        if self.wrong_hash_from.is_some_and(|from| height >= from) {
+            resp.app_hash[0] ^= 0xff;
+        }
+        Ok(resp)
+    }
+    fn commit(&mut self) -> Result<abci::ResponseCommit> {
+        self.inner.commit()
+    }
+}
+
+/// A chain of `blocks` blocks: its block db, state db and app disk.
+fn chain(blocks: usize) -> (Arc<dyn kvdb::KvBackend>, Arc<dyn kvdb::KvBackend>, AppDisk) {
+    let (bdb, sdb) = (mem(), mem());
+    let disk = Arc::new(Mutex::new(AppDisk::default()));
+    let mut node = open_node(bdb.clone(), sdb.clone(), TestApp::new(disk.clone()), 2);
+    for _ in 0..blocks {
+        node.produce(Stop::Complete);
+    }
+    let disk = disk.lock().unwrap().clone();
+    (bdb, sdb, disk)
+}
+
+/// The handshake of a restart on these stores with this app: its result,
+/// the heights `FinalizeBlock` ran for, and the app disk afterwards.
+fn restart(
+    bdb: &Arc<dyn kvdb::KvBackend>,
+    sdb: &Arc<dyn kvdb::KvBackend>,
+    disk: AppDisk,
+    faults: (Option<i64>, Option<i64>),
+) -> (Result<State>, Vec<i64>, AppDisk) {
+    let genesis_doc = genesis(2);
+    let bs = BlockStore::new(bdb.clone()).unwrap();
+    let ss = StateStore::new(sdb.clone());
+    let state = ss.load_from_db_or_genesis(&genesis_doc).unwrap();
+    let disk = Arc::new(Mutex::new(disk));
+    let inner = TestApp::new(disk.clone());
+    let finalized = inner.finalized.clone();
+    let mut exec = BlockExecutor::new(
+        ss.clone(),
+        bs.clone(),
+        Box::new(FaultyApp {
+            inner,
+            info_height: faults.0,
+            wrong_hash_from: faults.1,
+        }),
+        Arc::new(NopMempool),
+        Box::new(EmptyEvidencePool),
+    );
+    let mut hs = Handshaker::new(
+        ss,
+        state,
+        bs,
+        &genesis_doc,
+        Time::from_unix(1_900_000_000, 0),
+    );
+    let result = hs.handshake(&mut exec);
+    let finalized = finalized.lock().unwrap().clone();
+    let disk = disk.lock().unwrap().clone();
+    (result, finalized, disk)
+}
+
+fn saved_state(sdb: &Arc<dyn kvdb::KvBackend>) -> State {
+    StateStore::new(sdb.clone()).load().unwrap().unwrap()
+}
+
+/// The app's hash must equal the state's after the handshake. If the app
+/// data was changed or reset behind the node's back, the node refuses to
+/// start, runs no block, and leaves its state as it was.
+#[test]
+fn handshake_stops_when_the_app_hash_differs_from_the_state() {
+    let (bdb, sdb, disk) = chain(5);
+    let before = saved_state(&sdb);
+    let mut tampered = disk.clone();
+    tampered.hash[0] ^= 0xff;
+    let (result, finalized, _) = restart(&bdb, &sdb, tampered.clone(), (None, None));
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        format!(
+            "state.AppHash does not match AppHash after replay. Got {}, expected {}. \
+             Did you reset CometBFT without resetting your application's data?",
+            hex::encode_upper(&tampered.hash),
+            hex::encode_upper(&before.app_hash)
+        )
+    );
+    assert_eq!(finalized, Vec::<i64>::new());
+    assert_eq!(saved_state(&sdb), before);
+
+    // The block store was lost, the state and the app were not.
+    let (result, finalized, _) = restart(&mem(), &sdb, AppDisk::default(), (None, None));
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.starts_with("state.AppHash does not match AppHash after replay. Got "),
+        "{error}"
+    );
+    assert_eq!(finalized, Vec::<i64>::new());
+    assert_eq!(saved_state(&sdb), before);
+
+    // Sanity: the untouched node restarts.
+    let (result, finalized, _) = restart(&bdb, &sdb, disk, (None, None));
+    assert_eq!(result.unwrap(), before);
+    assert_eq!(finalized, Vec::<i64>::new());
+}
+
+/// A replay on the app that gives another app hash than the stored blocks
+/// stops at the first block whose header disagrees. The node does not go
+/// on with an app that computes a different chain.
+#[test]
+fn handshake_stops_when_the_replay_gives_another_app_hash() {
+    let (bdb, sdb, _) = chain(5);
+    let before = saved_state(&sdb);
+    let header_app_hash = |h: i64| {
+        BlockStore::new(bdb.clone())
+            .unwrap()
+            .load_block_meta(h)
+            .unwrap()
+            .unwrap()
+            .header
+            .app_hash
+    };
+
+    // The app diverges at height 3: block 4's header shows it.
+    let (result, finalized, disk) = restart(&bdb, &sdb, AppDisk::default(), (None, Some(3)));
+    let mut diverged = header_app_hash(4);
+    diverged[0] ^= 0xff;
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        format!(
+            "block.AppHash does not match AppHash after replay. Got {}, expected {}",
+            hex::encode_upper(&diverged),
+            hex::encode_upper(header_app_hash(4))
+        )
+    );
+    assert_eq!(finalized, vec![1, 2, 3]);
+    assert_eq!(disk.height, 3);
+    assert_eq!(saved_state(&sdb), before);
+
+    // The app diverges at the last height: the state's app hash shows it.
+    let (result, finalized, _) = restart(&bdb, &sdb, AppDisk::default(), (None, Some(5)));
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.starts_with("state.AppHash does not match AppHash after replay. Got "),
+        "{error}"
+    );
+    assert!(
+        error.contains(&format!(
+            ", expected {}. ",
+            hex::encode_upper(&before.app_hash)
+        )),
+        "{error}"
+    );
+    assert_eq!(finalized, vec![1, 2, 3, 4, 5]);
+    assert_eq!(saved_state(&sdb), before);
+}
+
+/// Height combinations of app, block store and state that no crash can
+/// produce are refused with Go's messages, before any block runs.
+#[test]
+fn handshake_refuses_height_combinations_that_no_crash_can_produce() {
+    let (bdb5, sdb5, disk5) = chain(5);
+    let (bdb3, sdb3, disk3) = chain(3);
+
+    // The app reports a negative height.
+    let (result, finalized, _) = restart(&bdb5, &sdb5, disk5.clone(), (Some(-1), None));
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "got a negative last block height (-1) from the app"
+    );
+    assert_eq!(finalized, Vec::<i64>::new());
+
+    // The app is ahead of the block store.
+    let (result, finalized, _) = restart(&bdb5, &sdb5, disk5.clone(), (Some(9), None));
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "app block height (9) is higher than core (5)"
+    );
+    assert_eq!(finalized, Vec::<i64>::new());
+
+    // The state is ahead of the block store.
+    let (result, finalized, _) = restart(&bdb3, &sdb5, disk3.clone(), (None, None));
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "StateBlockHeight (5) > StoreBlockHeight (3)"
+    );
+    assert_eq!(finalized, Vec::<i64>::new());
+
+    // The block store is more than one block ahead of the state.
+    let (result, finalized, _) = restart(&bdb5, &sdb3, disk3.clone(), (None, None));
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "StoreBlockHeight (5) > StateBlockHeight + 1 (4)"
+    );
+    assert_eq!(finalized, Vec::<i64>::new());
+
+    for sdb in [&sdb5, &sdb3] {
+        let state = saved_state(sdb);
+        assert_eq!(
+            state.last_block_height,
+            if Arc::ptr_eq(sdb, &sdb5) { 5 } else { 3 }
+        );
+    }
+    assert_eq!(saved_state(&sdb5).app_hash, disk5.hash);
+    assert_eq!(saved_state(&sdb3).app_hash, disk3.hash);
+}
+
+/// An app that is further behind than the pruned block store can replay
+/// cannot catch up; the node says so instead of replaying from a gap.
+#[test]
+fn handshake_refuses_an_app_below_the_pruned_block_store() {
+    let (bdb, sdb, disk) = chain(12);
+    let mut state = saved_state(&sdb);
+    state.consensus_params.evidence.max_age_num_blocks = 1;
+    state.consensus_params.evidence.max_age_duration = 1;
+    state.last_block_time = Time::from_unix(2_000_000_000, 0);
+    let store = BlockStore::new(bdb.clone()).unwrap();
+    store.prune_blocks(8, &state).unwrap();
+    assert_eq!(store.base(), 8);
+    let before = saved_state(&sdb);
+
+    for app_height in [3, 6] {
+        let behind = AppDisk {
+            height: app_height,
+            hash: vec![1; 32],
+        };
+        let (result, finalized, _) = restart(&bdb, &sdb, behind, (None, None));
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            format!("app block height ({app_height}) is too far below the block store base (8)")
+        );
+        assert_eq!(finalized, Vec::<i64>::new());
+    }
+    // A reset app (height 0): InitChain runs, then the same refusal.
+    let (result, finalized, _) = restart(&bdb, &sdb, AppDisk::default(), (None, None));
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "app block height (0) is too far below the block store base (8)"
+    );
+    assert_eq!(finalized, Vec::<i64>::new());
+    assert_eq!(saved_state(&sdb), before);
+
+    // One block below the base is enough: block 8 can be replayed. The app
+    // hash at height 7 is the one block 8's header carries.
+    let at_seven = AppDisk {
+        height: 7,
+        hash: store.load_block_meta(8).unwrap().unwrap().header.app_hash,
+    };
+    let (result, finalized, after) = restart(&bdb, &sdb, at_seven, (None, None));
+    assert_eq!(result.unwrap(), before);
+    assert_eq!(finalized, vec![8, 9, 10, 11, 12]);
+    assert_eq!(after.hash, disk.hash);
+}
+
+/// An app that answers `InitChain` with its own validators and params.
+struct GenesisApp {
+    inner: TestApp,
+    validators: Vec<abci::ValidatorUpdate>,
+    params: Option<ctypes::proto::types::ConsensusParams>,
+}
+
+impl AppConn for GenesisApp {
+    fn info(&mut self) -> Result<abci::ResponseInfo> {
+        self.inner.info()
+    }
+    fn init_chain(&mut self, req: abci::RequestInitChain) -> Result<abci::ResponseInitChain> {
+        let mut resp = self.inner.init_chain(req)?;
+        resp.validators.clone_from(&self.validators);
+        resp.consensus_params.clone_from(&self.params);
+        Ok(resp)
+    }
+    fn prepare_proposal(
+        &mut self,
+        req: abci::RequestPrepareProposal,
+    ) -> Result<abci::ResponsePrepareProposal> {
+        self.inner.prepare_proposal(req)
+    }
+    fn process_proposal(
+        &mut self,
+        req: abci::RequestProcessProposal,
+    ) -> Result<abci::ResponseProcessProposal> {
+        self.inner.process_proposal(req)
+    }
+    fn finalize_block(
+        &mut self,
+        req: abci::RequestFinalizeBlock,
+    ) -> Result<abci::ResponseFinalizeBlock> {
+        self.inner.finalize_block(req)
+    }
+    fn commit(&mut self) -> Result<abci::ResponseCommit> {
+        self.inner.commit()
+    }
+}
+
+fn genesis_handshake(
+    genesis_validators: u8,
+    validators: Vec<abci::ValidatorUpdate>,
+    params: Option<ctypes::proto::types::ConsensusParams>,
+) -> (Result<State>, StateStore) {
+    let genesis_doc = genesis(genesis_validators);
+    let bs = BlockStore::new(mem()).unwrap();
+    let ss = StateStore::new(mem());
+    let state = ss.load_from_db_or_genesis(&genesis_doc).unwrap();
+    let mut exec = BlockExecutor::new(
+        ss.clone(),
+        bs.clone(),
+        Box::new(GenesisApp {
+            inner: TestApp::new(Arc::new(Mutex::new(AppDisk::default()))),
+            validators,
+            params,
+        }),
+        Arc::new(NopMempool),
+        Box::new(EmptyEvidencePool),
+    );
+    let mut hs = Handshaker::new(ss.clone(), state, bs, &genesis_doc, Time::ZERO);
+    (hs.handshake(&mut exec), ss)
+}
+
+/// At genesis the validator set and the consensus params that the app
+/// returns from `InitChain` replace those of the genesis file, and the
+/// state is saved with them. Every node must start height 1 from the same
+/// set, or the first block's hashes differ.
+#[test]
+fn init_chain_validators_and_params_seed_the_genesis_state() {
+    let update = |i: u8, power: i64| abci::ValidatorUpdate {
+        pub_key: Some(key(i).pub_key.to_proto()),
+        power,
+    };
+    let params = ctypes::proto::types::ConsensusParams {
+        block: Some(ctypes::proto::types::BlockParams {
+            max_bytes: 123_456,
+            max_gas: 789,
+        }),
+        version: Some(ctypes::proto::types::VersionParams { app: 7 }),
+        ..Default::default()
+    };
+    let (state, store) = genesis_handshake(2, vec![update(5, 3), update(6, 4)], Some(params));
+    let state = state.unwrap();
+    let want = ctypes::ValidatorSet::new(&[
+        ctypes::Validator::new(key(5).pub_key, 3),
+        ctypes::Validator::new(key(6).pub_key, 4),
+    ])
+    .unwrap();
+    assert_eq!(state.validators.hash(), want.hash());
+    assert_eq!(state.validators.total_voting_power(), 7);
+    // The next set is the same set after one proposer rotation.
+    let next = want.copy_increment_proposer_priority(1).unwrap();
+    assert_eq!(state.next_validators.validators, next.validators);
+    assert_eq!(state.consensus_params.block.max_bytes, 123_456);
+    assert_eq!(state.consensus_params.block.max_gas, 789);
+    assert_eq!(state.consensus_params.version.app, 7);
+    assert_eq!(state.version.app, 7);
+    assert_eq!(state.app_hash, hash::sha256(b"genesis").to_vec());
+    assert_eq!(state.last_block_height, 0);
+    // The seeded state is what a restart loads.
+    assert_eq!(store.load().unwrap().unwrap(), state);
+
+    // Without an answer from the app the genesis file's validators stay.
+    let (state, _) = genesis_handshake(2, Vec::new(), None);
+    let state = state.unwrap();
+    assert_eq!(state.validators.validators.len(), 2);
+    assert_eq!(state.validators.total_voting_power(), 20);
+    assert_eq!(
+        state.consensus_params,
+        ctypes::ConsensusParams::default_params()
+    );
+
+    // An update the app sends without a key is an error, not a skipped entry.
+    let broken = abci::ValidatorUpdate {
+        pub_key: None,
+        power: 1,
+    };
+    let (state, store) = genesis_handshake(2, vec![update(5, 3), broken], None);
+    assert_eq!(
+        state.unwrap_err().to_string(),
+        "validator update without pub key"
+    );
+    assert!(store.load().unwrap().is_none());
+}
