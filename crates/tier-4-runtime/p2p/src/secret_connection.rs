@@ -260,7 +260,10 @@ impl<R: AsyncRead + Unpin + Send> SecretReader<R> {
         let mut sealed = [0u8; SEALED_FRAME_SIZE];
         self.inner.read_exact(&mut sealed).await?;
         let (frame, tag) = sealed.split_at_mut(TOTAL_FRAME_SIZE);
-        let nonce = self.nonce.next()?;
+        // Like Go, keep the receive nonce when a frame fails: every later
+        // frame then fails too, and a damaged frame cannot be skipped.
+        let mut advanced = NonceCounter(self.nonce.0);
+        let nonce = advanced.next()?;
         self.cipher
             .decrypt_in_place_detached(&nonce, &[], frame, Tag::from_slice(tag))
             .map_err(|_| {
@@ -269,6 +272,7 @@ impl<R: AsyncRead + Unpin + Send> SecretReader<R> {
                     "failed to decrypt SecretConnection",
                 )
             })?;
+        self.nonce = advanced;
         let len = u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]) as usize;
         if len > DATA_MAX_SIZE {
             return Err(io::Error::new(
