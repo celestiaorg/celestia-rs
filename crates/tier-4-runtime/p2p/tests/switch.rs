@@ -1046,3 +1046,171 @@ async fn a_starved_node_keeps_more_dials_in_flight() {
         s.abort();
     }
 }
+
+/// An echo node (no PEX) with a changed configuration.
+fn configured_node(seed: u8, change: impl FnOnce(&mut SwitchConfig)) -> (Switch, Arc<Echo>) {
+    let key = NodeKey::from_seed(&[seed; 32]);
+    let info = NodeInfo {
+        protocol_version: ProtocolVersion {
+            p2p: 8,
+            block: 11,
+            app: 0,
+        },
+        network: "test-chain".into(),
+        version: "0.38.17".into(),
+        moniker: format!("node{seed}"),
+        ..NodeInfo::default()
+    };
+    let mut cfg = SwitchConfig {
+        listen_address: Some("tcp://127.0.0.1:0".into()),
+        allow_duplicate_ip: true,
+        ..SwitchConfig::default()
+    };
+    change(&mut cfg);
+    let sw = Switch::new(cfg, key, info).unwrap();
+    let echo = Arc::new(Echo::default());
+    sw.add_reactor(echo.clone()).unwrap();
+    (sw, echo)
+}
+
+fn id_of(seed: u8) -> String {
+    NodeKey::from_seed(&[seed; 32]).id().to_string()
+}
+
+/// The inbound limit holds against a peer that completes the handshake:
+/// the connection is dropped and no reactor sees the peer. A peer on the
+/// unconditional list is accepted over the limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn inbound_peers_over_the_limit_are_dropped_unless_unconditional() {
+    let (server, echo) = configured_node(40, |c| {
+        c.max_num_inbound_peers = 1;
+        c.unconditional_peer_ids = vec![id_of(43)];
+    });
+    server.start().await.unwrap();
+    let addr = server.net_address().unwrap();
+
+    let (first, _) = configured_node(41, |_| {});
+    first.start().await.unwrap();
+    first.dial_peer_with_address(&addr).await.unwrap();
+    wait_for(|| server.peers().len() == 1).await;
+
+    // The second peer authenticates, then the server hangs up.
+    let (second, _) = configured_node(42, |_| {});
+    second.start().await.unwrap();
+    second.dial_peer_with_address(&addr).await.unwrap();
+    wait_for(|| second.peers().is_empty()).await;
+    assert!(server.get_peer(&second.node_id()).is_none());
+    assert_eq!(server.num_peers().1, 1);
+    assert_eq!(*echo.peers.lock().unwrap(), vec![id_of(41)]);
+
+    let (vip, _) = configured_node(43, |_| {});
+    vip.start().await.unwrap();
+    vip.dial_peer_with_address(&addr).await.unwrap();
+    wait_for(|| server.peers().len() == 2).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(server.get_peer(&vip.node_id()).is_some());
+    assert_eq!(vip.peers().len(), 1);
+    assert_eq!(*echo.peers.lock().unwrap(), vec![id_of(41), id_of(43)]);
+
+    for sw in [server, first, vip] {
+        sw.stop();
+    }
+
+    // A dropped connection frees its slot in the transport. This server
+    // takes no inbound peer and one connection per IP: the second try
+    // still completes the handshake (and is dropped for the limit); it
+    // is not refused as a second connection from that IP.
+    let (full, echo) = configured_node(47, |c| {
+        c.max_num_inbound_peers = 0;
+        c.allow_duplicate_ip = false;
+    });
+    full.start().await.unwrap();
+    let addr = full.net_address().unwrap();
+    for _ in 0..2 {
+        second.dial_peer_with_address(&addr).await.unwrap();
+        wait_for(|| second.peers().is_empty()).await;
+    }
+    assert!(full.peers().is_empty());
+    assert!(echo.peers.lock().unwrap().is_empty());
+    full.stop();
+    second.stop();
+}
+
+/// celestia-core accepts only peers with a block propagation channel and
+/// both CAT mempool channels. A peer without them is dropped after the
+/// handshake and no reactor sees it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_celestia_peer_filter_drops_peers_without_the_required_channels() {
+    let with = |channels: &[u8]| NodeInfo {
+        channels: channels.to_vec(),
+        ..NodeInfo::default()
+    };
+    for ok in [
+        &[0x50, 0x31, 0x32][..],
+        &[0x51, 0x31, 0x32],
+        &[0x32, 0x31, 0x50, 0x51, 0x70],
+    ] {
+        p2p::switch::celestia_peer_filter(&with(ok)).unwrap();
+    }
+    for legacy in [
+        &[][..],
+        &[0x31, 0x32],
+        &[0x20, 0x21, 0x22, 0x23, 0x31, 0x32],
+    ] {
+        assert_eq!(
+            p2p::switch::celestia_peer_filter(&with(legacy)).unwrap_err(),
+            "peer is only using legacy propagation"
+        );
+    }
+    for no_cat in [&[0x50][..], &[0x50, 0x31], &[0x51, 0x32], &[0x50, 0x30]] {
+        assert_eq!(
+            p2p::switch::celestia_peer_filter(&with(no_cat)).unwrap_err(),
+            "peer is not using CAT mempool"
+        );
+    }
+
+    let (server, echo) = configured_node(44, |_| {});
+    server.add_peer_filter(Arc::new(p2p::switch::celestia_peer_filter));
+    server.start().await.unwrap();
+    let addr = server.net_address().unwrap();
+    let (peer, _) = configured_node(45, |_| {});
+    peer.start().await.unwrap();
+    peer.dial_peer_with_address(&addr).await.unwrap();
+    wait_for(|| peer.peers().is_empty()).await;
+    assert!(server.peers().is_empty());
+    assert!(echo.peers.lock().unwrap().is_empty());
+
+    // The filter also applies to the peers we dial.
+    let err = server
+        .dial_peer_with_address(&peer.net_address().unwrap())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err,
+        p2p::SwitchError::Filtered(format!(
+            "filtered ID<{}>: peer is only using legacy propagation",
+            id_of(45)
+        ))
+    );
+    assert!(server.peers().is_empty());
+    server.stop();
+    peer.stop();
+}
+
+#[tokio::test]
+async fn switch_configuration_errors_name_the_bad_entry() {
+    let (sw, _) = configured_node(46, |_| {});
+    let err = sw.add_reactor(Arc::new(Echo::default())).unwrap_err();
+    assert_eq!(
+        err,
+        p2p::SwitchError::Config("Channel 70 has multiple reactors".into())
+    );
+    assert_eq!(sw.node_info().channels, vec![ECHO]);
+
+    let err = sw
+        .add_unconditional_peer_ids(&[id_of(1), "not-an-id".into()])
+        .unwrap_err();
+    assert!(err.to_string().starts_with("wrong ID #1: "), "{err}");
+    let err = sw.add_private_peer_ids(&["zz".into()]).unwrap_err();
+    assert!(err.to_string().starts_with("wrong ID #0: "), "{err}");
+}
