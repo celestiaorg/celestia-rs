@@ -79,3 +79,70 @@ fn prost_compatible_prefix() {
     expected.extend_from_slice(&payload);
     assert_eq!(encode_frame(&payload), expected);
 }
+
+/// A reader that yields `data` and then fails with `kind`.
+struct FailsAfter {
+    data: &'static [u8],
+    kind: io::ErrorKind,
+}
+
+impl AsyncRead for FailsAfter {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        if self.data.is_empty() {
+            return std::task::Poll::Ready(Err(self.kind.into()));
+        }
+        let n = self.data.len().min(buf.remaining());
+        buf.put_slice(&self.data[..n]);
+        self.data = &self.data[n..];
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+#[tokio::test]
+async fn transport_errors_are_reported_and_never_read_as_a_clean_end() {
+    // Before the prefix, inside the prefix, and inside the payload.
+    for data in [&[][..], &[0x80], &[3, b'a']] {
+        let mut reader = FailsAfter {
+            data,
+            kind: io::ErrorKind::ConnectionReset,
+        };
+        let error = read_frame(&mut reader).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionReset, "{data:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_frame_limit_is_inclusive() {
+    // A prefix of exactly MAX_FRAME_LEN passes the limit check: the error is
+    // the missing payload, not the size.
+    let mut prefix = Vec::new();
+    prost::encoding::encode_varint(MAX_FRAME_LEN, &mut prefix);
+    let error = read_frame(&mut prefix.as_slice()).await.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    // One more byte is refused, and the message names the size.
+    let mut prefix = Vec::new();
+    prost::encoding::encode_varint(MAX_FRAME_LEN + 1, &mut prefix);
+    let error = read_frame(&mut prefix.as_slice()).await.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(
+        error.to_string(),
+        format!("frame of {} bytes exceeds limit", MAX_FRAME_LEN + 1)
+    );
+}
+
+#[tokio::test]
+async fn a_rejected_frame_leaves_later_bytes_unread() {
+    // After an oversized prefix nothing of the payload is consumed, so the
+    // caller cannot mistake payload bytes for the next frame.
+    let mut wire = Vec::new();
+    prost::encoding::encode_varint(MAX_FRAME_LEN + 1, &mut wire);
+    let prefix_len = wire.len();
+    wire.extend_from_slice(&encode_frame(b"next"));
+    let mut reader = wire.as_slice();
+    assert!(read_frame(&mut reader).await.is_err());
+    assert_eq!(reader.len(), wire.len() - prefix_len);
+}

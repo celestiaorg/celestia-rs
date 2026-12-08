@@ -1787,6 +1787,7 @@ dependencies = [
  "hash",
  "hex",
  "k256",
+ "rand 0.8.8",
  "rayon",
  "secp256k1",
  "serde",
@@ -2219,6 +2220,7 @@ dependencies = [
  "hex",
  "rand_core 0.6.4",
  "sha2 0.9.9",
+ "thiserror 1.0.69",
  "zeroize",
 ]
 
@@ -6823,6 +6825,7 @@ dependencies = [
  "encoding",
  "hash",
  "hex",
+ "proptest",
  "prost 0.13.5",
  "serde",
  "serde_json",

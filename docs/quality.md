@@ -59,6 +59,14 @@ bytes that the signer itself has just encoded, and the fallback for a state path
 without a parent directory. The tests do not simulate every storage failure or
 prove power-loss durability.
 
+The socket signer client (`privval/src/remote.rs`) has a budget of **12 uncovered
+lines** (466 of 478 executable lines covered, same toolchain). Its tests are in
+`remote_tests.rs`, so the budget covers implementation code only. They run fake
+signers that answer wrongly, late or not at all, and they reduced the uncovered
+lines from 119 to 12. What stays uncovered is logging arguments, failures to
+start the worker thread or its runtime, and shutdown races. The fake signers do
+not replace tests against tmkms and Horcrux.
+
 Reproduce the fast gate (Rust with `llvm-tools`, Python 3.11+):
 
 ```sh

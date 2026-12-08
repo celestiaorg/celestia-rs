@@ -699,9 +699,11 @@ fn verify_commit_batch(
             "invalid commit -- insufficient voting power: got {tallied}, needed more than {needed}"
         ));
     }
-    if let Some(bad) = crypto::parallel::first_failure(&batch, |(idx, val, msg)| {
-        val.pub_key.verify(msg, &commit.signatures[*idx].signature)
-    }) {
+    if let Some(bad) = crypto::parallel::first_failure_batched(
+        &batch,
+        |(idx, val, msg)| val.pub_key.verify(msg, &commit.signatures[*idx].signature),
+        |part| all_signatures_valid(commit, part),
+    ) {
         let idx = batch[bad].0;
         return Err(format!(
             "wrong signature (#{idx}): {}",
@@ -709,6 +711,25 @@ fn verify_commit_batch(
         ));
     }
     Ok(())
+}
+
+/// Whether every entry of `part` has a valid Ed25519 signature, as one
+/// batch check ([`crypto::ed25519::verify_all`], which agrees with the
+/// single check). False also for a key of another type or a signature of
+/// the wrong length: the caller then checks each entry by itself.
+fn all_signatures_valid(commit: &tm::Commit, part: &[(usize, &Validator, Vec<u8>)]) -> bool {
+    let mut items = Vec::with_capacity(part.len());
+    for (idx, val, msg) in part {
+        let PubKey::Ed25519(public_key) = &val.pub_key else {
+            return false;
+        };
+        let Ok(signature) = <&[u8; 64]>::try_from(commit.signatures[*idx].signature.as_slice())
+        else {
+            return false;
+        };
+        items.push((public_key, msg.as_slice(), signature));
+    }
+    crypto::ed25519::verify_all(items)
 }
 
 /// `verifyCommitSingle`: checks signatures in order.
@@ -751,9 +772,11 @@ fn verify_commit_single(
             break;
         }
     }
-    if let Some(bad) = crypto::parallel::first_failure(&to_check, |(idx, val, msg)| {
-        val.pub_key.verify(msg, &commit.signatures[*idx].signature)
-    }) {
+    if let Some(bad) = crypto::parallel::first_failure_batched(
+        &to_check,
+        |(idx, val, msg)| val.pub_key.verify(msg, &commit.signatures[*idx].signature),
+        |part| all_signatures_valid(commit, part),
+    ) {
         let idx = to_check[bad].0;
         return Err(format!(
             "wrong signature (#{idx}): {}",
