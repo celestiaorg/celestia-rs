@@ -45,16 +45,26 @@ impl Reactor for Echo {
     }
 }
 
+/// A switch with the echo and PEX reactors. The PEX reactor keeps its
+/// default period (30 s): it runs the round at start and asks a peer it
+/// dials for addresses, and no round comes during a test.
+///
+/// Two nodes with short rounds ask each other for addresses in every
+/// round. A node bans a peer whose requests come closer together than a
+/// third of its own period, and on a busy machine two requests sent 300 ms
+/// apart can arrive less than 100 ms apart.
 fn node(seed: u8, persistent: Vec<String>) -> (Switch, Arc<Echo>, Arc<PexReactor>) {
+    node_with_pex(seed, persistent, PexConfig::default())
+}
+
+fn node_with_pex(
+    seed: u8,
+    persistent: Vec<String>,
+    config: PexConfig,
+) -> (Switch, Arc<Echo>, Arc<PexReactor>) {
     let (sw, echo) = echo_node(seed, persistent);
     let book = Arc::new(AddrBook::new(None, false));
-    let pex = PexReactor::new(
-        book.clone(),
-        PexConfig {
-            ensure_peers_period: Duration::from_millis(300),
-            ..PexConfig::default()
-        },
-    );
+    let pex = PexReactor::new(book.clone(), config);
     sw.set_addr_book(book);
     sw.add_reactor(pex.clone()).unwrap();
     (sw, echo, pex)
@@ -850,7 +860,15 @@ async fn pex_skips_peers_that_pruned_the_wanted_height_until_the_node_reaches_th
     pruned.start().await.unwrap();
     let (unknown, _) = echo_node(52, vec![]);
     unknown.start().await.unwrap();
-    let (client, _echo, pex) = node(53, vec![]);
+    // The peers have no PEX reactor, so the short rounds send no requests.
+    let (client, _echo, pex) = node_with_pex(
+        53,
+        vec![],
+        PexConfig {
+            ensure_peers_period: Duration::from_millis(300),
+            ..PexConfig::default()
+        },
+    );
     let book = pex.book().clone();
     let pruned_addr = pruned.net_address().unwrap();
     let unknown_addr = unknown.net_address().unwrap();
