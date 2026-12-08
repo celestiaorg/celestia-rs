@@ -1093,8 +1093,10 @@ dependencies = [
 name = "celestia-core-proto"
 version = "0.0.1"
 dependencies = [
+ "gostr",
  "pbjson",
  "pbjson-types",
+ "proptest",
  "prost-gostr-std",
  "serde",
 ]
