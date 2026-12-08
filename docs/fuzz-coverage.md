@@ -573,7 +573,7 @@ slightly different figures from run to run.
 | `evidence_pool` | `evidence/src/{pool,reactor}.rs` | 595 | 67.4% |
 | `light_verify` | `light/src/{client,detector,verifier,store,provider}.rs`, `ctypes/src/{light,validation}.rs` | 1 824 | 74.8% |
 | `blocksync_peers` | `blocksync/src/{pool,reactor,msgs}.rs` | 1 593 | 54.4% |
-| `propagation_parts` | `propagation/src/{erasure,gf8,types}.rs` | 862 | 41.5% |
+| `propagation_parts` | `propagation/src/{erasure,gf8,types}.rs` | 862 | 44.2% |
 | `propagation_reactor` | `propagation/src/*.rs` | 2 390 | 75.3% |
 | `consensus_votes` | `consensus/src/{vote_set,height_vote_set}.rs` | 548 | 62.0% |
 | `consensus_peers` | `consensus/src/{state,vote_set,height_vote_set,types}.rs` | 2 460 | 62.9% |
@@ -641,10 +641,12 @@ reason:
   it.
 - The erasure codec of block propagation for large blocks
   (`propagation/src/erasure.rs` uses `reed-solomon-simd` above 256
-  shards, that is from 129 original parts): no target reaches it.
-  `propagation_parts` makes at most five original parts and
-  `propagation_reactor` at most three, so both use only the GF(2^8)
-  codec. `leopard` is for this repository's own codec, not this one.
+  shards, that is from 129 original parts): `propagation_parts` reaches
+  it since #965, with proposals of 129 to 200 parts (`erasure.rs` 60.9%
+  to 76.2%; in `reed-solomon-simd` the AVX2 engine 96% and the decoder
+  82%). Not reached: its SSSE3 and non-SIMD engines, which need a CPU
+  without AVX2. `propagation_reactor` makes at most three parts.
+  `leopard` is for this repository's own codec, not this one.
 - `nmt` (8-byte namespaces) has no user in the node. The node's 29-byte
   NMT code is in `app::inclusion_proof` and `square`
   (`share_proof_queries`, `bridge_proofs`, `square`).
@@ -664,9 +666,9 @@ time; the jobs of the targets with the most dependencies (`rest_gateway`,
 `fibre_upload`, the reactor targets) will take longer to build. The jobs
 run in parallel, so the nightly workflow does not take longer. If the
 cost is too high, the targets that were flat in the 170-minute run are the first to remove
-or to run less often: `nmt` (no user in the node), `propagation_parts`
-(its code is also reached by `propagation_reactor`), `leopard` and
-`bridge_proofs`.
+or to run less often: `nmt` (no user in the node), `leopard` and `bridge_proofs`.
+(`propagation_parts` was flat too, but since #965 it is the only target
+for the large-block erasure codec.)
 
 Throughput limits. Six targets run a real validator, reactor or signer
 and execute fewer than 1 000 inputs per second, because the instrumented
