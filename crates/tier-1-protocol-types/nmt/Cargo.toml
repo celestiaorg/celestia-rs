@@ -16,6 +16,7 @@ workspace = true
 hash = { path = "../../tier-0-primitives/hash" }
 
 [dev-dependencies]
+proptest = "1"
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
