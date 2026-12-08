@@ -17,6 +17,7 @@ use prost::Message;
 
 pub use iavl::{Hash, Version, node_lookups, set_count_node_lookups};
 pub use kvdb;
+pub use kvstore::ValueCache;
 
 /// IAVL-backed key/value store mounted in a multi-store.
 pub type KvStore = kvstore::Store;
@@ -263,6 +264,17 @@ impl PruningOptions {
 /// (celestia-app's default) and as fast as 8,000,000.
 pub const DEFAULT_NODE_CACHE_SIZE: usize = 4_000_000;
 
+/// Default [`StoreOptions::value_cache_size`]: latest values cached across
+/// the IAVL stores, about 300 B each for mainnet's records.
+///
+/// A block reads the same few thousand records every time (each
+/// validator's staking, distribution and slashing records, the module
+/// parameters, the accounts that pay fees), and each read walked its tree
+/// from the root. At mainnet height 16.6M those walks were about 11% of
+/// the block executor's CPU time; 200,000 entries served them as well as
+/// 1,000,000 did.
+pub const DEFAULT_VALUE_CACHE_SIZE: usize = 200_000;
+
 /// Options of a storage-backed multi-store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoreOptions {
@@ -276,6 +288,14 @@ pub struct StoreOptions {
     /// [`Store::wait_for_pruning`]). The pruned versions leave the trees at
     /// commit either way.
     pub background_pruning: bool,
+    /// Latest values cached across all IAVL stores (0: off), below gas
+    /// metering ([`kvstore::ValueCache`]).
+    pub value_cache_size: usize,
+    /// Check every value-cache hit against the tree; a difference panics.
+    /// On by default in debug builds, so every test that reads state
+    /// through a storage-backed multi-store compares the cache with the
+    /// tree.
+    pub value_cache_verify: bool,
 }
 
 impl Default for StoreOptions {
@@ -284,6 +304,8 @@ impl Default for StoreOptions {
             pruning: PruningOptions::validator(),
             node_cache_size: DEFAULT_NODE_CACHE_SIZE,
             background_pruning: false,
+            value_cache_size: DEFAULT_VALUE_CACHE_SIZE,
+            value_cache_verify: cfg!(debug_assertions),
         }
     }
 }
@@ -338,6 +360,8 @@ pub struct Store {
     /// The running background prune, if any.
     pruner: Pruner,
     timings: CommitTimings,
+    /// Latest-value cache of the IAVL stores, when enabled.
+    values: Option<Arc<ValueCache>>,
 }
 
 /// Wall time of the steps of [`Store::commit`] on the committing thread,
@@ -425,6 +449,7 @@ impl Store {
             background_pruning: false,
             pruner: Pruner::default(),
             timings: CommitTimings::default(),
+            values: None,
         }
     }
 
@@ -450,6 +475,8 @@ impl Store {
             cache: NodeCache::new(options.node_cache_size),
             pruning: options.pruning,
             background_pruning: options.background_pruning,
+            values: (options.value_cache_size > 0)
+                .then(|| ValueCache::new(options.value_cache_size, options.value_cache_verify)),
             ..Self::new()
         }
     }
@@ -478,15 +505,23 @@ impl Store {
     }
 
     fn new_kv_store(&self, name: &str) -> Result<KvStore> {
-        match &self.db {
-            None => Ok(KvStore::with_initial_version(self.initial_version)?),
+        let mut store = match &self.db {
+            None => KvStore::with_initial_version(self.initial_version)?,
             Some(db) => {
                 let ndb = NodeDb::new(Arc::clone(db), store_prefix(name), Arc::clone(&self.cache));
                 let mut tree = iavl::Tree::open(ndb)?;
                 tree.set_initial_version(self.initial_version)?;
-                Ok(KvStore::from_tree(tree))
+                KvStore::from_tree(tree)
             }
-        }
+        };
+        store.set_value_cache(self.values.clone());
+        Ok(store)
+    }
+
+    /// The latest-value cache, when enabled.
+    #[must_use]
+    pub fn value_cache(&self) -> Option<&Arc<ValueCache>> {
+        self.values.as_ref()
     }
 
     /// Mount a new store under `name`.
@@ -756,7 +791,7 @@ impl Store {
         let mut batch = WriteBatch::new();
         let mut store_infos = self.memory_store_infos();
         for (name, store) in &mut self.stores {
-            let commit = store.tree_mut().save_version_to(&mut batch)?;
+            let commit = store.save_version_to(&mut batch)?;
             store_infos.push(StoreInfo {
                 name: name.clone(),
                 commit_id: Some(CommitId {
@@ -840,7 +875,7 @@ impl Store {
         for (name, plan) in &plans {
             plan.write_to(&mut batch)?;
             if let Some(store) = self.stores.get_mut(name) {
-                store.tree_mut().forget_versions(plan);
+                store.forget_versions(plan);
             }
         }
         if let Some(db) = &self.db {
@@ -896,7 +931,7 @@ impl Store {
         }
         for (name, plan) in &plans {
             if let Some(store) = self.stores.get_mut(name) {
-                store.tree_mut().forget_versions(plan);
+                store.forget_versions(plan);
             }
         }
         let Some(db) = self.db.clone() else {
@@ -1031,6 +1066,7 @@ impl Store {
             background_pruning: false,
             pruner: Pruner::default(),
             timings: CommitTimings::default(),
+            values: None,
         })
     }
 
@@ -1229,6 +1265,7 @@ impl Restorer<'_> {
         for (name, tree) in std::mem::take(&mut self.imported) {
             if let Some(store) = self.store.stores.get_mut(&name) {
                 *store = KvStore::from_tree(tree);
+                store.set_value_cache(self.store.values.clone());
             }
         }
         self.store.version = self.version;
@@ -2003,6 +2040,7 @@ mod tests {
                     },
                     node_cache_size: 64,
                     background_pruning: background,
+                    ..StoreOptions::default()
                 },
             );
             store.mount_store("acc", StoreKind::Iavl)?;
@@ -2067,6 +2105,7 @@ mod tests {
                 pruning: PruningOptions::nothing(),
                 node_cache_size: 64,
                 background_pruning: false,
+                ..StoreOptions::default()
             },
         );
         store.mount_store("acc", StoreKind::Iavl)?;
@@ -2106,6 +2145,7 @@ mod tests {
                     },
                     node_cache_size: 64,
                     background_pruning: background,
+                    ..StoreOptions::default()
                 },
             );
             store.mount_store("acc", StoreKind::Iavl)?;
@@ -2191,6 +2231,7 @@ mod tests {
             pruning,
             node_cache_size: 64,
             background_pruning,
+            ..StoreOptions::default()
         };
         let open = |db: Arc<dyn KvBackend>, background| -> Result<Store> {
             let mut store = Store::open(db, options(background));
@@ -2268,6 +2309,7 @@ mod tests {
                     },
                     node_cache_size: 64,
                     background_pruning,
+                    ..StoreOptions::default()
                 },
             );
             store.mount_store("acc", StoreKind::Iavl)?;

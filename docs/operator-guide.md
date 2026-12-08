@@ -687,6 +687,7 @@ firewall.
 | `app.toml state-sync.snapshot-interval` | 1500 | 0 disables snapshots; snapshots are written in the background (§11.13) |
 | `app.toml iavl-cache-size` | 4000000 | decoded IAVL nodes (about 510 B each: about 2.0 GB when full); celestia-app's 781250 is the low-memory setting. Homes from an older `init` or from `migrate` keep 781250 until edited; the node logs a hint at startup |
 | flags | `--pruning`, `--pruning-keep-recent`, `--pruning-interval`, `--min-retain-blocks`, `--db-cache-mib` (512) | override app.toml |
+| `--value-cache-size` | 200000 | latest values of state keys cached below gas metering (about 300 B each), so repeated reads skip the IAVL tree walk; 0 turns it off. `--value-cache-verify` checks every hit against the tree and stops on a difference |
 
 The same `app.toml` gives the same retention on celestia-rs and on Go
 celestia-app, so benchmarks of the two compare like with like. The
