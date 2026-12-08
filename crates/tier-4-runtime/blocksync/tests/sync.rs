@@ -1343,3 +1343,205 @@ fn peer_that_lowers_its_reported_range_is_dropped_and_banned() {
         ]
     );
 }
+
+// ---------------------------------------------------------------------
+// Block sync over real p2p connections.
+
+use p2p::{NodeInfo, NodeKey, ProtocolVersion, Switch, SwitchConfig};
+
+fn p2p_switch(seed: u8) -> Switch {
+    let info = NodeInfo {
+        protocol_version: ProtocolVersion {
+            p2p: 8,
+            block: 11,
+            app: 0,
+        },
+        network: "test-chain".into(),
+        version: "0.38.17".into(),
+        moniker: format!("node{seed}"),
+        ..NodeInfo::default()
+    };
+    let cfg = SwitchConfig {
+        listen_address: Some("tcp://127.0.0.1:0".into()),
+        allow_duplicate_ip: true,
+        mconn: p2p::MConnConfig {
+            flush_throttle: std::time::Duration::from_millis(5),
+            ..p2p::MConnConfig::default()
+        },
+        ..SwitchConfig::default()
+    };
+    Switch::new(cfg, NodeKey::from_seed(&[seed; 32]), info).unwrap()
+}
+
+/// A peer that claims the whole chain and serves every block with a
+/// changed app hash.
+struct Forger {
+    bs: BlockStore,
+    served: Mutex<Vec<i64>>,
+}
+
+impl p2p::Reactor for Forger {
+    fn name(&self) -> String {
+        "FORGER".into()
+    }
+    fn channels(&self) -> Vec<p2p::ChannelDescriptor> {
+        vec![p2p::ChannelDescriptor {
+            send_queue_capacity: 100,
+            recv_message_capacity: blocksync::msgs::MAX_MSG_SIZE,
+            ..p2p::ChannelDescriptor::new(blocksync::msgs::BLOCKSYNC_CHANNEL, 5)
+        }]
+    }
+    fn add_peer(&self, peer: &Arc<p2p::Peer>) {
+        let _ = peer.try_send(
+            blocksync::msgs::BLOCKSYNC_CHANNEL,
+            blocksync::msgs::status_response(self.bs.base(), self.bs.height()),
+        );
+    }
+    fn receive(&self, env: p2p::Envelope) -> Result<(), String> {
+        use celestia_core_proto::tendermint::blocksync as bc;
+        use prost::Message as _;
+        let msg = bc::Message::decode(env.message.as_slice()).map_err(|e| e.to_string())?;
+        let reply = match msg.sum {
+            Some(bc::message::Sum::StatusRequest(_)) => {
+                blocksync::msgs::status_response(self.bs.base(), self.bs.height())
+            }
+            Some(bc::message::Sum::BlockRequest(r)) => {
+                let mut block = self
+                    .bs
+                    .load_block(r.height)
+                    .unwrap()
+                    .unwrap()
+                    .to_proto()
+                    .unwrap();
+                block.header.as_mut().unwrap().app_hash[0] ^= 1;
+                self.served.lock().unwrap().push(r.height);
+                blocksync::msgs::encode(bc::message::Sum::BlockResponse(bc::BlockResponse {
+                    block: Some(block),
+                    ext_commit: None,
+                }))
+            }
+            _ => return Ok(()),
+        };
+        let _ = env.src.try_send(blocksync::msgs::BLOCKSYNC_CHANNEL, reply);
+        Ok(())
+    }
+}
+
+async fn eventually(mut f: impl FnMut() -> bool) {
+    for _ in 0..400 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("condition not reached");
+}
+
+/// The reactor on real connections: the node asks the one peer it has,
+/// gets blocks that the next block's commit does not sign, and the
+/// switch disconnects that peer. With honest peers it then syncs the
+/// chain, and peer discovery learns which blocks they hold.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn real_connections_drop_a_peer_that_serves_forged_blocks() {
+    let (g, server, _) = chain(12, 0);
+    let client = open_node(&g, TestApp::default());
+
+    let forger_sw = p2p_switch(90);
+    let forger = Arc::new(Forger {
+        bs: server.bs.clone(),
+        served: Mutex::new(Vec::new()),
+    });
+    forger_sw.add_reactor(forger.clone()).unwrap();
+    forger_sw.start().await.unwrap();
+
+    let mut honest = Vec::new();
+    for seed in 91..94 {
+        let sw = p2p_switch(seed);
+        let r = Arc::new(
+            Reactor::new(
+                &server.state,
+                server.bs.clone(),
+                server.ss.clone(),
+                0,
+                ReactorOptions::default(),
+            )
+            .unwrap(),
+        );
+        sw.add_reactor(r).unwrap();
+        sw.start().await.unwrap();
+        honest.push(sw);
+    }
+
+    let client_sw = p2p_switch(95);
+    let book = Arc::new(p2p::pex::AddrBook::new(None, false));
+    client_sw.set_addr_book(book.clone());
+    let rc = Arc::new(
+        Reactor::new(
+            &client.state,
+            client.bs.clone(),
+            client.ss.clone(),
+            0,
+            ReactorOptions::default(),
+        )
+        .unwrap(),
+    );
+    client_sw.add_reactor(rc.clone()).unwrap();
+    client_sw.start().await.unwrap();
+
+    // Only the forger at first.
+    let forger_addr = forger_sw.net_address().unwrap();
+    book.add_address(&forger_addr, &forger_addr).unwrap();
+    client_sw
+        .dial_peer_with_address(&forger_addr)
+        .await
+        .unwrap();
+    let sync = {
+        let rc = rc.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut client = client;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            let state = client.state.clone();
+            let out = rc
+                .run_sync(state, &mut client.exec, false, true, &mut |_| {
+                    std::time::Instant::now() > deadline
+                })
+                .unwrap();
+            (out, client)
+        })
+    };
+    eventually(|| client_sw.peers().is_empty()).await;
+    let forger_id = forger_sw.node_id();
+    assert!(
+        rc.pool()
+            .is_peer_banned(&forger_id.to_string(), std::time::Instant::now())
+    );
+    assert!(!forger.served.lock().unwrap().is_empty());
+    assert_eq!(rc.pool().height(), 1, "no forged block was applied");
+    assert_eq!(book.block_range(&forger_id), Some((1, 12)));
+    assert_eq!(book.wanted_height(), 1);
+
+    // Honest peers.
+    for sw in &honest {
+        let addr = sw.net_address().unwrap();
+        book.add_address(&addr, &addr).unwrap();
+        client_sw.dial_peer_with_address(&addr).await.unwrap();
+    }
+    let (out, client) = sync.await.unwrap();
+    assert_eq!(out.reason, SwitchToConsensus::CaughtUp);
+    assert_eq!(out.state.last_block_height, 11);
+    assert_eq!(client.bs.height(), 11);
+    assert_eq!(
+        client.bs.load_block(11).unwrap().unwrap().header.app_hash,
+        server.bs.load_block(11).unwrap().unwrap().header.app_hash
+    );
+    for sw in &honest {
+        assert_eq!(book.block_range(&sw.node_id()), Some((1, 12)));
+    }
+    assert_eq!(book.wanted_height(), 0, "block sync needs no height now");
+
+    client_sw.stop();
+    forger_sw.stop();
+    for sw in honest {
+        sw.stop();
+    }
+}
