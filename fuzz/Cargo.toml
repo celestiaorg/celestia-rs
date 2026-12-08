@@ -64,7 +64,7 @@ rpc = { path = "../crates/tier-4-runtime/rpc", optional = true }
 prost = "0.13"
 # The version and backend the snapshots crate pins.
 flate2 = { version = "=1.1.2", default-features = false, features = ["rust_backend"], optional = true }
-tokio = { version = "1", features = ["rt", "io-util", "macros", "time", "sync", "test-util"], optional = true }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", "macros", "time", "sync", "test-util"], optional = true }
 
 [features]
 # Targets are grouped so one build does not compile every crate (rpc pulls
@@ -86,6 +86,12 @@ rpc = ["dep:light", "dep:rpc"]
 # Block transfer and voting between in-memory nodes: block sync, block
 # propagation, vote sets.
 sync = ["dep:blocksync", "dep:propagation", "dep:consensus", "dep:celestia-core-proto", "dep:ctypes", "dep:nodestore", "dep:mempool", "dep:crypto", "dep:hash", "dep:kvdb"]
+# The block propagation reactor with real peers on loopback TCP.
+recovery = ["sync", "dep:p2p", "dep:tokio"]
+# The consensus reactor with real peers on loopback TCP.
+gossip = ["validator", "dep:tokio"]
+# The evidence pool and reactor on a signed chain.
+evpool = ["sync", "dep:evidence"]
 # The state store without RocksDB (in-memory backends).
 store = ["dep:hash", "dep:kvdb", "dep:multistore", "dep:snapshots", "dep:flate2"]
 # IBC modules (no app, no RocksDB).
@@ -252,6 +258,30 @@ bench = false
 name = "hyperlane_zk"
 path = "fuzz_targets/hyperlane_zk.rs"
 required-features = ["hyperlane"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "consensus_reactor"
+path = "fuzz_targets/consensus_reactor.rs"
+required-features = ["gossip"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "evidence_pool"
+path = "fuzz_targets/evidence_pool.rs"
+required-features = ["evpool"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "propagation_reactor"
+path = "fuzz_targets/propagation_reactor.rs"
+required-features = ["recovery"]
 test = false
 doc = false
 bench = false

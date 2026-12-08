@@ -231,6 +231,9 @@ jobs:
           - { target: light_json, features: rpc }
           - { target: light_verify, features: comet }
           - { target: evidence, features: comet }
+          - { target: evidence_pool, features: evpool }
+          - { target: consensus_reactor, features: gossip }
+          - { target: propagation_reactor, features: recovery }
           - { target: hyperlane_zk, features: hyperlane }
           - { target: rpc_request, features: rpc }
           - { target: rest_gateway, features: rest }
