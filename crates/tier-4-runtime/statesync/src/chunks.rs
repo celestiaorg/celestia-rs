@@ -508,4 +508,227 @@ mod tests {
             Wait::Canceled
         );
     }
+
+    fn message(result: Result<bool, ChunkError>) -> String {
+        result.unwrap_err().to_string()
+    }
+
+    /// A chunk that does not belong to the snapshot being restored is
+    /// refused with Go's message and nothing is stored for it.
+    #[test]
+    fn chunks_that_do_not_belong_to_the_snapshot_are_refused() {
+        let (_d, q) = setup();
+        let dir = q.lock().dir.clone();
+        let cases = [
+            (
+                Chunk {
+                    chunk: Vec::new(),
+                    ..chunk(1, "a")
+                },
+                "cannot add nil chunk",
+            ),
+            (
+                Chunk {
+                    height: 9,
+                    ..chunk(1, "a")
+                },
+                "invalid chunk height 9, expected 3",
+            ),
+            (
+                Chunk {
+                    format: 9,
+                    ..chunk(1, "a")
+                },
+                "invalid chunk format 9, expected 1",
+            ),
+            (chunk(5, "a"), "received unexpected chunk 5"),
+            (
+                Chunk {
+                    index: u32::MAX,
+                    ..chunk(1, "a")
+                },
+                "received unexpected chunk 4294967295",
+            ),
+        ];
+        for (bad, want) in cases {
+            assert_eq!(message(q.add(&bad)), want);
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        assert!((0..5).all(|i| !q.has(i)));
+        assert_eq!(q.lock().bytes, 0);
+        // The queue still takes the real chunk.
+        assert_eq!(q.add(&chunk(1, "a")), Ok(true));
+        assert_eq!(q.get_sender(1), "a");
+    }
+
+    /// The compressed byte budget bounds what peers can make the node
+    /// store. Once it is exceeded the queue fails for good: the chunk is
+    /// not stored, waiters are released, and later chunks are refused.
+    #[test]
+    fn byte_budget_is_enforced_and_sticky() {
+        let (_d, q) = setup();
+        let q = std::sync::Arc::new(q);
+        assert_eq!(q.add(&chunk(0, "a")), Ok(true));
+        assert_eq!(q.lock().bytes, 3);
+        assert_eq!(q.next().map(|c| c.index), Ok(0));
+        // Exactly at the budget is accepted (chunks are three bytes long).
+        q.lock().bytes = ::snapshots::MAX_NETWORK_SNAPSHOT_BYTES - 3;
+        assert_eq!(q.add(&chunk(1, "a")), Ok(true));
+        assert!(!q.budget_exceeded());
+        assert_eq!(q.next().map(|c| c.index), Ok(1));
+
+        // A waiter for the next chunk is released by the failure.
+        let waiter = {
+            let q = std::sync::Arc::clone(&q);
+            std::thread::spawn(move || q.next())
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(q.add(&chunk(3, "b")), Err(ChunkError::BudgetExceeded));
+        assert_eq!(waiter.join().unwrap(), Err(ChunkError::BudgetExceeded));
+        assert!(q.budget_exceeded());
+        assert!(!q.has(3));
+        assert_eq!(
+            ChunkError::BudgetExceeded.to_string(),
+            "snapshot exceeds the compressed byte budget"
+        );
+        // Sticky: even a chunk that would fit is refused now.
+        q.lock().bytes = 0;
+        assert_eq!(q.add(&chunk(2, "a")), Err(ChunkError::BudgetExceeded));
+        assert_eq!(q.next(), Err(ChunkError::BudgetExceeded));
+        assert_eq!(q.wait_for(2, Duration::from_secs(5), None), Wait::Closed);
+    }
+
+    /// A discarded chunk gives its bytes back, so a refetch is not
+    /// counted twice against the budget.
+    #[test]
+    fn discarded_chunks_return_their_bytes_to_the_budget() {
+        let (_d, q) = setup();
+        for i in 0..3 {
+            q.add(&chunk(i, "a")).unwrap();
+        }
+        assert_eq!(q.lock().bytes, 9);
+        q.discard(1).unwrap();
+        assert_eq!(q.lock().bytes, 6);
+        // Discarding a chunk that is not there changes nothing.
+        q.discard(1).unwrap();
+        q.discard(4).unwrap();
+        assert_eq!(q.lock().bytes, 6);
+        q.discard_sender("a").unwrap();
+        assert_eq!(q.lock().bytes, 0);
+        assert!((0..3).all(|i| !q.has(i)));
+        // All three are allocated to fetchers again, in order.
+        assert_eq!(
+            [q.allocate(), q.allocate(), q.allocate()],
+            [Ok(0), Ok(1), Ok(2)]
+        );
+        q.add(&chunk(1, "b")).unwrap();
+        assert_eq!(q.lock().bytes, 3);
+        assert_eq!(q.get_sender(1), "b");
+    }
+
+    /// A snapshot without chunks, or a chunk directory that cannot be
+    /// created, fails the queue with the reason.
+    #[test]
+    fn queue_creation_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = Snapshot {
+            height: 3,
+            format: 1,
+            chunks: 0,
+            hash: vec![7],
+            ..Snapshot::default()
+        };
+        assert_eq!(
+            ChunkQueue::new(&empty, dir.path()).unwrap_err().to_string(),
+            "snapshot has no chunks"
+        );
+        let file = dir.path().join("file");
+        std::fs::write(&file, b"x").unwrap();
+        let one = Snapshot { chunks: 1, ..empty };
+        let error = ChunkQueue::new(&one, &file).unwrap_err().to_string();
+        assert!(
+            error.starts_with("unable to create temp dir for state sync chunks: "),
+            "{error}"
+        );
+    }
+
+    /// Closing removes the chunk files and releases waiters. A closed queue
+    /// accepts and returns nothing.
+    #[test]
+    fn close_removes_files_and_releases_waiters() {
+        let (d, q) = setup();
+        let q = std::sync::Arc::new(q);
+        q.add(&chunk(1, "a")).unwrap();
+        let dir = q.lock().dir.clone();
+        assert!(dir.join("1").exists());
+        let waiter = {
+            let q = std::sync::Arc::clone(&q);
+            std::thread::spawn(move || q.next())
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        q.close().unwrap();
+        assert_eq!(waiter.join().unwrap(), Err(ChunkError::Done));
+        assert!(!dir.exists());
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+        // Closing again is fine, and nothing works on the closed queue.
+        q.close().unwrap();
+        assert_eq!(q.allocate(), Err(ChunkError::Done));
+        assert_eq!(q.add(&chunk(2, "a")), Ok(false));
+        q.discard(1).unwrap();
+        q.discard_sender("a").unwrap();
+        q.retry(1);
+        q.retry_all();
+        assert_eq!(q.next(), Err(ChunkError::Done));
+        assert_eq!(q.wait_for(1, Duration::from_secs(5), None), Wait::Closed);
+        assert_eq!(ChunkError::Done.to_string(), "chunk queue has completed");
+    }
+
+    /// Chunk files that vanish or cannot be removed are errors, not panics
+    /// and not silent success.
+    #[test]
+    fn lost_chunk_files_are_reported() {
+        let (_d, q) = setup();
+        q.add(&chunk(0, "a")).unwrap();
+        q.add(&chunk(1, "a")).unwrap();
+        let dir = q.lock().dir.clone();
+        std::fs::remove_file(dir.join("0")).unwrap();
+        let error = q.next().unwrap_err().to_string();
+        assert!(error.starts_with("failed to load chunk 0: "), "{error}");
+        let error = q.discard(0).unwrap_err().to_string();
+        assert!(error.starts_with("failed to remove chunk 0: "), "{error}");
+        let error = q.discard_sender("a").unwrap_err().to_string();
+        assert!(error.starts_with("failed to remove chunk "), "{error}");
+        // The directory is gone when the queue closes.
+        std::fs::remove_dir_all(&dir).unwrap();
+        let error = q.close().unwrap_err().to_string();
+        assert!(
+            error.starts_with("failed to clean up state sync tempdir "),
+            "{error}"
+        );
+        assert_eq!(q.size(), 0);
+    }
+
+    /// A retry returns a chunk again without a refetch; an index outside
+    /// the snapshot is ignored.
+    #[test]
+    fn retry_ignores_indexes_outside_the_snapshot() {
+        let (_d, q) = setup();
+        let q = q.with_chunk_timeout(Duration::from_millis(100));
+        for i in 0..5 {
+            q.add(&chunk(i, "a")).unwrap();
+        }
+        for i in 0..5 {
+            assert_eq!(q.next().map(|c| c.index), Ok(i));
+        }
+        q.retry(5);
+        q.retry(u32::MAX);
+        assert!(q.lock().to_return.is_empty());
+        assert_eq!(q.next(), Err(ChunkError::Done));
+        q.retry(4);
+        assert_eq!(q.next().map(|c| (c.index, c.chunk)), Ok((4, vec![3, 1, 4])));
+        assert_eq!(
+            ChunkError::Timeout.to_string(),
+            "timed out waiting for chunk"
+        );
+    }
 }
