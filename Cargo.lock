@@ -3295,6 +3295,7 @@ dependencies = [
  "hash",
  "hex",
  "kvdb",
+ "proptest",
  "serde",
  "serde_json",
 ]
