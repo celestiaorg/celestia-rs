@@ -1,0 +1,833 @@
+//! The propagation reactor against a hostile peer, over loopback TCP
+//! between two switches. Block propagation is how a validator gets the
+//! proposal and the block: a compact block signed by the proposer, then
+//! the block parts, checked against the hashes in the compact block.
+//!
+//! The node under test runs the real reactor. The peer is a reactor on
+//! the same channels that sends what a test tells it to and records what
+//! it gets.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ctypes::proto::propagation as pp;
+use ctypes::{BLOCK_PART_SIZE_BYTES, BitArray, BlockId, PartSet, Proposal, PubKey, Time};
+use kvdb::MemBackend;
+use nodestore::BlockStore;
+use p2p::{
+    ChannelDescriptor, Envelope, MConnConfig, NodeInfo, NodeKey, ProtocolVersion, Switch,
+    SwitchConfig,
+};
+use propagation::types::{HaveParts, Message, PartMetaData, RecoveryPart, WantParts};
+use propagation::{
+    COMPACT_BLOCK_UID, CompactBlock, Config, DATA_CHANNEL, Output, Propagator, Reactor,
+    WANT_CHANNEL,
+};
+use prost::Message as _;
+
+const CHAIN_ID: &str = "prop-chain";
+const HEIGHT: i64 = 7;
+const ROUND: i32 = 1;
+/// Original parts of the test block. There are as many parity parts.
+const PARTS: u32 = 4;
+
+type Key = crypto::ed25519::PrivateKeyBytes;
+
+fn key(seed: u8) -> Key {
+    crypto::ed25519::private_key_from_seed(&[seed; 32])
+}
+
+fn pub_key(k: &Key) -> PubKey {
+    PubKey::Ed25519(crypto::ed25519::public_key_from_private_key(k).unwrap())
+}
+
+/// The proposer of the node's height and round.
+fn proposer() -> Key {
+    key(1)
+}
+
+fn sign(k: &Key, bytes: &[u8]) -> Vec<u8> {
+    crypto::ed25519::sign(k, bytes).unwrap().to_vec()
+}
+
+/// The block: its original parts, its parity parts, and the length of
+/// the last original part.
+fn block() -> (PartSet, PartSet, u32) {
+    let len = (PARTS as usize - 1) * BLOCK_PART_SIZE_BYTES as usize + 1000;
+    let data: Vec<u8> = (0..len).map(|i| u8::try_from(i % 251).unwrap()).collect();
+    let original = PartSet::from_data(&data, BLOCK_PART_SIZE_BYTES).unwrap();
+    assert_eq!(original.total(), PARTS);
+    let (parity, last_len) =
+        propagation::erasure::encode(&original, BLOCK_PART_SIZE_BYTES).unwrap();
+    (original, parity, u32::try_from(last_len).unwrap())
+}
+
+/// The bytes of part `index` of the combined (original, then parity) set.
+fn part_bytes(index: u32) -> Vec<u8> {
+    let (original, parity, _) = block();
+    let (set, i) = if index < PARTS {
+        (&original, index)
+    } else {
+        (&parity, index - PARTS)
+    };
+    set.get_part(i as usize).unwrap().bytes
+}
+
+/// The compact block of `block()` after `change`, with the proposal
+/// signed by `proposal_key` and the compact block by `block_key`.
+fn compact_block_signed_by(
+    change: impl FnOnce(&mut CompactBlock),
+    proposal_key: &Key,
+    block_key: &Key,
+) -> CompactBlock {
+    let (original, parity, last_len) = block();
+    let mut parts_hashes = Vec::new();
+    for set in [&original, &parity] {
+        for i in 0..set.total() as usize {
+            parts_hashes.push(set.get_part(i).unwrap().proof.leaf_hash);
+        }
+    }
+    // `CompactBlock` has a private cache field: fill a default one.
+    let mut cb = CompactBlock::default();
+    cb.bp_hash = parity.hash().to_vec();
+    cb.last_len = last_len;
+    cb.parts_hashes = parts_hashes;
+    cb.proposal = Proposal::new(
+        HEIGHT,
+        ROUND,
+        -1,
+        BlockId {
+            hash: vec![4; 32],
+            part_set_header: original.header(),
+        },
+        Time::from_unix(1_800_000_000, 0),
+    );
+    change(&mut cb);
+    cb.proposal.signature = sign(proposal_key, &cb.proposal.sign_bytes(CHAIN_ID).unwrap());
+    let raw = ctypes::canonical::raw_bytes_message_sign_bytes(
+        CHAIN_ID,
+        COMPACT_BLOCK_UID,
+        &cb.sign_bytes(),
+    )
+    .unwrap();
+    cb.signature = sign(block_key, &raw);
+    cb
+}
+
+/// A compact block that the proposer signed, after `change`.
+fn compact_block(change: impl FnOnce(&mut CompactBlock)) -> CompactBlock {
+    compact_block_signed_by(change, &proposer(), &proposer())
+}
+
+fn recovery_part(index: u32) -> RecoveryPart {
+    RecoveryPart {
+        height: HEIGHT,
+        round: ROUND,
+        index,
+        data: part_bytes(index),
+        proof: None,
+    }
+}
+
+#[derive(Debug)]
+struct EmptyMempool;
+
+impl propagation::Mempool for EmptyMempool {
+    fn get_tx_by_key(&self, _: &[u8; 32]) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// The hostile peer: records what it gets.
+#[derive(Default)]
+struct Hostile {
+    got: Mutex<Vec<(u8, Message)>>,
+}
+
+impl p2p::Reactor for Hostile {
+    fn name(&self) -> String {
+        "HOSTILE".into()
+    }
+    fn channels(&self) -> Vec<ChannelDescriptor> {
+        [DATA_CHANNEL, WANT_CHANNEL]
+            .into_iter()
+            .map(|ch| ChannelDescriptor {
+                send_queue_capacity: 100,
+                recv_message_capacity: propagation::reactor::MAX_MSG_SIZE,
+                ..ChannelDescriptor::new(ch, 5)
+            })
+            .collect()
+    }
+    fn receive(&self, env: Envelope) -> Result<(), String> {
+        let msg = Message::decode(&env.message)?;
+        self.got.lock().unwrap().push((env.channel_id, msg));
+        Ok(())
+    }
+}
+
+fn switch(seed: u8) -> Switch {
+    let info = NodeInfo {
+        protocol_version: ProtocolVersion {
+            p2p: 8,
+            block: 11,
+            app: 0,
+        },
+        network: CHAIN_ID.into(),
+        version: "0.38.17".into(),
+        moniker: format!("node{seed}"),
+        ..NodeInfo::default()
+    };
+    let cfg = SwitchConfig {
+        listen_address: Some("tcp://127.0.0.1:0".into()),
+        allow_duplicate_ip: true,
+        mconn: MConnConfig {
+            flush_throttle: Duration::from_millis(5),
+            ..MConnConfig::default()
+        },
+        ..SwitchConfig::default()
+    };
+    Switch::new(cfg, NodeKey::from_seed(&[seed; 32]), info).unwrap()
+}
+
+async fn wait_for(mut f: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("condition not reached");
+}
+
+/// The node under test and one connected hostile peer.
+struct Pair {
+    node: Switch,
+    reactor: Arc<Reactor>,
+    /// What the reactor handed to consensus.
+    outputs: Arc<Mutex<Vec<Output>>>,
+    peer_switch: Switch,
+    hostile: Arc<Hostile>,
+    to_node: Arc<p2p::Peer>,
+}
+
+/// A node at `HEIGHT` and `ROUND` that expects `proposer()`. `prepare`
+/// runs before the peer connects.
+async fn pair_with(prepare: impl FnOnce(&Arc<Reactor>)) -> Pair {
+    let node = switch(1);
+    let reactor = Reactor::new(
+        node.node_id(),
+        Config {
+            store: BlockStore::new(Arc::new(MemBackend::new())).unwrap(),
+            mempool: Arc::new(EmptyMempool),
+            chain_id: CHAIN_ID.into(),
+            block_max_bytes: -1,
+        },
+    );
+    let outputs = Arc::new(Mutex::new(Vec::new()));
+    let sink = outputs.clone();
+    reactor.set_output(Arc::new(move |o| sink.lock().unwrap().push(o)));
+    reactor.set_consensus_state(HEIGHT, ROUND, &pub_key(&proposer()));
+    reactor.start_processing();
+    prepare(&reactor);
+    node.add_reactor(reactor.clone()).unwrap();
+    node.start().await.unwrap();
+
+    let peer_switch = switch(2);
+    let hostile = Arc::new(Hostile::default());
+    peer_switch.add_reactor(hostile.clone()).unwrap();
+    peer_switch.start().await.unwrap();
+    peer_switch
+        .dial_peer_with_address(&node.net_address().unwrap())
+        .await
+        .unwrap();
+    let peer_id = peer_switch.node_id();
+    wait_for(|| reactor.peer_ids().contains(&peer_id)).await;
+    let to_node = peer_switch.get_peer(&node.node_id()).unwrap();
+    Pair {
+        node,
+        reactor,
+        outputs,
+        peer_switch,
+        hostile,
+        to_node,
+    }
+}
+
+async fn pair() -> Pair {
+    pair_with(|_| {}).await
+}
+
+impl Pair {
+    async fn send(&self, ch: u8, msg: &Message) {
+        assert!(self.to_node.send(ch, msg.encode()).await);
+    }
+
+    async fn send_block(&self, cb: &CompactBlock) {
+        self.send(DATA_CHANNEL, &Message::CompactBlock(Box::new(cb.clone())))
+            .await;
+    }
+
+    fn outputs(&self) -> Vec<Output> {
+        self.outputs.lock().unwrap().clone()
+    }
+
+    fn proposals(&self) -> Vec<(Proposal, String)> {
+        self.outputs()
+            .into_iter()
+            .filter_map(|o| match o {
+                Output::Proposal { proposal, from } => Some((proposal, from)),
+                Output::Part { .. } => None,
+            })
+            .collect()
+    }
+
+    /// The indexes of the parts handed to consensus, in order.
+    fn parts(&self) -> Vec<u32> {
+        self.outputs()
+            .into_iter()
+            .filter_map(|o| match o {
+                Output::Part { part, .. } => Some(part.index),
+                Output::Proposal { .. } => None,
+            })
+            .collect()
+    }
+
+    /// What the peer got since the last call.
+    fn take_received(&self) -> Vec<(u8, Message)> {
+        std::mem::take(&mut *self.hostile.got.lock().unwrap())
+    }
+
+    async fn wait_disconnected(&self) {
+        wait_for(|| self.node.peers().is_empty()).await;
+    }
+
+    fn stop(&self) {
+        self.node.stop();
+        self.peer_switch.stop();
+    }
+}
+
+/// A compact block signed by the proposer is handed to consensus once,
+/// with its sender. Parts that match its hashes are accepted, and when
+/// half of the combined parts are there the node rebuilds the rest.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_signed_compact_block_and_its_parts_reach_consensus() {
+    let p = pair().await;
+    let cb = compact_block(|_| {});
+    p.send_block(&cb).await;
+    p.send_block(&cb).await;
+    p.send(DATA_CHANNEL, &Message::RecoveryPart(recovery_part(0)))
+        .await;
+    p.send(DATA_CHANNEL, &Message::RecoveryPart(recovery_part(0)))
+        .await;
+    wait_for(|| p.parts() == vec![0]).await;
+    assert_eq!(
+        p.proposals(),
+        vec![(cb.proposal.clone(), p.peer_switch.node_id().to_string())],
+        "one proposal, from the peer that sent it"
+    );
+    let (original, _, _) = block();
+    match &p.outputs()[1] {
+        Output::Part {
+            height,
+            round,
+            part,
+        } => {
+            assert_eq!((*height, *round), (HEIGHT, ROUND));
+            assert_eq!(*part, original.get_part(0).unwrap());
+        }
+        other @ Output::Proposal { .. } => panic!("{other:?}"),
+    }
+
+    // Three parity parts: with the one original part, half of the eight.
+    for index in [PARTS, PARTS + 1, PARTS + 3] {
+        p.send(DATA_CHANNEL, &Message::RecoveryPart(recovery_part(index)))
+            .await;
+    }
+    wait_for(|| p.parts().len() == PARTS as usize).await;
+    let mut parts = p.parts();
+    parts.sort_unstable();
+    assert_eq!(parts, vec![0, 1, 2, 3]);
+    for o in p.outputs() {
+        if let Output::Part { part, .. } = o {
+            assert_eq!(part, original.get_part(part.index as usize).unwrap());
+        }
+    }
+    assert!(p.reactor.cached_parts(HEIGHT, ROUND).unwrap().is_full());
+    let (proposal, held) = p.reactor.get_proposal(HEIGHT, ROUND).unwrap();
+    assert_eq!(proposal, cb.proposal);
+    assert!(held.is_complete());
+    assert_eq!(held.header(), original.header());
+    assert_eq!(p.proposals().len(), 1);
+    p.stop();
+}
+
+/// A compact block that fails a check is not handed to consensus. The
+/// node keeps working: the proposer's block is accepted afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn compact_blocks_that_fail_a_check_do_not_reach_consensus() {
+    let p = pair().await;
+    let other = key(66);
+    let rejected: Vec<(&str, CompactBlock)> = vec![
+        (
+            "a past height",
+            compact_block(|cb| cb.proposal.height = HEIGHT - 1),
+        ),
+        (
+            "another round",
+            compact_block(|cb| cb.proposal.round = ROUND - 1),
+        ),
+        (
+            "a last part longer than a part",
+            compact_block(|cb| cb.last_len = BLOCK_PART_SIZE_BYTES + 1),
+        ),
+        (
+            "a POL round that is not before the round",
+            compact_block(|cb| cb.proposal.pol_round = ROUND),
+        ),
+        (
+            "a proposal signed by another key",
+            compact_block_signed_by(|_| {}, &other, &proposer()),
+        ),
+        (
+            "a compact block signed by another key",
+            compact_block_signed_by(|_| {}, &proposer(), &other),
+        ),
+        ("a block ID that the proposer did not sign", {
+            let mut cb = compact_block(|_| {});
+            cb.proposal.block_id.hash = vec![5; 32];
+            cb
+        }),
+        ("a part count that the proposer did not sign", {
+            let mut cb = compact_block(|_| {});
+            cb.last_len -= 1;
+            cb
+        }),
+    ];
+    for (_, cb) in &rejected {
+        p.send_block(cb).await;
+    }
+    // The data channel keeps the order: when the good block is through,
+    // the others were handled before it.
+    let good = compact_block(|cb| cb.proposal.pol_round = 0);
+    p.send_block(&good).await;
+    wait_for(|| !p.proposals().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        p.proposals(),
+        vec![(good.proposal.clone(), p.peer_switch.node_id().to_string())]
+    );
+    assert_eq!(p.node.peers().len(), 1);
+    for (name, cb) in rejected {
+        assert_ne!(cb.proposal, good.proposal, "{name}");
+    }
+    p.stop();
+}
+
+/// A block with more parts than the block size limit allows is refused
+/// while the limit holds. The limit follows the consensus params.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_compact_block_over_the_block_size_limit_waits_for_the_limit() {
+    let p = pair_with(|r| r.set_block_max_bytes(2 * i64::from(BLOCK_PART_SIZE_BYTES))).await;
+    let cb = compact_block(|_| {});
+    p.send_block(&cb).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(p.outputs().is_empty(), "four parts where two are allowed");
+    // A higher limit and a new look at what the peer sent.
+    p.reactor.set_block_max_bytes(-1);
+    p.reactor
+        .set_consensus_state(HEIGHT, ROUND, &pub_key(&proposer()));
+    wait_for(|| !p.proposals().is_empty()).await;
+    assert_eq!(p.proposals()[0].0, cb.proposal);
+    p.stop();
+}
+
+/// A compact block for a later round is kept, not passed on. When the
+/// node enters that round (with the same proposer here), it is checked
+/// and handed to consensus.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_compact_block_for_a_later_round_waits_for_that_round() {
+    let p = pair().await;
+    let later = compact_block(|cb| cb.proposal.round = ROUND + 1);
+    let forged = compact_block_signed_by(|cb| cb.proposal.round = ROUND + 1, &key(66), &key(66));
+    p.send_block(&later).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(p.outputs().is_empty());
+    p.reactor
+        .set_consensus_state(HEIGHT, ROUND + 1, &pub_key(&proposer()));
+    wait_for(|| !p.proposals().is_empty()).await;
+    assert_eq!(p.proposals()[0].0, later.proposal);
+    p.stop();
+
+    // The same with a block that the proposer of that round did not sign.
+    let p = pair().await;
+    p.send_block(&forged).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    p.reactor
+        .set_consensus_state(HEIGHT, ROUND + 1, &pub_key(&proposer()));
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(p.outputs().is_empty());
+    p.stop();
+}
+
+/// The proposer's signature covers the part hashes. If they do not give
+/// the part-set root of the proposal or the parity root, the block is
+/// inconsistent: nothing reaches consensus and the sender is
+/// disconnected.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn part_hashes_that_do_not_match_the_roots_disconnect_the_sender() {
+    type Change = fn(&mut CompactBlock);
+    let cases: [(&str, Change); 3] = [
+        ("an original part hash", |cb| {
+            cb.parts_hashes[1] = vec![9; 32];
+        }),
+        ("a parity part hash", |cb| {
+            cb.parts_hashes[PARTS as usize + 2] = vec![9; 32];
+        }),
+        ("the parity root", |cb| {
+            cb.bp_hash = vec![9; 32];
+        }),
+    ];
+    for (name, change) in cases {
+        let p = pair().await;
+        p.send_block(&compact_block(change)).await;
+        tokio::time::timeout(Duration::from_secs(5), p.wait_disconnected())
+            .await
+            .unwrap_or_else(|_| panic!("still connected after {name}"));
+        assert!(p.outputs().is_empty(), "{name}");
+        p.stop();
+    }
+}
+
+/// A part must hash to its entry in the compact block. Other data, an
+/// index outside the block, and a part for another round are dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parts_that_do_not_match_the_compact_block_are_dropped() {
+    let p = pair().await;
+    p.send_block(&compact_block(|_| {})).await;
+    let mut forged = recovery_part(1);
+    forged.data[100] ^= 1;
+    let mut swapped = recovery_part(2);
+    swapped.data = part_bytes(3);
+    let mut outside = recovery_part(0);
+    outside.index = 2 * PARTS;
+    let mut other_round = recovery_part(3);
+    other_round.round = ROUND + 1;
+    let mut other_height = recovery_part(3);
+    other_height.height = HEIGHT + 1;
+    for bad in [forged, swapped, outside, other_round, other_height] {
+        p.send(DATA_CHANNEL, &Message::RecoveryPart(bad)).await;
+    }
+    p.send(DATA_CHANNEL, &Message::RecoveryPart(recovery_part(1)))
+        .await;
+    wait_for(|| !p.parts().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(p.parts(), vec![1]);
+    assert_eq!(
+        p.reactor
+            .cached_parts(HEIGHT, ROUND)
+            .unwrap()
+            .true_indices(),
+        vec![1]
+    );
+    p.stop();
+}
+
+/// An in-memory signer for the node's own proposal.
+struct Signer(Key);
+
+impl privval::PrivValidator for Signer {
+    fn pub_key(&self) -> privval::Result<PubKey> {
+        Ok(pub_key(&self.0))
+    }
+    fn sign_vote(&mut self, _: &str, _: &mut ctypes::proto::types::Vote) -> privval::Result<()> {
+        unreachable!()
+    }
+    fn sign_proposal(
+        &mut self,
+        _: &str,
+        _: &mut ctypes::proto::types::Proposal,
+    ) -> privval::Result<()> {
+        unreachable!()
+    }
+    fn sign_raw_bytes(
+        &self,
+        chain_id: &str,
+        unique_id: &str,
+        raw: &[u8],
+    ) -> privval::Result<Vec<u8>> {
+        let bytes =
+            ctypes::canonical::raw_bytes_message_sign_bytes(chain_id, unique_id, raw).unwrap();
+        Ok(sign(&self.0, &bytes))
+    }
+}
+
+fn want(indexes: &[usize], size: usize, missing: i32, prove: bool) -> Message {
+    let mut parts = BitArray::new(size);
+    for i in indexes {
+        parts.set(*i, true);
+    }
+    Message::WantParts(WantParts {
+        parts,
+        height: HEIGHT,
+        round: ROUND,
+        prove,
+        missing_parts_count: missing,
+    })
+}
+
+/// The node proposed the block itself. A new peer gets the signed
+/// compact block, and then the parts it asks for: not more than it says
+/// it is missing, and nothing for a request of the wrong size.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_proposer_serves_its_compact_block_and_the_parts_a_peer_wants() {
+    let (original, _, _) = block();
+    let mut proposal = compact_block(|_| {}).proposal;
+    proposal.signature = sign(&proposer(), &proposal.sign_bytes(CHAIN_ID).unwrap());
+    let own = proposal.clone();
+    let parts = original.clone();
+    let p = pair_with(move |r| {
+        r.propose_block(&own, &parts, Vec::new(), &Signer(proposer()))
+            .unwrap();
+    })
+    .await;
+
+    wait_for(|| !p.hostile.got.lock().unwrap().is_empty()).await;
+    let got = p.take_received();
+    let (ch, Message::CompactBlock(cb)) = &got[0] else {
+        panic!("{:?}", got[0]);
+    };
+    assert_eq!(*ch, DATA_CHANNEL);
+    assert_eq!(**cb, compact_block(|_| {}), "the block the proposer signs");
+    assert!(
+        p.outputs().is_empty(),
+        "the node's own block is not an input"
+    );
+
+    let full = 2 * PARTS as usize;
+    // A request of the wrong size, then one that asks for three parts and
+    // is missing one, then one for two parts with proofs.
+    p.send(WANT_CHANNEL, &want(&[0, 1], PARTS as usize, 2, false))
+        .await;
+    p.send(WANT_CHANNEL, &want(&[1, 2, 6], full, 1, false))
+        .await;
+    wait_for(|| p.hostile.got.lock().unwrap().len() == 1).await;
+    p.send(WANT_CHANNEL, &want(&[0, 5], full, 2, true)).await;
+    wait_for(|| p.hostile.got.lock().unwrap().len() == 3).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let served: Vec<RecoveryPart> = p
+        .take_received()
+        .into_iter()
+        .map(|(ch, m)| match m {
+            Message::RecoveryPart(r) => {
+                assert_eq!(ch, DATA_CHANNEL);
+                r
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(served.len(), 3);
+    assert!([1, 2, 6].contains(&served[0].index));
+    assert!(served[0].proof.is_none());
+    let mut proved: Vec<u32> = served[1..].iter().map(|r| r.index).collect();
+    proved.sort_unstable();
+    assert_eq!(proved, vec![0, 5]);
+    for r in &served {
+        assert_eq!((r.height, r.round), (HEIGHT, ROUND));
+        assert_eq!(r.data, part_bytes(r.index), "part {}", r.index);
+    }
+    for r in &served[1..] {
+        let proof = r.proof.as_ref().unwrap();
+        assert_eq!(proof.leaf_hash, cb.parts_hashes[r.index as usize]);
+    }
+    p.stop();
+}
+
+/// A message that does not decode or fails its own checks disconnects
+/// the sender.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn invalid_messages_disconnect_the_sender() {
+    let wrap = |sum: pp::message::Sum| pp::Message { sum: Some(sum) }.encode_to_vec();
+    let hash = vec![1u8; 32];
+    let mut short_hashes = compact_block(|_| {}).to_proto();
+    short_hashes.parts_hashes.pop();
+    let mut overlapping = compact_block(|_| {}).to_proto();
+    overlapping.blobs = vec![
+        pp::TxMetaData {
+            hash: hash.clone(),
+            start: 0,
+            end: 10,
+        },
+        pp::TxMetaData {
+            hash: hash.clone(),
+            start: 9,
+            end: 20,
+        },
+    ];
+    let mut no_signature = compact_block(|_| {}).to_proto();
+    no_signature.proposal.as_mut().unwrap().signature.clear();
+    let wrong_leaf = {
+        let (original, _, _) = block();
+        let mut r = recovery_part(0).to_proto();
+        r.proof = Some(original.get_part(1).unwrap().proof.to_proto());
+        r
+    };
+    let cases: Vec<(&str, u8, Vec<u8>)> = vec![
+        ("bytes that do not decode", DATA_CHANNEL, vec![0xff; 12]),
+        ("an empty message", WANT_CHANNEL, Vec::new()),
+        (
+            "a compact block with a missing part hash",
+            DATA_CHANNEL,
+            wrap(pp::message::Sum::CompactBlock(short_hashes)),
+        ),
+        (
+            "a compact block with overlapping tx ranges",
+            DATA_CHANNEL,
+            wrap(pp::message::Sum::CompactBlock(overlapping)),
+        ),
+        (
+            "a compact block whose proposal has no signature",
+            DATA_CHANNEL,
+            wrap(pp::message::Sum::CompactBlock(no_signature)),
+        ),
+        (
+            "haves without parts",
+            DATA_CHANNEL,
+            wrap(pp::message::Sum::HaveParts(pp::HaveParts {
+                height: HEIGHT,
+                round: ROUND,
+                parts: vec![],
+            })),
+        ),
+        (
+            "haves with a short hash",
+            DATA_CHANNEL,
+            wrap(pp::message::Sum::HaveParts(pp::HaveParts {
+                height: HEIGHT,
+                round: ROUND,
+                parts: vec![pp::PartMetaData {
+                    index: 0,
+                    hash: vec![1; 31],
+                }],
+            })),
+        ),
+        (
+            "wants that miss nothing",
+            WANT_CHANNEL,
+            want(&[0], 8, 0, false).encode(),
+        ),
+        (
+            "wants that miss more parts than they ask for",
+            WANT_CHANNEL,
+            want(&[0], 8, 9, false).encode(),
+        ),
+        (
+            "a part without data",
+            DATA_CHANNEL,
+            wrap(pp::message::Sum::RecoveryPart(pp::RecoveryPart {
+                height: HEIGHT,
+                round: ROUND,
+                index: 0,
+                data: vec![],
+                proof: None,
+            })),
+        ),
+        (
+            "a part with the proof of another part",
+            DATA_CHANNEL,
+            wrap(pp::message::Sum::RecoveryPart(wrong_leaf)),
+        ),
+    ];
+    for (name, ch, bytes) in cases {
+        let p = pair().await;
+        assert!(p.to_node.send(ch, bytes).await, "{name}");
+        tokio::time::timeout(Duration::from_secs(5), p.wait_disconnected())
+            .await
+            .unwrap_or_else(|_| panic!("still connected after {name}"));
+        assert!(p.outputs().is_empty(), "{name}");
+        p.stop();
+    }
+}
+
+/// Haves for parts that are not in the compact block (a wrong hash, an
+/// index outside the block) make the node ask for nothing. Haves that
+/// match make it ask the peer for those parts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_node_asks_only_for_parts_that_match_the_compact_block() {
+    let p = pair().await;
+    let cb = compact_block(|_| {});
+    p.send_block(&cb).await;
+    wait_for(|| !p.proposals().is_empty()).await;
+    let haves = |parts: Vec<PartMetaData>| {
+        Message::HaveParts(HaveParts {
+            height: HEIGHT,
+            round: ROUND,
+            parts,
+        })
+    };
+    p.send(
+        DATA_CHANNEL,
+        &haves(vec![PartMetaData {
+            index: 2,
+            hash: vec![7; 32],
+        }]),
+    )
+    .await;
+    p.send(
+        DATA_CHANNEL,
+        &haves(vec![PartMetaData {
+            index: 2 * PARTS,
+            hash: cb.parts_hashes[0].clone(),
+        }]),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(
+        p.take_received()
+            .iter()
+            .all(|(_, m)| !matches!(m, Message::WantParts(_))),
+        "no request for parts the block does not have"
+    );
+
+    p.send(
+        DATA_CHANNEL,
+        &haves(vec![
+            PartMetaData {
+                index: 2,
+                hash: cb.parts_hashes[2].clone(),
+            },
+            PartMetaData {
+                index: 5,
+                hash: cb.parts_hashes[5].clone(),
+            },
+        ]),
+    )
+    .await;
+    wait_for(|| {
+        p.hostile
+            .got
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, m)| matches!(m, Message::WantParts(_)))
+    })
+    .await;
+    let wanted: Vec<usize> = p
+        .take_received()
+        .into_iter()
+        .filter_map(|(ch, m)| match m {
+            Message::WantParts(w) => {
+                assert_eq!(ch, WANT_CHANNEL);
+                assert_eq!((w.height, w.round), (HEIGHT, ROUND));
+                assert_eq!(w.parts.size(), 2 * PARTS as usize);
+                Some(w.parts.true_indices())
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(!wanted.is_empty());
+    assert!(wanted.iter().all(|i| [2, 5].contains(i)), "{wanted:?}");
+    p.stop();
+}
