@@ -528,6 +528,9 @@ struct Scenario {
     /// the node down; it restarts with a healthy WAL after `down` seconds
     /// (never, if 0).
     wal_fault: Option<(usize, usize, WalFault, i64)>,
+    /// `double_sign_check_height` of every node (0 = off). A node whose
+    /// start this check refuses stays down.
+    double_sign_check_height: i64,
 }
 
 #[derive(Default)]
@@ -555,8 +558,11 @@ struct Outcome {
     /// sets anyway. The reactor gossips votes from these sets, so a vote
     /// that is not in them never leaves the node.
     failed_vote_in_vote_set: bool,
-    /// Errors of `ConsensusState::start` on a boot with a `wal_fault`.
+    /// Errors of `ConsensusState::start` on a boot with a `wal_fault` or
+    /// with `double_sign_check_height`.
     start_errors: Vec<String>,
+    /// The height each refused start was at.
+    refused_at: Vec<i64>,
     /// The fault log of the boot with a `wal_fault`.
     wal_log: Option<Arc<Mutex<WalFaultLog>>>,
     /// `wal_damage` was applied (the WAL tail was not an `#ENDHEIGHT`).
@@ -755,7 +761,10 @@ impl Sim {
             interrupt: interrupted,
         };
         let mut cs = ConsensusState::new(
-            ConsensusConfig::default(),
+            ConsensusConfig {
+                double_sign_check_height: self.sc.double_sign_check_height,
+                ..ConsensusConfig::default()
+            },
             state,
             exec,
             wal,
@@ -769,12 +778,17 @@ impl Sim {
             mempool::TxInfo::default(),
         );
         self.nodes[i].boots += 1;
-        if wal_log.is_some() {
-            self.outcome.wal_log.clone_from(&wal_log);
+        if wal_log.is_some() || self.sc.double_sign_check_height > 0 {
+            if wal_log.is_some() {
+                self.outcome.wal_log.clone_from(&wal_log);
+            }
             if let Err(e) = cs.start() {
                 // The node does not come up; it restarts later, if at all.
                 self.outcome.start_errors.push(e);
-                self.restart_after_wal_fault(i);
+                self.outcome.refused_at.push(cs.round_state().height);
+                if wal_log.is_some() {
+                    self.restart_after_wal_fault(i);
+                }
                 return;
             }
         } else {
@@ -1659,4 +1673,64 @@ fn start_refuses_a_wal_that_repair_cannot_fix() {
     assert!(o.failures.is_empty());
     assert_live(&o, 8, &[1, 2, 3]);
     assert!(o.heights[0] < 8, "{:?}", o.heights);
+}
+
+#[test]
+fn double_sign_check_refuses_a_restart_after_recent_own_signatures() {
+    // `double_sign_check_height`: a validator that signed one of the last
+    // blocks must not rejoin at once, because another instance with the
+    // same key may be running. The restart is refused and signs nothing.
+    let sc = Scenario {
+        n: 4,
+        seed: 45,
+        duration_s: 120,
+        target_height: 10,
+        max_delay_ms: 40,
+        crashes: vec![(0, 8, 2)],
+        double_sign_check_height: 3,
+        ..Scenario::default()
+    };
+    let o = Sim::new(sc).run();
+    assert_eq!(o.start_errors, ["found signature from the same key"]);
+    assert_eq!(o.restarts, 1);
+    assert_live(&o, 10, &[1, 2, 3]);
+    // The refused node is still where its crash left it: it signed
+    // nothing at or after the height it was refused at.
+    let refused_at = o.refused_at[0];
+    assert!(refused_at > 1, "{refused_at}");
+    assert!(o.heights[0] < refused_at, "{:?}", o.heights);
+    let address = pub_key(&seed_for(0)).address();
+    assert!(
+        o.signed_keys
+            .iter()
+            .any(|(addr, h, _, _)| *addr == address && *h == refused_at - 1)
+    );
+    assert!(
+        !o.signed_keys
+            .iter()
+            .any(|(addr, h, _, _)| *addr == address && *h > refused_at)
+    );
+}
+
+#[test]
+fn double_sign_check_allows_a_restart_without_recent_own_signatures() {
+    // Node 0 leaves the validator set (power 0 at height 4, out from
+    // height 6). When it restarts later, the last blocks carry no
+    // signature of its key, so the check lets it start. At the first
+    // start (height 1) there is nothing to check.
+    let sc = Scenario {
+        n: 4,
+        seed: 46,
+        duration_s: 300,
+        target_height: 16,
+        max_delay_ms: 40,
+        val_updates: vec![(4, 0, 0)],
+        crashes: vec![(0, 40, 2)],
+        double_sign_check_height: 2,
+        ..Scenario::default()
+    };
+    let o = Sim::new(sc).run();
+    assert_eq!(o.start_errors, Vec::<String>::new());
+    assert_eq!(o.restarts, 1);
+    assert_live(&o, 16, &[0, 1, 2, 3]);
 }
