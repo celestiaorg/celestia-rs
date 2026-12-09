@@ -30,15 +30,27 @@ pub const MAX_SIGNATURE_SIZE: usize = if crate::pubkey::MLDSA65_CONSENSUS {
 pub const MAX_VOTES_COUNT: usize = 10_000;
 /// `MaxCommitOverheadBytes`.
 pub const MAX_COMMIT_OVERHEAD_BYTES: i64 = 91;
-/// `MaxCommitSigBytes`. Bounded by ed25519 (64-byte signatures), not by
-/// [`MAX_SIGNATURE_SIZE`], as in celestia-core: it sizes `MaxDataBytes`, so
-/// changing it changes how much block space the proposer gives the app.
-pub const MAX_COMMIT_SIG_BYTES: i64 = 109;
+/// `MaxCommitSigBytes`: 109 (ed25519 bound), as in celestia-core v0.42.
+/// With [`crate::pubkey::MLDSA65_CONSENSUS`], 3,355 as in celestia-core#3891
+/// (`2 + 22 + 19 + 1 + 2 + MaxSignatureSize`), for every validator set. It
+/// sizes `MaxDataBytes`, so it sets how much block space the proposer gives
+/// the app.
+pub const MAX_COMMIT_SIG_BYTES: i64 = if crate::pubkey::MLDSA65_CONSENSUS {
+    2 + 22 + 19 + 1 + 2 + MAX_SIGNATURE_SIZE as i64
+} else {
+    109
+};
 
-/// `MaxCommitBytes(valCount)`.
+/// `MaxCommitBytes(valCount)`. The per-signature proto overhead (field tag
+/// and length) is 2 bytes in celestia-core v0.42 and 3 bytes (two-byte
+/// length) in celestia-core#3891.
 #[must_use]
 pub fn max_commit_bytes(val_count: usize) -> i64 {
-    let proto_encoding_overhead = 2i64;
+    let proto_encoding_overhead: i64 = if crate::pubkey::MLDSA65_CONSENSUS {
+        3
+    } else {
+        2
+    };
     #[allow(clippy::cast_possible_wrap)]
     let n = val_count as i64;
     MAX_COMMIT_OVERHEAD_BYTES

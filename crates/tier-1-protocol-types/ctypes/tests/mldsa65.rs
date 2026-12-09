@@ -121,11 +121,55 @@ fn max_signature_size_covers_mldsa65() {
     assert_eq!(MAX_SIGNATURE_SIZE, 3309);
 }
 
+/// Commit sizing with `mldsa65-consensus`, pinned against Go
+/// celestia-core#3891 (`d9db963`, `types.MaxCommitBytes`,
+/// `types.MaxDataBytes`, `types.MaxDataBytesNoEvidence`): `MaxCommitSigBytes`
+/// = 3,355 and a 3-byte per-signature overhead, so `MaxCommitBytes(n)` =
+/// 91 + 3,358n.
+#[cfg(feature = "mldsa65-consensus")]
 #[test]
-fn max_commit_sig_bytes_matches_celestia_core() {
-    // celestia-core keeps the ed25519 bound, so MaxDataBytes (and the block
-    // space the proposer gives to the app) is unchanged.
+fn commit_sizing_matches_celestia_core_3891() {
+    use ctypes::block::{max_data_bytes, max_data_bytes_no_evidence};
+    use ctypes::commit::max_commit_bytes;
+    assert_eq!(MAX_COMMIT_SIG_BYTES, 3355);
+    for (n, want) in [(0, 91), (1, 3449), (100, 335_891), (10_000, 33_580_091)] {
+        assert_eq!(max_commit_bytes(n), want, "MaxCommitBytes({n})");
+    }
+    for (max_bytes, evidence, n, want) in [
+        (22_020_096, 0, 100, 21_683_571),
+        (22_020_096, 1_048_576, 100, 20_634_995),
+        (8_388_608, 0, 100, 8_052_083),
+        (125_829_120, 0, 10_000, 92_248_395),
+        (336_525, 0, 100, 0),
+        (11_825, 0, 1, 7742),
+    ] {
+        assert_eq!(max_data_bytes(max_bytes, evidence, n).unwrap(), want);
+        if evidence == 0 {
+            assert_eq!(max_data_bytes_no_evidence(max_bytes, n).unwrap(), want);
+        }
+    }
+    assert_eq!(
+        max_data_bytes(336_524, 0, 100).unwrap_err().to_string(),
+        "Negative MaxDataBytes. Block.MaxBytes=336524 is too small to accommodate header&lastCommit&evidence=336525"
+    );
+    assert_eq!(
+        max_data_bytes_no_evidence(336_524, 100)
+            .unwrap_err()
+            .to_string(),
+        "Negative MaxDataBytesNoEvidence. Block.MaxBytes=336524 is too small to accommodate header&lastCommit&evidence=336525"
+    );
+}
+
+/// Without the feature, commit sizing stays celestia-core v0.42's:
+/// `MaxCommitSigBytes` = 109 and a 2-byte overhead (91 + 111n).
+#[cfg(not(feature = "mldsa65-consensus"))]
+#[test]
+fn commit_sizing_matches_celestia_core_v042() {
+    use ctypes::block::max_data_bytes;
+    use ctypes::commit::max_commit_bytes;
     assert_eq!(MAX_COMMIT_SIG_BYTES, 109);
+    assert_eq!(max_commit_bytes(100), 11_191);
+    assert_eq!(max_data_bytes(22_020_096, 0, 100).unwrap(), 22_008_271);
 }
 
 #[cfg(feature = "mldsa65-consensus")]
