@@ -361,14 +361,16 @@ pub fn get_processed_payment(
 /// The processed payments of `ExportGenesis`: from v12 the creation-time
 /// index first, then the legacy one.
 pub fn export_processed_payments(ctx: &mut Context<'_>) -> Result<Vec<ProcessedPayment>> {
+    let is_v12 = sdk::version::is_v12(executing_version(ctx));
     let mut prefixes = vec![PROCESSED_BY_HASH_PREFIX];
-    if sdk::version::is_v12(executing_version(ctx)) {
+    if is_v12 {
         prefixes.insert(0, PROCESSED_PAYMENTS_PREFIX);
     }
     let mut out = Vec::new();
     for prefix in prefixes {
         for (_, v) in ctx.prefix_iter(STORE_KEY, &[prefix])?.into_items()? {
-            out.push(decode(&v)?);
+            // v12 decodes a v10/v11 record's missing creation time as zero.
+            out.push(normalize_processed(decode(&v)?, is_v12));
         }
     }
     Ok(out)
@@ -1023,8 +1025,8 @@ mod tests {
             seconds: 10 * 86_400,
             nanos: 0,
         };
-        let mut ms = ms();
-        let mut ctx = ctx_at(&mut ms, 11, now);
+        let mut store = ms();
+        let mut ctx = ctx_at(&mut store, 11, now);
         set_processed_payment(&mut ctx, &payment(3, now, None))?;
         ctx.consensus_params.version =
             Some(celestia_proto::celestia_core_proto::tendermint::types::VersionParams { app: 12 });
@@ -1032,6 +1034,11 @@ mod tests {
         assert_eq!(
             get_processed_payment(&mut ctx, &now, &[3; 32])?,
             Some(payment(3, now, None))
+        );
+        // Go v12 exports the non-nullable creation time as zero.
+        assert_eq!(
+            export_processed_payments(&mut ctx)?,
+            vec![payment(3, now, Some(sdk::time::go_zero()))]
         );
         Ok(())
     }
