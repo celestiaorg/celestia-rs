@@ -410,3 +410,18 @@ fn parts_held_on_a_step_change_are_written_to_the_wal() {
     obs.tick_until(has_block);
     assert_eq!(obs.wal_block_parts(), (0, total));
 }
+
+/// A precommit at the largest height is checked against the previous
+/// height without overflowing, and is rejected as for another height.
+#[test]
+fn vote_at_the_largest_height_does_not_overflow() {
+    let mut obs = observer(true);
+    let vote = ctypes::Vote {
+        vote_type: ctypes::vote::PRECOMMIT_TYPE,
+        height: i64::MAX,
+        ..ctypes::Vote::default()
+    };
+    obs.cs.receive_peer(ConsensusMessage::Vote(vote), "peer");
+    assert_eq!(obs.cs.failure(), None);
+    assert_eq!(obs.cs.round_state().height, 1);
+}

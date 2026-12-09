@@ -361,14 +361,18 @@ impl Reactor {
                 continue;
             }
             if prs.height != 0
-                && rs.height == prs.height + 1
+                && prs.height.checked_add(1) == Some(rs.height)
                 && let Some(lc) = &rs.last_commit
                 && Self::pick_send_vote(&peer, &ps, lc).await
             {
                 continue;
             }
             let base = self.block_store.base();
-            if base > 0 && prs.height != 0 && rs.height >= prs.height + 2 && prs.height >= base {
+            if base > 0
+                && prs.height != 0
+                && prs.height.checked_add(2).is_some_and(|h| rs.height >= h)
+                && prs.height >= base
+            {
                 let ve = snap
                     .abci
                     .vote_extensions_enabled(prs.height)
