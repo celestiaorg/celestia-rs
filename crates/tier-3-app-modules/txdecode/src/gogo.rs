@@ -786,6 +786,8 @@ fn keeps_raw_anys(name: &str) -> bool {
             | "cosmos.authz.v1beta1.MsgExec"
             | "cosmos.gov.v1.MsgSubmitProposal"
             | "ibc.applications.interchain_accounts.v1.CosmosTx"
+            | "ibc.lightclients.solomachine.v2.ConsensusState"
+            | "ibc.lightclients.solomachine.v2.Header"
             | "ibc.lightclients.solomachine.v3.ConsensusState"
             | "ibc.lightclients.solomachine.v3.Header"
     )

@@ -12,7 +12,7 @@ import (
 // TestSyntheticFixtureIsReproducible rebuilds each synthetic chain and
 // requires the committed fixture byte for byte.
 func TestSyntheticFixtureIsReproducible(t *testing.T) {
-	for chain, dir := range map[string]string{"v1-v3": "v1-v3", "v3-rich": "v3-rich", "gov-v1-v3": "gov-v1-v3", "staking-v1-v3": "staking-v1-v3", "amino-v1-v3": "amino-v1-v3", "failures-v1-v3": "failures-v1-v3", "v3-ibc": "v3-ibc"} {
+	for chain, dir := range map[string]string{"v1-v3": "v1-v3", "v3-rich": "v3-rich", "gov-v1-v3": "gov-v1-v3", "staking-v1-v3": "staking-v1-v3", "amino-v1-v3": "amino-v1-v3", "failures-v1-v3": "failures-v1-v3", "v3-ibc": "v3-ibc", "solomachine-v1": "solomachine-v1"} {
 		t.Run(chain, func(t *testing.T) { requireReproducible(t, chain, dir) })
 	}
 	// The v1-v3 chain with blocks built as a validator would (consensus.go).

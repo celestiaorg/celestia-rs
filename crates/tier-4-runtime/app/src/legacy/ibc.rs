@@ -18,13 +18,18 @@ use x_ibc::errors::client as clerr;
 use x_ibc::lightclients::tendermint as tmc;
 use x_ibc::{client, commitment, connection, height, host};
 
-const TENDERMINT: &str = "07-tendermint";
+use super::ibc_solomachine::V6Client;
+
+pub(super) const TENDERMINT: &str = "07-tendermint";
 
 /// ibc-go v6 registers the 07-tendermint errors under the codespace
-/// `tendermint-client` (v8: `07-tendermint`; codes and texts are equal).
+/// `tendermint-client` and the 06-solomachine ones under `solo machine`
+/// (v8: `07-tendermint`, `06-solomachine`; codes and texts are equal).
 pub(super) fn v6_codespace(mut e: sdk::SdkError) -> sdk::SdkError {
     if e.codespace == "07-tendermint" {
         e.codespace = "tendermint-client";
+    } else if e.codespace == "06-solomachine" {
+        e.codespace = "solo machine";
     }
     e
 }
@@ -55,6 +60,17 @@ fn unpack_tm_client_state(any: Option<&Any>) -> Result<tmpb::ClientState> {
 /// fields v6 still checks on `MsgConnectionOpenTry`).
 #[must_use]
 pub fn validate_basic(msg: &Any) -> Option<Result<()>> {
+    // A solo machine client or consensus state: v6's checks (v8's know
+    // the solomachine v3 types only).
+    if msg.type_url == clpb::MsgCreateClient::type_url() {
+        let sm = decode(msg).map_or_else(
+            |e| Some(Err(e)),
+            |m| super::ibc_solomachine::validate_create_client(&m),
+        );
+        if sm.is_some() {
+            return sm;
+        }
+    }
     if let Some(r) = validate_basic_v6(msg) {
         return Some(r);
     }
@@ -89,7 +105,7 @@ pub fn validate_basic(msg: &Any) -> Option<Result<()>> {
 
 /// v6 `sdk.AccAddressFromBech32(msg.Signer)` check of the IBC messages
 /// (`sdkerrors.ErrInvalidAddress`).
-fn check_signer_v6(signer: &str) -> Result<()> {
+pub(super) fn check_signer_v6(signer: &str) -> Result<()> {
     sdk::address::acc_from_bech32_go(signer)
         .map(|_| ())
         .map_err(|e| errs::invalid_address(format!("string could not be parsed as address: {e}")))
@@ -242,7 +258,7 @@ pub fn route(ctx: &mut Context<'_>, msg: &Any) -> Option<Result<Any>> {
 }
 
 /// The `ibc` subspace's `AllowedClients` (`k.GetParams(ctx)`).
-fn allowed_clients(ctx: &mut Context<'_>) -> Result<Vec<String>> {
+pub(super) fn allowed_clients(ctx: &mut Context<'_>) -> Result<Vec<String>> {
     let raw = x_params::get_raw(ctx, "ibc", b"AllowedClients")?.unwrap_or_default();
     serde_json::from_slice(&raw)
         .map_err(|e| sdk::error::go_panic(format!("subspace ibc: AllowedClients: {e}")))
@@ -255,6 +271,9 @@ fn client_message_event(ctx: &mut Context<'_>) {
 
 /// `MsgCreateClient` (02-client keeper `CreateClient`).
 fn create_client(ctx: &mut Context<'_>, m: &clpb::MsgCreateClient) -> Result<Any> {
+    if super::ibc_solomachine::is_solomachine_state(m.client_state.as_ref()) {
+        return super::ibc_solomachine::create_client(ctx, m);
+    }
     let cs = unpack_tm_client_state(m.client_state.as_ref())?;
     let cons_any = m
         .consensus_state
@@ -345,8 +364,8 @@ fn update_client(ctx: &mut Context<'_>, m: &clpb::MsgUpdateClient) -> Result<Any
     let header = tmpb::Header::decode(header_any.value.as_slice())
         .map_err(|e| errs::unpack_any(e.to_string()))?;
     let client_id = &m.client_id;
-    let cs = match client::client_state(ctx, client_id)? {
-        Some(client::ClientState::Tendermint(cs)) => *cs,
+    let cs = match V6Client::read(ctx, client_id)? {
+        Some(V6Client::Tendermint(cs)) => *cs,
         Some(_) => {
             return Err(super::not_ported(errs::not_supported(
                 "the ibc-go v6 update of this client type is not ported",
@@ -472,8 +491,8 @@ fn submit_misbehaviour(ctx: &mut Context<'_>, m: &clpb::MsgSubmitMisbehaviour) -
 fn check_misbehaviour_v6(ctx: &mut Context<'_>, mb: &tmpb::Misbehaviour) -> Result<()> {
     #[allow(deprecated)]
     let client_id = mb.client_id.clone();
-    let cs = match client::client_state(ctx, &client_id)? {
-        Some(client::ClientState::Tendermint(cs)) => *cs,
+    let cs = match V6Client::read(ctx, &client_id)? {
+        Some(V6Client::Tendermint(cs)) => *cs,
         Some(_) => {
             return Err(super::not_ported(errs::not_supported(
                 "ibc-go v6 misbehaviour of a client that is not 07-tendermint",
@@ -559,8 +578,8 @@ fn upgrade_client(ctx: &mut Context<'_>, m: &clpb::MsgUpgradeClient) -> Result<A
     let client_id = &m.client_id;
     let upgraded_any = m.client_state.clone().unwrap_or_default();
     let upgraded = client::ClientState::from_any(&upgraded_any)?;
-    let cs = match client::client_state(ctx, client_id)? {
-        Some(client::ClientState::Tendermint(cs)) => *cs,
+    let cs = match V6Client::read(ctx, client_id)? {
+        Some(V6Client::Tendermint(cs)) => *cs,
         Some(_) => {
             return Err(super::not_ported(errs::not_supported(
                 "the ibc-go v6 upgrade of this client type is not ported",
@@ -837,19 +856,68 @@ fn get_self_consensus_state(ctx: &mut Context<'_>, h: &Height) -> Result<tmpb::C
     }))
 }
 
+/// What a counterparty proof shows: the value argument of the v6
+/// connection keeper's `VerifyX` functions.
+pub(super) enum Proven<'a> {
+    /// `VerifyClientState`: this chain's client on the counterparty.
+    ClientState(&'a tmpb::ClientState),
+    /// `VerifyClientConsensusState`: its consensus state.
+    ConsensusState(&'a tmpb::ConsensusState),
+    /// `VerifyConnectionState` (the connection end as gogoproto encodes
+    /// it, see `connection::normalize_connection`).
+    Connection(&'a ConnectionEnd),
+    /// `VerifyChannelState`.
+    Channel(&'a celestia_proto::ibc::core::channel::v1::Channel),
+    /// `VerifyPacketCommitment` (the commitment bytes).
+    PacketCommitment(&'a [u8]),
+    /// `VerifyPacketAcknowledgement` (the acknowledgement commitment).
+    Acknowledgement(&'a [u8]),
+    /// `VerifyPacketReceiptAbsence`.
+    ReceiptAbsence,
+}
+
+impl Proven<'_> {
+    /// The value a tendermint client proves the membership of (`None`:
+    /// the absence).
+    fn tm_value(&self) -> Option<Vec<u8>> {
+        match self {
+            Self::ClientState(c) => Some(tmc::client_state_any(c).encode_to_vec()),
+            Self::ConsensusState(c) => Some(tmc::consensus_state_any(c).encode_to_vec()),
+            Self::Connection(c) => Some(c.encode_to_vec()),
+            Self::Channel(c) => Some(c.encode_to_vec()),
+            Self::PacketCommitment(b) | Self::Acknowledgement(b) => Some(b.to_vec()),
+            Self::ReceiptAbsence => None,
+        }
+    }
+
+    /// The connection keeper's wrap of a failed proof.
+    fn wrap(&self, client_id: &str) -> String {
+        let what = match self {
+            Self::ClientState(_) => {
+                return format!("failed client state verification for target client: {client_id}");
+            }
+            Self::ConsensusState(_) => "consensus state",
+            Self::Connection(_) => "connection state",
+            Self::Channel(_) => "channel state",
+            Self::PacketCommitment(_) => "packet commitment",
+            Self::Acknowledgement(_) => "packet acknowledgement",
+            Self::ReceiptAbsence => "packet receipt absence",
+        };
+        format!("failed {what} verification for client ({client_id})")
+    }
+}
+
 /// v6 connection keeper verification: the connection's client (active),
-/// then `produceVerificationArgs` and the membership proof of `value` at
-/// `path` under the counterparty prefix.
+/// then its proof of `value` at `path` under the counterparty prefix.
 pub(super) fn verify(
     ctx: &mut Context<'_>,
     conn: &ConnectionEnd,
     proof_height: &Height,
     proof: &[u8],
     path: &[u8],
-    value: &[u8],
-    wrap: &str,
+    value: &Proven<'_>,
 ) -> Result<()> {
-    verify_with_delay(ctx, conn, proof_height, proof, path, value, wrap, false)
+    verify_path(ctx, conn, proof_height, proof, path, value, false)
 }
 
 /// A 07-tendermint client error (`tendermint-client` codespace).
@@ -862,11 +930,7 @@ fn tm_client_err(code: u32, desc: &str, log: String) -> sdk::SdkError {
 /// (Go divides as float64; exact here below 2^53).
 fn block_delay(ctx: &mut Context<'_>, conn: &ConnectionEnd) -> Result<u64> {
     const EXACT: u64 = 1 << 53;
-    let raw = x_params::get_raw(ctx, "ibc", b"MaxExpectedTimePerBlock")?.unwrap_or_default();
-    let expected: u64 = serde_json::from_slice::<String>(&raw)
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(|| sdk::error::go_panic("subspace ibc: MaxExpectedTimePerBlock"))?;
+    let expected = max_expected_time_per_block(ctx)?;
     if expected == 0 {
         return Ok(0);
     }
@@ -877,6 +941,15 @@ fn block_delay(ctx: &mut Context<'_>, conn: &ConnectionEnd) -> Result<u64> {
         )));
     }
     Ok(delay.div_ceil(expected))
+}
+
+/// The `ibc` subspace's `MaxExpectedTimePerBlock` (`GetMaxExpectedTimePerBlock`).
+fn max_expected_time_per_block(ctx: &mut Context<'_>) -> Result<u64> {
+    let raw = x_params::get_raw(ctx, "ibc", b"MaxExpectedTimePerBlock")?.unwrap_or_default();
+    serde_json::from_slice::<String>(&raw)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| sdk::error::go_panic("subspace ibc: MaxExpectedTimePerBlock"))
 }
 
 /// 07-tendermint `verifyDelayPeriodPassed` (v6).
@@ -937,68 +1010,66 @@ fn verify_delay_passed(
     Ok(())
 }
 
-/// [`verify`]; `delay` adds the packet verifications' delay period
-/// checks (`getBlockDelay` before, `verifyDelayPeriodPassed` after the
-/// proving consensus state).
-#[allow(clippy::too_many_arguments)]
-pub(super) fn verify_with_delay(
+/// [`verify`] of a packet proof, with the delay period checks
+/// (`getBlockDelay` before, 07-tendermint `verifyDelayPeriodPassed` after
+/// the proving consensus state).
+pub(super) fn verify_packet(
     ctx: &mut Context<'_>,
     conn: &ConnectionEnd,
     proof_height: &Height,
     proof: &[u8],
     path: &[u8],
-    value: &[u8],
-    wrap: &str,
-    delay: bool,
+    value: &Proven<'_>,
 ) -> Result<()> {
-    verify_path(
-        ctx,
-        conn,
-        proof_height,
-        proof,
-        path,
-        Some(value),
-        wrap,
-        delay,
-    )
+    verify_path(ctx, conn, proof_height, proof, path, value, true)
 }
 
-/// [`verify_with_delay`] of the absence of `path` (`VerifyNonMembership`,
-/// e.g. `VerifyPacketReceiptAbsence`).
-pub(super) fn verify_absence_with_delay(
-    ctx: &mut Context<'_>,
-    conn: &ConnectionEnd,
-    proof_height: &Height,
-    proof: &[u8],
-    path: &[u8],
-    wrap: &str,
-) -> Result<()> {
-    verify_path(ctx, conn, proof_height, proof, path, None, wrap, true)
-}
-
-/// The membership (`value`) or non-membership proof of a tendermint
-/// client at `proof_height`, after `produceVerificationArgs`.
-#[allow(clippy::too_many_arguments)]
+/// The proof of `value` at `path` by the connection's client at
+/// `proof_height` (`delay`: a packet proof).
 fn verify_path(
     ctx: &mut Context<'_>,
     conn: &ConnectionEnd,
     proof_height: &Height,
     proof: &[u8],
     path: &[u8],
-    value: Option<&[u8]>,
-    wrap: &str,
+    value: &Proven<'_>,
     delay: bool,
 ) -> Result<()> {
     let client_id = &conn.client_id;
-    let cs = match client::client_state(ctx, client_id)? {
-        Some(client::ClientState::Tendermint(cs)) => *cs,
-        Some(_) => {
-            return Err(super::not_ported(errs::not_supported(
-                "the ibc-go v6 verification of this client type is not ported",
-            )));
+    let wrap = value.wrap(client_id);
+    let cs = match V6Client::read(ctx, client_id)? {
+        Some(V6Client::Tendermint(cs)) => *cs,
+        Some(V6Client::Solomachine(cs)) => {
+            if cs.is_frozen {
+                return Err(client_not_active(format!(
+                    "client ({client_id}) status is Frozen"
+                )));
+            }
+            if delay {
+                // `getBlockDelay` reads the parameter; a solo machine
+                // ignores the delay.
+                max_expected_time_per_block(ctx)?;
+            }
+            let prefix = conn
+                .counterparty
+                .as_ref()
+                .and_then(|c| c.prefix.as_ref())
+                .map_or(&[][..], |p| p.key_prefix.as_slice());
+            return super::ibc_solomachine::verify(
+                ctx,
+                client_id,
+                *cs,
+                proof_height,
+                prefix,
+                proof,
+                path,
+                value,
+            )
+            .map_err(|e| e.wrap(wrap));
         }
         None => return Err(clerr::client_not_found(client_id)),
     };
+    let value = value.tm_value();
     let status = tmc::status(ctx, client_id, &cs)?;
     if status != client::Status::Active {
         return Err(client_not_active(format!(
@@ -1032,7 +1103,7 @@ fn verify_path(
         let path =
             commitment::apply_prefix(Some(prefix), &[gostr::from_go_bytes(path).into_owned()])?;
         let root = proving.root.unwrap_or_default().hash;
-        match value {
+        match &value {
             Some(v) => {
                 commitment::verify_membership(&merkle_proof, &cs.proof_specs, &root, &path, v)
             }
@@ -1040,7 +1111,7 @@ fn verify_path(
         }
         .map_err(|e| v6_key_text(e, &path))
     })();
-    r.map_err(|e| e.wrap(format!("{wrap} ({client_id})")))
+    r.map_err(|e| e.wrap(wrap))
 }
 
 /// `MsgConnectionOpenTry` (03-connection keeper `ConnOpenTry`, v6).
@@ -1096,8 +1167,7 @@ fn conn_open_try(ctx: &mut Context<'_>, m: &copb::MsgConnectionOpenTry) -> Resul
             &proof_height,
             &m.proof_init,
             &host::connection_key(&counterparty.connection_id),
-            &connection::normalize_connection(expected).encode_to_vec(),
-            "failed connection state verification for client",
+            &Proven::Connection(&connection::normalize_connection(expected)),
         )?;
         verify(
             ctx,
@@ -1105,8 +1175,7 @@ fn conn_open_try(ctx: &mut Context<'_>, m: &copb::MsgConnectionOpenTry) -> Resul
             &proof_height,
             &m.proof_client,
             &host::full_client_state_key(&counterparty.client_id),
-            &tmc::client_state_any(&target).encode_to_vec(),
-            "failed client state verification for target client",
+            &Proven::ClientState(&target),
         )?;
         verify(
             ctx,
@@ -1114,8 +1183,7 @@ fn conn_open_try(ctx: &mut Context<'_>, m: &copb::MsgConnectionOpenTry) -> Resul
             &proof_height,
             &m.proof_consensus,
             &host::full_consensus_state_key(&counterparty.client_id, &consensus_height),
-            &tmc::consensus_state_any(&expected_cons).encode_to_vec(),
-            "failed consensus state verification for client",
+            &Proven::ConsensusState(&expected_cons),
         )?;
         connection::add_connection_to_client(ctx, &m.client_id, &conn_id).map_err(|e| {
             e.wrap(format!(
@@ -1280,8 +1348,7 @@ fn conn_open_ack(ctx: &mut Context<'_>, m: &copb::MsgConnectionOpenAck) -> Resul
             &proof_height,
             &m.proof_try,
             &host::connection_key(&m.counterparty_connection_id),
-            &connection::normalize_connection(expected).encode_to_vec(),
-            "failed connection state verification for client",
+            &Proven::Connection(&connection::normalize_connection(expected)),
         )?;
         verify(
             ctx,
@@ -1289,8 +1356,7 @@ fn conn_open_ack(ctx: &mut Context<'_>, m: &copb::MsgConnectionOpenAck) -> Resul
             &proof_height,
             &m.proof_client,
             &host::full_client_state_key(&cp.client_id),
-            &tmc::client_state_any(&target).encode_to_vec(),
-            "failed client state verification for target client",
+            &Proven::ClientState(&target),
         )?;
         verify(
             ctx,
@@ -1298,8 +1364,7 @@ fn conn_open_ack(ctx: &mut Context<'_>, m: &copb::MsgConnectionOpenAck) -> Resul
             &proof_height,
             &m.proof_consensus,
             &host::full_consensus_state_key(&cp.client_id, &consensus_height),
-            &tmc::consensus_state_any(&expected_cons).encode_to_vec(),
-            "failed consensus state verification for client",
+            &Proven::ConsensusState(&expected_cons),
         )?;
         conn.state = State::Open as i32;
         conn.versions = vec![version.clone()];
@@ -1364,8 +1429,7 @@ fn conn_open_confirm(ctx: &mut Context<'_>, m: &copb::MsgConnectionOpenConfirm) 
             &proof_height,
             &m.proof_ack,
             &host::connection_key(&cp.connection_id),
-            &connection::normalize_connection(expected).encode_to_vec(),
-            "failed connection state verification for client",
+            &Proven::Connection(&connection::normalize_connection(expected)),
         )?;
         conn.state = State::Open as i32;
         connection::set_connection(ctx, &m.connection_id, &conn)?;
