@@ -401,20 +401,25 @@ pub fn validate(cs: &ClientState) -> Result<()> {
         ));
     }
     let lh = latest(cs);
-    if lh.revision_number != client::parse_chain_id(&cs.chain_id)? {
-        return Err(tmerr::invalid_header_height(
-            "latest height revision number must match chain id revision number",
-        ));
+    let chain_revision = client::parse_chain_id(&cs.chain_id)?;
+    if lh.revision_number != chain_revision {
+        return Err(tmerr::invalid_header_height(format!(
+            "latest height revision number must match chain id revision number ({} != {chain_revision})",
+            lh.revision_number
+        )));
     }
     if lh.revision_height == 0 {
         return Err(tmerr::invalid_header_height(
             "tendermint client's latest height revision height cannot be zero",
         ));
     }
-    if trusting_period(cs) >= dur_nanos(cs.unbonding_period.as_ref()) {
-        return Err(tmerr::invalid_trusting_period(
-            "trusting period should be < unbonding period",
-        ));
+    let (trusting, unbonding) = (trusting_period(cs), dur_nanos(cs.unbonding_period.as_ref()));
+    if trusting >= unbonding {
+        return Err(tmerr::invalid_trusting_period(format!(
+            "trusting period ({}) should be < unbonding period ({})",
+            sdk::time::go_duration_string(trusting),
+            sdk::time::go_duration_string(unbonding)
+        )));
     }
     // ProofSpecs == nil: proto decoding yields nil for an absent field.
     if cs.proof_specs.is_empty() {
@@ -1315,6 +1320,37 @@ pub fn latest_height(cs: &ClientState) -> Height {
 #[allow(clippy::expect_used)]
 mod delay_tests {
     use super::*;
+
+    /// ibc-go v8.7.2 `ClientState.Validate` names the revision numbers and
+    /// both periods (Go `time.Duration` text); `MsgUpgradeClient` runs it
+    /// in the handler, so the text can become a `failed_reason` (#898).
+    #[test]
+    fn validate_errors_print_go_values() {
+        let dur = |seconds| Some(Duration { seconds, nanos: 0 });
+        let cs = |revision_number, trusting| ClientState {
+            chain_id: "c-1".into(),
+            trust_level: Some(Fraction {
+                numerator: 1,
+                denominator: 3,
+            }),
+            trusting_period: dur(trusting),
+            unbonding_period: dur(3600),
+            max_clock_drift: dur(10),
+            latest_height: Some(Height {
+                revision_number,
+                revision_height: 5,
+            }),
+            ..ClientState::default()
+        };
+        let log = |c: &ClientState| validate(c).expect_err("invalid").log;
+        assert!(log(&cs(0, 60)).starts_with(
+            "latest height revision number must match chain id revision number (0 != 1): "
+        ));
+        assert!(
+            log(&cs(1, 7200))
+                .starts_with("trusting period (2h0m0s) should be < unbonding period (1h0m0s): ")
+        );
+    }
 
     fn context() -> (sdk::MultiStore, sdk::Header) {
         let mut ms = sdk::MultiStore::new();

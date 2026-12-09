@@ -569,4 +569,290 @@ mod tests {
         ps.apply_vote_set_bits(3, 1, PREVOTE_TYPE, &BitArray(vec![true, false, true]), None);
         assert_eq!(ps.round_state().prevotes.0, vec![true, false, true]);
     }
+
+    fn at(height: i64, round: i32, validators: usize) -> PeerState {
+        let ps = PeerState::new();
+        ps.apply_new_round_step(&nrs(height, round, RoundStep::Prevote, 0), Time::ZERO);
+        ps.ensure_vote_bit_arrays(height, validators);
+        ps
+    }
+
+    fn proposal(height: i64, round: i32, total: u32, pol_round: i32) -> Proposal {
+        Proposal {
+            height,
+            round,
+            pol_round,
+            block_id: ctypes::BlockId {
+                hash: vec![1; 32],
+                part_set_header: PartSetHeader {
+                    total,
+                    hash: vec![2; 32],
+                },
+            },
+            ..Proposal::default()
+        }
+    }
+
+    /// What a peer claims to have must never index outside the arrays that
+    /// track it, grow them, or mark votes of another height, round or type.
+    #[test]
+    fn has_vote_claims_outside_the_tracked_arrays_are_ignored() {
+        let ps = at(5, 1, 4);
+        let before = ps.round_state();
+        for (height, round, vote_type, index) in [
+            (5, 1, PREVOTE_TYPE, 4),
+            (5, 1, PREVOTE_TYPE, i32::MAX),
+            (5, 1, PREVOTE_TYPE, -1),
+            (5, 1, PRECOMMIT_TYPE, i32::MIN),
+            // Another height, an untracked round, a type that is not a vote.
+            (4, 1, PREVOTE_TYPE, 0),
+            (6, 1, PREVOTE_TYPE, 0),
+            (5, 0, PREVOTE_TYPE, 0),
+            (5, 2, PRECOMMIT_TYPE, 0),
+            (5, 1, 0, 0),
+            (5, 1, 32, 0),
+        ] {
+            ps.apply_has_vote(height, round, vote_type, index);
+            assert_eq!(
+                ps.round_state(),
+                before,
+                "{height}/{round}/{vote_type}/{index}"
+            );
+        }
+        // A claim inside the arrays is recorded, in the array of its type only.
+        ps.apply_has_vote(5, 1, PRECOMMIT_TYPE, 3);
+        let prs = ps.round_state();
+        assert_eq!(prs.precommits.0, [false, false, false, true]);
+        assert_eq!(prs.prevotes.0, [false; 4]);
+        // The precommits of the last height are tracked through `last_commit`.
+        ps.apply_new_round_step(&nrs(6, 0, RoundStep::NewHeight, 1), Time::ZERO);
+        ps.apply_has_vote(6, 0, PRECOMMIT_TYPE, 0);
+        ps.set_has_vote(&Vote {
+            vote_type: PRECOMMIT_TYPE,
+            height: 5,
+            round: 1,
+            validator_index: 1,
+            ..Vote::default()
+        });
+        let prs = ps.round_state();
+        assert_eq!(prs.last_commit.0, [false, true, false, true]);
+        assert!(prs.precommits.is_nil());
+    }
+
+    /// A peer's vote bit array of another size than ours is cut to our
+    /// size: the peer cannot grow the array or clear what we know it has.
+    #[test]
+    fn vote_set_bits_of_another_size_keep_our_size() {
+        let ps = at(3, 0, 3);
+        ps.apply_has_vote(3, 0, PREVOTE_TYPE, 2);
+        let ours = BitArray(vec![true, false, false]);
+        // Longer than the validator set: the extra bits are dropped.
+        let mut long = vec![false; 64];
+        long[1] = true;
+        long[63] = true;
+        ps.apply_vote_set_bits(3, 0, PREVOTE_TYPE, &BitArray(long), Some(&ours));
+        // Bit 2 is kept: we do not have that vote, so the peer's claim to
+        // it cannot be taken back by a bit array about our votes.
+        assert_eq!(ps.round_state().prevotes.0, [false, true, true]);
+        // Shorter: the bits it does not cover stay.
+        ps.apply_vote_set_bits(3, 0, PREVOTE_TYPE, &BitArray(vec![true]), None);
+        assert_eq!(ps.round_state().prevotes.0, [true, true, true]);
+        ps.apply_vote_set_bits(3, 0, PREVOTE_TYPE, &BitArray(vec![false]), None);
+        assert_eq!(ps.round_state().prevotes.0, [false, true, true]);
+        // An empty (nil) array, another height and an invalid type change nothing.
+        let before = ps.round_state();
+        ps.apply_vote_set_bits(3, 0, PREVOTE_TYPE, &BitArray::default(), None);
+        ps.apply_vote_set_bits(4, 0, PREVOTE_TYPE, &BitArray(vec![true; 3]), None);
+        ps.apply_vote_set_bits(3, 0, 7, &BitArray(vec![true; 3]), None);
+        assert_eq!(ps.round_state(), before);
+    }
+
+    /// Block part claims are recorded only for the current height and
+    /// round and only inside the part set the proposal announced.
+    #[test]
+    fn block_part_claims_follow_the_proposal() {
+        let ps = at(7, 2, 4);
+        // No proposal yet: nothing to mark.
+        ps.set_has_proposal_block_part(7, 2, 0);
+        assert!(ps.round_state().proposal_block_parts.is_nil());
+        // A proposal of another height or round is not this peer's proposal.
+        ps.set_has_proposal(&proposal(8, 2, 3, -1));
+        ps.set_has_proposal(&proposal(7, 1, 3, -1));
+        assert!(!ps.round_state().proposal);
+        ps.set_has_proposal(&proposal(7, 2, 3, 1));
+        let prs = ps.round_state();
+        assert!(prs.proposal);
+        assert_eq!(prs.proposal_block_part_set_header.total, 3);
+        assert_eq!(prs.proposal_block_parts.0, [false; 3]);
+        assert_eq!(prs.proposal_pol_round, 1);
+        // A second proposal for the round does not replace the first.
+        ps.set_has_proposal(&proposal(7, 2, 9, -1));
+        assert_eq!(ps.round_state().proposal_block_part_set_header.total, 3);
+        ps.init_proposal_block_parts(&PartSetHeader {
+            total: 9,
+            hash: vec![3; 32],
+        });
+        assert_eq!(ps.round_state().proposal_block_parts.size(), 3);
+
+        ps.set_has_proposal_block_part(7, 2, 1);
+        ps.set_has_proposal_block_part(7, 2, 3);
+        ps.set_has_proposal_block_part(7, 2, usize::MAX);
+        ps.set_has_proposal_block_part(7, 1, 0);
+        ps.set_has_proposal_block_part(6, 2, 0);
+        assert_eq!(
+            ps.round_state().proposal_block_parts.0,
+            [false, true, false]
+        );
+
+        // The proof-of-lock bits apply only to the announced POL round.
+        ps.apply_proposal_pol(7, 0, &BitArray(vec![true; 4]));
+        ps.apply_proposal_pol(8, 1, &BitArray(vec![true; 4]));
+        assert!(ps.round_state().proposal_pol.is_nil());
+        ps.apply_proposal_pol(7, 1, &BitArray(vec![true, false, true, false]));
+        assert_eq!(ps.round_state().proposal_pol.0, [true, false, true, false]);
+
+        // A valid-block message replaces the parts for this round, or for
+        // any round of the height when it is a commit.
+        let parts = BitArray(vec![true, true]);
+        let header = PartSetHeader {
+            total: 2,
+            hash: vec![4; 32],
+        };
+        ps.apply_new_valid_block(6, 2, &header, &parts, true);
+        ps.apply_new_valid_block(7, 3, &header, &parts, false);
+        assert_eq!(ps.round_state().proposal_block_parts.size(), 3);
+        ps.apply_new_valid_block(7, 3, &header, &parts, true);
+        let prs = ps.round_state();
+        assert_eq!(prs.proposal_block_part_set_header, header);
+        assert_eq!(prs.proposal_block_parts, parts);
+    }
+
+    /// A vote is offered to a peer only if the peer does not have it, and
+    /// only from a set the peer's state can track.
+    #[test]
+    fn pick_vote_to_send_offers_only_votes_the_peer_lacks() {
+        let keys: Vec<_> = (1..=4u8)
+            .map(|i| crypto::ed25519::private_key_from_seed(&[i; 32]))
+            .collect();
+        let vals: Vec<ctypes::Validator> = keys
+            .iter()
+            .map(|k| {
+                ctypes::Validator::new(
+                    ctypes::PubKey::Ed25519(
+                        crypto::ed25519::public_key_from_private_key(k).unwrap(),
+                    ),
+                    1,
+                )
+            })
+            .collect();
+        let vs = ctypes::ValidatorSet::new(&vals).unwrap();
+        let mut set = VoteSet::new("chain", 5, 0, PREVOTE_TYPE, vs.clone());
+        for (index, validator) in vs.validators.iter().enumerate().take(3) {
+            let key = keys
+                .iter()
+                .find(|k| {
+                    crypto::ed25519::address(
+                        &crypto::ed25519::public_key_from_private_key(k).unwrap(),
+                    )
+                    .as_slice()
+                        == validator.address.as_slice()
+                })
+                .unwrap();
+            let mut vote = Vote {
+                vote_type: PREVOTE_TYPE,
+                height: 5,
+                round: 0,
+                timestamp: Time::from_unix(1_700_000_000, 0),
+                validator_address: validator.address.clone(),
+                validator_index: i32::try_from(index).unwrap(),
+                ..Vote::default()
+            };
+            let sign_bytes = ctypes::canonical::vote_sign_bytes("chain", &vote.to_proto()).unwrap();
+            vote.signature = crypto::ed25519::sign(key, &sign_bytes).unwrap().to_vec();
+            assert_eq!(set.add_vote(&vote), Ok(true));
+        }
+
+        // A peer at another height cannot use these votes.
+        let elsewhere = at(9, 0, 4);
+        assert_eq!(elsewhere.pick_vote_to_send(&set), None);
+        // A peer at the height, in another round: this round is not tracked.
+        let other_round = at(5, 3, 4);
+        assert_eq!(other_round.pick_vote_to_send(&set), None);
+
+        // A peer in the round gets each vote it lacks exactly once.
+        let ps = PeerState::new();
+        ps.apply_new_round_step(&nrs(5, 0, RoundStep::Prevote, 0), Time::ZERO);
+        ps.apply_has_vote(5, 0, PREVOTE_TYPE, 1);
+        let mut offered = Vec::new();
+        while let Some(vote) = ps.pick_vote_to_send(&set) {
+            assert!(!offered.contains(&vote.validator_index));
+            offered.push(vote.validator_index);
+            ps.set_has_vote(&vote);
+            assert!(offered.len() <= 3);
+        }
+        // Index 1 was reported by the peer before its arrays existed, so it
+        // is offered too; index 3 never voted.
+        offered.sort_unstable();
+        assert_eq!(offered, [0, 1, 2]);
+        assert_eq!(ps.round_state().prevotes.0, [true, true, true, false]);
+        assert_eq!(ps.pick_vote_to_send(&set), None);
+
+        // An empty vote set offers nothing.
+        let empty = VoteSet::new("chain", 5, 0, PREVOTE_TYPE, ctypes::ValidatorSet::default());
+        assert_eq!(ps.pick_vote_to_send(&empty), None);
+    }
+
+    /// A round change within a height resets what the peer has for the
+    /// round. A step message cannot move the peer backwards, and an extreme
+    /// "seconds since start" does not overflow the start time.
+    #[test]
+    fn new_round_step_resets_the_round_and_never_goes_back() {
+        let ps = at(5, 0, 4);
+        ps.set_has_proposal(&proposal(5, 0, 3, -1));
+        ps.apply_has_vote(5, 0, PREVOTE_TYPE, 1);
+        ps.apply_has_vote(5, 0, PRECOMMIT_TYPE, 2);
+        // Older height, older round, older step: ignored.
+        let before = ps.round_state();
+        for old in [
+            nrs(4, 9, RoundStep::Commit, 0),
+            nrs(5, 0, RoundStep::Propose, 0),
+            nrs(5, 0, RoundStep::Prevote, 0),
+        ] {
+            ps.apply_new_round_step(&old, Time::from_unix(99, 0));
+            assert_eq!(ps.round_state(), before);
+        }
+        // A later step in the same round keeps the round's data.
+        ps.apply_new_round_step(&nrs(5, 0, RoundStep::Precommit, 0), Time::ZERO);
+        let prs = ps.round_state();
+        assert!(prs.proposal);
+        assert_eq!(prs.prevotes.0, [false, true, false, false]);
+        // A new round drops it.
+        let extreme = NewRoundStep {
+            seconds_since_start_time: i64::MAX,
+            ..nrs(5, 1, RoundStep::Propose, 0)
+        };
+        ps.apply_new_round_step(&extreme, Time::from_unix(1_700_000_000, 0));
+        let prs = ps.round_state();
+        assert_eq!(
+            (prs.height, prs.round, prs.step),
+            (5, 1, RoundStep::Propose)
+        );
+        assert!(!prs.proposal);
+        assert!(prs.proposal_block_parts.is_nil());
+        assert!(prs.prevotes.is_nil() && prs.precommits.is_nil());
+        assert_eq!(prs.proposal_pol_round, -1);
+        assert!(prs.start_time < Time::from_unix(1_700_000_000, 0));
+        // The stats count what the reactor records.
+        assert_eq!((ps.record_vote(), ps.record_vote()), (1, 2));
+        assert_eq!(ps.record_block_part(), 1);
+        assert_eq!(
+            ps.stats(),
+            PeerStats {
+                votes: 2,
+                block_parts: 1
+            }
+        );
+        assert_eq!(ps.height(), 5);
+        assert_eq!(ps.round_state_and_stats(), (ps.round_state(), ps.stats()));
+    }
 }

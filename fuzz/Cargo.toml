@@ -20,24 +20,108 @@ celestia-core-proto = { path = "../crates/tier-1-protocol-types/celestia-core-pr
 legacy-amino = { path = "../crates/tier-1-protocol-types/legacy-amino" }
 shares = { path = "../crates/tier-1-protocol-types/shares" }
 square = { path = "../crates/tier-1-protocol-types/square" }
+leopard = { path = "../crates/tier-1-protocol-types/leopard" }
 txdecode = { path = "../crates/tier-3-app-modules/txdecode" }
+hash = { path = "../crates/tier-0-primitives/hash", optional = true }
+kvdb = { path = "../crates/tier-2-state-and-store/kvdb", optional = true }
+multistore = { path = "../crates/tier-2-state-and-store/multistore", optional = true }
+snapshots = { path = "../crates/tier-2-state-and-store/snapshots", optional = true }
+gostr = { path = "../crates/tier-0-primitives/gostr", optional = true }
+x-ibc = { path = "../crates/tier-3-app-modules/x/ibc", optional = true }
+x-transfer = { path = "../crates/tier-3-app-modules/x/transfer", optional = true }
+x-icahost = { path = "../crates/tier-3-app-modules/x/icahost", optional = true }
+x-packetforward = { path = "../crates/tier-3-app-modules/x/packetforward", optional = true }
+pbjson-types = { version = "0.7", optional = true }
+# The version x-ibc verifies proofs with.
+ics23 = { version = "0.12", optional = true }
+x-fibre = { path = "../crates/tier-3-app-modules/x/fibre", optional = true }
+fibre-server = { path = "../crates/tier-4-runtime/fibre-server", optional = true }
+api-server = { path = "../crates/tier-4-runtime/api-server", default-features = false, optional = true }
+app = { path = "../crates/tier-4-runtime/app", default-features = false, optional = true }
+grpc-query = { path = "../crates/tier-4-runtime/grpc-query", optional = true }
+serde_json = { version = "1", optional = true }
 abci-server = { path = "../crates/tier-4-runtime/abci-server", optional = true }
 p2p = { path = "../crates/tier-4-runtime/p2p", optional = true }
 consensus = { path = "../crates/tier-4-runtime/consensus", optional = true }
 propagation = { path = "../crates/tier-4-runtime/propagation", optional = true }
 statesync = { path = "../crates/tier-4-runtime/statesync", optional = true }
 blocksync = { path = "../crates/tier-4-runtime/blocksync", optional = true }
+privval = { path = "../crates/tier-4-runtime/privval", optional = true }
 light = { path = "../crates/tier-4-runtime/light", optional = true }
+ctypes = { path = "../crates/tier-1-protocol-types/ctypes", optional = true }
+evidence = { path = "../crates/tier-4-runtime/evidence", optional = true }
+mempool = { path = "../crates/tier-4-runtime/mempool", optional = true }
+crypto = { path = "../crates/tier-0-primitives/crypto", optional = true }
+nodestore = { path = "../crates/tier-4-runtime/nodestore", optional = true }
+sdk = { path = "../crates/tier-3-app-modules/sdk", optional = true }
+nmt = { path = "../crates/tier-1-protocol-types/nmt", optional = true }
+iavl = { path = "../crates/tier-2-state-and-store/iavl", optional = true }
+ics23-proofs = { path = "../crates/tier-2-state-and-store/ics23-proofs", optional = true }
+x-blob = { path = "../crates/tier-3-app-modules/x/blob", optional = true }
+merkle = { path = "../crates/tier-0-primitives/merkle", optional = true }
+gojson = { path = "../crates/tier-0-primitives/gojson", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+zstd = { version = "0.14", optional = true }
+hex = { version = "0.4", optional = true }
+tempfile = { version = "3", optional = true }
+x-hyperlane = { path = "../crates/tier-3-app-modules/x/hyperlane", optional = true }
+x-warp = { path = "../crates/tier-3-app-modules/x/warp", optional = true }
+x-zkism = { path = "../crates/tier-3-app-modules/x/zkism", optional = true }
 rpc = { path = "../crates/tier-4-runtime/rpc", optional = true }
 prost = "0.13"
-tokio = { version = "1", features = ["rt", "io-util", "macros", "time", "sync", "test-util"], optional = true }
+# The version and backend the snapshots crate pins.
+flate2 = { version = "=1.1.2", default-features = false, features = ["rust_backend"], optional = true }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", "macros", "time", "sync", "test-util"], optional = true }
 
 [features]
 # Targets are grouped so one build does not compile every crate (rpc pulls
 # in the app and RocksDB): `cargo +nightly fuzz build --features net`.
+# The CAT mempool with in-memory peers.
+mempool = ["dep:mempool", "dep:celestia-core-proto", "dep:tokio"]
+# State sync bookkeeping (builds the state-sync reactor and its RPC client).
+ssync = ["dep:statesync"]
+# CometBFT verification: evidence and the light client.
+comet = ["dep:ctypes", "dep:evidence", "dep:nodestore", "dep:light"]
+# Hyperlane, warp and ZK interchain security modules.
+hyperlane = ["dep:sdk", "dep:x-hyperlane", "dep:x-warp", "dep:x-zkism"]
 abci = ["dep:abci-server", "dep:tokio", "dep:celestia-core-proto"]
 net = ["abci", "dep:p2p", "dep:consensus", "dep:propagation", "dep:statesync", "dep:blocksync"]
+# The consensus state machine of one validator and the remote signer
+# client (`sync` and the signer).
+validator = ["sync", "dep:privval", "dep:pbjson-types", "dep:p2p"]
 rpc = ["dep:light", "dep:rpc"]
+# Block transfer and voting between in-memory nodes: block sync, block
+# propagation, vote sets.
+sync = ["dep:blocksync", "dep:propagation", "dep:consensus", "dep:celestia-core-proto", "dep:ctypes", "dep:nodestore", "dep:mempool", "dep:crypto", "dep:hash", "dep:kvdb"]
+# The block propagation reactor with real peers on loopback TCP.
+recovery = ["sync", "dep:p2p", "dep:tokio"]
+# The consensus reactor with real peers on loopback TCP.
+gossip = ["validator", "dep:tokio"]
+# The evidence pool and reactor on a signed chain.
+evpool = ["sync", "dep:evidence"]
+# The state store without RocksDB (in-memory backends).
+store = ["dep:hash", "dep:kvdb", "dep:multistore", "dep:snapshots", "dep:flate2"]
+# The Fibre server's upload and download handlers, with the Go-generated
+# valid shard.
+fibre-upload = ["fibre", "dep:zstd", "dep:serde", "dep:serde_json", "dep:hex", "dep:tempfile", "dep:tokio", "dep:crypto", "dep:pbjson-types"]
+# The stateless ABCI proof queries and the bridge's proofs (builds the app,
+# without RocksDB).
+queries = ["dep:app", "dep:merkle", "app/bridge"]
+# IBC modules (no app, no RocksDB).
+ibc = ["dep:multistore", "dep:gostr", "dep:x-ibc", "dep:ics23", "dep:x-transfer", "dep:x-icahost", "dep:x-packetforward", "dep:pbjson-types", "dep:crypto"]
+# Fibre server and client inputs.
+fibre = ["dep:fibre-server", "dep:x-fibre"]
+# The REST gateway and the module query handlers (builds the app, without
+# RocksDB).
+rest = ["dep:api-server", "dep:grpc-query", "dep:sdk", "dep:serde_json"]
+# The peer address book and PEX addresses.
+pex = ["dep:p2p", "dep:celestia-core-proto"]
+# Proof trees: the namespaced Merkle tree, and IAVL proofs with ICS-23.
+trees = ["dep:nmt", "dep:iavl", "dep:ics23-proofs"]
+# Blob transaction validation (MsgPayForBlobs against its blobs).
+blob = ["dep:sdk", "dep:x-blob", "dep:merkle"]
+# The Go encoding/json port, with serde_json as a second opinion.
+json = ["dep:gojson", "dep:serde_json", "dep:serde"]
 
 [workspace]
 
@@ -84,9 +168,49 @@ doc = false
 bench = false
 
 [[bin]]
+name = "consensus_peers"
+path = "fuzz_targets/consensus_peers.rs"
+required-features = ["validator"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "consensus_recovery"
+path = "fuzz_targets/consensus_recovery.rs"
+required-features = ["validator"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "privval_signer"
+path = "fuzz_targets/privval_signer.rs"
+required-features = ["validator"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "p2p_handshake"
 path = "fuzz_targets/p2p_handshake.rs"
 required-features = ["net"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mempool_cat"
+path = "fuzz_targets/mempool_cat.rs"
+required-features = ["mempool"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "statesync_queue"
+path = "fuzz_targets/statesync_queue.rs"
+required-features = ["ssync"]
 test = false
 doc = false
 bench = false
@@ -100,9 +224,81 @@ doc = false
 bench = false
 
 [[bin]]
+name = "blocksync_peers"
+path = "fuzz_targets/blocksync_peers.rs"
+required-features = ["sync"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "propagation_parts"
+path = "fuzz_targets/propagation_parts.rs"
+required-features = ["sync"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "consensus_votes"
+path = "fuzz_targets/consensus_votes.rs"
+required-features = ["sync"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "p2p_msgs"
 path = "fuzz_targets/p2p_msgs.rs"
 required-features = ["net"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "evidence"
+path = "fuzz_targets/evidence.rs"
+required-features = ["comet"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "light_verify"
+path = "fuzz_targets/light_verify.rs"
+required-features = ["comet"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hyperlane_zk"
+path = "fuzz_targets/hyperlane_zk.rs"
+required-features = ["hyperlane"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "consensus_reactor"
+path = "fuzz_targets/consensus_reactor.rs"
+required-features = ["gossip"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "evidence_pool"
+path = "fuzz_targets/evidence_pool.rs"
+required-features = ["evpool"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "propagation_reactor"
+path = "fuzz_targets/propagation_reactor.rs"
+required-features = ["recovery"]
 test = false
 doc = false
 bench = false
@@ -116,9 +312,128 @@ doc = false
 bench = false
 
 [[bin]]
+name = "rest_gateway"
+path = "fuzz_targets/rest_gateway.rs"
+required-features = ["rest"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fibre_inputs"
+path = "fuzz_targets/fibre_inputs.rs"
+required-features = ["fibre"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nmt"
+path = "fuzz_targets/nmt.rs"
+required-features = ["trees"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "iavl_proofs"
+path = "fuzz_targets/iavl_proofs.rs"
+required-features = ["trees"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pex_addrbook"
+path = "fuzz_targets/pex_addrbook.rs"
+required-features = ["pex"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "blob_tx"
+path = "fuzz_targets/blob_tx.rs"
+required-features = ["blob"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gojson"
+path = "fuzz_targets/gojson.rs"
+required-features = ["json"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "rpc_request"
 path = "fuzz_targets/rpc_request.rs"
 required-features = ["rpc"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "leopard"
+path = "fuzz_targets/leopard.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fibre_upload"
+path = "fuzz_targets/fibre_upload.rs"
+required-features = ["fibre-upload"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "share_proof_queries"
+path = "fuzz_targets/share_proof_queries.rs"
+required-features = ["queries"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bridge_proofs"
+path = "fuzz_targets/bridge_proofs.rs"
+required-features = ["queries"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "snapshot_restore"
+path = "fuzz_targets/snapshot_restore.rs"
+required-features = ["store"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ibc_proof"
+path = "fuzz_targets/ibc_proof.rs"
+required-features = ["ibc"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ibc_solomachine"
+path = "fuzz_targets/ibc_solomachine.rs"
+required-features = ["ibc"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ibc_msgs"
+path = "fuzz_targets/ibc_msgs.rs"
+required-features = ["ibc"]
 test = false
 doc = false
 bench = false

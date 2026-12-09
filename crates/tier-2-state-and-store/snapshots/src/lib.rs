@@ -22,7 +22,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,6 +46,10 @@ pub const CHUNK_SIZE: usize = 10_000_000;
 pub const COMPRESSION_LEVEL: u32 = 7;
 /// Largest accepted item (Go `snapshotMaxItemSize`, 64 MiB).
 pub const MAX_ITEM_SIZE: usize = 64 << 20;
+/// Maximum compressed bytes accepted for one network snapshot.
+pub const MAX_NETWORK_SNAPSHOT_BYTES: u64 = 16 << 30;
+/// Maximum decompressed bytes accepted for one network snapshot.
+const MAX_NETWORK_DECODED_BYTES: u64 = 64 << 30;
 
 /// Protobuf types of `cosmos.store.snapshots.v1`.
 pub mod proto {
@@ -363,6 +367,14 @@ pub fn read_items(
     height: u64,
     input: &mut impl Read,
 ) -> Result<multistore::CommitId> {
+    Ok(read_restore_items(store, height, input)?.finish()?)
+}
+
+fn read_restore_items<'a>(
+    store: &'a mut multistore::Store,
+    height: u64,
+    input: &mut impl Read,
+) -> Result<multistore::Restorer<'a>> {
     let version = i64::try_from(height).map_err(|_| Error::InvalidMetadata("height".into()))?;
     let mut restorer = store.restore(version)?;
     while let Some(item) = read_item(input)? {
@@ -395,7 +407,7 @@ pub fn read_items(
             }
         }
     }
-    Ok(restorer.finish()?)
+    Ok(restorer)
 }
 
 /// `io::Write` that cuts its input into chunk files, hashing as it goes.
@@ -473,6 +485,7 @@ impl Write for ChunkWriter {
 
 /// `io::Read` over chunk files in order.
 struct ChunkReader {
+    decoded_limit: Option<u64>,
     paths: std::vec::IntoIter<PathBuf>,
     current: Option<BufReader<fs::File>>,
 }
@@ -520,24 +533,90 @@ impl<R: Read> Read for Adler32<R> {
     }
 }
 
+/// Inflates a zlib stream and, unlike `flate2`'s readers, refuses one
+/// that ends early. Go's `compress/zlib` reports `unexpected EOF` when
+/// the deflate data or the Adler-32 trailer is cut short; `flate2`
+/// reports a clean end of file, so a snapshot without its last bytes
+/// would restore.
+struct Inflate<R> {
+    input: R,
+    state: flate2::Decompress,
+    done: bool,
+}
+
+impl<R: BufRead> Inflate<R> {
+    fn new(input: R) -> Self {
+        Self {
+            input,
+            state: flate2::Decompress::new(true),
+            done: false,
+        }
+    }
+
+    /// The reader, positioned after the bytes the zlib stream used.
+    fn into_inner(self) -> R {
+        self.input
+    }
+}
+
+impl<R: BufRead> Read for Inflate<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.done || buf.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            let input = self.input.fill_buf()?;
+            let end_of_input = input.is_empty();
+            let (used_before, made_before) = (self.state.total_in(), self.state.total_out());
+            let status = self
+                .state
+                .decompress(input, buf, flate2::FlushDecompress::None)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+            let used = usize::try_from(self.state.total_in() - used_before).unwrap_or(0);
+            let made = usize::try_from(self.state.total_out() - made_before).unwrap_or(0);
+            self.input.consume(used);
+            if status == flate2::Status::StreamEnd {
+                self.done = true;
+                return Ok(made);
+            }
+            if made > 0 {
+                return Ok(made);
+            }
+            if end_of_input {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "unexpected EOF in the zlib stream",
+                ));
+            }
+        }
+    }
+}
+
 /// The decompressed item stream of a snapshot's chunks. After the zlib
 /// stream only Go's duplicated Adler-32 trailer may follow: cosmos-sdk
 /// `StreamWriter.Close` closes its zlib writer twice (the delimited
 /// writer closes it, then `Close` closes it again), so every Go snapshot
 /// ends with the 4 trailer bytes written a second time. Go's reader stops
-/// at the end of the zlib stream; any other trailing bytes are refused.
+/// at the end of the zlib stream; any other trailing bytes are refused. A
+/// zlib stream that ends early is refused too ([`Inflate`]).
 struct ItemStream<R: Read> {
-    decoder: BufReader<Adler32<flate2::bufread::ZlibDecoder<BufReader<R>>>>,
+    decoder: BufReader<Adler32<Inflate<BufReader<R>>>>,
+    remaining: Option<u64>,
 }
 
 impl<R: Read> ItemStream<R> {
     fn new(chunks: R) -> Self {
+        Self::with_limit(None, chunks)
+    }
+
+    fn with_limit(remaining: Option<u64>, chunks: R) -> Self {
         Self {
             decoder: BufReader::new(Adler32 {
-                inner: flate2::bufread::ZlibDecoder::new(BufReader::new(chunks)),
+                inner: Inflate::new(BufReader::new(chunks)),
                 a: 1,
                 b: 0,
             }),
+            remaining,
         }
     }
 
@@ -562,9 +641,35 @@ impl<R: Read> ItemStream<R> {
     }
 }
 
+impl ItemStream<ChunkReader> {
+    fn restore(chunks: ChunkReader) -> Self {
+        Self::with_limit(chunks.decoded_limit, chunks)
+    }
+}
+
 impl<R: Read> Read for ItemStream<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.decoder.read(buf)
+        let Some(remaining) = self.remaining.as_mut() else {
+            return self.decoder.read(buf);
+        };
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if *remaining == 0 {
+            return if self.decoder.read(&mut [0])? == 0 {
+                Ok(0)
+            } else {
+                Err(io::Error::other(
+                    "snapshot exceeds the decompressed byte budget",
+                ))
+            };
+        }
+        let len = buf
+            .len()
+            .min(usize::try_from(*remaining).unwrap_or(usize::MAX));
+        let read = self.decoder.read(&mut buf[..len])?;
+        *remaining -= read as u64;
+        Ok(read)
     }
 }
 
@@ -595,6 +700,7 @@ impl Default for SnapshotOptions {
 struct Restore {
     snapshot: Snapshot,
     next_chunk: u32,
+    bytes: u64,
     dir: PathBuf,
 }
 
@@ -881,6 +987,7 @@ impl Manager {
         self.restore = Some(Restore {
             snapshot,
             next_chunk: 0,
+            bytes: 0,
             dir,
         });
         Ok(())
@@ -931,7 +1038,14 @@ impl Manager {
         if hash::sha256(chunk).as_slice() != expected.as_slice() {
             return Err(Error::ChunkHashMismatch(index));
         }
+        let bytes = restore.bytes.saturating_add(chunk.len() as u64);
+        if bytes > MAX_NETWORK_SNAPSHOT_BYTES {
+            return Err(Error::InvalidMetadata(
+                "snapshot exceeds the compressed byte budget".into(),
+            ));
+        }
         fs::write(restore.dir.join(index.to_string()), chunk)?;
+        restore.bytes = bytes;
         restore.next_chunk += 1;
         if restore.next_chunk < restore.snapshot.chunks {
             return Ok(None);
@@ -942,18 +1056,20 @@ impl Manager {
         let paths: Vec<PathBuf> = (0..restore.snapshot.chunks)
             .map(|i| restore.dir.join(i.to_string()))
             .collect();
-        if !optional.is_empty() {
-            let names = snapshot_store_names(paths.clone())?;
-            for name in optional {
-                let mounted = store.get_store(name).is_ok();
-                if names.contains(*name) && !mounted {
-                    store.mount_store(*name, multistore::StoreKind::Iavl)?;
-                } else if !names.contains(*name) && mounted {
-                    store.unmount_store(name)?;
+        let result = (|| {
+            if !optional.is_empty() {
+                let names = snapshot_store_names(paths.clone())?;
+                for name in optional {
+                    let mounted = store.get_store(name).is_ok();
+                    if names.contains(*name) && !mounted {
+                        store.mount_store(*name, multistore::StoreKind::Iavl)?;
+                    } else if !names.contains(*name) && mounted {
+                        store.unmount_store(name)?;
+                    }
                 }
             }
-        }
-        let result = restore_from(store, restore.snapshot.height, paths);
+            restore_from(store, restore.snapshot.height, paths, true)
+        })();
         fs::remove_dir_all(&restore.dir)?;
         result.map(Some)
     }
@@ -974,7 +1090,7 @@ impl Manager {
         let paths = (0..snapshot.chunks)
             .map(|i| dir.join(i.to_string()))
             .collect();
-        restore_from(store, height, paths)
+        restore_from(store, height, paths, false)
     }
 
     /// Snapshot directory.
@@ -988,18 +1104,21 @@ fn restore_from(
     store: &mut multistore::Store,
     height: u64,
     paths: Vec<PathBuf>,
+    network: bool,
 ) -> Result<multistore::CommitId> {
-    let mut stream = ItemStream::new(ChunkReader {
+    let mut stream = ItemStream::restore(ChunkReader {
+        decoded_limit: network.then_some(MAX_NETWORK_DECODED_BYTES),
         paths: paths.into_iter(),
         current: None,
     });
-    let id = read_items(store, height, &mut stream)?;
+    let restorer = read_restore_items(store, height, &mut stream)?;
     stream.finish()?;
-    Ok(id)
+    Ok(restorer.finish()?)
 }
 
 fn snapshot_store_names(paths: Vec<PathBuf>) -> Result<BTreeSet<String>> {
-    let mut decoder = ItemStream::new(ChunkReader {
+    let mut decoder = ItemStream::restore(ChunkReader {
+        decoded_limit: Some(MAX_NETWORK_DECODED_BYTES),
         paths: paths.into_iter(),
         current: None,
     });
@@ -1719,8 +1838,19 @@ mod tests {
         longer.push(0);
         for bad in [wrong, longer, vec![0u8], trailer[..3].to_vec()] {
             with(&bad);
-            let e = restore(&manager).unwrap_err().to_string();
+            let mut dst = store(Arc::new(kvdb::MemBackend::new()));
+            let e = manager
+                .restore_local(&mut dst, 3, FORMAT_V046)
+                .unwrap_err()
+                .to_string();
             assert!(e.contains("trailing"), "{bad:?}: {e}");
+            assert_eq!(dst.version(), 0);
+            with(&trailer);
+            assert_eq!(
+                manager.restore_local(&mut dst, 3, FORMAT_V046).unwrap(),
+                src.last_commit_id().unwrap()
+            );
+            with(&bad);
             let e = compare_dirs(dir.path(), plain.path(), 3, FORMAT_V046)
                 .unwrap_err()
                 .to_string();

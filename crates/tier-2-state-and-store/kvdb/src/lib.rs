@@ -78,6 +78,16 @@ pub enum Op {
     Delete(Vec<u8>),
 }
 
+impl Op {
+    /// The key the operation writes or removes.
+    #[must_use]
+    pub fn key(&self) -> &[u8] {
+        match self {
+            Self::Put(key, _) | Self::Delete(key) => key,
+        }
+    }
+}
+
 /// An ordered list of writes applied atomically by [`KvBackend::write`].
 /// Later operations on the same key win.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -105,6 +115,14 @@ impl WriteBatch {
     /// Appends all operations of `other`.
     pub fn extend(&mut self, other: Self) {
         self.ops.extend(other.ops);
+    }
+
+    /// Orders the operations by key, keeping the order of operations on
+    /// the same key (a stable sort), so the batch writes the same result:
+    /// operations on different keys commute. A backend that inserts in
+    /// key order (RocksDB's memtable skip list) takes such a batch faster.
+    pub fn sort_by_key(&mut self) {
+        self.ops.sort_by(|a, b| a.key().cmp(b.key()));
     }
 
     /// Number of queued operations.
@@ -367,8 +385,8 @@ pub struct RedbBackend {
     /// readers see the new state and redb can reclaim freed pages.
     reader: Mutex<Option<ReadTable>>,
     writes: AtomicU64,
-    /// A commit without durability has no durable commit after it yet.
-    unsynced: AtomicBool,
+    /// Tracks deferred commits and serializes updates with commit order.
+    unsynced: Mutex<bool>,
 }
 
 impl fmt::Debug for RedbBackend {
@@ -404,7 +422,7 @@ impl RedbBackend {
             options,
             reader: Mutex::new(None),
             writes: AtomicU64::new(0),
-            unsynced: AtomicBool::new(false),
+            unsynced: Mutex::new(false),
         })
     }
 
@@ -459,6 +477,7 @@ impl RedbBackend {
 impl RedbBackend {
     /// One write transaction; `sync` picks its durability.
     fn write_with(&self, batch: WriteBatch, sync: bool) -> Result<()> {
+        let mut unsynced = self.unsynced.lock().map_err(poisoned)?;
         let mut txn = self.db.begin_write().map_err(Error::new)?;
         txn.set_durability(if sync {
             redb::Durability::Immediate
@@ -482,7 +501,7 @@ impl RedbBackend {
         }
         txn.commit().map_err(Error::new)?;
         // A durable commit covers every earlier commit.
-        self.unsynced.store(!sync, Ordering::SeqCst);
+        *unsynced = !sync;
         // A reader can open a snapshot while the write transaction is in flight.
         // Invalidate it after publication so subsequent reads see the committed batch.
         *self.reader.lock().map_err(poisoned)? = None;
@@ -529,14 +548,15 @@ impl KvBackend for RedbBackend {
     fn sync(&self) -> Result<()> {
         // Nothing to do when every commit so far was durable; a deferred
         // write needs the durable commit even with `sync_writes`.
-        if !self.unsynced.load(Ordering::SeqCst) {
+        let mut unsynced = self.unsynced.lock().map_err(poisoned)?;
+        if !*unsynced {
             return Ok(());
         }
         *self.reader.lock().map_err(poisoned)? = None;
         let mut txn = self.db.begin_write().map_err(Error::new)?;
         txn.set_durability(redb::Durability::Immediate);
         txn.commit().map_err(Error::new)?;
-        self.unsynced.store(false, Ordering::SeqCst);
+        *unsynced = false;
         Ok(())
     }
 
@@ -982,6 +1002,24 @@ mod tests {
             .count()
     }
 
+    /// Counts the blob files in `dir` once `done` holds for the count, or
+    /// after 10 s. `compact` returns before RocksDB has always deleted the
+    /// files it made obsolete: the purge can run on a background thread
+    /// after the manual compaction ends (seen on macOS CI, #891). The
+    /// files must still go: if they stay, the deadline passes and the
+    /// caller's assertion fails.
+    #[cfg(feature = "rocksdb")]
+    fn blob_files_after_purge(dir: &std::path::Path, done: impl Fn(usize) -> bool) -> usize {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let n = blob_files(dir);
+            if done(n) || std::time::Instant::now() >= deadline {
+                return n;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[cfg(feature = "rocksdb")]
     #[test]
     fn block_store_keeps_large_values_in_blob_files() {
@@ -1043,11 +1081,8 @@ mod tests {
         }
         db.write(batch).unwrap();
         db.compact().unwrap();
-        assert!(
-            blob_files(&path) < before,
-            "{} of {before} blob files left",
-            blob_files(&path)
-        );
+        let left = blob_files_after_purge(&path, |n| n < before);
+        assert!(left < before, "{left} of {before} blob files left");
         assert_eq!(db.get(b"P:7:15").unwrap(), Some(vec![7; 64 << 10]));
     }
 
@@ -1081,11 +1116,8 @@ mod tests {
         }
         db.write(batch).unwrap();
         db.compact().unwrap();
-        assert!(
-            blob_files(&path) <= before / 2,
-            "{} of {before} blob files left",
-            blob_files(&path)
-        );
+        let left = blob_files_after_purge(&path, |n| n <= before / 2);
+        assert!(left <= before / 2, "{left} of {before} blob files left");
         assert_eq!(db.get(b"C:0").unwrap(), Some(vec![2; 11 << 10]));
         assert_eq!(db.get(b"P:7:15").unwrap(), Some(vec![1; PART]));
     }
@@ -1161,6 +1193,50 @@ mod tests {
             );
             assert!(rocks.compact_on_deletion, "{name}");
         }
+    }
+
+    /// Sorting a batch by key changes no result: operations on different
+    /// keys commute, and operations on one key keep their order.
+    #[test]
+    fn a_batch_sorted_by_key_writes_the_same() {
+        let mut batch = WriteBatch::new();
+        batch.put(b"m".to_vec(), b"1".to_vec());
+        batch.delete(b"z".to_vec());
+        batch.put(b"a".to_vec(), b"1".to_vec());
+        batch.put(b"m".to_vec(), b"2".to_vec());
+        batch.delete(b"a".to_vec());
+        batch.put(b"z".to_vec(), b"3".to_vec());
+        batch.delete(b"m".to_vec());
+        batch.put(b"b".to_vec(), b"4".to_vec());
+        let mut sorted = batch.clone();
+        sorted.sort_by_key();
+        assert_eq!(
+            sorted.ops(),
+            [
+                Op::Put(b"a".to_vec(), b"1".to_vec()),
+                Op::Delete(b"a".to_vec()),
+                Op::Put(b"b".to_vec(), b"4".to_vec()),
+                Op::Put(b"m".to_vec(), b"1".to_vec()),
+                Op::Put(b"m".to_vec(), b"2".to_vec()),
+                Op::Delete(b"m".to_vec()),
+                Op::Delete(b"z".to_vec()),
+                Op::Put(b"z".to_vec(), b"3".to_vec()),
+            ]
+        );
+        let dump = |batch: WriteBatch| {
+            let mem = MemBackend::new();
+            let mut seed = WriteBatch::new();
+            for k in [b"a", b"m", b"q", b"z"] {
+                seed.put(k.to_vec(), b"old".to_vec());
+            }
+            mem.write(seed).unwrap();
+            mem.write(batch).unwrap();
+            mem.range(None, None, false)
+                .unwrap()
+                .collect::<Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(dump(sorted), dump(batch));
     }
 
     #[test]

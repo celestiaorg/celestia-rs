@@ -913,6 +913,7 @@ dependencies = [
  "nodestore",
  "p2p",
  "prost 0.13.5",
+ "tokio",
  "tracing",
 ]
 
@@ -1092,8 +1093,10 @@ dependencies = [
 name = "celestia-core-proto"
 version = "0.0.1"
 dependencies = [
+ "gostr",
  "pbjson",
  "pbjson-types",
+ "proptest",
  "prost-gostr-std",
  "serde",
 ]
@@ -1195,6 +1198,7 @@ dependencies = [
  "ics23",
  "pbjson",
  "pbjson-types",
+ "proptest",
  "prost-gostr",
  "serde",
  "serde_json",
@@ -1428,6 +1432,7 @@ dependencies = [
  "crc",
  "hex",
  "multistore",
+ "proptest",
  "tempfile",
  "zstd",
 ]
@@ -1788,6 +1793,8 @@ dependencies = [
  "hex",
  "k256",
  "ml-dsa",
+ "proptest",
+ "rand 0.8.8",
  "rayon",
  "secp256k1",
  "serde",
@@ -1872,6 +1879,7 @@ dependencies = [
  "hex",
  "merkle",
  "pbjson-types",
+ "proptest",
  "prost 0.13.5",
  "serde",
  "serde_json",
@@ -1970,7 +1978,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2220,6 +2228,7 @@ dependencies = [
  "hex",
  "rand_core 0.6.4",
  "sha2 0.9.9",
+ "thiserror 1.0.69",
  "zeroize",
 ]
 
@@ -2378,6 +2387,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
  "tracing",
 ]
 
@@ -2871,10 +2881,19 @@ dependencies = [
 [[package]]
 name = "gojson"
 version = "0.0.1"
+dependencies = [
+ "base64 0.23.1",
+ "proptest",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "gostr"
 version = "0.0.1"
+dependencies = [
+ "proptest",
+]
 
 [[package]]
 name = "group"
@@ -3297,6 +3316,7 @@ dependencies = [
  "hash",
  "hex",
  "kvdb",
+ "proptest",
  "serde",
  "serde_json",
 ]
@@ -3327,6 +3347,7 @@ dependencies = [
  "hex",
  "iavl",
  "ics23",
+ "proptest",
  "prost 0.13.5",
  "serde",
  "serde_json",
@@ -3775,6 +3796,7 @@ name = "kvdb"
 version = "0.0.1"
 dependencies = [
  "libc",
+ "proptest",
  "redb",
  "rocksdb",
  "tempfile",
@@ -3786,6 +3808,7 @@ version = "0.0.1"
 dependencies = [
  "hex",
  "iavl",
+ "proptest",
  "serde",
  "serde_json",
 ]
@@ -3801,10 +3824,13 @@ name = "legacy-amino"
 version = "0.0.1"
 dependencies = [
  "base64 0.23.1",
+ "gojson",
  "gostr",
  "hex",
  "math",
  "num-bigint",
+ "proptest",
+ "serde",
  "serde_json",
 ]
 
@@ -4376,6 +4402,7 @@ name = "light"
 version = "0.0.1"
 dependencies = [
  "base64 0.23.1",
+ "crypto",
  "ctypes",
  "getrandom 0.2.17",
  "hex",
@@ -4601,6 +4628,7 @@ version = "0.0.1"
 dependencies = [
  "num-bigint",
  "num-traits",
+ "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4858,6 +4886,7 @@ dependencies = [
  "kvdb",
  "kvstore",
  "merkle",
+ "proptest",
  "prost 0.13.5",
  "prost-types 0.13.5",
  "serde",
@@ -4985,6 +5014,7 @@ version = "0.0.1"
 dependencies = [
  "hash",
  "hex",
+ "proptest",
  "serde",
  "serde_json",
 ]
@@ -6725,9 +6755,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -6870,6 +6900,7 @@ dependencies = [
  "encoding",
  "hash",
  "hex",
+ "proptest",
  "prost 0.13.5",
  "serde",
  "serde_json",
@@ -6971,6 +7002,7 @@ dependencies = [
  "iavl",
  "kvdb",
  "multistore",
+ "proptest",
  "prost 0.13.5",
  "tempfile",
  "tracing",
@@ -7063,6 +7095,7 @@ dependencies = [
  "hex",
  "leopard",
  "merkle",
+ "proptest",
  "prost 0.13.5",
  "reed-solomon-simd",
  "serde",
@@ -7084,6 +7117,7 @@ dependencies = [
  "app",
  "arrayvec",
  "celestia-core-proto",
+ "crypto",
  "ctypes",
  "hash",
  "hex",
@@ -7327,10 +7361,12 @@ name = "tendermint-types"
 version = "0.0.1"
 dependencies = [
  "crypto",
+ "ctypes",
  "encoding",
  "hash",
  "hex",
  "merkle",
+ "proptest",
  "prost 0.13.5",
  "serde",
  "serde_json",

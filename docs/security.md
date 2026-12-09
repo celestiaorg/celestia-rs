@@ -936,7 +936,9 @@ does not satisfy the per-message success requirement of F1.3.
 libFuzzer targets for untrusted input; a panic, stack overflow, allocation
 above `-rss_limit_mb` or a timeout is a bug. Not a workspace member (needs
 nightly); targets are grouped by feature so a build compiles only what it
-needs.
+needs. The nightly workflow runs every target for 60 s in one job
+(`scripts/fuzz/run-all.sh`, which builds all targets with all features);
+long runs are done on demand (`docs/fuzz-coverage.md`).
 
 | target | feature | surface |
 |---|---|---|
@@ -947,9 +949,38 @@ needs.
 | `abci_frame` | `net` | ABCI socket framing and `Request` decoding |
 | `p2p_handshake` | `net` | SecretConnection handshake with a hostile remote |
 | `mconn_recv` | `net` | MConnection packet parsing and chunk reassembly |
+| `mempool_cat` | `mempool` | the CAT mempool reactor and pool with three scripted peers: `SeenTx`, `WantTx` and `Txs` for valid and rejected transactions with sequence gaps, raw bytes on the three mempool channels, RPC submissions, block commits, reconnects. Asserts that the pool holds only accepted transactions, each once, with matching counters, that a committed transaction leaves the pool, and that the node asks a peer only for a transaction the peer has (by Go's `PeerHasTx` bookkeeping) |
+| `statesync_queue` | `ssync` | the snapshot pool and the chunk queue of state sync against a model: offers, rejections of snapshots, formats and peers, chunks with wrong heights, formats and indexes, allocation, discards and retries. Asserts the ranking and the rejections of the pool, and that the queue returns chunks in index order with the bytes and sender that were accepted |
 | `p2p_msgs` | `net` | every reactor's message decoding + `ValidateBasic` (consensus, propagation, state sync, block sync), node info, net addresses, PEX |
+| `blocksync_peers` | `sync` | block sync of a signed six-block chain from three scripted peers (honest blocks, blocks mixed from two heights, flipped bytes, raw bytes, status and no-block messages) through `Reactor::receive_bytes`, the block pool and `try_sync_one`. Asserts that a sync step never returns an error and that every applied block is the honest block of its height (block ID and app hash) |
+| `propagation_parts` | `sync` | recovery parts for a proposal of one to five 64 KiB parts (honest, changed, wrong index, wrong length) through `CombinedPartSet::add_part` and the erasure decoding. Asserts that only the proposal's parts are added and that half of them decode to the proposal's bytes and parts |
+| `consensus_votes` | `sync` | a height's vote sets with votes of real validators for three blocks or nil (equivocation included), flawed signatures, raw vote bytes, peers' +2/3 claims and round changes. Asserts that no vote with a bad signature is added, that a +2/3 majority is reported only when validators with that power signed the block, and that the commit of a precommit majority passes `verify_commit` |
+| `consensus_peers` | `validator` | the consensus state machine of one honest validator (70 % of the power; real block executor, stores, WAL and signer) with three scripted Byzantine validators (10 % each): votes for any round and block, proposals, block parts (replayed, changed or made up), raw consensus messages and +2/3 claims, between timeouts of a simulated clock. Asserts that no peer message causes a consensus failure, that the node signs at most one block per height, round and type, that every stored commit passes `verify_commit`, and that the node still commits a block when only timeouts follow |
+| `consensus_recovery` | `validator` | crash recovery of that validator: crashes that lose unsynced WAL writes, WAL bytes damaged before the restart (cut, bit flips, garbage, zeroed ranges), and restarts. Asserts no double signing across restarts, that a restart on an undamaged WAL succeeds and the node commits again, that no height gets two blocks, and that a damaged WAL is repaired or the start is refused with an error |
+| `privval_signer` | `validator` | the node side of the remote signer protocol (`RemotePv`) with a hostile signer on a Unix socket: honest answers, changed timestamps, bad signatures, signatures by another key or for another message, errors, other response types, missing fields, frames of fuzz bytes, two responses to one request, closed connections, a reconnect with another key. Asserts that the pinned key never changes, that an accepted vote, proposal or raw-bytes signature verifies with the pinned key over what the node asked for, that only the timestamp and the signatures of a message change, that a request for another chain never reaches the signer, and that a disabled raw-bytes handle stays disabled |
 | `light_json` | `rpc` | light / state-sync RPC client: HTTP framing, CometBFT JSON |
+| `light_verify` | `comet` | light client verification of decoded light blocks (`verify`, adjacent, non-adjacent, backwards) and the client with a primary and witnesses (bisection, witness comparison, attack evidence). Asserts that `verify` returns what the function it picks returns, and that a returned light block has the requested height, is valid and is the stored one |
+| `evidence` | `comet` | evidence lists from peers and blocks: decoding, `ValidateBasic`, `verify` against the node's state, headers, commits and validator sets. Asserts that evidence re-encodes to an equal value with the same hash, and that `verify` accepts no duplicate-vote evidence that `verify_duplicate_vote` rejects |
+| `evidence_pool` | `evpool` | the evidence pool and reactor on a signed six-block chain: duplicate-vote evidence made from real validator keys (valid, or wrong in one of ten ways) from three peers and in proposed blocks, raw bytes, commits, expiry, votes that consensus reports, gossip to peers. Asserts that wrong evidence never verifies, that a peer message is accepted or refused as a model says, that the pool holds only verified evidence one time, that committed evidence does not come back and is refused in a later block, that a block with one evidence two times is refused, and that the reactor sends a peer only verified evidence that is not too old for it |
+| `propagation_reactor` | `recovery` | the block propagation reactor through `Reactor::receive`, with three real `p2p::Peer`s on loopback TCP: compact blocks signed by the proposer (two different blocks per height and round), changed or signed by another key; `HaveParts`, `WantParts`, recovery parts (honest, changed bytes, another index, wrong proofs), raw bytes; compact blocks that name the transactions of the block, correctly or with a wrong place or key, so that parts come from the mempool; consensus moves the height and round, adds commitments and prunes. Asserts that a proposal goes to consensus only if the proposer signed it and one time only, that a part goes to consensus only if it is an original part of a signed block of that height and round, that a valid compact block for the current round is forwarded at once and, when it names all its transactions, gives the whole block from the mempool, and that consensus has every original part after a peer sends all parts of the accepted block |
+| `consensus_reactor` | `gossip` | the consensus reactor through `Reactor::receive`, with three real `p2p::Peer`s on loopback TCP and snapshots of a real validator's round state: `NewRoundStep`, `NewValidBlock`, `HasVote`, `VoteSetMaj23`, `ProposalPOL`, `VoteSetBits`, votes (also with indexes outside the validator set), proposals, block parts, messages on other channels, raw bytes, while the vote gossip and +2/3 query routines run. Asserts that the vote bit arrays kept for a peer have the size of the validator set or are empty, that the block part bit array has the size the peer's part set header gives, that a refused message gives the state machine nothing, and that votes, proposals and block parts reach the state machine unchanged and only while the node is not syncing |
+| `hyperlane_zk` | `hyperlane` | Hyperlane messages, warp payloads, multisig ISM metadata through `Ism::verify`, Groth16 verifying keys, SP1 proofs against the real keys, ZK ISM public values and messages. Asserts that a message re-encodes to its bytes, that multisig metadata of an ISM with a threshold above zero verifies no other message, and that an SP1 proof verifies for no other public values or program key |
 | `rpc_request` | `rpc` | JSON-RPC bodies, params of every type, URI args, event queries |
+| `rest_gateway` | `rest` | the public REST gateway: route matching, path variables, query string and JSON body to the protobuf request, the protobuf response to JSON. The backend is the case's response bytes, a gRPC error, or the real module query handler over an empty state. Asserts that the gateway calls the backend at most once and that the reply is JSON with an HTTP status |
+| `fibre_inputs` | `fibre` | Fibre TLS identity certificates (as a server presents them, and built here then verified), `UploadShardRequest` bytes through the raw-bytes row and proof limits, the payment promise and the shard shape checks. Asserts that a certificate verifies for no other validator key or chain, that a certificate built here verifies inside its window only, and that the raw-bytes limits agree with the decoded message |
+| `leopard` | | Leopard Reed-Solomon encode, erase and reconstruct with every shard count; SIMD kernels against the scalar one |
+| `nmt` | `trees` | the namespaced Merkle tree crate: trees of up to 32 leaves, namespace proofs (inclusion, absence, empty), range proofs, proofs from the input, subroot paths. Asserts that the tree's proof for a namespace verifies with the leaves of that namespace and has the right kind, that it does not verify with a leaf left out, a changed leaf, a changed proof node or another root, and that an absence or empty proof does not verify for a namespace with leaves |
+| `iavl_proofs` | `trees` | IAVL proofs as the node gives them to IBC relayers (`get_with_proof`, the `ics23-proofs` wrappers) from trees built by sets, removes and saved versions; `CommitmentProof` and `ProofOp` bytes from the input. Asserts that the tree holds what a map holds, that membership and non-membership proofs verify with the tree's verifier, with the `ics23` crate and as a `CommitmentOp` and give the tree's root, and that they do not verify for another value, key or root, or for the opposite claim |
+| `pex_addrbook` | `pex` | the peer address book with the addresses peers send in `PexAddrs`: routable, private, loopback, link-local, unspecified, documentation and IPv6 addresses, our own address, private peer IDs; marks (good, attempt, bad with a ban), removals, selections, block ranges, save and load. Asserts that an address is added or refused for Go's reason in Go's order, that the book never holds an invalid, own, private, banned or (strict mode) non-routable address, that sizes and bucket counts hold, that selections hold known addresses one time each, and that a saved book loads with the same addresses |
+| `blob_tx` | `blob` | blob transaction validation (`ValidateBlobTx`, run by `CheckTx`, `PrepareProposal` and `ProcessProposal`): raw transactions through the app's decoder, and generated transactions of 1 to 4 blobs with real share commitments. Asserts that an accepted `BlobTx` is canonical and that the v9 parser agrees, that a transaction that passes with the commitment check passes without it and carries the commitments `create_commitment` computes, that the gas matches the share count of the real share splitter, and that a generated transaction with one changed commitment bit, blob byte, size, namespace, share version or signer, or with a blob removed, is refused |
+| `gojson` | `json` | the Go `encoding/json` port behind amino JSON, IBC packet data and key files: the validity scanner, the tree builder, the first-value scanner, nesting up to 12 000 levels, base64. Asserts that the scanner accepts what serde_json accepts (valid UTF-8, no surrogate escapes, fewer than 100 levels) with the same strings, keys and literals, that a written tree parses to the same tree, that nesting stops at exactly 10 000 levels, and that base64 text and bytes round-trip |
+| `snapshot_restore` | `store` | state-sync snapshot restore: chunk metadata, zlib stream and trailer, item stream, IAVL import |
+| `share_proof_queries` | `queries` | the stateless ABCI queries `custom/txInclusionProof` and `custom/shareInclusionProof`, which any RPC client can call with a block of its choice: transactions, an index or a share range, raw path elements. Asserts that the row proof is consistent (one row root and one Merkle proof for each row, all under one data root), that the shares are whole shares of the named namespace and the NMT proofs cover as many, that the share query gives the same bytes as the transaction query for the range that one proved, and that a proof for `[begin, end)` holds `end - begin` shares |
+| `bridge_proofs` | `queries` | the proofs of the data availability bridge (`app::inclusion_proof`, feature `bridge`) on squares of 1 to 64 shares: samples, rows, namespace data with shares or a proof of absence, share ranges. Asserts that the node's own proofs verify, that a sample does not verify with a changed share, a changed proof node, another cell or as a column proof, that a row does not verify with a changed cell or under another root, and that namespace data does not verify with a share left out, a changed share or for another namespace |
+| `fibre_upload` | `fibre-upload` | the Fibre server's `UploadShard` and `DownloadShard` handlers on a real server (store on disk, TLS listener, scripted chain state, local signer), started once: the Go-generated valid upload of `conformance/fixtures/fibre-server`, with up to three changes of the payment promise (chain, height, namespace, size, version, commitment, time, key) or of the shard (rows left out, repeated, swapped, re-indexed, changed or cut; changed or missing proof nodes; changed or cut RLC values), signed again. Asserts that the unchanged upload is accepted, that an accepted upload has the fixture's rows, proofs, RLC values, commitment and size, that a promise of an unknown key is refused, and that a download after an accepted upload gives the uploaded rows |
+| `ibc_proof` | `ibc` | IBC ICS-23 proof verification with relayer-chosen proof bytes, proof specs, root, path and value; proofs of a generated two-level store |
+| `ibc_msgs` | `ibc` | IBC message `ValidateBasic`, 07-tendermint and solo machine client messages and client states, ICS-20 and ICS-27 packet data, packet-forward memos, the Go-JSON helpers |
+| `ibc_solomachine` | `ibc` | the 06-solomachine light client: headers, misbehaviour, membership proofs and client recovery from the input, and messages signed here with ed25519, secp256k1 and 2-of-3 multisig keys. Asserts that the signed messages verify, that a header or proof that verified does not verify again on the state it produced, that an accepted proof moves the sequence by one, and that a message with one changed field (sequence, timestamp, diversifier, key, path, value, data, one signature bit) is refused |
 
 ```bash
 rustup toolchain install nightly --profile minimal && cargo install cargo-fuzz
@@ -972,7 +1003,23 @@ cargo +nightly fuzz run --sanitizer address square /tmp/square-asan-corpus fuzz/
 
 Seed corpora (`fuzz/corpus/<target>`, < 1 MB) come from
 `fuzz-diff seed-corpus fuzz/corpus` (devnet txs, amino vectors, blocks) and
-hand-written network messages.
+hand-written network messages. The `snapshot_restore` seeds are the
+recorded Go and Rust snapshot chunks of `conformance/` (formats 2 and 3),
+both as sent and inflated.
+
+Some targets assert more than "no panic". `leopard` requires every kernel
+to encode the same parity as the scalar kernel and to reconstruct the
+original shards after erasures. `snapshot_restore` requires the chunked
+restore into a storage-backed store and `read_items` into an in-memory
+store to agree on accept or reject and on the commit ID, requires a
+restored store to export a stream that restores to the same commit ID, and
+requires that bytes after the zlib stream are refused (except Go's
+duplicated Adler-32 trailer). `ibc_proof` requires that a proof this node
+generates verifies (membership or non-membership) and does not verify for
+another value, key, root or the opposite claim, and that no relayer-made
+proof verifies two values or both presence and absence. `ibc_msgs` requires
+that `sort_json` output sorts to itself. Its seeds include recorded devnet
+client updates that pass the full signature verification.
 
 ### Runs (2026-10-15)
 
@@ -1004,6 +1051,124 @@ hand-written network messages.
 | `DELIVER_SCRIPT` gov proposals (2026-10-17; fuzz accounts delegate, one proposal each of `MsgExecLegacyContent` (text) and staking `MsgUpdateParams`, all accounts vote yes) | `gov`, `v9-gov`, 40 blocks | both proposals pass and execute on v10 (Go and Rust alike); on v9 the staking one does, the text proposal fails identically (no legacy handler for it). Never reachable in either version: ICS-27 controller messages (celestia-app wires no controller), mint `MsgUpdateParams` (celestia's mint has no `Msg` service), crisis (not wired), `MsgChannelUpgradeInit` / `Ack` and the other IBC `MsgUpdateParams` / `MsgRecoverClient` / `MsgIBCSoftwareUpgrade` except through gov |
 | `fuzz-diff --ops aminosign` (2026-10-16; seeds: the delivery generator's amino-JSON-signed txs, nested messages included) | v10, v9: 1 400 000 inputs (~110 000 decodable); a second round with the multisig signers and new flows: 1 200 000 more | finding 46 fixed; then clean (the second round's only differences were Go's `GetSigningTxData` dereferencing a nil fee, which the ante handler reaches first on chain; the harness models it) |
 | `utf8` / `v9-utf8` devnet scenarios (Go v10.4.0 / v9.0.8 behind celestia-core) | 17 workload txs each, 62 / 57 heights | full parity (app hash, tx results, CheckTx, proposals, logs and events byte for byte); `utf8` query corpus (3 537 ABCI + 2 264 REST) identical |
+
+### Runs (2026-12-08)
+
+New cargo-fuzz targets, each run on one core of a 4-vCPU container with
+`--sanitizer none` and the checked-in seeds. Edges and features are
+libFuzzer's `cov` and `ft` counters: comparable only for the same target.
+
+| Target | Time | Executions (per second) | Edges / features | Exploration | Result |
+|---|---|---|---|---|---|
+| `mempool_cat` | 20 min | 5.80 M (4 826) | 3 077 / 14 833 | nearly flat after 3 min (3 050 edges); request timeouts are not reached, because the simulated clock does not move (it moves since #952: 4 215 edges in a 20-minute run) | clean |
+| `statesync_queue` | 15 min | 0.37 M (416) | 1 717 / 8 222 | nearly flat after 5 min (1 694 edges); the two structures are small | clean |
+| `blocksync_peers` | 25 min | 2.56 M (1 707) | 6 568 / 29 475 | slowing (6 257 edges after 12 min, 6 537 after 21 min); each execution starts a fresh node | clean |
+| `propagation_parts` | 15 min | 1.13 M (1 252) | 791 / 2 599 | flat from the first minute: the part-set and decoding code is small, and only the GF(2^8) codec for up to five parts is reached, not the `reed-solomon-simd` path for large blocks | clean |
+| `consensus_votes` | 20 min | 0.35 M (292) | 2 055 / 9 332 | nearly flat after 10 min (2 042 edges); slow because every vote is signed and verified | clean |
+| `light_verify` | 20 min | 4.84 M (4 025) | 4 707 / 16 790 | slowing (4 655 edges after 10 min); the seeds are Go's verifier and client vectors, so signed chains that verify are in the corpus | clean |
+| `evidence` | 20 min | 32.5 M (27 088) | 4 841 / 14 742 | nearly flat at the end (4 801 edges after 12 min); 10 of the 40 Go vectors are evidence that verifies | clean |
+| `evidence_pool` | 20 min | 111 845 (93) | 3 254 / 18 634 | still growing slowly at the end (3 057 edges after 3 min, 3 118 after 8 min, 3 188 after 16 min); slow because the instrumented ed25519 code signs and verifies each piece of evidence | clean |
+| `propagation_reactor` | 20 min | 301 429 (250) | 5 313 / 30 371 | edges nearly flat at the end (5 200 after 4 min, 5 275 after 10 min, 5 311 after 17 min), features still growing; each run hashes and erasure-decodes 64 KiB parts | clean |
+| `consensus_reactor` | 20 min | 943 331 (785) | 10 490 / 36 859 | still growing slowly at the end (10 281 edges after 3 min, 10 434 after 12 min, 10 469 after 17 min) | clean |
+| `consensus_peers` | 30 min | 39 857 (22) | 7 379 / 32 855 | still growing slowly at the end (7 152 edges after 3 min, 7 271 after 13 min); slow because each run starts a node and the instrumented ed25519 code signs and verifies every vote | clean |
+| `consensus_recovery` | 40 min | 63 127 (26) | 6 994 / 35 614 | edges nearly flat after 9 min (6 961), features still growing; slow for the same reason | clean |
+| `privval_signer` | 20 min | 96 327 (80) | 3 489 / 13 863 | still growing slowly at the end (3 310 edges after 4 min, 3 432 after 11 min); each run starts two threads and a socket, and signs up to 12 messages | clean |
+| `hyperlane_zk` | 20 min | 5.76 M (4 793) | 4 074 / 11 004 | slowing (4 024 edges after 10 min); four signed multisig seeds and four real SP1 proofs verify | clean |
+| `rest_gateway` | 20 min | 15.1 M (12 614) | 15 453 / 20 609 | still growing at the end (12 331 edges after 4 min, 15 169 after 18 min): the gateway has 195 query routes and the real handlers behind them | clean |
+| `fibre_inputs` | 20 min | 42.0 M (34 988) | 3 076 / 8 163 | still growing slowly at the end (2 686 edges after 8 min, 3 046 after 15 min); every outcome class of the Go identity vectors is in the seeds | clean |
+| `leopard` | 20 min | 1.54 M (1 283) | 550 / 2 245 | edges flat after the first 50 000 executions; the codec is small and every shard count from 0 to 255 data and parity shards is reached | finding 127 on the first run (a checked-in seed), fixed; then clean |
+| `nmt` | 20 min | 44.7 M (37 218) | 578 / 1 713 | flat from the first minute: the crate is small. Finding 130 in the first 1 500 executions, fixed (#937); then clean | finding 130, then clean |
+| `iavl_proofs` | 20 min | 7.65 M (6 366) | 2 155 / 7 287 | flat at the end (2 129 edges after 1 min, 2 147 after 5 min, 2 155 after 15 min); the `ics23` verifier accepted every proof of the tree and no changed claim | clean |
+| `pex_addrbook` | 20 min | 232 403 (193; 631 in a run with a free core) | 2 300 / 14 655 | nearly flat at the end (2 280 edges after 5 min, 2 296 after 16 min); each run makes a book of 320 buckets and checks it after each operation | clean |
+| `leopard` with AddressSanitizer (local run only; not a nightly job) | 10 min | 0.14 M (226) | 1 076 / 4 494 (other instrumentation: not comparable with the row above) | started from the corpus of the run above | clean: no memory error in the SIMD kernels |
+| `snapshot_restore` | 25 min | 0.47 M (313) | 3 087 / 10 843 | still growing slowly at the end (3 008 edges after 5 min, 3 074 after 19 min); slow because each input is restored two or three times and the real snapshots are 14 to 64 KB inflated | clean |
+| `share_proof_queries` | 20 min | 16.3 M (13 553) | 2 772 / 11 857 | still growing slowly at the end (2 642 edges after 5 min, 2 704 after 11 min) | clean |
+| `bridge_proofs` | 20 min | 784 844 (653) | 773 / 2 438 | edges flat from the first two minutes; the squares have at most 64 shares | clean |
+| `fibre_upload` | 20 min | 117 560 (97) | 7 039 / 14 524 | slowing (6 643 edges after 2 min, 6 985 after 9 min); each run sends a full upload through the server, which verifies every row and writes to the store | clean |
+| `ibc_proof` | 20 min | 19.6 M (16 339) | 2 733 / 8 349 | still growing slowly at the end (2 563 edges after 3 min, 2 644 after 11 min) | clean |
+| `ibc_msgs` | 20 min | 19.0 M (15 820) | 10 063 / 24 164 | still growing at the end (9 029 edges after 2 min, 9 911 after 15 min) | findings 128 and 129 in the first two minutes, fixed; then clean |
+| `ibc_solomachine` | 20 min | 1.40 M (1 168) | 3 173 / 10 324 | still growing at the end (2 782 edges after 2 min, 2 926 after 9 min, 3 151 after 15 min) | clean |
+| `blob_tx` | 20 min | 30.3 M (25 188) | 2 503 / 7 635 | flat at the end (2 444 edges after 5 min, 2 502 after 17 min) | clean |
+| `gojson` | 20 min | 9.28 M (7 727) | 1 770 / 8 784 | edges nearly flat (1 731 after 5 min, 1 750 after 9 min), features still growing; no difference from serde_json found | clean |
+
+Longer runs of the targets that still found new edges at the end. Each
+one continued from the corpus of its run above, on one core:
+
+| Target | More time | Executions (per second) | Edges / features at the end | Result |
+|---|---|---|---|---|
+| `snapshot_restore` | 45 min | 0.77 M (284) | 3 122 / 11 374 | clean |
+| `ibc_msgs` | 40 min | 16.4 M (6 850) | 10 358 / 25 892 | clean |
+| `ibc_proof` | 30 min | 21.9 M (12 170) | 2 753 / 8 527 | clean |
+| `rest_gateway` | 40 min | 29.2 M (12 152) | 19 404 / 27 853 | clean |
+| `blocksync_peers` | 30 min | 2.88 M (1 600) | 6 790 / 32 229 | clean |
+
+`rest_gateway` gained the most (15 453 to 19 404 edges): it was not at a
+plateau after one hour. The other four gained 1% to 3%.
+
+### Run of all targets, 170 minutes each (2026-12-08)
+
+All 39 targets ran at the same time on one VM (n2-standard-32, 32 vCPUs
+for 39 processes and their threads, so the executions per second are
+lower than in the one-core runs above). Each target ran for 10 200 s
+with `--sanitizer none` and the nightly flags, and started from the
+checked-in seeds only. The tree was `main` at 857a4735 with #946 and
+#950 (without #952, the clock change of `mempool_cat`).
+
+Result: no crash, no failed assertion, no timeout and no out-of-memory
+stop in any target. The peak RSS was 28 to 96 MB.
+
+The last column shows if a target still found new code at the end: the
+edges it found after half of its executions.
+
+| Target | Executions (per second) | Edges / features | Edges gained in the second half of the executions |
+|---|---|---|---|
+| `abci_frame` | 64.4 M (6 316) | 3 859 / 25 562 | +14 edges (0.4%) |
+| `amino` | 116.2 M (11 393) | 2 397 / 10 912 | +8 edges (0.3%) |
+| `blob_tx` | 149.3 M (14 635) | 2 575 / 8 055 | +8 edges (0.3%) |
+| `blocksync_peers` | 6.1 M (597) | 6 785 / 32 493 | +45 edges (0.7%) |
+| `bridge_proofs` | 1.7 M (166) | 772 / 2 442 | flat |
+| `consensus_peers` | 99 087 (10) | 7 496 / 34 076 | +133 edges (1.8%) |
+| `consensus_reactor` | 4.6 M (450) | 10 846 / 40 148 | +159 edges (1.5%) |
+| `consensus_recovery` | 101 494 (10) | 6 979 / 36 030 | +22 edges (0.3%) |
+| `consensus_votes` | 765 923 (75) | 2 316 / 10 850 | +32 edges (1.4%) |
+| `evidence` | 89.6 M (8 780) | 5 054 / 16 405 | +22 edges (0.4%) |
+| `evidence_pool` | 306 639 (30) | 3 743 / 21 795 | +283 edges (7.6%) |
+| `fibre_inputs` | 231.1 M (22 654) | 3 707 / 10 103 | +43 edges (1.2%) |
+| `fibre_upload` | 278 645 (27) | 7 322 / 18 052 | +52 edges (0.7%) |
+| `gojson` | 29.4 M (2 884) | 1 793 / 9 028 | +36 edges (2.0%) |
+| `hyperlane_zk` | 20.7 M (2 031) | 4 094 / 11 381 | +17 edges (0.4%) |
+| `iavl_proofs` | 86.8 M (8 505) | 2 266 / 8 824 | +18 edges (0.8%) |
+| `ibc_msgs` | 40.4 M (3 962) | 10 431 / 25 945 | +352 edges (3.4%) |
+| `ibc_proof` | 93.4 M (9 161) | 2 775 / 9 066 | +1 edges (0.0%) |
+| `ibc_solomachine` | 6.5 M (633) | 3 131 / 10 586 | +114 edges (3.6%) |
+| `leopard` | 5.3 M (519) | 550 / 2 246 | flat |
+| `light_json` | 354.1 M (34 709) | 1 564 / 6 585 | +8 edges (0.5%) |
+| `light_verify` | 9.6 M (937) | 4 990 / 18 198 | +30 edges (0.6%) |
+| `mconn_recv` | 24.0 M (2 351) | 1 537 / 5 065 | flat |
+| `mempool_cat` | 24.0 M (2 354) | 3 503 / 17 882 | +7 edges (0.2%) |
+| `nmt` | 107.3 M (10 516) | 577 / 1 709 | flat |
+| `p2p_handshake` | 18.5 M (1 811) | 962 / 1 556 | flat |
+| `p2p_msgs` | 371.0 M (36 370) | 6 820 / 23 294 | +444 edges (6.5%) |
+| `pex_addrbook` | 1.2 M (121) | 2 320 / 15 677 | +10 edges (0.4%) |
+| `privval_signer` | 448 785 (44) | 3 944 / 16 465 | +76 edges (1.9%) |
+| `propagation_parts` | 1.6 M (159) | 790 / 2 646 | flat |
+| `propagation_reactor` | 755 277 (74) | 5 366 / 31 463 | +87 edges (1.6%) |
+| `rest_gateway` | 71.1 M (6 969) | 20 545 / 30 704 | +3443 edges (16.8%) |
+| `rpc_request` | 29.0 M (2 846) | 1 791 / 7 413 | +58 edges (3.2%) |
+| `share_proof_queries` | 38.7 M (3 791) | 2 932 / 13 732 | +19 edges (0.6%) |
+| `shares_parse` | 853.7 M (83 688) | 277 / 633 | flat |
+| `snapshot_restore` | 1.4 M (134) | 3 155 / 11 582 | +25 edges (0.8%) |
+| `square` | 56.4 M (5 526) | 910 / 2 971 | +46 edges (5.1%) |
+| `statesync_queue` | 2.2 M (215) | 1 753 / 8 616 | +47 edges (2.7%) |
+| `txdecode` | 95.5 M (9 365) | 2 210 / 8 570 | +14 edges (0.6%) |
+
+Not at a plateau after 170 minutes: `rest_gateway` (17% of its edges
+came in the second half), `evidence_pool`, `p2p_msgs`, `square`,
+`ibc_solomachine`, `ibc_msgs` and `rpc_request` (3% to 8%). These
+targets need long runs to find the rest; the nightly job gives each
+target only 60 s (it keeps its corpus between runs). Flat: `bridge_proofs`, `leopard`,
+`mconn_recv`, `nmt`, `p2p_handshake`, `propagation_parts` and
+`shares_parse`.
 
 ### Findings (2026-10-15)
 
@@ -1130,6 +1295,18 @@ Fixed (each pinned by a test; consensus-relevant ones also by
 | 116 | IBC ante callback out-of-gas translation (CheckTx / ReCheckTx) | packet-forward error-ack refunds translate returned bank mint errors to plain errors; Go store gas panics unwind before that translation, while Rust ante ignored its recorded out-of-gas marker | a callback can return `undefined/1` or a translated panic instead of Go SetUpContext recovery `sdk/11`, affecting mempool admission; finalized message execution already has separate first-OOG recovery | honor the first ante OOG marker before translated errors/panics/success and rewind the transaction meter. Signed Ack boundary tests invoke actual bank minting with valid module state in Check/ReCheck, check normal-mint controls and rollback, and pin translated/plain, later-panic and swallowed outcomes. The hook does not validate IBC proofs; this is not full PFM lifecycle evidence or a demonstrated finalized consensus split |
 | 117 | PFM metadata identifier lengths (both versions) | the memo validator counted Rust UTF-8 bytes of internal Go-form strings instead of original Go bytes. A reserved Unicode channel of four Go bytes passed Rust's minimum-length check and produced a different validation error/source frame | real OnRecvPacket callbacks return different error acknowledgement bytes and IBC commitments for the same memo; storing that commitment is consensus-relevant | use gostr::go_len for checks and reported length; 30 pinned Go oracle outcomes compare validation-error ACK bytes and commitments, and actual Rust callbacks match the 14 invalid cases. Nightly JSON rotation includes json_pfm_ack. These callback tests do not exercise IBC proof verification or a full block lifecycle |
 | 118 | evidence `Equivocation.ValidateBasic` time text (both versions) | Go formats a non-positive evidence time with `time.Time.String()` (`1970-01-01 00:00:00 +0000 UTC` for an explicit zero timestamp, year 0001 when omitted); Rust used RFC3339 (`1970-01-01T00:00:00Z`) | `MsgSubmitEvidence` has no pre-handler `ValidateBasic`, so a passed proposal can execute it and persist the different error in `failed_reason`: app-hash split at the end of voting | `x_evidence::validate_basic` uses `sdk::time::go_time_string`; unit assertions cover explicit and omitted time, and an exact signed expedited-proposal fixture passes with zero app-hash or log differences against pinned v9.0.8 and v10.5.0. Found by the focused F1.3 evidence-boundary review |
+| 119 | IBC `RecoverClient` height check text (v4+) | ibc-go v8.7.2 `RecoverClient` wraps `ErrInvalidHeight` with `... latest height (%s >= %s)` and both latest heights; the v4+ keeper omitted them (the v1–v3 legacy path already had them) | a passed governance proposal whose `MsgRecoverClient` subject is not behind its substitute records another `failed_reason`: app-hash split at the end of the voting period | `client::check_recovery_heights` formats both heights; `client::tests::recovery_height_error_names_both_heights`; `ibc-upgrades` seed 93031 pinned in `crates/fuzz-diff/deliver-regressions.txt`. Found by the scheduled `fuzz-exec` ([#884](https://github.com/celestiaorg/celestia-rs/issues/884)) |
+| 120 | IBC 09-localhost proof verification and 06-solomachine client creation error text (v4+) | ibc-go v8.7.2 09-localhost prints the proofs (`expected %s, got %s`), the key path and the `MerklePath` value (`{[ibc connections/connection-0]}`) in its membership errors; 06-solomachine `Initialize` prints both consensus states (`CompactTextString`). Rust omitted them | a passed governance proposal carrying a handshake message against the localhost client, or a `MsgCreateClient` whose solo machine consensus states differ, records another `failed_reason`: app-hash split at the end of the voting period | format the values as Go does; `client::tests::localhost_verification_errors_print_go_values`, `solomachine_initialize_prints_both_consensus_states`. Proof bytes are carried as Go strings (`gostr`), so a proof that is not valid UTF-8 prints its raw bytes as Go does. Found by the #886 source cross-check ([#886](https://github.com/celestiaorg/celestia-rs/issues/886)) |
+| 121 | gogoproto text of an unnamed gov `VoteOption` / `ProposalStatus` (v4+) | cosmos-sdk gov's `VoteOption` and `ProposalStatus` (v1 and v1beta1) have a custom `Format` that prints `byte(v)` for `%v`, which gogoproto's text marshaler uses for a value outside `enumStringMaps` (`option:255` for -1); Rust printed the `int32` | an authz `MsgExec` of a `MsgVoteWeighted` with an unnamed option, executed by a passed proposal, prints the inner message into `failed_reason`: app-hash split at the end of the voting period | `gogotext::scalar` prints those enums as `byte(v)`; `gogotext::tests::unnamed_gov_vote_option_prints_as_byte`; `v9-staking` seed 94039 pinned in `crates/fuzz-diff/deliver-regressions.txt`. Found by the scheduled `fuzz-exec` ([#896](https://github.com/celestiaorg/celestia-rs/issues/896)) |
+| 122 | authz `MsgGrant` blocked-grantee error text (v4+) | cosmos-sdk `MsgGrant` formats the grantee `[]byte` with `%s` in `%s is not allowed to receive funds`, which prints the raw address bytes; Rust printed bech32. The other five Go sites with this text format a bech32 string or an `sdk.AccAddress` (bech32 through `Format`) | a passed proposal whose authz `MsgGrant` names a blocked module address without an account records another `failed_reason`: app-hash split at the end of the voting period | the grantee bytes go through `gostr::from_go_bytes`, so the stored text has the raw bytes; `tests::blocked_grantee_error_prints_raw_address_bytes`; `v9-ibc` seed 95035 pinned in `crates/fuzz-diff/deliver-regressions.txt`. Found by the scheduled `fuzz-exec` ([#898](https://github.com/celestiaorg/celestia-rs/issues/898)) |
+| 123 | bank `ErrSendDisabled` registered text (all versions) | cosmos-sdk v0.46 and v0.50 register code 5 as `send transactions are disabled`; Rust used `send transfers are currently disabled` | a passed proposal whose bank send hits a disabled denom records another `failed_reason`: app-hash split at the end of the voting period | `x_bank::msgs::errors::send_disabled` uses Go's text; `tests::send_disabled_uses_go_s_registered_text`. Found by the scheduled `fuzz-exec` (`fibre` seed 95059, [#898](https://github.com/celestiaorg/celestia-rs/issues/898)) |
+| 124 | 07-tendermint `ClientState.Validate` revision and period text (all versions) | ibc-go v8.7.2 and v6.3.0 print `(%d != %d)` for the revision numbers and both `time.Duration`s in `trusting period (%s) should be < unbonding period (%s)`; Rust omitted them. `VerifyUpgradeAndUpdateState` runs `Validate` in the handler | a passed proposal whose `MsgUpgradeClient` builds an invalid upgraded client records another `failed_reason`: app-hash split at the end of the voting period | format both with Go's text (`sdk::time::go_duration_string`); `delay_tests::validate_errors_print_go_values`. Found by the #898 typed format-argument check |
+| 125 | module-query request decode error text (v4+) | Go's `GRPCQueryRouter` handler unmarshals the request with gogoproto's generated `Unmarshal` and returns its error (`unexpected EOF`, `proto: illegal wireType`, ...); Rust returned prost's description for anything but truncation | a passed proposal whose ICA host `MsgModuleQuerySafe` carries malformed request data records another `failed_reason`: app-hash split at the end of the voting period | `grpc_query::decode_request` reports txdecode's gogoproto port error when prost rejects the bytes; `decode_tests::request_decode_errors_are_gogoproto_s`; `ibc-upgrades` seed 96073 pinned in `crates/fuzz-diff/deliver-regressions.txt`. Found by the scheduled `fuzz-exec` ([#902](https://github.com/celestiaorg/celestia-rs/issues/902)) |
+| 126 | hyperlane hex decode error text (v9+) | `util.DecodeHexAddress` / `DecodeEthHex` return Go's `hex.DecodeString` error (`encoding/hex: invalid byte: U+0067 'g'`, `encoding/hex: odd length hex string`); Rust returned the `hex` crate's text. `MsgForward.ValidateBasic` checks only `dest_recipient` and `token_id` | a passed proposal whose forwarding `MsgForward` carries a bad `custom_hook_id` or `custom_hook_metadata` records another `failed_reason`: app-hash split at the end of the voting period | `x_hyperlane::util::go_hex_decode` ports `hex.DecodeString` over the Go bytes (warp and zkism use it too); `util::tests::hex_errors_are_go_s`, strings checked against Go 1.24. Found by the #886 library-error audit |
+| 127 | `leopard::reconstruct_with` | no check for the shard counts `encode_with` rejects (`UnsupportedShardsAmounts`, for example 200 data + 56 parity): `m + data_shards` exceeds the 256-entry error locator and the decoder indexed out of bounds | panic in the codec's public API only: the square codec always passes equal data and parity counts, which never reach it | the same error as the encoder; `reconstruct_rejects_the_counts_encode_rejects` (#909) |
+| 128 | `x_ibc::gojson::to_serde` (behind `first_value` and `sort_json`) | number literals went through serde_json's default float parser, which is not correctly rounded: `777739888888889000000` became 777739888888889081856; Go's `strconv.ParseFloat` gives the nearest float64, 777739888888888950784 | none on a consensus path today: `sort_json` has no caller outside tests and `first_value`'s callers read strings; the `fuzz-diff` JSON harness reads these values | float literals parsed with Rust's correctly rounded parser; `gojson::tests::go_compatible_output` (#910) |
+| 129 | `x_ibc::gojson::to_serde` object keys | string values were converted to gostr's Go form but object keys were not: a key with a char of the reserved set (U+10FF80 to U+10FFFF) was marshalled as `\ufffd` where Go writes the char's UTF-8 (the same class as findings 111 and 113) | as finding 128 | keys converted like values; the same test (#910) |
+| 130 | `nmt::Proof::verify_leaf_hashes` | an empty proof (`start == end == 0`, which `validate_basic` accepts for the "namespace outside the root's range" case) with no leaf hashes reached the root computation, where `split_point(0)` subtracts from zero: a panic in debug builds (`debug_assert`) and in release builds (`overflow-checks = true`). Go's `VerifyLeafHashes` returns `ErrInvalidRange` for `start >= end` | a panic in the public API of the `nmt` crate only: no crate of the node depends on it, and `verify_namespace` handles the empty proof before this call | `verify_leaf_hashes` refuses `start >= end` with `InvalidRange`, as Go does; `tests/regressions.rs`. Found by the `nmt` fuzz target in its first 1 500 executions |
 
 Open:
 
@@ -1228,6 +1405,21 @@ Open:
 - Go itself: `TxDecodeAmino` of a 2 MB `StdTx` with ~20 000 nested
   `MsgExec` grew the Go process past 10 GB (quadratic copying in
   go-amino); the oracle caps amino inputs at 256 KB.
+
+## Reviewed reports that are not vulnerabilities
+
+Automated reviewers have reported the behaviours below as bugs. Each was
+checked against the code and the matching Go release and is intended.
+Before you report one of them again, read the comment at the code site
+and the rejected pull request.
+
+| Report | Code | Why it is intended | Rejected fix |
+|---|---|---|---|
+| `MsgTryUpgrade` accepts a tally for the running or a lower app version, and a reached non-raising upgrade stays pending | `x/signal` `try_upgrade`, `upgrade_to_apply` | For app versions 4 to 11, Go compares with the block header's app version, which is always 0, and leaves the upgrade pending. Changing either step changes tx results and the app hash on those versions. From app version 12 the stricter rules apply. | celestiaorg/celestia-rs#876 |
+| A failed forwarded PFM packet does not refund the forwarding fee | `app/src/legacy/pfm.rs` `write_ack_for_forwarded_packet` | packet-forward-middleware v6.1.2 moves only the forwarded amount back to the refund escrow. The code runs only for app versions 2 and 3, so a fee refund would change historical state. | celestiaorg/celestia-rs#851 |
+| RocksDB blob garbage collection is disabled, so blob files may never be reclaimed | `kvdb/src/rocks.rs` (`MIN_BLOB_SIZE`) | Commits are smaller than `MIN_BLOB_SIZE` and stay in the LSM tree. Only full block parts reach blob files, and pruning frees them whole, oldest first. The test `blob_files_are_removed_when_pruning_keeps_commits` covers this. | celestiaorg/celestia-rs#857 |
+| `BitArray` is not an exact port of Go's `libs/bits`: `or` and `update` on arrays of two sizes, and bits past the size (after `not` or from a peer), give other results than Go | `ctypes/src/bits.rs`; `consensus` `PeerState::apply_vote_set_bits` | Bit arrays are gossip bookkeeping; no hash or signed message holds one. For two arrays of one size the bits are the same as Go's. Go's word results would let a peer clear the record of votes it claimed or put bits past the size on the wire. `ctypes/tests/proptest_bits.rs` records each difference and compares the equal case with results recorded from celestia-core v0.42.8. | celestiaorg/celestia-rs#966 |
+| Block sync runs the committed data check before the block's commit is verified | `blocksync` `CommittedDataCheck`, `lookahead.rs` | The check is pure and bounded by the block size limit, its result is used only after the commit verifies, and a peer that sends a bad commit is banned after one check. Running it in parallel keeps block sync fast. | celestiaorg/celestia-rs#844 |
 
 ## Re-running the triage
 

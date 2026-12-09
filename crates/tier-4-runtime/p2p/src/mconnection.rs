@@ -314,7 +314,10 @@ impl MConnection {
         };
         let (pong_req_tx, pong_req_rx) = mpsc::channel(1);
         let (pong_got_tx, pong_got_rx) = mpsc::channel(1);
-        tokio::spawn(sender.run(pong_req_rx, pong_got_rx));
+        // Both routines watch `quit` from here, before they are spawned. A
+        // routine that subscribed when it first ran would take a stop made
+        // before that as the starting value and never see it.
+        tokio::spawn(sender.run(shared.quit.subscribe(), pong_req_rx, pong_got_rx));
         let recv = RecvRoutine {
             recving: shared
                 .channels
@@ -327,7 +330,7 @@ impl MConnection {
             pong_req: pong_req_tx,
             pong_got: pong_got_tx,
         };
-        tokio::spawn(recv.run());
+        tokio::spawn(recv.run(shared.quit.subscribe()));
         Ok((Self { shared }, rx))
     }
 
@@ -466,9 +469,13 @@ struct SendRoutine<W> {
 }
 
 impl<W: ByteWrite> SendRoutine<W> {
-    async fn run(mut self, mut pong_req: mpsc::Receiver<()>, mut pong_got: mpsc::Receiver<()>) {
+    async fn run(
+        mut self,
+        mut quit: watch::Receiver<Quit>,
+        mut pong_req: mpsc::Receiver<()>,
+        mut pong_got: mpsc::Receiver<()>,
+    ) {
         let cfg = self.shared.config.clone();
-        let mut quit = self.shared.quit.subscribe();
         let mut ping =
             tokio::time::interval_at(Instant::now() + cfg.ping_interval, cfg.ping_interval);
         let mut stats = tokio::time::interval_at(Instant::now() + UPDATE_STATS, UPDATE_STATS);
@@ -529,7 +536,11 @@ impl<W: ByteWrite> SendRoutine<W> {
                 self.shared.stop_for_error(e);
                 break;
             }
-            if !self.shared.running.load(Ordering::SeqCst) && *quit.borrow() != Quit::FlushStop {
+            // Only `quit` says how to stop. `stop_with` clears `running`
+            // just before it sets `quit`: between the two, a check of
+            // `running` took a `flush_stop` for a plain stop and dropped
+            // the queued messages.
+            if *quit.borrow() == Quit::Stop {
                 break;
             }
         }
@@ -648,8 +659,7 @@ struct RecvRoutine<R> {
 }
 
 impl<R: ByteRead> RecvRoutine<R> {
-    async fn run(mut self) {
-        let mut quit = self.shared.quit.subscribe();
+    async fn run(mut self, mut quit: watch::Receiver<Quit>) {
         loop {
             if *quit.borrow_and_update() != Quit::Running {
                 break;
@@ -795,5 +805,350 @@ mod tests {
         let (ca, _r) =
             MConnection::start(Plain(ar), Plain(aw), &[ChannelDescriptor::new(1, 1)], c).unwrap();
         assert_eq!(ca.closed().await, ConnState::Errored("pong timeout".into()));
+    }
+
+    /// Two connections ping each other on the interval and answer in time:
+    /// neither fails with a pong timeout. The clock is paused, so a pong is
+    /// never late because the machine is busy.
+    #[tokio::test(start_paused = true)]
+    async fn pings_flow_between_two_connections_without_a_disconnect() {
+        let (a, b) = tokio::io::duplex(1 << 16);
+        let (ar, aw) = tokio::io::split(a);
+        let (br, bw) = tokio::io::split(b);
+        let c = MConnConfig {
+            ping_interval: Duration::from_millis(500),
+            pong_timeout: Duration::from_millis(300),
+            ..cfg()
+        };
+        let descs = [ChannelDescriptor::new(1, 1)];
+        let (ca, _ra) = MConnection::start(Plain(ar), Plain(aw), &descs, c.clone()).unwrap();
+        let (cb, _rb) = MConnection::start(Plain(br), Plain(bw), &descs, c).unwrap();
+        // Pings go out at 500, 1000 and 1500 ms.
+        tokio::time::sleep(Duration::from_millis(1_700)).await;
+        for conn in [&ca, &cb] {
+            let status = conn.status();
+            assert_eq!((status.pings_received, status.pongs_received), (3, 3));
+            assert!(conn.is_running());
+            assert_eq!(conn.state(), ConnState::Running);
+        }
+    }
+
+    type PeerReader = Plain<tokio::io::ReadHalf<tokio::io::DuplexStream>>;
+    type PeerWriter = Plain<tokio::io::WriteHalf<tokio::io::DuplexStream>>;
+    type RawPeer = (
+        MConnection,
+        mpsc::Receiver<Received>,
+        PeerReader,
+        PeerWriter,
+    );
+
+    /// A connection whose peer side the test writes and reads by hand.
+    fn with_raw_peer(descs: &[ChannelDescriptor], config: MConnConfig) -> RawPeer {
+        let (a, b) = tokio::io::duplex(1 << 20);
+        let (ar, aw) = tokio::io::split(a);
+        let (br, bw) = tokio::io::split(b);
+        let (conn, rx) = MConnection::start(Plain(ar), Plain(aw), descs, config).unwrap();
+        (conn, rx, Plain(br), Plain(bw))
+    }
+
+    async fn error_of(conn: &MConnection) -> String {
+        match tokio::time::timeout(Duration::from_secs(5), conn.closed())
+            .await
+            .unwrap()
+        {
+            ConnState::Errored(e) => e,
+            other => panic!("expected an error, got {other:?}"),
+        }
+    }
+
+    /// A message larger than the channel's receive capacity ends the
+    /// connection before the message is delivered; a message of exactly
+    /// the capacity is fine. The peer cannot grow the buffer by never
+    /// sending the last packet.
+    #[tokio::test]
+    async fn message_over_the_receive_capacity_ends_the_connection() {
+        let descs = [ChannelDescriptor {
+            recv_message_capacity: 10,
+            ..ChannelDescriptor::new(1, 1)
+        }];
+        let (conn, mut rx, _pr, mut pw) = with_raw_peer(&descs, cfg());
+        pw.write_all_bytes(&msg_packet(1, false, vec![7; 6]))
+            .await
+            .unwrap();
+        pw.write_all_bytes(&msg_packet(1, true, vec![8; 4]))
+            .await
+            .unwrap();
+        assert_eq!(
+            rx.recv().await,
+            Some((1, [vec![7; 6], vec![8; 4]].concat()))
+        );
+        assert!(conn.is_running());
+        // Eleven bytes in parts, never finished.
+        pw.write_all_bytes(&msg_packet(1, false, vec![7; 6]))
+            .await
+            .unwrap();
+        pw.write_all_bytes(&msg_packet(1, false, vec![8; 5]))
+            .await
+            .unwrap();
+        assert_eq!(
+            error_of(&conn).await,
+            "received message exceeds available capacity: 10 < 11"
+        );
+        assert_eq!(rx.recv().await, None);
+        assert!(!conn.is_running());
+        assert!(!conn.send(1, vec![1]).await);
+        assert!(!conn.try_send(1, vec![1]));
+        assert!(!conn.can_send(1));
+    }
+
+    /// A packet that announces more bytes than the largest allowed packet
+    /// is refused from its length prefix alone.
+    #[tokio::test]
+    async fn oversized_packet_is_refused_by_its_length_prefix() {
+        let config = MConnConfig {
+            max_packet_msg_payload_size: 100,
+            ..cfg()
+        };
+        let limit = max_packet_msg_size(100);
+        let (conn, mut rx, _pr, mut pw) = with_raw_peer(&[ChannelDescriptor::new(1, 1)], config);
+        // The largest packet is accepted.
+        pw.write_all_bytes(&msg_packet(1, true, vec![5; 100]))
+            .await
+            .unwrap();
+        assert_eq!(rx.recv().await, Some((1, vec![5; 100])));
+        // One byte more in the prefix, with no body at all.
+        let mut prefix = Vec::new();
+        crate::secret_connection::put_uvarint(&mut prefix, limit as u64 + 1);
+        pw.write_all_bytes(&prefix).await.unwrap();
+        assert_eq!(
+            error_of(&conn).await,
+            format!("message exceeds max size ({} > {limit})", limit + 1)
+        );
+        assert_eq!(rx.recv().await, None);
+    }
+
+    /// Bytes that are not a packet end the connection with the reason:
+    /// an empty packet, bytes that do not decode, and a clean close.
+    #[tokio::test]
+    async fn malformed_packets_and_eof_end_the_connection() {
+        for (bytes, want) in [
+            (vec![0u8], "unknown message type <nil>"),
+            (vec![2, 0xff, 0xff], "failed to decode Protobuf message"),
+            (Vec::new(), "EOF"),
+        ] {
+            let (conn, mut rx, _pr, mut pw) = with_raw_peer(&[ChannelDescriptor::new(1, 1)], cfg());
+            pw.write_all_bytes(&bytes).await.unwrap();
+            pw.shutdown_bytes().await.unwrap();
+            let error = error_of(&conn).await;
+            assert!(error.starts_with(want), "{error} (want {want})");
+            assert_eq!(rx.recv().await, None);
+        }
+    }
+
+    /// Parts of messages on different channels may interleave; each
+    /// channel reassembles its own message.
+    #[tokio::test]
+    async fn interleaved_channels_are_reassembled_separately() {
+        let descs = [ChannelDescriptor::new(1, 1), ChannelDescriptor::new(2, 1)];
+        let (_conn, mut rx, _pr, mut pw) = with_raw_peer(&descs, cfg());
+        for packet in [
+            msg_packet(1, false, b"one-".to_vec()),
+            msg_packet(2, false, b"two-".to_vec()),
+            msg_packet(1, false, b"still one-".to_vec()),
+            msg_packet(2, true, b"done".to_vec()),
+            msg_packet(1, true, b"done".to_vec()),
+        ] {
+            pw.write_all_bytes(&packet).await.unwrap();
+        }
+        assert_eq!(rx.recv().await, Some((2, b"two-done".to_vec())));
+        assert_eq!(rx.recv().await, Some((1, b"one-still one-done".to_vec())));
+    }
+
+    /// A ping is answered with a pong, and both are counted.
+    #[tokio::test]
+    async fn ping_is_answered_with_pong() {
+        let (conn, _rx, mut pr, mut pw) = with_raw_peer(&[ChannelDescriptor::new(1, 1)], cfg());
+        pw.write_all_bytes(&ping_packet()).await.unwrap();
+        let (body, _) = tokio::time::timeout(Duration::from_secs(5), read_delimited(&mut pr, 64))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut expected = pong_packet();
+        expected.remove(0);
+        assert_eq!(body, expected);
+        pw.write_all_bytes(&pong_packet()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while conn.status().pongs_received == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let status = conn.status();
+        assert_eq!((status.pings_received, status.pongs_received), (1, 1));
+        assert!(conn.is_running());
+    }
+
+    /// A connection cannot start with a pong timeout that would never fire
+    /// before the next ping, or with a channel that can never be picked.
+    #[tokio::test]
+    async fn invalid_settings_are_refused_at_start() {
+        let start = |descs: Vec<ChannelDescriptor>, config: MConnConfig| {
+            let (a, _b) = tokio::io::duplex(64);
+            let (ar, aw) = tokio::io::split(a);
+            MConnection::start(Plain(ar), Plain(aw), &descs, config).map(|_| ())
+        };
+        let equal = MConnConfig {
+            ping_interval: Duration::from_secs(3),
+            pong_timeout: Duration::from_secs(3),
+            ..cfg()
+        };
+        assert_eq!(
+            start(vec![ChannelDescriptor::new(1, 1)], equal),
+            Err("pongTimeout must be less than pingInterval".into())
+        );
+        for priority in [0, -1] {
+            assert_eq!(
+                start(vec![ChannelDescriptor::new(1, priority)], cfg()),
+                Err("Channel default priority must be a positive integer".into())
+            );
+        }
+        assert_eq!(start(vec![ChannelDescriptor::new(1, 1)], cfg()), Ok(()));
+    }
+
+    /// The send queue is bounded: `try_send` fails when it is full, and
+    /// nothing is queued for an unknown channel or a stopped connection.
+    #[tokio::test]
+    async fn send_queue_is_bounded_and_refuses_unknown_channels() {
+        // A peer that never reads: the first message blocks in the writer
+        // once the pipe is full, the queue then fills up.
+        let (a, _b) = tokio::io::duplex(16);
+        let (ar, aw) = tokio::io::split(a);
+        let descs = [ChannelDescriptor {
+            send_queue_capacity: 2,
+            ..ChannelDescriptor::new(1, 1)
+        }];
+        let (conn, _rx) = MConnection::start(Plain(ar), Plain(aw), &descs, cfg()).unwrap();
+        assert!(!conn.try_send(9, vec![1]));
+        assert!(!conn.send(9, vec![1]).await);
+        assert!(!conn.can_send(9));
+        assert!(conn.can_send(1));
+        let mut accepted = 0;
+        for _ in 0..50 {
+            if conn.try_send(1, vec![0; 4096]) {
+                accepted += 1;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        // The queue capacity plus what the writer took before it blocked:
+        // far fewer than were offered.
+        assert!((2..20).contains(&accepted), "{accepted}");
+        assert!(!conn.try_send(1, vec![0; 4096]));
+        let status = conn.status();
+        assert_eq!(status.channels.len(), 1);
+        assert_eq!(status.channels[0].id, 1);
+        assert_eq!(status.channels[0].send_queue_capacity, 2);
+        assert_eq!(status.channels[0].send_queue_size, 2);
+        conn.stop();
+        assert_eq!(conn.closed().await, ConnState::Stopped);
+        assert_eq!(conn.state(), ConnState::Stopped);
+        assert!(!conn.try_send(1, vec![1]));
+    }
+
+    /// A stop is not lost when it comes before the connection's routines
+    /// first run: the peer sees the close at once. (It used to see it only
+    /// when the next statistics tick ended the send routine.)
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_right_after_start_closes_the_connection() {
+        let (conn, _rx, mut pr, _pw) = with_raw_peer(&[ChannelDescriptor::new(1, 1)], cfg());
+        // No await since the start: neither routine has run yet.
+        conn.stop();
+        let stopped = Instant::now();
+        let err = read_delimited(&mut pr, 1024).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+        assert_eq!(stopped.elapsed(), Duration::ZERO);
+        assert_eq!(conn.closed().await, ConnState::Stopped);
+    }
+
+    /// Likewise for `flush_stop`: the queued message goes out and the peer
+    /// sees the close at once. (The send routine used to miss the stop and
+    /// keep the connection open until a ping went without its pong.)
+    #[tokio::test(start_paused = true)]
+    async fn a_flush_stop_right_after_start_sends_the_queue_and_closes() {
+        let descs = [ChannelDescriptor {
+            send_queue_capacity: 10,
+            ..ChannelDescriptor::new(1, 1)
+        }];
+        let (conn, _rx, mut pr, _pw) = with_raw_peer(&descs, cfg());
+        // No await since the start: neither routine has run yet.
+        assert!(conn.try_send(1, b"last".to_vec()));
+        conn.flush_stop();
+        let stopped = Instant::now();
+        let (body, _) = read_delimited(&mut pr, 1024).await.unwrap();
+        let mut expected = msg_packet(1, true, b"last".to_vec());
+        expected.remove(0);
+        assert_eq!(body, expected);
+        let err = read_delimited(&mut pr, 1024).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+        // The rate limiter may take its 1 ms step after the message.
+        assert!(stopped.elapsed() <= Duration::from_millis(1));
+        assert_eq!(conn.closed().await, ConnState::Stopped);
+    }
+
+    /// `flush_stop` never drops the message queued just before it. The
+    /// send routine used to lose it when it looked at the stop between the
+    /// two steps of `stop_with`, about once in 20,000 tries here. The test
+    /// cannot fail by chance; without the fix it fails most of the time.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn flush_stop_never_drops_the_message_queued_before_it() {
+        let descs = [ChannelDescriptor {
+            send_queue_capacity: 10,
+            ..ChannelDescriptor::new(1, 1)
+        }];
+        let mut expected = msg_packet(1, true, b"last".to_vec());
+        expected.remove(0);
+        for i in 0..30_000u32 {
+            let (conn, _rx, mut pr, _pw) = with_raw_peer(&descs, cfg());
+            // Let the routines start, so the stop below meets the send
+            // routine at work on the message.
+            tokio::task::yield_now().await;
+            assert!(conn.send(1, b"last".to_vec()).await);
+            // Vary the distance between the message and the stop.
+            match i % 3 {
+                0 => tokio::task::yield_now().await,
+                1 => (0..i % 200).for_each(|_| std::hint::spin_loop()),
+                _ => {}
+            }
+            conn.flush_stop();
+            let (body, _) = read_delimited(&mut pr, 1024)
+                .await
+                .unwrap_or_else(|e| panic!("try {i}: the message was dropped: {e}"));
+            assert_eq!(body, expected, "try {i}");
+        }
+    }
+
+    /// `flush_stop` sends what is queued before the connection stops.
+    #[tokio::test]
+    async fn flush_stop_sends_the_queued_messages_first() {
+        let descs = [ChannelDescriptor {
+            send_queue_capacity: 10,
+            ..ChannelDescriptor::new(1, 1)
+        }];
+        let (conn, _rx, mut pr, _pw) = with_raw_peer(&descs, cfg());
+        for i in 0..5u8 {
+            assert!(conn.try_send(1, vec![i; 3]));
+        }
+        conn.flush_stop();
+        for i in 0..5u8 {
+            let (body, _) =
+                tokio::time::timeout(Duration::from_secs(5), read_delimited(&mut pr, 1024))
+                    .await
+                    .unwrap()
+                    .unwrap();
+            let mut expected = msg_packet(1, true, vec![i; 3]);
+            expected.remove(0);
+            assert_eq!(body, expected, "{i}");
+        }
+        assert_eq!(conn.closed().await, ConnState::Stopped);
     }
 }

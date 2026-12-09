@@ -30,6 +30,14 @@ PLAN+=" 16301725"
 PRIORITY=${PRIORITY:-"6680339 8218900 9217850"}
 log() { echo "$(date -u +%FT%TZ) $*"; }
 gs_get() { gcloud storage cat "$BUCKET/$1" 2>/dev/null; }
+gs_counter() {
+  local value
+  value=$(gs_get "$1") || value=0
+  if ! [[ $value =~ ^[0-9]{1,9}$ ]]; then
+    return 1
+  fi
+  printf '%s\n' "$((10#$value))"
+}
 gs_put() { printf '%s\n' "$2" | gcloud storage cp - "$BUCKET/$1" >/dev/null 2>&1; }
 listed() { grep -Fxq "$2" <<<"$1"; }
 segment_finished() { listed "$1" "segments/$2/done" || listed "$1" "segments/$2/failed"; }
@@ -54,9 +62,10 @@ prepare_binary() { # VM, pinned ref
 
 launch() { # launch SEG SRC START STOP NAME
   local seg=$1 src=$2 start=$3 stop=$4 name=$5 z ok=0
-  local n; n=$(gs_get segments/launch-count || echo 0); n=${n:-0}
+  local n
+  n=$(gs_counter segments/launch-count) || { log "invalid launch counter; not launching $name"; return 1; }
   ((n < MAX_LAUNCHES)) || { log "launch cap $MAX_LAUNCHES reached; not launching $name"; return 1; }
-  gs_put segments/launch-count $((n + 1))
+  gs_put segments/launch-count "$((n + 1))" || { log "cannot update launch counter"; return 1; }
   for z in $ZONES; do
     if VMX_ZONE=$z $V create "$name" --purpose rs-segment-replay --machine-type c3-standard-8-lssd --boot-gb 50 --hours 48 --gcs; then ok=1; break; fi
     log "$name: c3-standard-8-lssd not available in $z"
@@ -114,13 +123,13 @@ tick() {
     [ -z "$name" ] || continue # running
     if listed "$objects" "segments/$h/launched"; then
       # Launched before but its VM is gone: restart from the newest Rust snapshot.
-      r=$(gs_get segments/$h/restarts || echo 0); r=${r:-0}
+      r=$(gs_counter "segments/$h/restarts") || { log "invalid restart counter for $h"; continue; }
       ((r < MAX_RESTARTS)) || { gs_put segments/$h/failed "failed $(date -u +%FT%TZ) restart limit $MAX_RESTARTS"; continue; }
       ((running < MAX_RUNNING)) || continue
       last=$(gcloud storage ls "$BUCKET/rs-snapshots/from-go-$h/*/*/metadata.json" 2>/dev/null |
         sed -E "s|.*/from-go-$h/([0-9]+)/([0-9]+)/metadata.json|\1|" | sort -n | awk -v s="$stop" '$1 < s' | tail -1)
       if [ -n "$last" ]; then src=rs-snapshots/from-go-$h/$last; else src=go-snapshots/$h; last=$h; fi
-      gs_put segments/$h/restarts $((r + 1))
+      gs_put "segments/$h/restarts" "$((r + 1))" || { log "cannot update restart counter for $h"; continue; }
       log "segment $h: VM gone before done; restart $((r + 1)) from $src"
       launch "$h" "$src" "$last" "$stop" "rs-seg-$h-r$((r + 1))" && running=$((running + 1))
       continue

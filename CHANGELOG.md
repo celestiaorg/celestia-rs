@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- Block execution keeps the latest value of recently used state keys in a
+  cache below gas metering, so a repeated read does not walk its IAVL tree
+  (about 5% faster block execution at mainnet height 16.6M, same results).
+  `celestia-rs start --value-cache-size` sets its size (default 200000
+  entries, at most about 60 MB; 0 turns it off), and
+  `--value-cache-verify` checks every hit against the tree.
+
 ### Removed
 
 - The stand-alone DA light node (`celestia-rs da-light`) is removed. Run

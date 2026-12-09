@@ -1,0 +1,1 @@
+{"denom": "transfer/channel-0/utia", "amount": "100", "sender": "cosmos1abc", "receiver": "celestia1xyz", "memo": "{\"forward\":{}}"}

@@ -357,7 +357,13 @@ fn deserialize_cosmos_tx(data: &[u8]) -> Result<Vec<Any>> {
     if tx.messages.iter().any(|m| m.type_url.is_empty()) {
         return Err(not_ported("a CosmosTx message with an empty type URL"));
     }
-    Ok(tx.messages)
+    tx.messages
+        .iter()
+        .map(|msg| {
+            txdecode::prost_compatible(msg)
+                .ok_or_else(|| not_ported(&format!("decoding CosmosTx message {}", msg.type_url)))
+        })
+        .collect()
 }
 
 /// `authenticateTx`.

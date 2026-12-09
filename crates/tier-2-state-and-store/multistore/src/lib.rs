@@ -17,6 +17,7 @@ use prost::Message;
 
 pub use iavl::{Hash, Version, node_lookups, set_count_node_lookups};
 pub use kvdb;
+pub use kvstore::ValueCache;
 
 /// IAVL-backed key/value store mounted in a multi-store.
 pub type KvStore = kvstore::Store;
@@ -263,6 +264,17 @@ impl PruningOptions {
 /// (celestia-app's default) and as fast as 8,000,000.
 pub const DEFAULT_NODE_CACHE_SIZE: usize = 4_000_000;
 
+/// Default [`StoreOptions::value_cache_size`]: latest values cached across
+/// the IAVL stores, about 300 B each for mainnet's records.
+///
+/// A block reads the same few thousand records every time (each
+/// validator's staking, distribution and slashing records, the module
+/// parameters, the accounts that pay fees), and each read walked its tree
+/// from the root. At mainnet height 16.6M those walks were about 11% of
+/// the block executor's CPU time; 200,000 entries served them as well as
+/// 1,000,000 did.
+pub const DEFAULT_VALUE_CACHE_SIZE: usize = 200_000;
+
 /// Options of a storage-backed multi-store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoreOptions {
@@ -276,6 +288,14 @@ pub struct StoreOptions {
     /// [`Store::wait_for_pruning`]). The pruned versions leave the trees at
     /// commit either way.
     pub background_pruning: bool,
+    /// Latest values cached across all IAVL stores (0: off), below gas
+    /// metering ([`kvstore::ValueCache`]).
+    pub value_cache_size: usize,
+    /// Check every value-cache hit against the tree; a difference panics.
+    /// On by default in debug builds, so every test that reads state
+    /// through a storage-backed multi-store compares the cache with the
+    /// tree.
+    pub value_cache_verify: bool,
 }
 
 impl Default for StoreOptions {
@@ -284,6 +304,8 @@ impl Default for StoreOptions {
             pruning: PruningOptions::validator(),
             node_cache_size: DEFAULT_NODE_CACHE_SIZE,
             background_pruning: false,
+            value_cache_size: DEFAULT_VALUE_CACHE_SIZE,
+            value_cache_verify: cfg!(debug_assertions),
         }
     }
 }
@@ -338,6 +360,8 @@ pub struct Store {
     /// The running background prune, if any.
     pruner: Pruner,
     timings: CommitTimings,
+    /// Latest-value cache of the IAVL stores, when enabled.
+    values: Option<Arc<ValueCache>>,
 }
 
 /// Wall time of the steps of [`Store::commit`] on the committing thread,
@@ -425,6 +449,7 @@ impl Store {
             background_pruning: false,
             pruner: Pruner::default(),
             timings: CommitTimings::default(),
+            values: None,
         }
     }
 
@@ -450,6 +475,8 @@ impl Store {
             cache: NodeCache::new(options.node_cache_size),
             pruning: options.pruning,
             background_pruning: options.background_pruning,
+            values: (options.value_cache_size > 0)
+                .then(|| ValueCache::new(options.value_cache_size, options.value_cache_verify)),
             ..Self::new()
         }
     }
@@ -478,15 +505,23 @@ impl Store {
     }
 
     fn new_kv_store(&self, name: &str) -> Result<KvStore> {
-        match &self.db {
-            None => Ok(KvStore::with_initial_version(self.initial_version)?),
+        let mut store = match &self.db {
+            None => KvStore::with_initial_version(self.initial_version)?,
             Some(db) => {
                 let ndb = NodeDb::new(Arc::clone(db), store_prefix(name), Arc::clone(&self.cache));
                 let mut tree = iavl::Tree::open(ndb)?;
                 tree.set_initial_version(self.initial_version)?;
-                Ok(KvStore::from_tree(tree))
+                KvStore::from_tree(tree)
             }
-        }
+        };
+        store.set_value_cache(self.values.clone());
+        Ok(store)
+    }
+
+    /// The latest-value cache, when enabled.
+    #[must_use]
+    pub fn value_cache(&self) -> Option<&Arc<ValueCache>> {
+        self.values.as_ref()
     }
 
     /// Mount a new store under `name`.
@@ -756,7 +791,7 @@ impl Store {
         let mut batch = WriteBatch::new();
         let mut store_infos = self.memory_store_infos();
         for (name, store) in &mut self.stores {
-            let commit = store.tree_mut().save_version_to(&mut batch)?;
+            let commit = store.save_version_to(&mut batch)?;
             store_infos.push(StoreInfo {
                 name: name.clone(),
                 commit_id: Some(CommitId {
@@ -840,7 +875,7 @@ impl Store {
         for (name, plan) in &plans {
             plan.write_to(&mut batch)?;
             if let Some(store) = self.stores.get_mut(name) {
-                store.tree_mut().forget_versions(plan);
+                store.forget_versions(plan);
             }
         }
         if let Some(db) = &self.db {
@@ -848,6 +883,7 @@ impl Store {
                 batch.delete(commit_info_key(*version));
             }
             if !batch.is_empty() {
+                batch.sort_by_key();
                 db.write_deferred(batch).map_err(db_err)?;
             }
         }
@@ -896,7 +932,7 @@ impl Store {
         }
         for (name, plan) in &plans {
             if let Some(store) = self.stores.get_mut(name) {
-                store.tree_mut().forget_versions(plan);
+                store.forget_versions(plan);
             }
         }
         let Some(db) = self.db.clone() else {
@@ -915,6 +951,10 @@ impl Store {
                 if batch.is_empty() {
                     return Ok(());
                 }
+                // In key order: the plans queue each orphan record next
+                // to its node, and RocksDB's memtable takes keys that
+                // jump between the two ranges several times slower.
+                batch.sort_by_key();
                 db.write_deferred(batch).map_err(db_err)
             })
             .map_err(|e| Error::Db(format!("start the pruning thread: {e}")))?;
@@ -1002,7 +1042,7 @@ impl Store {
         for (name, store) in &self.stores {
             let tree = store.tree();
             let view = if tree.version_exists(version) {
-                tree.at_version(version)?
+                tree.snapshot_at(version)?
             } else if info.store_info(name).is_some() {
                 return Err(Error::VersionNotFound { version });
             } else {
@@ -1010,13 +1050,17 @@ impl Store {
             };
             stores.insert(name.clone(), KvStore::from_tree(view));
         }
+        let mut history = BTreeMap::new();
+        if self.db.is_none() {
+            history.insert(version, info.clone());
+        }
         Ok(Store {
             initial_version: self.initial_version,
             version,
             stores,
             memory_stores: self.memory_stores.clone(),
             last_commit_info: Some(info),
-            history: BTreeMap::new(),
+            history,
             db: self.db.clone(),
             cache: Arc::clone(&self.cache),
             pruning: PruningOptions::nothing(),
@@ -1027,6 +1071,7 @@ impl Store {
             background_pruning: false,
             pruner: Pruner::default(),
             timings: CommitTimings::default(),
+            values: None,
         })
     }
 
@@ -1225,6 +1270,7 @@ impl Restorer<'_> {
         for (name, tree) in std::mem::take(&mut self.imported) {
             if let Some(store) = self.store.stores.get_mut(&name) {
                 *store = KvStore::from_tree(tree);
+                store.set_value_cache(self.store.values.clone());
             }
         }
         self.store.version = self.version;
@@ -1922,6 +1968,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn detached_in_memory_view_can_export_its_version() -> Result<()> {
+        let mut store = Store::new();
+        store.mount_store("acc", StoreKind::Iavl)?;
+        store.get_store_mut("acc")?.set(vec![1], vec![2])?;
+        let committed = store.commit()?;
+        let view = store.view_at(committed.version)?;
+        let mut stores = view.export(committed.version)?;
+        let (name, mut nodes) = stores.pop().expect("one exported store");
+        assert_eq!(name, "acc");
+        assert_eq!(nodes.next().transpose()?.expect("one node").value, vec![2]);
+        Ok(())
+    }
+
     /// Go `pruning.Manager.HandleSnapshotHeight`: a height being
     /// snapshotted is not pruned until the snapshot is done. Here the
     /// snapshot holds a [`VersionPin`]; pruning skips pinned versions and
@@ -1948,6 +2008,7 @@ mod tests {
         let pin = store.pin_version(2);
         // The snapshot reads a detached view of version 2 while commits go on.
         let view = store.view_at(2)?;
+        assert_eq!(view.available_versions(), vec![2]);
         for i in 3..8 {
             commit(&mut store, i)?;
         }
@@ -1984,6 +2045,7 @@ mod tests {
                     },
                     node_cache_size: 64,
                     background_pruning: background,
+                    ..StoreOptions::default()
                 },
             );
             store.mount_store("acc", StoreKind::Iavl)?;
@@ -2048,6 +2110,7 @@ mod tests {
                 pruning: PruningOptions::nothing(),
                 node_cache_size: 64,
                 background_pruning: false,
+                ..StoreOptions::default()
             },
         );
         store.mount_store("acc", StoreKind::Iavl)?;
@@ -2087,6 +2150,7 @@ mod tests {
                     },
                     node_cache_size: 64,
                     background_pruning: background,
+                    ..StoreOptions::default()
                 },
             );
             store.mount_store("acc", StoreKind::Iavl)?;
@@ -2118,6 +2182,107 @@ mod tests {
         assert_eq!(bg_db, sync_db);
         Ok(())
     }
+    /// A backend that records the keys of every deferred batch, in batch
+    /// order.
+    #[derive(Debug, Default)]
+    struct RecordsDeferred {
+        disk: kvdb::MemBackend,
+        deferred: Mutex<Vec<Vec<Vec<u8>>>>,
+    }
+
+    impl KvBackend for RecordsDeferred {
+        fn get(&self, key: &[u8]) -> kvdb::Result<Option<Vec<u8>>> {
+            self.disk.get(key)
+        }
+        fn range(
+            &self,
+            start: Option<&[u8]>,
+            end: Option<&[u8]>,
+            reverse: bool,
+        ) -> kvdb::Result<kvdb::KvIter> {
+            self.disk.range(start, end, reverse)
+        }
+        fn write(&self, batch: WriteBatch) -> kvdb::Result<()> {
+            self.disk.write(batch)
+        }
+        fn write_deferred(&self, batch: WriteBatch) -> kvdb::Result<()> {
+            let keys = batch
+                .ops()
+                .iter()
+                .map(|op| match op {
+                    kvdb::Op::Put(k, _) | kvdb::Op::Delete(k) => k.clone(),
+                })
+                .collect();
+            self.deferred
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(keys);
+            self.disk.write(batch)
+        }
+        fn sync(&self) -> kvdb::Result<()> {
+            self.disk.sync()
+        }
+    }
+
+    /// The pruning batch deletes its keys in ascending order. RocksDB
+    /// inserts each entry into the memtable's skip list starting from
+    /// where the previous one went, so keys in order cost a fraction of
+    /// keys that jump between a store's orphan records and its nodes
+    /// (measured at mainnet height 16.6M: the pruning thread spent 99% of
+    /// its time in those inserts).
+    #[test]
+    fn pruning_deletes_keys_in_ascending_order() -> Result<()> {
+        for background in [false, true] {
+            let db = Arc::new(RecordsDeferred::default());
+            let mut store = Store::open(
+                db.clone(),
+                StoreOptions {
+                    pruning: PruningOptions {
+                        keep_recent: 2,
+                        keep_every: 5,
+                        interval: 3,
+                    },
+                    node_cache_size: 64,
+                    background_pruning: background,
+                    ..StoreOptions::default()
+                },
+            );
+            store.mount_store("acc", StoreKind::Iavl)?;
+            store.mount_store("bank", StoreKind::Iavl)?;
+            store.load_latest_version()?;
+            for i in 0u32..40 {
+                for j in 0..6 {
+                    let k = ((i * 7 + j * 5) % 23).to_be_bytes().to_vec();
+                    store
+                        .get_store_mut("acc")?
+                        .set(k.clone(), i.to_be_bytes().to_vec())?;
+                    if (i + j).is_multiple_of(3) {
+                        store.get_store_mut("bank")?.set(k, vec![1; 40])?;
+                    }
+                }
+                store.commit()?;
+            }
+            store.wait_for_pruning()?;
+            let batches = db
+                .deferred
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            assert!(batches.len() > 5, "background {background}");
+            let mut deleted = 0;
+            for keys in &batches {
+                assert!(
+                    keys.windows(2).all(|w| w[0] < w[1]),
+                    "background {background}: {keys:02x?}"
+                );
+                deleted += keys.len();
+            }
+            // Several versions, stores, orphan records and nodes per batch.
+            assert!(deleted > 20 * batches.len(), "{deleted}");
+        }
+        Ok(())
+    }
+
     /// Disk of a process that dies during its `crash_at`-th background
     /// prune: that prune's batch and every later write are lost.
     #[derive(Debug)]
@@ -2172,6 +2337,7 @@ mod tests {
             pruning,
             node_cache_size: 64,
             background_pruning,
+            ..StoreOptions::default()
         };
         let open = |db: Arc<dyn KvBackend>, background| -> Result<Store> {
             let mut store = Store::open(db, options(background));
@@ -2249,6 +2415,7 @@ mod tests {
                     },
                     node_cache_size: 64,
                     background_pruning,
+                    ..StoreOptions::default()
                 },
             );
             store.mount_store("acc", StoreKind::Iavl)?;

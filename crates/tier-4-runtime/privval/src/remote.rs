@@ -258,8 +258,22 @@ fn sign_raw(
 impl RemotePv {
     /// Listen for a signer at `tcp://host:port`, `host:port`, or `unix:///path`
     /// (on Unix). TCP uses SecretConnection with the node's transport key.
-    /// Waits for the signer to supply its consensus public key.
+    /// Waits for the signer to supply its consensus public key. Any TCP
+    /// signer that serves the same consensus key may reconnect, as in Go:
+    /// Horcrux makes a new SecretConnection key on every start.
     pub fn listen(address: &str, chain_id: &str, node_key: NodeKey) -> Result<Self> {
+        Self::listen_allowing(address, chain_id, node_key, Vec::new())
+    }
+
+    /// [`Self::listen`], but a TCP signer must also authenticate with one of
+    /// the `signers` SecretConnection public keys, on the first connection
+    /// and on every reconnect. Empty allows any key.
+    pub fn listen_allowing(
+        address: &str,
+        chain_id: &str,
+        node_key: NodeKey,
+        signers: Vec<[u8; 32]>,
+    ) -> Result<Self> {
         let (requests, incoming) = async_mpsc::unbounded_channel();
         let (raw_requests, raw_incoming) = async_mpsc::unbounded_channel();
         let (ready, started) = mpsc::sync_channel(1);
@@ -275,7 +289,7 @@ impl RemotePv {
                 match result {
                     Ok(runtime) => runtime.block_on(async {
                         tokio::select! {
-                            () = run(&address, &worker_chain, &node_key, Queues { consensus: incoming, raw: raw_incoming }, ready) => {},
+                            () = run(&address, &worker_chain, &node_key, &signers, Queues { consensus: incoming, raw: raw_incoming }, ready) => {},
                             _ = stopped => {},
                         }
                     }),
@@ -467,8 +481,22 @@ impl Listener {
         }
     }
 
-    async fn connect(&self, node_key: &NodeKey, chain_id: &str) -> Result<(Session, PubKey)> {
+    async fn connect(
+        &self,
+        node_key: &NodeKey,
+        chain_id: &str,
+        allowed: &[[u8; 32]],
+    ) -> Result<(Session, PubKey)> {
         let mut session = self.accept(node_key).await?;
+        if let Some(identity) = session.transport_identity()
+            && !allowed.is_empty()
+            && !allowed.contains(&identity)
+        {
+            return Err(Error::new(format!(
+                "remote signer SecretConnection key {} is not in the allowed signer keys",
+                hex::encode(identity)
+            )));
+        }
         let Sum::PubKeyResponse(response) = session
             .exchange(Sum::PubKeyRequest(wire::PubKeyRequest {
                 chain_id: chain_id.to_owned(),
@@ -527,6 +555,14 @@ enum Session {
 }
 
 impl Session {
+    fn transport_identity(&self) -> Option<[u8; 32]> {
+        match self {
+            Self::Tcp(connection) => Some(connection.remote_pubkey()),
+            #[cfg(unix)]
+            Self::Unix(..) => None,
+        }
+    }
+
     async fn exchange(&mut self, request: Sum) -> Result<Sum> {
         let data = wire::Message { sum: Some(request) }.encode_length_delimited_to_vec();
         let result = tokio::time::timeout(IO_TIMEOUT, async {
@@ -586,13 +622,14 @@ async fn run(
     address: &str,
     chain_id: &str,
     node_key: &NodeKey,
+    allowed: &[[u8; 32]],
     mut requests: Queues,
     ready: mpsc::SyncSender<Result<PubKey>>,
 ) {
     let start = tokio::time::timeout(STARTUP_TIMEOUT, async {
         let listener = Listener::bind(address).await.map_err(transport_error)?;
         tracing::info!(address, "waiting for remote validator signer");
-        let (session, pub_key) = listener.connect(node_key, chain_id).await?;
+        let (session, pub_key) = listener.connect(node_key, chain_id, allowed).await?;
         Ok((listener, session, pub_key))
     })
     .await
@@ -615,7 +652,7 @@ async fn run(
         }
         drop(session);
         session = tokio::select! {
-            next = reconnect(&listener, node_key, chain_id, &pub_key, address) => next,
+            next = reconnect(&listener, node_key, chain_id, allowed, &pub_key, address) => next,
             () = reject_while_disconnected(&mut requests) => return,
         };
     }
@@ -625,11 +662,12 @@ async fn reconnect(
     listener: &Listener,
     node_key: &NodeKey,
     chain_id: &str,
+    allowed: &[[u8; 32]],
     pub_key: &PubKey,
     address: &str,
 ) -> Session {
     loop {
-        match listener.connect(node_key, chain_id).await {
+        match listener.connect(node_key, chain_id, allowed).await {
             Ok((session, key)) if key == *pub_key => return session,
             Ok(_) => tracing::warn!(
                 address,
@@ -686,314 +724,6 @@ async fn serve(session: &mut Session, requests: &mut Queues) -> Result<()> {
         }
     }
 }
-
 #[cfg(all(test, unix))]
-mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
-    use std::path::PathBuf;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use p2p::secret_connection::Plain;
-    use tokio::io::AsyncWriteExt as _;
-
-    use super::*;
-    use crate::{FilePv, FilePvKey};
-
-    const CHAIN: &str = "test-chain";
-
-    /// How the fake signer treats requests.
-    #[derive(Clone, Copy)]
-    enum Mode {
-        /// Signs everything.
-        Normal,
-        /// Closes the connection on a `SignRawBytesRequest` (a signer
-        /// without raw-bytes support), then dials again.
-        HangUpOnRaw,
-        /// Answers votes after this delay.
-        SlowVotes(Duration),
-    }
-
-    #[derive(Default)]
-    struct Counters {
-        connections: AtomicUsize,
-        raw: AtomicUsize,
-    }
-
-    /// A socket signer over a Unix socket that signs with a [`FilePv`],
-    /// dials again after a disconnect (as tmkms and Horcrux do) and counts
-    /// its connections and the raw-bytes requests it received.
-    fn spawn_signer(socket: PathBuf, mode: Mode) -> (FilePvKey, Arc<Counters>) {
-        let key =
-            FilePvKey::from_priv_key(crypto::ed25519::private_key_from_seed(&[7; 32])).unwrap();
-        let mut signer = FilePv::new(key.clone(), None, None);
-        let counters = Arc::new(Counters::default());
-        let c = Arc::clone(&counters);
-        thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            rt.block_on(async move {
-                loop {
-                    let stream = loop {
-                        match tokio::net::UnixStream::connect(&socket).await {
-                            Ok(s) => break s,
-                            Err(_)
-                                if c.connections.load(Ordering::SeqCst) > 0 && !socket.exists() =>
-                            {
-                                return;
-                            }
-                            Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
-                        }
-                    };
-                    c.connections.fetch_add(1, Ordering::SeqCst);
-                    let (reader, mut writer) = stream.into_split();
-                    let mut reader = Plain(reader);
-                    loop {
-                        let Ok((bytes, _)) = read_delimited(&mut reader, 1 << 20).await else {
-                            break;
-                        };
-                        let request = wire::Message::decode(bytes.as_slice()).unwrap();
-                        let response = match request.sum.unwrap() {
-                            Sum::PubKeyRequest(_) => Sum::PubKeyResponse(wire::PubKeyResponse {
-                                pub_key: Some(signer.pub_key().unwrap().to_proto()),
-                                error: None,
-                            }),
-                            Sum::SignVoteRequest(req) => {
-                                if let Mode::SlowVotes(d) = mode {
-                                    tokio::time::sleep(d).await;
-                                }
-                                let mut vote = req.vote.unwrap();
-                                signer.sign_vote(&req.chain_id, &mut vote).unwrap();
-                                Sum::SignedVoteResponse(wire::SignedVoteResponse {
-                                    vote: Some(vote),
-                                    error: None,
-                                })
-                            }
-                            Sum::SignRawBytesRequest(req) => {
-                                c.raw.fetch_add(1, Ordering::SeqCst);
-                                if let Mode::HangUpOnRaw = mode {
-                                    break;
-                                }
-                                Sum::SignedRawBytesResponse(wire::SignedRawBytesResponse {
-                                    signature: signer
-                                        .sign_raw_bytes(
-                                            &req.chain_id,
-                                            &req.unique_id,
-                                            &req.raw_bytes,
-                                        )
-                                        .unwrap(),
-                                    error: None,
-                                })
-                            }
-                            Sum::PingRequest(_) => Sum::PingResponse(wire::PingResponse {}),
-                            other => panic!("unexpected request {other:?}"),
-                        };
-                        let msg = wire::Message {
-                            sum: Some(response),
-                        };
-                        if writer
-                            .write_all(&msg.encode_length_delimited_to_vec())
-                            .await
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                }
-            });
-        });
-        (key, counters)
-    }
-
-    fn listen(socket: &std::path::Path) -> RemotePv {
-        RemotePv::listen(
-            &format!("unix://{}", socket.display()),
-            CHAIN,
-            NodeKey::from_seed(&[1; 32]),
-        )
-        .unwrap()
-    }
-
-    fn prevote(height: i64) -> types::Vote {
-        types::Vote {
-            r#type: ctypes::vote::PREVOTE_TYPE,
-            height,
-            round: 0,
-            timestamp: Some(pbjson_types::Timestamp {
-                seconds: 1_700_000_000,
-                nanos: 0,
-            }),
-            validator_address: vec![0; 20],
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn raw_bytes_handle_shares_the_signer_connection() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("pv.sock");
-        let (key, counters) = spawn_signer(socket.clone(), Mode::Normal);
-        let mut pv = listen(&socket);
-        let handle = pv.raw_bytes_signer();
-        assert_eq!(handle.pub_key(), key.pub_key());
-
-        // Raw-bytes signing from other threads while consensus signs votes.
-        // Callers beyond the small raw queue get a quick "busy" error and
-        // retry here.
-        let workers: Vec<_> = (0..4u8)
-            .map(|i| {
-                let h = handle.clone();
-                thread::spawn(move || {
-                    for j in 0..5u8 {
-                        let msg = [i, j];
-                        let sig = loop {
-                            match h.sign_raw_bytes(CHAIN, "fibre", &msg) {
-                                Ok(sig) => break sig,
-                                Err(e) if e.0.contains("busy") => {
-                                    thread::sleep(Duration::from_millis(1));
-                                }
-                                Err(e) => panic!("{e}"),
-                            }
-                        };
-                        let sb = raw_bytes_message_sign_bytes(CHAIN, "fibre", &msg).unwrap();
-                        assert!(h.pub_key().verify_signature(&sb, &sig));
-                    }
-                })
-            })
-            .collect();
-        for height in 1..=5 {
-            let mut vote = prevote(height);
-            pv.sign_vote(CHAIN, &mut vote).unwrap();
-            assert_eq!(vote.signature.len(), 64);
-        }
-        for w in workers {
-            w.join().unwrap();
-        }
-        assert_eq!(counters.raw.load(Ordering::SeqCst), 20);
-        assert_eq!(counters.connections.load(Ordering::SeqCst), 1);
-        assert_eq!(handle.disabled(), None);
-
-        assert_eq!(
-            handle
-                .sign_raw_bytes("other-chain", "fibre", b"x")
-                .unwrap_err()
-                .0,
-            "remote signer chain ID mismatch: expected \"test-chain\", got \"other-chain\""
-        );
-
-        drop(pv);
-        assert_eq!(
-            handle.sign_raw_bytes(CHAIN, "fibre", b"x").unwrap_err().0,
-            "remote signer worker stopped"
-        );
-    }
-
-    /// A signer that drops the connection on `SignRawBytes` costs exactly
-    /// one reconnect: the raw path is then disabled for good, and votes
-    /// keep signing.
-    #[test]
-    fn a_raw_request_that_costs_the_connection_disables_the_raw_path() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("pv.sock");
-        let (_, counters) = spawn_signer(socket.clone(), Mode::HangUpOnRaw);
-        let mut pv = listen(&socket);
-        let handle = pv.raw_bytes_signer();
-
-        let err = handle.sign_raw_bytes(CHAIN, "fibre", b"cert").unwrap_err();
-        assert!(err.0.starts_with("remote signer connection"), "{err}");
-        let reason = handle.disabled().expect("raw path disabled");
-        assert!(reason.contains("SignRawBytes"), "{reason}");
-
-        // Consensus recovers after the one reconnect.
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        let mut height = 1;
-        loop {
-            let mut vote = prevote(height);
-            match pv.sign_vote(CHAIN, &mut vote) {
-                Ok(()) => break,
-                Err(_) if std::time::Instant::now() < deadline => {
-                    height += 1;
-                    thread::sleep(Duration::from_millis(20));
-                }
-                Err(e) => panic!("{e}"),
-            }
-        }
-
-        // Later raw requests fail at once without reaching the signer.
-        for _ in 0..5 {
-            let err = handle.sign_raw_bytes(CHAIN, "fibre", b"again").unwrap_err();
-            assert!(err.0.contains("disabled"), "{err}");
-        }
-        for h in height + 1..height + 4 {
-            pv.sign_vote(CHAIN, &mut prevote(h)).unwrap();
-        }
-        assert_eq!(counters.raw.load(Ordering::SeqCst), 1);
-        assert_eq!(counters.connections.load(Ordering::SeqCst), 2);
-    }
-
-    /// With both queues non-empty the consensus request goes first.
-    #[test]
-    fn consensus_requests_are_served_before_raw_requests() {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let (consensus_tx, consensus) = async_mpsc::unbounded_channel();
-        let (raw_tx, raw) = async_mpsc::unbounded_channel();
-        let mut queues = Queues { consensus, raw };
-        let request = |message| Request {
-            message,
-            reply: mpsc::sync_channel(1).0,
-            deadline: None,
-            slot: None,
-        };
-        raw_tx
-            .send(request(Sum::PingRequest(wire::PingRequest {})))
-            .unwrap_or_else(|_| panic!("send"));
-        consensus_tx
-            .send(request(Sum::PubKeyRequest(wire::PubKeyRequest::default())))
-            .unwrap_or_else(|_| panic!("send"));
-        let first = rt.block_on(queues.next()).unwrap();
-        assert!(matches!(first.message, Sum::PubKeyRequest(_)));
-        let second = rt.block_on(queues.next()).unwrap();
-        assert!(matches!(second.message, Sum::PingRequest(_)));
-    }
-
-    /// A raw request that waited past its deadline behind a slow vote is
-    /// dropped without reaching the signer; callers beyond the raw queue
-    /// cap fail at once.
-    #[test]
-    fn stale_and_excess_raw_requests_are_not_sent() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("pv.sock");
-        let slow = RAW_DEADLINE + Duration::from_millis(500);
-        let (_, counters) = spawn_signer(socket.clone(), Mode::SlowVotes(slow));
-        let mut pv = listen(&socket);
-        let handle = pv.raw_bytes_signer();
-        let voter = thread::spawn(move || {
-            pv.sign_vote(CHAIN, &mut prevote(1)).unwrap();
-            pv
-        });
-        thread::sleep(Duration::from_millis(100));
-        let raw: Vec<_> = (0..RAW_QUEUE_CAP + 2)
-            .map(|i| {
-                let h = handle.clone();
-                let t =
-                    thread::spawn(move || h.sign_raw_bytes(CHAIN, "fibre", &[0]).unwrap_err().0);
-                if i < RAW_QUEUE_CAP {
-                    thread::sleep(Duration::from_millis(50));
-                }
-                t
-            })
-            .collect();
-        let errors: Vec<String> = raw.into_iter().map(|t| t.join().unwrap()).collect();
-        let _pv = voter.join().unwrap();
-        let expired = errors.iter().filter(|e| e.contains("expired")).count();
-        let busy = errors.iter().filter(|e| e.contains("busy")).count();
-        assert_eq!((expired, busy), (RAW_QUEUE_CAP, 2), "{errors:?}");
-        assert_eq!(counters.raw.load(Ordering::SeqCst), 0);
-        assert_eq!(handle.disabled(), None);
-    }
-}
+#[path = "remote_tests.rs"]
+mod tests;

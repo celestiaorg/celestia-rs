@@ -298,6 +298,13 @@ pub struct Stats {
     pub gov_executed: BTreeMap<String, u64>,
     /// Exact payload types explicitly required to execute through governance.
     pub gov_required: Vec<String>,
+    /// Payload types of Go proposals that passed but whose execution
+    /// failed (`proposal_failed`), counted by type URL.
+    pub gov_failed: BTreeMap<String, u64>,
+    /// Exact payload types required to fail in their handler after the
+    /// proposal passed (`DELIVER_GOV_FAIL_REQUIRE`): the error text is the
+    /// proposal's `failed_reason`, compared through the app hash.
+    pub gov_fail_required: Vec<String>,
     /// Substring required in a failed proposal's Go `proposal_log`.
     pub gov_failure_required: Option<String>,
     /// Payload type required on that exact tracked failed proposal.
@@ -2089,6 +2096,12 @@ impl Stats {
                 "incomplete DELIVER_GOV_REQUIRE coverage: no executed {required} proposal payload"
             );
         }
+        for required in &self.gov_fail_required {
+            anyhow::ensure!(
+                self.gov_failed.get(required).copied().unwrap_or(0) > 0,
+                "incomplete DELIVER_GOV_FAIL_REQUIRE coverage: no failed {required} proposal payload"
+            );
+        }
         if let Some(required) = &self.gov_failure_required {
             anyhow::ensure!(
                 self.gov_failure_matches > 0,
@@ -2527,6 +2540,20 @@ impl Stats {
         self.gov_required
             .iter()
             .any(|required| self.gov_executed.get(required).copied().unwrap_or(0) == 0)
+            || self
+                .gov_fail_required
+                .iter()
+                .any(|required| self.gov_failed.get(required).copied().unwrap_or(0) == 0)
+    }
+
+    /// Whether the required governance payload `url` still lacks its
+    /// outcome (a passed execution, or a failed one for
+    /// `DELIVER_GOV_FAIL_REQUIRE`).
+    fn gov_pending(&self, url: &str) -> bool {
+        (self.gov_required.iter().any(|r| r == url)
+            && self.gov_executed.get(url).copied().unwrap_or(0) == 0)
+            || (self.gov_fail_required.iter().any(|r| r == url)
+                && self.gov_failed.get(url).copied().unwrap_or(0) == 0)
     }
 
     fn hl_preupgrade_setup(&self, app_version: u64) -> bool {
@@ -2680,11 +2707,55 @@ fn finalized_script_proposal_id(
 
 fn gov_setup_ready(stats: &Stats, messages: &[Any]) -> bool {
     stats.gov_setup()
-        && stats.gov_required.iter().any(|required| {
-            stats.gov_executed.get(required).copied().unwrap_or(0) == 0
-                && (required != "/ibc.core.client.v1.MsgRecoverClient"
-                    || messages.iter().any(|message| &message.type_url == required))
-        })
+        && stats
+            .gov_required
+            .iter()
+            .chain(&stats.gov_fail_required)
+            .any(|required| {
+                stats.gov_pending(required)
+                    && (required != "/ibc.core.client.v1.MsgRecoverClient"
+                        || messages.iter().any(|message| &message.type_url == required))
+            })
+}
+
+/// Whether a governance requirement needs the IBC driver's recovery clients
+/// (a passed or a failed `MsgRecoverClient` proposal).
+fn recover_client_required(gov_required: &[String], gov_fail_required: &[String]) -> bool {
+    gov_required
+        .iter()
+        .chain(gov_fail_required)
+        .any(|url| url == "/ibc.core.client.v1.MsgRecoverClient")
+}
+
+/// The required governance payloads to submit this block, and the tracked
+/// proposals to deposit on and vote for. With only `DELIVER_GOV_REQUIRE`,
+/// one required type at a time: submit its message when it has no tracked
+/// proposal, otherwise keep voting on that proposal (the established seeds'
+/// traffic). With `DELIVER_GOV_FAIL_REQUIRE`, every pending type at once, so
+/// a run whose proposals take long to end still reaches each (#889).
+fn required_gov_schedule(
+    stats: &Stats,
+    messages: &[Any],
+    pending_for: impl Fn(&str) -> Vec<u64>,
+) -> (Vec<Any>, Vec<u64>) {
+    let mut types = BTreeSet::new();
+    let mut pending: Vec<&Any> = messages
+        .iter()
+        .filter(|msg| stats.gov_pending(&msg.type_url) && types.insert(msg.type_url.clone()))
+        .collect();
+    if stats.gov_fail_required.is_empty() {
+        pending.truncate(1);
+    }
+    let mut submits = Vec::new();
+    let mut ids = BTreeSet::new();
+    for msg in pending {
+        let tracked = pending_for(&msg.type_url);
+        if tracked.is_empty() {
+            submits.push(msg.clone());
+        }
+        ids.extend(tracked);
+    }
+    (submits, ids.into_iter().collect())
 }
 
 fn gov_requirements(value: Option<&str>, govpass: bool) -> anyhow::Result<Vec<String>> {
@@ -5102,6 +5173,7 @@ pub fn run(
                 && !ibc_on
                 && evidence_requirement.is_none()
                 && std::env::var_os("DELIVER_GOV_REQUIRE").is_none()
+                && std::env::var_os("DELIVER_GOV_FAIL_REQUIRE").is_none()
                 && std::env::var_os("DELIVER_GOV_ABSTAIN_REQUIRE").is_none()
                 && std::env::var_os("DELIVER_GOV_FAILURE_REQUIRE").is_none()
                 && std::env::var_os("DELIVER_GOV_FAILURE_TYPE_REQUIRE").is_none()
@@ -5134,6 +5206,7 @@ pub fn run(
                 && !ibc_on
                 && evidence_requirement.is_none()
                 && std::env::var_os("DELIVER_GOV_REQUIRE").is_none()
+                && std::env::var_os("DELIVER_GOV_FAIL_REQUIRE").is_none()
                 && std::env::var_os("DELIVER_GOV_ABSTAIN_REQUIRE").is_none()
                 && std::env::var_os("DELIVER_GOV_FAILURE_REQUIRE").is_none()
                 && std::env::var_os("DELIVER_GOV_FAILURE_TYPE_REQUIRE").is_none()
@@ -5548,21 +5621,26 @@ pub fn run(
         })
         .transpose()?;
     let gov_required = gov_requirements(required.as_deref(), govpass)?;
+    let fail_required = std::env::var_os("DELIVER_GOV_FAIL_REQUIRE")
+        .map(|v| {
+            v.into_string()
+                .map_err(|_| anyhow::anyhow!("DELIVER_GOV_FAIL_REQUIRE must be UTF-8"))
+        })
+        .transpose()?;
+    let gov_fail_required = gov_requirements(fail_required.as_deref(), govpass)?;
     let gov_abstain_required = std::env::var_os("DELIVER_GOV_ABSTAIN_REQUIRE").is_some();
     anyhow::ensure!(
         !gov_abstain_required || govpass,
         "DELIVER_GOV_ABSTAIN_REQUIRE requires DELIVER_GOVPASS"
     );
     anyhow::ensure!(
-        !gov_abstain_required || gov_required.is_empty(),
+        !gov_abstain_required || (gov_required.is_empty() && gov_fail_required.is_empty()),
         "DELIVER_GOV_ABSTAIN_REQUIRE cannot be combined with DELIVER_GOV_REQUIRE"
     );
-    let ibc_recover_client = gov_required
-        .iter()
-        .any(|url| url == "/ibc.core.client.v1.MsgRecoverClient");
+    let ibc_recover_client = recover_client_required(&gov_required, &gov_fail_required);
     anyhow::ensure!(
         !ibc_recover_client || ibc_on,
-        "DELIVER_GOV_REQUIRE=/ibc.core.client.v1.MsgRecoverClient requires DELIVER_IBC"
+        "DELIVER_GOV_REQUIRE / DELIVER_GOV_FAIL_REQUIRE=/ibc.core.client.v1.MsgRecoverClient requires DELIVER_IBC"
     );
     anyhow::ensure!(
         !ibc_frozen_client_required || !ibc_recover_client,
@@ -5696,7 +5774,8 @@ pub fn run(
         );
     }
     anyhow::ensure!(
-        gov_required.is_empty() || std::env::var("DELIVER_UPGRADE").is_err(),
+        (gov_required.is_empty() && gov_fail_required.is_empty())
+            || std::env::var("DELIVER_UPGRADE").is_err(),
         "DELIVER_GOV_REQUIRE cannot be combined with DELIVER_UPGRADE: the controlled phase would skip early upgrade fixtures"
     );
     let data = std::fs::read(devnet_conformance::scenario_dir(scenario).join("abci.rec"))?;
@@ -5730,7 +5809,7 @@ pub fn run(
         addr: addr.to_owned(),
         conns: BTreeMap::new(),
     };
-    let mut rust_app = app::App::new();
+    let mut rust_app = crate::rust_app()?;
     if upgrade_halt_required || upgrade_skip_required || upgrade_restart_required {
         let rust_home = std::env::var_os("DELIVER_UPGRADE_RUST_HOME")
             .context("upgrade halt/skip/restart fixture needs DELIVER_UPGRADE_RUST_HOME")?;
@@ -5765,6 +5844,7 @@ pub fn run(
     let mut rust = trace::Traced::new(rust_app)?;
     let mut stats = Stats {
         gov_required,
+        gov_fail_required,
         gov_failure_required,
         gov_failure_type_required,
         gov_abstain_required: gov_abstain_required.then_some(()),
@@ -5884,8 +5964,10 @@ pub fn run(
             continue;
         }
         if let Some(request::Value::InitChain(ic)) = &mut req.value {
-            let (patched, a) =
-                patch_app_state(&ic.app_state_bytes, !stats.gov_required.is_empty())?;
+            let (patched, a) = patch_app_state(
+                &ic.app_state_bytes,
+                !stats.gov_required.is_empty() || !stats.gov_fail_required.is_empty(),
+            )?;
             ic.app_state_bytes = patched;
             if evidence_requirement == Some(EvidenceRequirement::Stale) {
                 let evidence = ic
@@ -6409,21 +6491,11 @@ pub fn run(
             ));
         }
         let gov_setup = !hl_background_setup && gov_setup_ready(&stats, &gn.gov_msgs);
-        let required_gov_type = if gov_setup {
-            gn.gov_msgs
-                .iter()
-                .find(|msg| {
-                    stats.gov_required.contains(&msg.type_url)
-                        && stats.gov_executed.get(&msg.type_url).copied().unwrap_or(0) == 0
-                })
-                .map(|msg| msg.type_url.clone())
+        let (required_gov_submits, required_gov_ids) = if gov_setup {
+            required_gov_schedule(&stats, &gn.gov_msgs, |url| gov_coverage.pending_for(url))
         } else {
-            None
+            (Vec::new(), Vec::new())
         };
-        let required_gov_ids = required_gov_type
-            .as_deref()
-            .map(|required| gov_coverage.pending_for(required))
-            .unwrap_or_default();
         scripted |= gov_setup;
         // A signed Hyperlane sequence needs its dedicated account's committed
         // sequence. Before both incoming paths succeed at v9, keep unrelated
@@ -6863,7 +6935,12 @@ pub fn run(
                 if !vals.is_empty() {
                     govpass_delegated = true;
                     if !governed_fixture_required {
-                        gn.gov_msgs = authority_msgs(&mut rust, &gn.accts[0].acc);
+                        gn.gov_msgs = authority_msgs(
+                            &mut rust,
+                            &gn.accts[0].acc,
+                            &gn.accts[0].val,
+                            gn.app_version,
+                        );
                     }
                     if !govpass_validators_created {
                         for i in (0..ACCOUNTS - 1).filter(|&i| !hl_account_setup || i != HL_ACCT) {
@@ -6993,21 +7070,14 @@ pub fn run(
             } else if !hl_background_setup && govpass && (gov_setup || b % 4 == 0) {
                 // Each authority message in turn, in a proposal of its own
                 // (the deposits and votes below pass it).
-                let msg = if gov_setup && required_gov_ids.is_empty() {
-                    gn.gov_msgs
-                        .iter()
-                        .find(|msg| required_gov_type.as_deref() == Some(msg.type_url.as_str()))
-                        .cloned()
-                } else if gov_setup {
-                    // Keep depositing and voting on the retained proposal
-                    // instead of submitting a competing copy every block.
-                    None
+                let msgs = if gov_setup {
+                    required_gov_submits.clone()
                 } else if gn.gov_msgs.is_empty() {
-                    None
+                    Vec::new()
                 } else {
-                    Some(gn.gov_msgs[(b / 4) % gn.gov_msgs.len()].clone())
+                    vec![gn.gov_msgs[(b / 4) % gn.gov_msgs.len()].clone()]
                 };
-                if let Some(msg) = msg {
+                for msg in msgs {
                     let submit = Any::pack(&celestia_proto::cosmos::gov::v1::MsgSubmitProposal {
                         messages: vec![msg],
                         initial_deposit: vec![Coin {
@@ -7969,6 +8039,7 @@ pub fn run(
         stats.gov_failure_matches += gov_coverage.completed(
             &g.events,
             &mut stats.gov_executed,
+            &mut stats.gov_failed,
             stats.gov_failure_type_required.as_deref(),
             stats.gov_failure_required.as_deref(),
         );
@@ -9522,7 +9593,12 @@ fn go_deterministic(msg: Any) -> Any {
 /// parameters to their current values (handlers and celestia's parameter
 /// filter run, the state stays usable), and a community pool spend of 1
 /// utia to `recipient`.
-fn authority_msgs(rust: &mut app::App, recipient: &str) -> Vec<Any> {
+fn authority_msgs(
+    rust: &mut app::App,
+    recipient: &str,
+    validator: &str,
+    app_version: u64,
+) -> Vec<Any> {
     use celestia_proto::celestia::{blob::v1 as blob, minfee::v1 as minfee};
     use celestia_proto::cosmos::{
         auth::v1beta1 as auth, bank::v1beta1 as bank, circuit::v1 as circuit,
@@ -9712,6 +9788,134 @@ fn authority_msgs(rust: &mut app::App, recipient: &str) -> Vec<Any> {
             amount: "1".into(),
         }],
     }));
+    out.extend(failing_authority_msgs(recipient, validator, app_version));
+    out
+}
+
+/// One gov-signed message per gov-routable handler that passes
+/// `ValidateBasic` (so the proposal is stored) and fails in the handler
+/// once the proposal passes. Its error text becomes the proposal's
+/// `failed_reason`, so `DELIVER_GOV_REQUIRE` can compare every handler's
+/// error text with Go's without depending on the seed (#886).
+fn failing_authority_msgs(recipient: &str, validator: &str, app_version: u64) -> Vec<Any> {
+    use celestia_proto::cosmos::{
+        authz::v1beta1 as authz, bank::v1beta1 as bank, feegrant::v1beta1 as feegrant,
+        gov::v1 as gov, staking::v1beta1 as staking,
+    };
+    use celestia_proto::ibc::applications::{
+        interchain_accounts::host::v1 as icahost, transfer::v1 as transfer,
+    };
+    use celestia_proto::ibc::core::{
+        channel::v1 as channel, client::v1 as client, commitment::v1 as commitment,
+        connection::v1 as connection,
+    };
+    use celestia_proto::ibc::lightclients::tendermint::v1 as tm;
+    let a = || GOV.to_owned();
+    let huge = || Coin {
+        denom: "utia".into(),
+        amount: "1000000000000000000000".into(),
+    };
+    let send = |from: String, to: String| bank::MsgSend {
+        from_address: from,
+        to_address: to,
+        amount: vec![huge()],
+    };
+    let mut out = vec![
+        // bank: insufficient funds.
+        Any::pack(&send(a(), recipient.to_owned())),
+    ];
+    // authz: no grant from `recipient` to the authority (prints the inner
+    // message, #813). From v10 the ante handler rejects a `MsgExec` inside
+    // `MsgSubmitProposal`, so the proposal cannot be submitted.
+    if app_version < 10 {
+        out.push(Any::pack(&authz::MsgExec {
+            grantee: a(),
+            msgs: vec![Any::pack(&send(recipient.to_owned(), a()))],
+        }));
+    }
+    out.extend([
+        // feegrant: no allowance to revoke.
+        Any::pack(&feegrant::MsgRevokeAllowance {
+            granter: a(),
+            grantee: recipient.to_owned(),
+        }),
+        // staking: insufficient funds to delegate.
+        Any::pack(&staking::MsgDelegate {
+            delegator_address: a(),
+            validator_address: validator.to_owned(),
+            amount: Some(huge()),
+        }),
+        // gov: no such proposal.
+        Any::pack(&gov::MsgCancelProposal {
+            proposal_id: 999_999,
+            proposer: a(),
+        }),
+        // 02-client: no such client to upgrade. (`MsgRecoverClient` is
+        // pushed with real clients when the IBC driver has them.)
+        Any::pack(&client::MsgUpgradeClient {
+            client_id: "07-tendermint-999".into(),
+            client_state: Some(Any::pack(&tm::ClientState::default())),
+            consensus_state: Some(Any::pack(&tm::ConsensusState::default())),
+            proof_upgrade_client: vec![1],
+            proof_upgrade_consensus_state: vec![1],
+            signer: a(),
+        }),
+        // 03-connection: no such client.
+        Any::pack(&connection::MsgConnectionOpenInit {
+            client_id: "07-tendermint-999".into(),
+            counterparty: Some(connection::Counterparty {
+                client_id: "07-tendermint-0".into(),
+                connection_id: String::new(),
+                prefix: Some(commitment::MerklePrefix {
+                    key_prefix: b"ibc".to_vec(),
+                }),
+            }),
+            version: None,
+            delay_period: 0,
+            signer: a(),
+        }),
+        // 04-channel: no such connection.
+        Any::pack(&channel::MsgChannelOpenInit {
+            port_id: "transfer".into(),
+            channel: Some(channel::Channel {
+                state: channel::State::Init as i32,
+                ordering: channel::Order::Unordered as i32,
+                counterparty: Some(channel::Counterparty {
+                    port_id: "transfer".into(),
+                    channel_id: String::new(),
+                }),
+                connection_hops: vec!["connection-999".into()],
+                version: "ics20-1".into(),
+                upgrade_sequence: 0,
+            }),
+            signer: a(),
+        }),
+        // transfer: no such channel.
+        Any::pack(&transfer::MsgTransfer {
+            source_port: "transfer".into(),
+            source_channel: "channel-999".into(),
+            token: Some(Coin {
+                denom: "utia".into(),
+                amount: "1".into(),
+            }),
+            sender: a(),
+            receiver: recipient.to_owned(),
+            timeout_height: Some(client::Height {
+                revision_number: 0,
+                revision_height: 1_000_000,
+            }),
+            timeout_timestamp: 0,
+            memo: String::new(),
+        }),
+        // ICA host: a path that is not module query safe.
+        Any::pack(&icahost::MsgModuleQuerySafe {
+            signer: a(),
+            requests: vec![icahost::QueryRequest {
+                path: "/cosmos.bank.v1beta1.Query/Balance".into(),
+                data: Vec::new(),
+            }],
+        }),
+    ]);
     out
 }
 
@@ -14121,7 +14325,7 @@ pub fn coverage() -> String {
                         e.2.insert(sc.clone());
                     }
                 }
-                proposals.completed(&g.events, &mut rec_gov, None, None);
+                proposals.completed(&g.events, &mut rec_gov, &mut BTreeMap::new(), None, None);
             }
         }
     }
@@ -15805,6 +16009,58 @@ mod tests {
         assert!(!stats.gov_setup());
         assert!(stats.require_gov_coverage().is_ok());
         assert!(Stats::default().require_gov_coverage().is_ok());
+    }
+
+    #[test]
+    fn required_failing_governance_payloads_need_a_failed_proposal() {
+        let send = "/cosmos.bank.v1beta1.MsgSend";
+        let mut stats = Stats {
+            gov_fail_required: vec![send.into()],
+            ..Stats::default()
+        };
+        assert!(stats.gov_setup());
+        assert!(stats.require_gov_coverage().is_err());
+        // A passed execution is not the required handler failure.
+        stats.gov_executed.insert(send.into(), 1);
+        assert!(stats.gov_setup());
+        assert!(stats.require_gov_coverage().is_err());
+        stats.gov_failed.insert(send.into(), 1);
+        assert!(!stats.gov_setup());
+        assert!(stats.require_gov_coverage().is_ok());
+    }
+
+    #[test]
+    fn failing_recover_client_requirement_enables_recovery_clients() {
+        let recover = vec!["/ibc.core.client.v1.MsgRecoverClient".to_owned()];
+        assert!(recover_client_required(&recover, &[]));
+        assert!(recover_client_required(&[], &recover));
+        assert!(!recover_client_required(&[], &[]));
+    }
+
+    #[test]
+    fn failing_requirements_schedule_every_pending_type_at_once() {
+        let any = |url: &str| Any {
+            type_url: url.into(),
+            value: Vec::new(),
+        };
+        let messages = [any("/a"), any("/b"), any("/b"), any("/c")];
+        let tracked = |url: &str| if url == "/b" { vec![7] } else { Vec::new() };
+        let fail = Stats {
+            gov_fail_required: vec!["/a".into(), "/b".into(), "/c".into()],
+            ..Stats::default()
+        };
+        let (submits, ids) = required_gov_schedule(&fail, &messages, tracked);
+        let urls: Vec<&str> = submits.iter().map(|m| m.type_url.as_str()).collect();
+        assert_eq!(urls, ["/a", "/c"]);
+        assert_eq!(ids, [7]);
+        // `DELIVER_GOV_REQUIRE` alone keeps one type at a time.
+        let pass = Stats {
+            gov_required: vec!["/b".into(), "/c".into()],
+            ..Stats::default()
+        };
+        let (submits, ids) = required_gov_schedule(&pass, &messages, tracked);
+        assert!(submits.is_empty());
+        assert_eq!(ids, [7]);
     }
 
     #[test]

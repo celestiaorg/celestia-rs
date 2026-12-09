@@ -128,14 +128,14 @@ impl CommitSig {
                 .validator_address
                 .as_ref()
                 .map_or_else(Vec::new, |address| address.to_vec()),
-            timestamp: self.timestamp,
+            timestamp: crate::canonical::go_time(self.timestamp),
             signature: self.signature.clone(),
         }
     }
 }
 
 fn is_go_zero_time(timestamp: &proto::google::Timestamp) -> bool {
-    timestamp.seconds == -62_135_596_800 && timestamp.nanos == 0
+    timestamp.seconds == crate::canonical::GO_ZERO_TIME_SECONDS && timestamp.nanos == 0
 }
 
 /// CometBFT commit.

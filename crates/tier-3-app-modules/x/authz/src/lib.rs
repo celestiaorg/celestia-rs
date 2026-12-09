@@ -407,10 +407,7 @@ pub fn handle_grant(
     auth.validate_basic()?;
     if x_auth::get_account(ctx, &grantee)?.is_none() {
         if x_bank::is_blocked(&grantee) {
-            return Err(sdkerr::unauthorized(format!(
-                "{} is not allowed to receive funds",
-                bech32(&grantee)
-            )));
+            return Err(blocked_grantee(&grantee));
         }
         let acc = x_auth::new_account_with_address(ctx, &grantee)?;
         x_auth::set_account(ctx, &acc)?;
@@ -557,9 +554,28 @@ pub fn init_genesis_json(ctx: &mut Context<'_>, genesis: &serde_json::Value) -> 
     init_genesis(ctx, &gs)
 }
 
+/// `MsgGrant`'s error for a blocked grantee without an account.
+fn blocked_grantee(grantee: &[u8]) -> SdkError {
+    sdkerr::unauthorized(format!(
+        "{} is not allowed to receive funds",
+        gostr::from_go_bytes(grantee)
+    ))
+}
+
 #[cfg(test)]
 mod empty_address_key_tests {
     use super::*;
+
+    /// Go's `MsgGrant` formats the grantee `[]byte` with `%s`: its raw
+    /// bytes, not bech32 (#898).
+    #[test]
+    fn blocked_grantee_error_prints_raw_address_bytes() {
+        let grantee = [0x93_u8, 0x35, 0x41, 0x45, 0xa1];
+        let log = blocked_grantee(&grantee).log;
+        let mut want = grantee.to_vec();
+        want.extend_from_slice(b" is not allowed to receive funds: unauthorized");
+        assert_eq!(gostr::to_go_bytes(&log).as_ref(), want.as_slice());
+    }
 
     /// `address.MustLengthPrefix` leaves an empty address as is: no length
     /// byte (mainnet block 1,111,065: `MsgExec` of a `MsgDelegate` with an

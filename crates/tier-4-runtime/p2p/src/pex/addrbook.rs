@@ -428,6 +428,27 @@ impl AddrBook {
         }
     }
 
+    /// Records an authenticated outbound dial without changing the bucket.
+    pub(crate) fn mark_connected(&self, addr: &NetAddress) {
+        let Some(id) = addr.id else { return };
+        let mut book = self.lock();
+        let Some(known) = book.addr_lookup.get(&id) else {
+            return;
+        };
+        if known.addr.dial_string() != addr.dial_string() {
+            // The address may have been replaced while this dial was in
+            // flight. Prefer the authenticated endpoint over an unverified one.
+            if !known.is_new() || known.last_success.is_some() {
+                return;
+            }
+            let source = known.src.clone();
+            Self::replace_address(&mut book, id, addr, &source);
+        }
+        if let Some(known) = book.addr_lookup.get_mut(&id) {
+            known.mark_good();
+        }
+    }
+
     /// `MarkAttempt`.
     pub fn mark_attempt(&self, addr: &NetAddress) {
         let Some(id) = addr.id else { return };
@@ -546,6 +567,13 @@ impl AddrBook {
     /// as [`Self::get_selection`].
     #[must_use]
     pub fn dial_selection(&self) -> Vec<NetAddress> {
+        let (mut preferred, exploratory) = self.dial_groups();
+        preferred.extend(exploratory);
+        preferred
+    }
+
+    /// Separates preferred peers from candidates whose range needs exploring.
+    pub(super) fn dial_groups(&self) -> (Vec<NetAddress>, Vec<NetAddress>) {
         let b = self.lock();
         let wanted = b.wanted_height;
         let mut first = Vec::new();
@@ -563,8 +591,7 @@ impl AddrBook {
         let mut rng = rand::rng();
         first.shuffle(&mut rng);
         rest.shuffle(&mut rng);
-        first.extend(rest);
-        first
+        (first, rest)
     }
 
     /// `GetSelectionWithBias`: a random selection biased toward new
@@ -1119,7 +1146,6 @@ mod tests {
     fn a_failing_address_is_replaced_by_a_new_one_for_the_same_peer() {
         let book = AddrBook::new(None, true);
         let src = addr(200, [8, 8, 8, 8]);
-        let id = NodeId([1; 20]);
         let first = addr(1, [1, 2, 3, 1]);
         let moved = addr(1, [1, 2, 3, 9]);
         book.add_address(&first, &src).unwrap();
@@ -1133,8 +1159,12 @@ mod tests {
         assert_eq!(book.size(), 1);
         let ka = book.known_addresses().pop().unwrap();
         assert_eq!(ka.attempts, 0);
-        // Worked once (old bucket): kept.
-        book.mark_good(&id);
+        // Worked once: kept even before promotion to an old bucket.
+        book.mark_connected(&moved);
+        let known = book.known_addresses().pop().unwrap();
+        assert!(known.is_new());
+        assert_eq!(known.attempts, 0);
+        assert!(known.last_success.is_some());
         book.mark_attempt(&moved);
         book.add_address(&first, &src).unwrap();
         assert_eq!(book.get_selection(), vec![moved]);
@@ -1158,6 +1188,10 @@ mod tests {
         assert_eq!(book.known_addresses().pop().unwrap().attempts, 0);
         book.add_address(&again, &src).unwrap();
         assert_eq!(book.get_selection(), vec![moved]);
+        // An in-flight dial that authenticates the original endpoint
+        // restores it in preference to an unverified replacement.
+        book.mark_connected(&first);
+        assert_eq!(book.get_selection(), vec![first]);
     }
 
     #[test]
@@ -1178,5 +1212,266 @@ mod tests {
         assert_eq!(other.size(), 5);
         assert!(other.is_good(&addr(0, [127, 0, 0, 1])));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A peer with a 4-byte number in its ID.
+    fn peer(n: u32, ip: [u8; 4]) -> NetAddress {
+        let mut id = [0u8; 20];
+        id[..4].copy_from_slice(&n.to_be_bytes());
+        id[19] = 1;
+        NetAddress::with_id(NodeId(id), std::net::IpAddr::from(ip), 26656)
+    }
+
+    fn buckets_in_use(book: &AddrBook) -> HashSet<usize> {
+        book.known_addresses()
+            .iter()
+            .flat_map(|ka| ka.buckets.clone())
+            .collect()
+    }
+
+    /// Each reason to refuse an address has its own error, and a refused
+    /// address does not enter the book.
+    #[test]
+    fn add_address_names_why_an_address_is_refused() {
+        let book = AddrBook::new(None, true);
+        let src = peer(1000, [8, 8, 8, 8]);
+        let private = peer(1, [1, 1, 1, 1]);
+        let ours = peer(2, [2, 2, 2, 2]);
+        let banned = peer(3, [3, 3, 3, 3]);
+        book.add_private_ids(&[private.id.unwrap()]);
+        book.add_our_address(&ours);
+        assert!(book.our_address(&ours));
+        book.add_address(&banned, &src).unwrap();
+        book.mark_bad(&banned, Duration::from_secs(3600), "test");
+        assert!(book.is_empty());
+
+        let no_id = NetAddress::new(std::net::IpAddr::from([4, 4, 4, 4]), 26656);
+        assert!(matches!(
+            book.add_address(&no_id, &src),
+            Err(AddrBookError::Invalid(_))
+        ));
+        assert_eq!(
+            book.add_address(&private, &src),
+            Err(AddrBookError::Private(private.to_string()))
+        );
+        // An address that a private peer told us about is not kept: it
+        // would show who that peer talks to.
+        assert_eq!(
+            book.add_address(&peer(5, [5, 5, 5, 5]), &private),
+            Err(AddrBookError::PrivateSrc(private.to_string()))
+        );
+        assert_eq!(
+            book.add_address(&ours, &src),
+            Err(AddrBookError::SelfAddr(ours.to_string()))
+        );
+        assert_eq!(
+            book.add_address(&banned, &src),
+            Err(AddrBookError::Banned(banned.to_string()))
+        );
+        for local in [[10, 0, 0, 1], [192, 168, 1, 1], [127, 0, 0, 1]] {
+            let a = peer(6, local);
+            assert_eq!(
+                book.add_address(&a, &src),
+                Err(AddrBookError::NonRoutable(a.to_string()))
+            );
+        }
+        assert!(book.is_empty());
+        assert!(book.need_more_addrs());
+
+        // A book that is not strict takes local addresses.
+        let lax = AddrBook::new(None, false);
+        lax.add_address(&peer(6, [10, 0, 0, 1]), &src).unwrap();
+        assert_eq!(lax.size(), 1);
+    }
+
+    /// A banned peer is out of the book and cannot be added again until
+    /// its ban ends. Then it comes back as a new, unproven address.
+    #[test]
+    fn a_ban_lasts_until_its_time_and_the_peer_returns_as_new() {
+        let book = AddrBook::new(None, true);
+        let src = peer(1000, [8, 8, 8, 8]);
+        let a = peer(1, [1, 2, 3, 4]);
+        let proven = peer(2, [1, 2, 3, 5]);
+        book.add_address(&a, &src).unwrap();
+        book.add_address(&proven, &src).unwrap();
+        book.mark_good(&proven.id.unwrap());
+        assert!(book.is_good(&proven));
+
+        for banned in [&a, &proven] {
+            book.mark_bad(banned, Duration::from_millis(150), "test");
+            assert!(book.is_banned(banned));
+            assert!(!book.has_address(banned));
+        }
+        assert!(book.get_selection().is_empty());
+        book.reinstate_bad_peers();
+        for banned in [&a, &proven] {
+            assert!(book.is_banned(banned), "the ban has not ended");
+            assert!(!book.has_address(banned));
+            assert!(matches!(
+                book.add_address(banned, &src),
+                Err(AddrBookError::Banned(_))
+            ));
+        }
+
+        std::thread::sleep(Duration::from_millis(200));
+        book.reinstate_bad_peers();
+        assert!(!book.is_banned(&a));
+        assert!(book.has_address(&a));
+        assert!(!book.is_good(&a));
+        // As in Go, a peer that was proven when it was banned is not put
+        // back (a proven entry cannot enter a new bucket): it is only
+        // forgotten, and must be learned and proven again.
+        assert!(!book.is_banned(&proven));
+        assert!(!book.has_address(&proven));
+        assert_eq!(book.size(), 1);
+        book.add_address(&proven, &src).unwrap();
+        assert!(book.has_address(&proven));
+        assert!(!book.is_good(&proven));
+
+        // A ban of an address that is not in the book does nothing.
+        let unknown = peer(3, [1, 2, 3, 6]);
+        book.mark_bad(&unknown, Duration::from_secs(3600), "test");
+        assert!(!book.is_banned(&unknown));
+        book.add_address(&unknown, &src).unwrap();
+    }
+
+    /// The defence against a peer that floods the book: the addresses one
+    /// source network gives land in at most 32 of the 256 new buckets,
+    /// and the proven addresses of one network in at most 4 of the 64 old
+    /// buckets. One network cannot take over the book.
+    #[test]
+    fn one_network_fills_a_bounded_share_of_the_buckets() {
+        let book = AddrBook::new(None, true);
+        let src = peer(100_000, [8, 8, 8, 8]);
+        // 3000 addresses in 3000 networks, one source.
+        let spread = |n: u32, first: u8| {
+            [
+                first + u8::try_from(n % 100).unwrap(),
+                u8::try_from(n / 100).unwrap(),
+                1,
+                1,
+            ]
+        };
+        for n in 0..3000u32 {
+            book.add_address(&peer(n, spread(n, 20)), &src).unwrap();
+        }
+        let used = buckets_in_use(&book);
+        assert!(
+            used.len() <= usize::try_from(NEW_BUCKETS_PER_GROUP).unwrap(),
+            "{} new buckets in use",
+            used.len()
+        );
+        assert!(used.len() > 16, "{} new buckets in use", used.len());
+        // More sources reach more buckets.
+        let wide = AddrBook::new(None, true);
+        for n in 0..3000u32 {
+            wide.add_address(&peer(n, spread(n, 20)), &peer(200_000 + n, spread(n, 130)))
+                .unwrap();
+        }
+        assert!(buckets_in_use(&wide).len() > 128);
+
+        // Proven addresses of one /16 network, each from its own source.
+        let prove = |book: &AddrBook, count: u32| {
+            for n in 0..count {
+                let host = [
+                    1,
+                    2,
+                    u8::try_from(n / 200).unwrap(),
+                    u8::try_from(n % 200).unwrap() + 1,
+                ];
+                let a = peer(n, host);
+                book.add_address(&a, &peer(300_000 + n, spread(n, 130)))
+                    .unwrap();
+                book.mark_good(&a.id.unwrap());
+            }
+            book.known_addresses()
+                .into_iter()
+                .filter(KnownAddress::is_old)
+                .collect::<Vec<KnownAddress>>()
+        };
+        let groups = usize::try_from(OLD_BUCKETS_PER_GROUP).unwrap();
+        // 60 addresses fit in one old bucket (64 entries), so none is
+        // moved back even if the book's random key maps every group of
+        // this network to the same bucket.
+        let old = prove(&AddrBook::new(None, true), 60);
+        assert_eq!(old.len(), 60);
+        let used: HashSet<usize> = old.iter().flat_map(|ka| ka.buckets.clone()).collect();
+        assert!(used.len() <= groups, "{} old buckets in use", used.len());
+        // A flood of proven addresses of one network keeps only what
+        // those few buckets hold.
+        let old = prove(&AddrBook::new(None, true), 1000);
+        let used: HashSet<usize> = old.iter().flat_map(|ka| ka.buckets.clone()).collect();
+        assert!(used.len() <= groups, "{} old buckets in use", used.len());
+        assert!(
+            old.len() <= groups * (OLD_BUCKET_SIZE + 1),
+            "{} proven addresses of one network",
+            old.len()
+        );
+    }
+
+    /// A full new bucket drops an address that keeps failing before it
+    /// drops a healthy one. Without a failing address the one with the
+    /// oldest attempt goes.
+    #[test]
+    fn a_full_new_bucket_expires_a_bad_address_first() {
+        let book = AddrBook::new(None, true);
+        let src = peer(100_000, [8, 8, 8, 8]);
+        // One address network and one source: one bucket.
+        let member = |n: u32| peer(n, [1, 2, u8::try_from(n).unwrap(), 1]);
+        for n in 0..=u32::try_from(NEW_BUCKET_SIZE).unwrap() {
+            book.add_address(&member(n), &src).unwrap();
+        }
+        assert_eq!(book.size(), NEW_BUCKET_SIZE + 1);
+        assert_eq!(buckets_in_use(&book).len(), 1);
+
+        let age = |n: u32, secs: u64, attempts: i32| {
+            let mut b = book.lock();
+            let ka = b.addr_lookup.get_mut(&member(n).id.unwrap()).unwrap();
+            ka.last_attempt = Some(SystemTime::now() - Duration::from_secs(secs));
+            ka.attempts = attempts;
+        };
+        // 7 was tried three times and never answered; 9 is only the
+        // oldest.
+        age(7, 120, NUM_RETRIES);
+        age(9, 3000, 0);
+        book.add_address(&member(100), &src).unwrap();
+        assert!(!book.has_address(&member(7)));
+        assert!(book.has_address(&member(9)));
+        assert!(book.has_address(&member(100)));
+        assert_eq!(book.size(), NEW_BUCKET_SIZE + 1);
+
+        book.add_address(&member(101), &src).unwrap();
+        assert!(!book.has_address(&member(9)));
+        assert!(book.has_address(&member(101)));
+        assert_eq!(book.size(), NEW_BUCKET_SIZE + 1);
+    }
+
+    #[test]
+    fn is_bad_follows_attempts_and_age() {
+        let now = SystemTime::now();
+        let ago = |secs: u64| Some(now - Duration::from_secs(secs));
+        let ka = |last_attempt, last_success, attempts| KnownAddress {
+            attempts,
+            last_attempt,
+            last_success,
+            ..KnownAddress::new(peer(1, [1, 2, 3, 4]), peer(2, [8, 8, 8, 8]))
+        };
+        let day = 86_400;
+        // Tried in the last minute: not judged yet.
+        assert!(!ka(ago(30), None, 50).is_bad());
+        // Not tried for a week.
+        assert!(ka(ago(8 * day), ago(8 * day), 0).is_bad());
+        assert!(!ka(ago(6 * day), ago(6 * day), 0).is_bad());
+        // Never answered, three tries.
+        assert!(ka(ago(120), None, NUM_RETRIES).is_bad());
+        assert!(!ka(ago(120), None, NUM_RETRIES - 1).is_bad());
+        // Answered long ago, ten failures since.
+        assert!(ka(ago(120), ago(8 * day), MAX_FAILURES).is_bad());
+        assert!(!ka(ago(120), ago(8 * day), MAX_FAILURES - 1).is_bad());
+        assert!(!ka(ago(120), ago(day), MAX_FAILURES).is_bad());
+        // A proven address is never bad.
+        let mut old = ka(ago(8 * day), None, 50);
+        old.bucket_type = BUCKET_TYPE_OLD;
+        assert!(!old.is_bad());
     }
 }

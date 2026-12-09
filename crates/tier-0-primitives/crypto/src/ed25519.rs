@@ -1,7 +1,7 @@
 //! `CometBFT` Ed25519 consensus signature helpers.
 
 use curve25519_dalek_ng::edwards::CompressedEdwardsY;
-use ed25519_consensus::{Signature, SigningKey, VerificationKey};
+use ed25519_consensus::{Signature, SigningKey, VerificationKey, VerificationKeyBytes};
 use hash::sha256;
 
 /// Size in bytes of a `CometBFT` Ed25519 private-key seed.
@@ -108,6 +108,32 @@ pub fn verify(public_key: &PublicKeyBytes, msg: &[u8], signature: &SignatureByte
     verification_key.verify(&signature, msg).is_ok()
 }
 
+/// Whether every `(public_key, msg, signature)` item verifies, checked as
+/// one batch: one multiscalar multiplication for all items instead of one
+/// double-base multiplication per item.
+///
+/// The answer is the one `items.all(verify)` gives. ZIP-215 defines single
+/// and batch verification so that they agree on every input, including
+/// small-order points and non-canonical encodings, and `CometBFT` verifies
+/// commits with the same kind of batch (`ed25519.BatchVerifier`). The
+/// batch equation uses fresh 128-bit random factors, so a batch with an
+/// invalid item passes with probability at most 2^-125. A `false` does not
+/// say which item is bad: check the items one by one with [`verify`].
+#[must_use]
+pub fn verify_all<'a>(
+    items: impl IntoIterator<Item = (&'a PublicKeyBytes, &'a [u8], &'a SignatureBytes)>,
+) -> bool {
+    let mut batch = ed25519_consensus::batch::Verifier::new();
+    for (public_key, msg, signature) in items {
+        batch.queue((
+            VerificationKeyBytes::from(*public_key),
+            Signature::from(*signature),
+            msg,
+        ));
+    }
+    batch.verify(rand::thread_rng()).is_ok()
+}
+
 /// Validate an Ed25519 key before granting it authority over a new identity.
 ///
 /// Signature verification intentionally retains CometBFT's ZIP-215 behavior
@@ -173,6 +199,119 @@ mod tests {
             Error::NonPrimeOrderAuthorityKey.to_string(),
             "ed25519 authority key is not in the prime-order subgroup"
         );
+    }
+
+    /// `n` valid `(key, message, signature)` items from distinct keys.
+    fn signed(n: u8) -> Vec<(PublicKeyBytes, Vec<u8>, SignatureBytes)> {
+        (0..n)
+            .map(|i| {
+                let private_key = private_key_from_seed(&[i; SEED_LENGTH]);
+                let msg = vec![i; usize::from(i) + 1];
+                let sig = sign(&private_key, &msg).unwrap();
+                (public_key_from_private_key(&private_key).unwrap(), msg, sig)
+            })
+            .collect()
+    }
+
+    fn all(items: &[(PublicKeyBytes, Vec<u8>, SignatureBytes)]) -> bool {
+        verify_all(items.iter().map(|(k, m, s)| (k, m.as_slice(), s)))
+    }
+
+    fn each(items: &[(PublicKeyBytes, Vec<u8>, SignatureBytes)]) -> bool {
+        items.iter().all(|(k, m, s)| verify(k, m, s))
+    }
+
+    #[test]
+    fn verify_all_accepts_valid_batches() {
+        for n in [0, 1, 2, 3, 8, 33, 100] {
+            let items = signed(n);
+            assert!(each(&items));
+            assert!(all(&items), "{n} valid signatures");
+        }
+    }
+
+    /// One bad item anywhere fails the batch: a changed message, a changed
+    /// signature (R or s), another key, a key off the curve.
+    #[test]
+    fn verify_all_rejects_a_batch_with_one_bad_item() {
+        let good = signed(20);
+        for at in 0..good.len() {
+            let mut other_msg = good.clone();
+            other_msg[at].1.push(0);
+            let mut other_r = good.clone();
+            other_r[at].2[0] ^= 1;
+            let mut other_s = good.clone();
+            other_s[at].2[32] ^= 1;
+            let mut other_key = good.clone();
+            other_key[at].0 = good[(at + 1) % good.len()].0;
+            let mut bad_key = good.clone();
+            bad_key[at].0 = [0xff; PUBLIC_KEY_LENGTH];
+            // `s` not below the group order.
+            let mut big_s = good.clone();
+            big_s[at].2[32..].copy_from_slice(&[0xff; 32]);
+            for (what, items) in [
+                ("message", other_msg),
+                ("R", other_r),
+                ("s", other_s),
+                ("key", other_key),
+                ("key off the curve", bad_key),
+                ("non-canonical s", big_s),
+            ] {
+                assert!(!each(&items), "{what} at {at}");
+                assert!(!all(&items), "{what} at {at}");
+            }
+        }
+    }
+
+    /// Several signatures by one key (the batch verifier merges their key
+    /// terms).
+    #[test]
+    fn verify_all_handles_repeated_keys() {
+        let private_key = private_key_from_seed(&[9; SEED_LENGTH]);
+        let key = public_key_from_private_key(&private_key).unwrap();
+        let mut items: Vec<_> = (0..10u8)
+            .map(|i| (key, vec![i], sign(&private_key, &[i]).unwrap()))
+            .collect();
+        items.extend(signed(5));
+        assert!(all(&items));
+        items[3].1 = vec![99];
+        assert!(!all(&items));
+    }
+
+    /// ZIP-215 edge cases: with a small-order key and a small-order `R`,
+    /// `s = 0` verifies for every message (`[8]R = [8][s]B - [8][k]A` is
+    /// `0 = 0`). The batch check must give the same answer as the single
+    /// check, alone and next to ordinary signatures.
+    #[test]
+    fn verify_all_agrees_with_verify_on_small_order_points() {
+        let torsion: Vec<[u8; 32]> = curve25519_dalek_ng::constants::EIGHT_TORSION
+            .iter()
+            .map(|p| p.compress().to_bytes())
+            .collect();
+        let ordinary = signed(6);
+        for a in &torsion {
+            for r in &torsion {
+                let mut sig = [0u8; SIGNATURE_LENGTH];
+                sig[..32].copy_from_slice(r);
+                let edge = (*a, b"any message".to_vec(), sig);
+                assert!(verify(&edge.0, &edge.1, &edge.2));
+                assert!(all(std::slice::from_ref(&edge)));
+                let mut mixed = ordinary.clone();
+                mixed.insert(3, edge.clone());
+                mixed.push(edge);
+                assert!(all(&mixed));
+                // A torsion `R` does not hide a wrong ordinary signature.
+                mixed[0].1.push(1);
+                assert!(!all(&mixed));
+            }
+        }
+        // A small-order `R` on an ordinary signature: invalid both ways.
+        for r in &torsion {
+            let mut items = ordinary.clone();
+            items[2].2[..32].copy_from_slice(r);
+            assert_eq!(all(&items), each(&items));
+            assert!(!all(&items));
+        }
     }
 
     #[test]

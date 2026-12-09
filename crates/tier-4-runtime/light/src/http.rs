@@ -11,6 +11,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::net::{TcpStream, ToSocketAddrs as _};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -29,6 +30,23 @@ use crate::provider::Provider;
 /// Default request timeout of the light provider (Go: 5s).
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RETRY_ATTEMPTS: u16 = 5;
+
+fn read_response(reader: impl std::io::Read, path: &str) -> std::io::Result<Vec<u8>> {
+    // A block can contain 128 MiB of transaction bytes before JSON/base64
+    // expansion. Header, status and validator responses need much less.
+    let limit = match path.split('?').next() {
+        Some("/block" | "/block_results") => 256 * 1024 * 1024,
+        _ => 16 * 1024 * 1024,
+    };
+    let mut response = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut response)?;
+    if response.len() as u64 > limit {
+        return Err(std::io::Error::other(format!(
+            "RPC response exceeds {limit} bytes"
+        )));
+    }
+    Ok(response)
+}
 
 /// An RPC failure: transport errors and JSON-RPC errors, with Go-like
 /// messages (`RPC error <code> - <message>: <data>`).
@@ -143,13 +161,29 @@ impl RpcClient {
     fn curl_once(&self, path: &str) -> Result<Vec<u8>, (Option<i32>, RpcError)> {
         let url = format!("https://{}{path}", self.host_port);
         let secs = self.timeout.as_secs().max(1).to_string();
-        let out = std::process::Command::new("curl")
+        let run_error = |e| (None, rpc_err(format!("post failed: run curl: {e}")));
+        let mut child = Command::new("curl")
             .args(["-sS", "--compressed", "--max-time", &secs])
             .args(["-H", "Accept: application/json", &url])
-            .output()
-            .map_err(|e| (None, rpc_err(format!("post failed: run curl: {e}"))))?;
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(run_error)?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| (None, rpc_err("post failed: missing curl stdout")))?;
+        let body = match read_response(stdout, path) {
+            Ok(body) => body,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err((None, rpc_err(format!("post failed: {url}: {error}"))));
+            }
+        };
+        let out = child.wait_with_output().map_err(run_error)?;
         if out.status.success() {
-            return Ok(out.stdout);
+            return Ok(body);
         }
         let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         let code = out.status.code();
@@ -218,8 +252,7 @@ impl RpcClient {
             self.host_port
         );
         s.write_all(req.as_bytes()).map_err(|e| io_err(&e))?;
-        let mut raw = Vec::new();
-        s.read_to_end(&mut raw).map_err(|e| io_err(&e))?;
+        let raw = read_response(s, path).map_err(|e| io_err(&e))?;
         http_body(&raw)
     }
 

@@ -63,6 +63,8 @@ struct Scan<'a> {
     s: &'a [u8],
     i: usize,
     depth: usize,
+    /// The scan failed because the input ended.
+    hit_end: bool,
 }
 
 impl Scan<'_> {
@@ -77,9 +79,25 @@ impl Scan<'_> {
     }
 
     fn next(&mut self) -> Result<u8, String> {
-        let c = self.peek().ok_or_else(|| UNEXPECTED_END.to_owned())?;
+        let Some(c) = self.peek() else {
+            self.hit_end = true;
+            return Err(UNEXPECTED_END.to_owned());
+        };
         self.i += 1;
         Ok(c)
+    }
+
+    /// The next byte inside a token (a literal, an escape, a number after
+    /// its sign, point or exponent mark). Go's `checkValid` ends its scan
+    /// by stepping one space (`scanner.eof`), and a space is an error in
+    /// those states, so the end of the input here is `invalid character
+    /// ' '` with the state's context, not [`UNEXPECTED_END`].
+    fn next_in(&mut self, ctx: &str) -> Result<u8, String> {
+        if self.peek().is_none() {
+            self.hit_end = true;
+            return Err(syntax(b' ', ctx));
+        }
+        self.next()
     }
 
     /// Scans one value with an explicit stack of open containers, failing
@@ -153,10 +171,11 @@ impl Scan<'_> {
     fn end_value(&mut self, ctx: Ctx) -> Result<Option<u8>, String> {
         self.skip_ws();
         let Some(c) = self.peek() else {
-            return match ctx {
-                Ctx::Top => Ok(None),
-                _ => Err(UNEXPECTED_END.into()),
-            };
+            if matches!(ctx, Ctx::Top) {
+                return Ok(None);
+            }
+            self.hit_end = true;
+            return Err(UNEXPECTED_END.into());
         };
         let want: &[u8] = match ctx {
             Ctx::Top => b"",
@@ -187,12 +206,12 @@ impl Scan<'_> {
             match c {
                 b'"' => return Ok(()),
                 b'\\' => {
-                    let e = self.next()?;
+                    let e = self.next_in("in string escape code")?;
                     match e {
                         b'b' | b'f' | b'n' | b'r' | b't' | b'\\' | b'/' | b'"' => {}
                         b'u' => {
                             for _ in 0..4 {
-                                let h = self.next()?;
+                                let h = self.next_in("in \\u hexadecimal character escape")?;
                                 if !h.is_ascii_hexdigit() {
                                     return Err(syntax(h, "in \\u hexadecimal character escape"));
                                 }
@@ -216,7 +235,7 @@ impl Scan<'_> {
     fn number(&mut self, first: u8) -> Result<(), String> {
         let mut c = first;
         if c == b'-' {
-            c = self.next()?;
+            c = self.next_in("in numeric literal")?;
             if !c.is_ascii_digit() {
                 return Err(syntax(c, "in numeric literal"));
             }
@@ -226,7 +245,7 @@ impl Scan<'_> {
         }
         if self.peek() == Some(b'.') {
             self.i += 1;
-            let d = self.next()?;
+            let d = self.next_in("after decimal point in numeric literal")?;
             if !d.is_ascii_digit() {
                 return Err(syntax(d, "after decimal point in numeric literal"));
             }
@@ -234,9 +253,9 @@ impl Scan<'_> {
         }
         if matches!(self.peek(), Some(b'e' | b'E')) {
             self.i += 1;
-            let mut d = self.next()?;
+            let mut d = self.next_in("in exponent of numeric literal")?;
             if d == b'+' || d == b'-' {
-                d = self.next()?;
+                d = self.next_in("in exponent of numeric literal")?;
             }
             if !d.is_ascii_digit() {
                 return Err(syntax(d, "in exponent of numeric literal"));
@@ -248,12 +267,15 @@ impl Scan<'_> {
 
     fn literal(&mut self, rest: &[u8], name: &str) -> Result<(), String> {
         for &want in rest {
+            // The context is text for the error only. Build it on the
+            // failure path, not for each character of a valid literal.
+            let ctx = || format!("in literal {name} (expecting {})", quote_char(want));
+            if self.peek().is_none() {
+                return self.next_in(&ctx()).map(|_| ());
+            }
             let c = self.next()?;
             if c != want {
-                return Err(syntax(
-                    c,
-                    &format!("in literal {name} (expecting {})", quote_char(want)),
-                ));
+                return Err(syntax(c, &ctx()));
             }
         }
         Ok(())
@@ -276,6 +298,7 @@ pub fn check_valid(b: &[u8]) -> Result<Scanned, String> {
         s: b,
         i: 0,
         depth: 0,
+        hit_end: false,
     };
     sc.skip_ws();
     let start = sc.i;
@@ -296,6 +319,7 @@ pub fn first_value(b: &[u8]) -> Result<Scanned, String> {
         s: b,
         i: 0,
         depth: 0,
+        hit_end: false,
     };
     sc.skip_ws();
     if sc.peek().is_none() {
@@ -307,7 +331,9 @@ pub fn first_value(b: &[u8]) -> Result<Scanned, String> {
             span: start..sc.i,
             depth: sc.depth,
         }),
-        Err(e) if e == UNEXPECTED_END => Err("unexpected EOF".into()),
+        // `json.Decoder` reports the end of the input whatever was cut
+        // short (`io.ErrUnexpectedEOF`).
+        Err(_) if sc.hit_end => Err("unexpected EOF".into()),
         Err(e) => Err(e),
     }
 }

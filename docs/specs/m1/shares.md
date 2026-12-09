@@ -516,12 +516,14 @@ stops on zero-length delimiter padding, and stops without error when the
 remaining bytes contain only a partial next unit.
 
 **REQ-21.** `parse_sparse_shares` skips padding shares, starts a new blob on
-sequence-start shares, preserves the signer for version-one blobs, appends
-continuation raw data to the previous blob, and trims each blob to its declared
-sequence length.
+sequence-start shares, preserves the signer for version-one and version-two
+blobs, appends continuation raw data to the previous blob, trims each blob to
+its declared sequence length, and then validates the blob. A version-two
+(fibre) blob therefore parses from its single share.
 
 **REQ-22.** `parse_sparse_shares` rejects a continuation share before any
-sequence-start share and rejects unsupported share versions.
+sequence-start share, a continuation share whose namespace differs from the
+namespace of its sequence start, and unsupported share versions.
 
 **REQ-23.** `get_share_range_for_namespace` assumes sorted shares, returns an
 empty range when the namespace is outside the first/last namespace or absent,

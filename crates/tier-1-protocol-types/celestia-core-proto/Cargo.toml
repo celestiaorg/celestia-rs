@@ -26,3 +26,7 @@ mldsa65-consensus = []
 [lib]
 # Generated code: proto comments are not Rust doctests.
 doctest = false
+
+[dev-dependencies]
+gostr = { path = "../../tier-0-primitives/gostr" }
+proptest = "1"

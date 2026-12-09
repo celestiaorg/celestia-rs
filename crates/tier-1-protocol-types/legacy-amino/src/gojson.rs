@@ -131,6 +131,18 @@ impl Scan<'_> {
         Ok(c)
     }
 
+    /// The next byte inside a token (a literal, an escape, a number after
+    /// its sign, point or exponent mark). Go's `checkValid` ends its scan
+    /// by stepping one space (`scanner.eof`), and a space is an error in
+    /// those states, so the end of the input here is `invalid character
+    /// ' '` with the state's context, not [`EOF`].
+    fn next_in(&mut self, ctx: &str) -> Result<u8, String> {
+        if self.peek().is_none() {
+            return Err(syntax(b' ', ctx));
+        }
+        self.next()
+    }
+
     /// Scans one value without recursion (an explicit stack of open
     /// containers), failing like Go's scanner at the 10 001st nested
     /// container (`exceeded max depth`). The recursive scanner overflowed
@@ -235,12 +247,12 @@ impl Scan<'_> {
             match c {
                 b'"' => return Ok(()),
                 b'\\' => {
-                    let e = self.next()?;
+                    let e = self.next_in("in string escape code")?;
                     match e {
                         b'b' | b'f' | b'n' | b'r' | b't' | b'\\' | b'/' | b'"' => {}
                         b'u' => {
                             for _ in 0..4 {
-                                let h = self.next()?;
+                                let h = self.next_in("in \\u hexadecimal character escape")?;
                                 if !h.is_ascii_hexdigit() {
                                     return Err(syntax(h, "in \\u hexadecimal character escape"));
                                 }
@@ -264,7 +276,7 @@ impl Scan<'_> {
     fn number(&mut self, first: u8) -> Result<(), String> {
         let mut c = first;
         if c == b'-' {
-            c = self.next()?;
+            c = self.next_in("in numeric literal")?;
             if !c.is_ascii_digit() {
                 return Err(syntax(c, "in numeric literal"));
             }
@@ -274,7 +286,7 @@ impl Scan<'_> {
         }
         if self.peek() == Some(b'.') {
             self.i += 1;
-            let d = self.next()?;
+            let d = self.next_in("after decimal point in numeric literal")?;
             if !d.is_ascii_digit() {
                 return Err(syntax(d, "after decimal point in numeric literal"));
             }
@@ -282,9 +294,9 @@ impl Scan<'_> {
         }
         if matches!(self.peek(), Some(b'e' | b'E')) {
             self.i += 1;
-            let mut d = self.next()?;
+            let mut d = self.next_in("in exponent of numeric literal")?;
             if d == b'+' || d == b'-' {
-                d = self.next()?;
+                d = self.next_in("in exponent of numeric literal")?;
             }
             if !d.is_ascii_digit() {
                 return Err(syntax(d, "in exponent of numeric literal"));
@@ -296,12 +308,15 @@ impl Scan<'_> {
 
     fn literal(&mut self, rest: &[u8], name: &str) -> Result<(), String> {
         for &want in rest {
+            // The context is text for the error only. Build it on the
+            // failure path, not for each character of a valid literal.
+            let ctx = || format!("in literal {name} (expecting {})", quote_char(want));
+            if self.peek().is_none() {
+                return self.next_in(&ctx()).map(|_| ());
+            }
             let c = self.next()?;
             if c != want {
-                return Err(syntax(
-                    c,
-                    &format!("in literal {name} (expecting {})", quote_char(want)),
-                ));
+                return Err(syntax(c, &ctx()));
             }
         }
         Ok(())
@@ -659,7 +674,12 @@ mod tests {
             check_valid(b"{\"a\":1 \"b\"}"),
             Err("invalid character '\"' after object key:value pair".into())
         );
-        assert_eq!(check_valid(b"tru"), Err(EOF.into()));
+        // Go steps a space at the end of the input: an error in a literal.
+        assert_eq!(
+            check_valid(b"tru"),
+            Err("invalid character ' ' in literal true (expecting 'e')".into())
+        );
+        assert_eq!(check_valid(b"[true"), Err(EOF.into()));
         assert_eq!(
             check_valid(b"trUe"),
             Err("invalid character 'U' in literal true (expecting 'u')".into())

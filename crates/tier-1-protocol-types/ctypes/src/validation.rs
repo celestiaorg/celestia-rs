@@ -12,6 +12,7 @@ use crate::block_id::BlockId;
 use crate::commit::{BLOCK_ID_FLAG_ABSENT, BLOCK_ID_FLAG_COMMIT, Commit, CommitSig};
 use crate::error::{Error, Result};
 use crate::gofmt::hex_upper;
+use crate::pubkey::PubKey;
 use crate::validator::Validator;
 use crate::validator_set::{ValidatorSet, safe_mul};
 
@@ -302,16 +303,42 @@ fn verify_commit_batch(
 
 /// The commit index of the first entry of `batch` (in batch order) whose
 /// signature does not verify, checked in parallel for large batches
-/// ([`crypto::parallel::first_failure`]: the sequential answer).
+/// ([`crypto::parallel::first_failure_batched`]: the sequential answer).
+/// Ed25519 signatures are first checked several at once
+/// ([`all_signatures_valid`]); a failed group is checked one signature at
+/// a time to find the first bad one.
 fn first_invalid_signature(
     commit: &Commit,
     batch: &[(usize, Validator, Vec<u8>)],
 ) -> Option<usize> {
-    crypto::parallel::first_failure(batch, |(idx, val, sign_bytes)| {
-        val.pub_key
-            .verify_signature(sign_bytes, &commit.signatures[*idx].signature)
-    })
+    crypto::parallel::first_failure_batched(
+        batch,
+        |(idx, val, sign_bytes)| {
+            val.pub_key
+                .verify_signature(sign_bytes, &commit.signatures[*idx].signature)
+        },
+        |part| all_signatures_valid(commit, part),
+    )
     .map(|i| batch[i].0)
+}
+
+/// Whether every entry of `part` has a valid Ed25519 signature, as one
+/// batch check ([`crypto::ed25519::verify_all`], which agrees with the
+/// single check). False also for a key of another type or a signature of
+/// the wrong length: the caller then checks each entry by itself.
+fn all_signatures_valid(commit: &Commit, part: &[(usize, Validator, Vec<u8>)]) -> bool {
+    let mut items = Vec::with_capacity(part.len());
+    for (idx, val, sign_bytes) in part {
+        let PubKey::Ed25519(public_key) = &val.pub_key else {
+            return false;
+        };
+        let Ok(signature) = <&[u8; 64]>::try_from(commit.signatures[*idx].signature.as_slice())
+        else {
+            return false;
+        };
+        items.push((public_key, sign_bytes.as_slice(), signature));
+    }
+    crypto::ed25519::verify_all(items)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -406,7 +433,6 @@ fn verify_basic_vals_and_commit(
 mod parallel_tests {
     use super::*;
     use crate::commit::CommitSig;
-    use crate::pubkey::PubKey;
     use crate::time::Time;
 
     /// A commit for `block_id` signed by `n` validators (seeded keys),

@@ -34,7 +34,7 @@ pub mod util;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use prost::Message;
+use prost::{Message, Name};
 use sdk::Context;
 
 pub use error::{Code, QResult, QueryError};
@@ -68,13 +68,13 @@ impl Router {
         path: &'static str,
         f: fn(&mut Context<'_>, Req) -> QResult<Resp>,
     ) where
-        Req: Message + Default + 'static,
+        Req: Message + Name + Default + 'static,
         Resp: Message + 'static,
     {
         self.routes.insert(
             path,
             Box::new(move |ctx, data| {
-                let req = Req::decode(data).map_err(|e| decode_error(&e))?;
+                let req = decode_request::<Req>(data)?;
                 Ok(f(ctx, req)?.encode_to_vec())
             }),
         );
@@ -112,6 +112,22 @@ pub fn decode_error(e: &prost::DecodeError) -> QueryError {
     QueryError::Decode(s)
 }
 
+/// A request's `Unmarshal`. When prost rejects the bytes, the error is the
+/// one gogoproto's generated `Unmarshal` returns for them (txdecode's port,
+/// with Go's texts): a gov proposal's ICA `MsgModuleQuerySafe` stores it as
+/// `failed_reason` (#902). Prost's description remains only for a type the
+/// port does not know or bytes it accepts.
+pub fn decode_request<Req: Message + Name + Default>(data: &[u8]) -> Result<Req, QueryError> {
+    Req::decode(data).map_err(
+        |e| match txdecode::gogo_unmarshal(&Req::full_name(), data) {
+            Err(go) if !go.starts_with("failed to retrieve the message of type") => {
+                QueryError::Decode(go)
+            }
+            _ => decode_error(&e),
+        },
+    )
+}
+
 /// The module query router (every service `RegisterServices` registers).
 pub fn router() -> &'static Router {
     static ROUTER: OnceLock<Router> = OnceLock::new();
@@ -134,4 +150,28 @@ pub fn router() -> &'static Router {
         staking::register(&mut r);
         r
     })
+}
+
+#[cfg(test)]
+mod decode_tests {
+    use super::*;
+
+    /// gogoproto's generated `Unmarshal` error text, not prost's: a passed
+    /// proposal's ICA `MsgModuleQuerySafe` stores it as `failed_reason`
+    /// (fuzz-exec `ibc-upgrades` seed 96073, #902).
+    #[test]
+    fn request_decode_errors_are_gogoproto_s() {
+        let hex = "2a5b178d66ef7014967feb5743ca13ec5fb8f567ca38277caef6151fe00f8b621653f12ec1d8f3d1ddd2\
+             6c32e54043a8fc1873c33362955743602373701ee301a882d96a5d26daab64a700b85e6f650856caad1e\
+             b29777008a06a274768ab9f3d9a67921";
+        let data: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        assert_eq!(data.len(), 100);
+        let err =
+            decode_request::<celestia_proto::cosmos::bank::v1beta1::QueryBalanceRequest>(&data)
+                .unwrap_err();
+        assert_eq!(err.to_string(), "unexpected EOF");
+    }
 }

@@ -13,6 +13,9 @@
 # through $DEVNET_BIN and $DEVNET_BIN/v9 by the differential CI build.
 # Environment: DELIVER_TYPES=<substr,...> narrows the synthesized message
 # types.
+# FUZZ_RUST_STORE=backend runs the Rust app on a storage-backed multi-store
+# (over an in-memory backend) with the latest-value cache in verify mode,
+# instead of the in-memory store. pp-diff.sh and exec-diff.sh read it too.
 # DELIVER_TYPE_REQUIRE=<exact-url,...> fails unless every listed top-level
 # message type has at least one successfully finalized Go transaction.
 # DELIVER_SCRIPT=<path> sends signed transactions from a fixed script before
@@ -23,6 +26,10 @@
 # DELIVER_GOV_FAILURE_REQUIRE=<substring> requires that a tracked proposal fail
 # with that Go log marker. DELIVER_GOV_FAILURE_TYPE_REQUIRE=<type-url> further
 # binds the match to a proposal carrying that exact payload type.
+# DELIVER_GOV_FAIL_REQUIRE=<exact-url,...> (with DELIVER_GOVPASS) requires a
+# passed proposal of each listed type whose handler failed (`proposal_failed`):
+# the generator submits one gov-signed message per gov-routable handler that
+# fails once executed, so its error text reaches state as `failed_reason`.
 # DELIVER_EVIDENCE_REQUIRE=stale|removed-validator|stake-lifecycle|zero-double-sign-slash sends exactly
 # one controlled begin-block misbehavior and fails unless that boundary reaches
 # FinalizeBlock. Stale evidence is supported on v9/v10; removed-validator is

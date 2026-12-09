@@ -41,45 +41,61 @@ pub fn parse_sparse_shares(shares: &[Share], supported_share_versions: &[u8]) ->
         return Ok(Vec::new());
     }
 
-    let mut sequences: Vec<(Blob, u32)> = Vec::new();
+    let mut sequences: Vec<Sequence> = Vec::new();
     for share in shares {
         share.supports_versions(supported_share_versions)?;
         if share.is_padding()? {
             continue;
         }
         if share.is_sequence_start()? {
-            let sequence_len = share.sequence_len()?.ok_or(Error::InvalidSequenceLen)?;
-            let version = share.version()?;
-            let signer = if version == crate::SHARE_VERSION_ONE {
-                share.signer()?
-            } else {
-                None
-            };
-            let blob = Blob::new_with_signer(
-                share.namespace()?,
-                share.raw_data()?.to_vec(),
-                version,
-                signer,
-            )?;
-            sequences.push((blob, sequence_len));
+            sequences.push(Sequence {
+                namespace: share.namespace()?,
+                share_version: share.version()?,
+                // Go `GetSigner`: share versions one and two carry a signer.
+                signer: share.signer()?,
+                declared_len: share.sequence_len()?.ok_or(Error::InvalidSequenceLen)?,
+                data: share.raw_data()?.to_vec(),
+            });
         } else {
-            let Some((blob, _)) = sequences.last_mut() else {
+            let Some(sequence) = sequences.last_mut() else {
                 return Err(Error::InvalidSparseShare);
             };
-            blob.data.extend_from_slice(share.raw_data()?);
+            // Go rejects a continuation share of another namespace: its
+            // bytes do not belong to this blob.
+            if share.namespace()? != sequence.namespace {
+                return Err(Error::InvalidSparseShare);
+            }
+            sequence.data.extend_from_slice(share.raw_data()?);
         }
     }
 
     let mut blobs = Vec::with_capacity(sequences.len());
-    for (mut blob, sequence_len) in sequences {
-        let sequence_len = sequence_len as usize;
-        if blob.data.len() < sequence_len {
+    for mut sequence in sequences {
+        let sequence_len = sequence.declared_len as usize;
+        if sequence.data.len() < sequence_len {
             return Err(Error::InvalidSequenceLen);
         }
-        blob.data.truncate(sequence_len);
-        blobs.push(blob);
+        sequence.data.truncate(sequence_len);
+        // As in Go, the blob is checked after the padding is trimmed: a
+        // fibre blob (share version two) must be exactly its 36 bytes.
+        blobs.push(Blob::new_with_signer(
+            sequence.namespace,
+            sequence.data,
+            sequence.share_version,
+            sequence.signer,
+        )?);
     }
     Ok(blobs)
+}
+
+/// One blob while its shares are collected (Go `sequence`).
+struct Sequence {
+    namespace: crate::Namespace,
+    share_version: u8,
+    signer: Option<[u8; crate::SIGNER_SIZE]>,
+    /// The data length the first share declares.
+    declared_len: u32,
+    data: Vec<u8>,
 }
 
 pub(crate) fn validate_share_versions(

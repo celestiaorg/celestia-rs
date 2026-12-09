@@ -9,6 +9,22 @@ use encoding::protobuf;
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
 
+/// Return the timestamp Go writes for `timestamp`.
+///
+/// The Go fields are `time.Time` values that are not nullable, so Go
+/// always writes the field. A value that is not set is Go's zero time
+/// (year 1), which is 62 135 596 800 seconds before the Unix epoch.
+#[must_use]
+pub fn go_time(timestamp: Option<proto::google::Timestamp>) -> Option<proto::google::Timestamp> {
+    Some(timestamp.unwrap_or(proto::google::Timestamp {
+        seconds: GO_ZERO_TIME_SECONDS,
+        nanos: 0,
+    }))
+}
+
+/// Unix seconds of Go's zero `time.Time`.
+pub const GO_ZERO_TIME_SECONDS: i64 = -62_135_596_800;
+
 /// Return CometBFT's canonical timestamp string.
 pub fn canonical_time(timestamp: &proto::google::Timestamp) -> Result<String> {
     if !(0..1_000_000_000).contains(&timestamp.nanos) {
@@ -31,7 +47,7 @@ pub fn vote_sign_bytes(chain_id: &str, vote: &Vote) -> Result<Vec<u8>> {
         height: vote.height,
         round: i64::from(vote.round),
         block_id: canonical_block_id(&vote.block_id),
-        timestamp: vote.timestamp,
+        timestamp: go_time(vote.timestamp),
         chain_id: chain_id.to_owned(),
     };
     Ok(protobuf::encode_length_delimited_to_vec(&canonical))
@@ -46,7 +62,7 @@ pub fn proposal_sign_bytes(chain_id: &str, proposal: &Proposal) -> Result<Vec<u8
         round: i64::from(proposal.round),
         pol_round: i64::from(proposal.pol_round),
         block_id: canonical_block_id(&proposal.block_id),
-        timestamp: proposal.timestamp,
+        timestamp: go_time(proposal.timestamp),
         chain_id: chain_id.to_owned(),
     };
     Ok(protobuf::encode_length_delimited_to_vec(&canonical))

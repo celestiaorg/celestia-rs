@@ -35,7 +35,7 @@ pub const AEAD_SIZE_OVERHEAD: usize = 16;
 pub const SEALED_FRAME_SIZE: usize = TOTAL_FRAME_SIZE + AEAD_SIZE_OVERHEAD;
 
 /// Max size of a handshake message (Go uses `1024*1024`).
-const HANDSHAKE_MAX_MSG: usize = 1024 * 1024;
+const HANDSHAKE_MAX_MSG: usize = 1024;
 
 const KEY_AND_CHALLENGE_GEN: &[u8] = b"TENDERMINT_SECRET_CONNECTION_KEY_AND_CHALLENGE_GEN";
 
@@ -260,7 +260,10 @@ impl<R: AsyncRead + Unpin + Send> SecretReader<R> {
         let mut sealed = [0u8; SEALED_FRAME_SIZE];
         self.inner.read_exact(&mut sealed).await?;
         let (frame, tag) = sealed.split_at_mut(TOTAL_FRAME_SIZE);
-        let nonce = self.nonce.next()?;
+        // Like Go, keep the receive nonce when a frame fails: every later
+        // frame then fails too, and a damaged frame cannot be skipped.
+        let mut advanced = NonceCounter(self.nonce.0);
+        let nonce = advanced.next()?;
         self.cipher
             .decrypt_in_place_detached(&nonce, &[], frame, Tag::from_slice(tag))
             .map_err(|_| {
@@ -269,6 +272,7 @@ impl<R: AsyncRead + Unpin + Send> SecretReader<R> {
                     "failed to decrypt SecretConnection",
                 )
             })?;
+        self.nonce = advanced;
         let len = u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]) as usize;
         if len > DATA_MAX_SIZE {
             return Err(io::Error::new(
@@ -528,93 +532,6 @@ fn derive_secrets(dh: &[u8; 32], loc_is_least: bool) -> io::Result<([u8; 32], [u
     let [a, b] = keys;
     Ok(if loc_is_least { (a, b) } else { (b, a) })
 }
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn remote_auth_rejects_weak_identity_before_zip215_verification() {
-        let mut identity = [0; 32];
-        identity[0] = 1;
-        let mut zip215_signature = [0; 64];
-        zip215_signature[0] = 1;
-        let challenge = [9; 32];
-        assert!(crypto::ed25519::verify(
-            &identity,
-            &challenge,
-            &zip215_signature
-        ));
-        assert!(matches!(
-            verify_remote_auth(&identity, &challenge, &zip215_signature),
-            Err(SecretConnectionError::InvalidRemoteAuthenticationKey(
-                crypto::ed25519::Error::SmallOrderAuthorityKey
-            ))
-        ));
-
-        let node_key = NodeKey::from_seed(&[7; 32]);
-        assert!(
-            verify_remote_auth(
-                &node_key.public_key(),
-                &challenge,
-                &node_key.sign(&challenge)
-            )
-            .is_ok()
-        );
-    }
-
-    #[tokio::test]
-    async fn handshake_roundtrip_and_data() {
-        let (a, b) = tokio::io::duplex(1 << 16);
-        let ka = NodeKey::from_seed(&[1; 32]);
-        let kb = NodeKey::from_seed(&[2; 32]);
-        let (ra, rb) = tokio::join!(
-            SecretConnection::handshake(a, &ka),
-            SecretConnection::handshake(b, &kb)
-        );
-        let (ra, rb) = (ra.unwrap(), rb.unwrap());
-        assert_eq!(ra.remote_id(), kb.id());
-        assert_eq!(rb.remote_id(), ka.id());
-        let (_, mut wa) = ra.into_split();
-        let (mut rdb, _) = rb.into_split();
-        let msg: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
-        wa.write_all_bytes(&msg).await.unwrap();
-        let mut got = vec![0u8; msg.len()];
-        rdb.read_exact_bytes(&mut got).await.unwrap();
-        assert_eq!(got, msg);
-    }
-
-    /// Low-order points (from the Go test suite's blacklist) are rejected.
-    #[tokio::test]
-    async fn rejects_low_order_points() {
-        let low_order: [[u8; 32]; 3] = [
-            [0; 32],
-            {
-                let mut p = [0; 32];
-                p[0] = 1;
-                p
-            },
-            hex::decode("e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800")
-                .unwrap()
-                .try_into()
-                .unwrap(),
-        ];
-        for point in low_order {
-            let (a, mut b) = tokio::io::duplex(1 << 16);
-            let k = NodeKey::from_seed(&[3; 32]);
-            let peer = async move {
-                b.write_all(&encode_delimited(&BytesValue {
-                    value: point.to_vec(),
-                }))
-                .await
-                .unwrap();
-                b
-            };
-            let (res, _b) = tokio::join!(SecretConnection::handshake(a, &k), peer);
-            assert!(matches!(
-                res,
-                Err(SecretConnectionError::SmallOrderRemotePubKey)
-            ));
-        }
-    }
-}
+#[path = "secret_connection_tests.rs"]
+mod tests;

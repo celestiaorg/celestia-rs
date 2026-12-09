@@ -115,9 +115,22 @@ fn to_serde(v: &gojson::Value) -> Result<Value, String> {
         Ok(match &v.kind {
             Kind::Null => Value::Null,
             Kind::Bool(b) => Value::Bool(*b),
-            Kind::Number(n) => serde_json::from_str::<serde_json::Number>(n)
-                .map(Value::Number)
-                .map_err(|e| e.to_string())?,
+            Kind::Number(n) => {
+                let number =
+                    serde_json::from_str::<serde_json::Number>(n).map_err(|e| e.to_string())?;
+                if number.is_f64() {
+                    // serde_json's default float parser can be one ULP
+                    // off. Go's `strconv.ParseFloat` is correctly rounded,
+                    // and so is Rust's.
+                    n.parse::<f64>()
+                        .ok()
+                        .and_then(serde_json::Number::from_f64)
+                        .map(Value::Number)
+                        .ok_or_else(|| "number out of range".to_owned())?
+                } else {
+                    Value::Number(number)
+                }
+            }
             // JSON unquoting returns ordinary UTF-8. Normalize immediately
             // into the lossless representation used for Go strings by the
             // rest of the application, including gostr's reserved scalars.
@@ -131,7 +144,8 @@ fn to_serde(v: &gojson::Value) -> Result<Value, String> {
             Kind::Object(members) => {
                 let mut m = serde_json::Map::new();
                 for (k, x) in members {
-                    m.insert(k.clone(), conv(x, depth + 1)?);
+                    // Keys are Go strings too (see `Kind::String`).
+                    m.insert(gostr::canonical(k).into_owned(), conv(x, depth + 1)?);
                 }
                 Value::Object(m)
             }
@@ -202,6 +216,38 @@ mod tests {
         assert_eq!(
             sort_json(br#"{"b":1,"a":{"d":"x","c":[true,null]}}"#).unwrap(),
             r#"{"a":{"c":[true,null],"d":"x"},"b":1}"#
+        );
+        // Go reads numbers with `strconv.ParseFloat` (correctly rounded):
+        // the nearest float64 of both literals is 777739888888888950784
+        // (found by the `ibc_msgs` fuzz target: sorting was not stable).
+        for literal in ["777739888888889000000", "777739888888888888888.77777"] {
+            assert_eq!(
+                sort_json(literal.as_bytes()).unwrap(),
+                "777739888888889000000",
+                "{literal}"
+            );
+        }
+        assert_eq!(
+            first_value(b"[777739888888889000000, 1e23, 18446744073709551616, 3]").unwrap(),
+            serde_json::json!([
+                777_739_888_888_888_950_784_f64,
+                1e23,
+                18_446_744_073_709_551_616_f64,
+                3
+            ])
+        );
+        assert!(sort_json(b"1e999").is_err());
+        // A char of gostr's reserved set (here U+10FFA6) is an ordinary
+        // char for Go, in an object key as in a string value: it is
+        // written as its UTF-8 (found by the `ibc_msgs` fuzz target).
+        let reserved = "{\"\u{10FFA6}\":\"\u{10FFA6}\"}";
+        let sorted = sort_json(reserved.as_bytes()).unwrap();
+        assert_eq!(gostr::to_go_bytes(&sorted), reserved.as_bytes());
+        // Invalid UTF-8 next to it decodes to U+FFFD.
+        let sorted = sort_json(b"{\"\xe9.\xf4\x8f\xbe\xa6\xff\":1}").unwrap();
+        assert_eq!(
+            gostr::to_go_bytes(&sorted),
+            "{\"\u{FFFD}.\u{10FFA6}\u{FFFD}\":1}".as_bytes()
         );
         assert_eq!(decode_base64_std("AQ=="), Some(vec![1]));
         assert_eq!(decode_base64_std("AQ"), None);

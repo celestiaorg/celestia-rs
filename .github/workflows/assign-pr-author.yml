@@ -1,7 +1,11 @@
 name: Assign PR author
 
+# `pull_request`, not `pull_request_target`: GitHub blocks
+# `pull_request_target` on public repositories by default. A pull request from
+# a branch of this repository gets a token that can write; a fork's token is
+# read-only, so the job skips forks.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened]
 
 permissions:
@@ -9,7 +13,9 @@ permissions:
 
 jobs:
   assign-author:
-    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    if: >-
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - name: Add the PR author as an assignee

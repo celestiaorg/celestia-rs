@@ -824,7 +824,7 @@ pub fn run(
         addr: addr.to_owned(),
         conns: BTreeMap::new(),
     };
-    let shared = std::sync::Arc::new(std::sync::Mutex::new(app::App::new()));
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(crate::rust_app()?));
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

@@ -413,17 +413,24 @@ fn node_open_files_limits(proc: &Path, own_pid: u32) -> Value {
         let Ok(cmdline) = std::fs::read(dir.join("cmdline")) else {
             continue;
         };
-        let args: Vec<String> = cmdline
-            .split(|&b| b == 0)
-            .filter(|a| !a.is_empty())
-            .map(|a| String::from_utf8_lossy(a).into_owned())
-            .collect();
-        let Some(program) = args.first() else {
+        let mut args = cmdline.split(|&b| b == 0);
+        let Some(program) = args.next().map(String::from_utf8_lossy) else {
             continue;
         };
-        if Path::new(program).file_name().and_then(|n| n.to_str()) != Some("celestia-rs") {
+        if Path::new(program.as_ref())
+            .file_name()
+            .and_then(|n| n.to_str())
+            != Some("celestia-rs")
+        {
             continue;
         }
+        let Some(command) = args.find_map(|arg| match arg {
+            b"start" => Some("celestia-rs start"),
+            b"follow" => Some("celestia-rs follow"),
+            _ => None,
+        }) else {
+            continue;
+        };
         let limit = std::fs::read_to_string(dir.join("limits"))
             .ok()
             .and_then(|l| {
@@ -435,8 +442,6 @@ fn node_open_files_limits(proc: &Path, own_pid: u32) -> Value {
                 soft.parse::<u64>()
                     .map_or_else(|_| json!(soft), |n| json!(n))
             });
-        // The node's flags help diagnosis; URL credentials are removed.
-        let command = redact_url_credentials(&args.join(" "));
         out.push(json!({
             "pid": pid,
             "command": command,
@@ -933,6 +938,10 @@ mod tests {
             ("101", "/usr/local/bin/celestia-rs\0start\0--home\0/x\0"),
             ("102", "celestia-rs\0debug-bundle\0"),
             ("103", "/usr/bin/other\0start\0"),
+            (
+                "104",
+                "celestia-rs\0keys\0import\0private-key-placeholder\0",
+            ),
         ] {
             let d = proc.path().join(pid);
             std::fs::create_dir(&d).unwrap();
@@ -945,7 +954,7 @@ mod tests {
             node_open_files_limits(proc.path(), 102),
             json!([{
                 "pid": 101,
-                "command": "/usr/local/bin/celestia-rs start --home /x",
+                "command": "celestia-rs start",
                 "open_files_soft_limit": 65536,
             }])
         );

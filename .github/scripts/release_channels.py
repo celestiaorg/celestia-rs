@@ -88,7 +88,7 @@ def check_channel(state, name):
 
 
 def check_tag(tag):
-    if not TAG.match(tag or ""):
+    if not isinstance(tag, str) or not TAG.fullmatch(tag):
         raise ValueError(f"invalid release tag: {tag}")
 
 
@@ -208,21 +208,72 @@ def pin(state, name, tag, now, policy, force=False):
     return [f"{name}: {current or '(none)'} -> {tag} ({note})"]
 
 
-def load(directory, policy):
+def check_state(state, names):
+    if not isinstance(state, dict) or set(state) != {"channels", "frozen", "yanked"}:
+        raise ValueError("invalid channel state")
+    channels = state["channels"]
+    if not isinstance(channels, dict) or channels.keys() - names:
+        raise ValueError("invalid or unknown channel in state")
+    frozen, yanked = state["frozen"], state["yanked"]
+    if not isinstance(frozen, list) or any(
+        not isinstance(name, str) or name not in names for name in frozen
+    ) or not isinstance(yanked, list):
+        raise ValueError("invalid frozen channels or yanked releases")
+    for tag in yanked:
+        check_tag(tag)
+    for channel in channels.values():
+        if not isinstance(channel, dict) or set(channel) != {"tag", "history"}:
+            raise ValueError("invalid channel entry")
+        if channel["tag"] is not None:
+            check_tag(channel["tag"])
+        history = channel["history"]
+        if not isinstance(history, list) or len(history) > HISTORY_LIMIT:
+            raise ValueError("invalid channel history")
+        for entry in history:
+            if (not isinstance(entry, dict) or set(entry) != {"tag", "at", "by"}
+                    or entry["by"] not in ("pin", "promote")
+                    or not isinstance(entry["at"], str)
+                    or parse_time(entry["at"]).utcoffset() is None):
+                raise ValueError("invalid channel history entry")
+            check_tag(entry["tag"])
+
+
+def state_paths(directory, names):
     path = directory / "channels.json"
+    pointers = directory / "channels"
+    if directory.is_symlink() or path.is_symlink() or pointers.is_symlink():
+        raise ValueError("symlinks are forbidden in channel state")
+    if path.exists() and not path.is_file():
+        raise ValueError("channels.json must be a regular file")
+    if pointers.exists():
+        if not pointers.is_dir():
+            raise ValueError("channels must be a directory")
+        for pointer in pointers.iterdir():
+            if pointer.name not in names or pointer.is_symlink() or not pointer.is_file():
+                raise ValueError("invalid file in channels directory")
+    return path, pointers
+
+
+def load(directory, policy):
+    names = {c["name"] for c in policy["channels"]}
+    path, _ = state_paths(directory, names)
     if path.exists():
         state = json.loads(path.read_text())
-        for c in policy["channels"]:
-            state["channels"].setdefault(c["name"], {"tag": None, "history": []})
+        check_state(state, names)
+        for name in names:
+            state["channels"].setdefault(name, {"tag": None, "history": []})
         return state
     return empty_state(policy)
 
 
-def save(directory, state):
-    (directory / "channels").mkdir(parents=True, exist_ok=True)
-    (directory / "channels.json").write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
+def save(directory, state, policy):
+    names = {c["name"] for c in policy["channels"]}
+    check_state(state, names)
+    path, pointers = state_paths(directory, names)
+    pointers.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
     for name, channel in state["channels"].items():
-        pointer = directory / "channels" / name
+        pointer = pointers / name
         if channel["tag"]:
             pointer.write_text(channel["tag"] + "\n")
         elif pointer.exists():
@@ -262,11 +313,10 @@ def main(argv):
             changes = globals()[a.cmd](state, a.tag)
         else:
             changes = pin(state, a.channel, a.tag, now, policy, force=a.force)
-    except ValueError as e:
+        save(a.dir, state, policy)
+    except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    a.dir.mkdir(parents=True, exist_ok=True)
-    save(a.dir, state)
     for change in changes:
         print(change)
     return 0

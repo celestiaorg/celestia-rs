@@ -1,0 +1,2 @@
+
+GET@/cosmos/params/v1beta1/params?key=MaxValidators&subspace=staking0

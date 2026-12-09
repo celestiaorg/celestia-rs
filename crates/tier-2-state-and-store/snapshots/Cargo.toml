@@ -22,4 +22,5 @@ tracing = "0.1"
 
 [dev-dependencies]
 kvdb = { path = "../kvdb" }
+proptest = "1"
 tempfile = "3"

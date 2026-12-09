@@ -43,7 +43,7 @@ use tokio_util::task::TaskTracker;
 use tonic::Status;
 use tonic::server::{Grpc, UnaryService};
 
-use crate::codec::{FibreCodec, Inbound, Outbound};
+use crate::codec::{FibreCodec, Inbound, MAX_DOWNLOAD_SHARD_REQUEST_SIZE, Outbound};
 use crate::config::{ServerConfig, Tuning};
 use crate::proto::{
     HealthCheckRequest, HealthCheckResponse, HealthListRequest, HealthListResponse,
@@ -56,6 +56,9 @@ use crate::tlsid::ServerCert;
 pub const FIBRE_SERVICE: &str = "celestia.fibre.v1.Fibre";
 /// The health service name.
 pub const HEALTH_SERVICE: &str = "grpc.health.v1.Health";
+
+/// Health requests contain at most a service name.
+const MAX_HEALTH_REQUEST_SIZE: usize = 1024;
 
 /// Transport settings derived from the configuration.
 #[derive(Debug, Clone, Copy)]
@@ -393,20 +396,11 @@ impl Drop for MemoryReservation {
     }
 }
 
-/// The in-flight upload memory budget. Reads the request up to its gRPC
-/// length prefix (the first 5 bytes, normally inside the first DATA frame)
-/// and reserves twice the declared length (tonic's receive buffer plus
-/// the decoded copy) before tonic buffers the message. The reservation is
-/// held until the handler finished. Without room, the call is refused at
-/// once with `ResourceExhausted`: waiting would keep the stream, and the
-/// peer's in-window data, while the client can retry or use the other
-/// validators. A declared length over the maximum message size is left to
-/// tonic, which refuses it with grpc-go's message.
-async fn admit_upload(
-    inner: &Inner,
-    max_message_size: usize,
+/// Reads the gRPC length prefix and returns a request that replays the
+/// frames already consumed.
+async fn request_prefix(
     req: Request<Incoming>,
-) -> Result<(Request<PrefixedBody>, Option<MemoryReservation>), Status> {
+) -> Result<(Request<PrefixedBody>, Option<usize>), Status> {
     use http_body_util::BodyExt as _;
     let (parts, mut body) = req.into_parts();
     let mut read = std::collections::VecDeque::new();
@@ -432,14 +426,34 @@ async fn admit_upload(
         }
     }
     let rest = (!ended).then_some(body);
-    let rebuilt = |read, rest| Request::from_parts(parts, PrefixedBody { read, rest });
-    if prefix.len() < 5 {
-        return Ok((rebuilt(read, rest), None));
-    }
-    let declared = u32::from_be_bytes([prefix[1], prefix[2], prefix[3], prefix[4]]) as usize;
-    if declared > max_message_size {
-        return Ok((rebuilt(read, rest), None));
-    }
+    let declared = prefix
+        .get(1..5)
+        .and_then(|bytes| bytes.try_into().ok())
+        .map(|bytes| u32::from_be_bytes(bytes) as usize);
+    Ok((
+        Request::from_parts(parts, PrefixedBody { read, rest }),
+        declared,
+    ))
+}
+
+/// The in-flight upload memory budget. Reads the request up to its gRPC
+/// length prefix (the first 5 bytes, normally inside the first DATA frame)
+/// and reserves twice the declared length (tonic's receive buffer plus
+/// the decoded copy) before tonic buffers the message. The reservation is
+/// held until the handler finished. Without room, the call is refused at
+/// once with `ResourceExhausted`: waiting would keep the stream, and the
+/// peer's in-window data, while the client can retry or use the other
+/// validators. A declared length over the maximum message size is left to
+/// tonic, which refuses it with grpc-go's message.
+async fn admit_upload(
+    inner: &Inner,
+    max_message_size: usize,
+    req: Request<Incoming>,
+) -> Result<(Request<PrefixedBody>, Option<MemoryReservation>), Status> {
+    let (req, declared) = request_prefix(req).await?;
+    let Some(declared) = declared.filter(|&len| len <= max_message_size) else {
+        return Ok((req, None));
+    };
     let bytes = 2 * declared;
     let permits = u32::try_from(bytes.max(1)).unwrap_or(u32::MAX);
     let Ok(permit) = Arc::clone(&inner.upload_memory).try_acquire_many_owned(permits) else {
@@ -457,7 +471,7 @@ async fn admit_upload(
     let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
     inner.metrics.add_upload_memory(bytes);
     Ok((
-        rebuilt(read, rest),
+        req,
         Some(MemoryReservation {
             _permit: permit,
             bytes,
@@ -514,14 +528,56 @@ impl<Req: Send + 'static, Resp: Send + 'static> UnaryService<Req> for Method<Req
 }
 
 impl Router {
-    fn grpc<Req: Inbound, Resp: Outbound>(&self, count_codec: bool) -> Grpc<FibreCodec<Resp, Req>> {
+    fn grpc<Req: Inbound, Resp: Outbound>(
+        &self,
+        count_codec: bool,
+        receive_limit: usize,
+    ) -> Grpc<FibreCodec<Resp, Req>> {
         Grpc::new(FibreCodec::new(
             self.inner.codec_limits,
             self.max_message_size,
             count_codec.then(|| Arc::clone(&self.inner.metrics)),
         ))
-        .max_decoding_message_size(self.max_message_size)
+        .max_decoding_message_size(self.max_message_size.min(receive_limit))
         .max_encoding_message_size(self.max_message_size)
+    }
+
+    async fn download(&self, req: Request<Incoming>) -> Response<tonic::body::BoxBody> {
+        let (req, declared) = match request_prefix(req).await {
+            Ok(prefixed) => prefixed,
+            Err(status) => return status.into_http(),
+        };
+        if let Some(len) = declared.filter(|&len| len <= self.max_message_size)
+            && let Err(err) = DownloadShardRequest::check_len(len)
+        {
+            return Status::internal(format!(
+                "grpc: error unmarshalling request: {}",
+                err.message
+            ))
+            .into_http();
+        }
+        let inner = Arc::clone(&self.inner);
+        let method = Method::<DownloadShardRequest, DownloadShardResponse> {
+            handler: Arc::new(move |r: tonic::Request<DownloadShardRequest>| {
+                let inner = Arc::clone(&inner);
+                Box::pin(async move {
+                    recovering(
+                        "/celestia.fibre.v1.Fibre/DownloadShard",
+                        inner.download_shard(r.into_inner()),
+                    )
+                    .await
+                })
+            }),
+        };
+        // The prefix check above keeps Go's error text for the first message.
+        // tonic also decodes any further messages of the call, so cap every
+        // message at the download request size before tonic buffers it.
+        self.grpc::<DownloadShardRequest, DownloadShardResponse>(
+            false,
+            MAX_DOWNLOAD_SHARD_REQUEST_SIZE,
+        )
+        .unary(method, req)
+        .await
     }
 
     async fn route(&self, req: Request<Incoming>) -> Response<axum::body::Body> {
@@ -552,28 +608,11 @@ impl Router {
                         })
                     }),
                 };
-                self.grpc::<UploadShardRequest, UploadShardResponse>(true)
+                self.grpc::<UploadShardRequest, UploadShardResponse>(true, self.max_message_size)
                     .unary(method, req)
                     .await
             }
-            "/celestia.fibre.v1.Fibre/DownloadShard" => {
-                let inner = Arc::clone(&self.inner);
-                let method = Method::<DownloadShardRequest, DownloadShardResponse> {
-                    handler: Arc::new(move |r: tonic::Request<DownloadShardRequest>| {
-                        let inner = Arc::clone(&inner);
-                        Box::pin(async move {
-                            recovering(
-                                "/celestia.fibre.v1.Fibre/DownloadShard",
-                                inner.download_shard(r.into_inner()),
-                            )
-                            .await
-                        })
-                    }),
-                };
-                self.grpc::<DownloadShardRequest, DownloadShardResponse>(false)
-                    .unary(method, req)
-                    .await
-            }
+            "/celestia.fibre.v1.Fibre/DownloadShard" => self.download(req).await,
             "/grpc.health.v1.Health/Check" => {
                 let inner = Arc::clone(&self.inner);
                 let method = Method::<HealthCheckRequest, HealthCheckResponse> {
@@ -585,7 +624,7 @@ impl Router {
                         Box::pin(async move { res })
                     }),
                 };
-                self.grpc::<HealthCheckRequest, HealthCheckResponse>(false)
+                self.grpc::<HealthCheckRequest, HealthCheckResponse>(false, MAX_HEALTH_REQUEST_SIZE)
                     .unary(method, req)
                     .await
             }
@@ -602,7 +641,7 @@ impl Router {
                         Box::pin(async move { Ok(HealthListResponse { statuses }) })
                     }),
                 };
-                self.grpc::<HealthListRequest, HealthListResponse>(false)
+                self.grpc::<HealthListRequest, HealthListResponse>(false, MAX_HEALTH_REQUEST_SIZE)
                     .unary(method, req)
                     .await
             }

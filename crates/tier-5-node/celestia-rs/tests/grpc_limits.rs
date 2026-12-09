@@ -9,8 +9,11 @@
     clippy::unwrap_used
 )]
 
+#[path = "support/ports.rs"]
+mod ports;
+
 use std::io::{Read as _, Write as _};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -131,16 +134,12 @@ async fn reflection_error(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn custom_app_limits_reach_module_and_block_api_and_core_capacity_recovers()
 -> anyhow::Result<()> {
-    let sockets: Vec<_> = (0..4)
-        .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
-        .collect();
-    let addrs: Vec<_> = sockets.iter().map(|s| s.local_addr().unwrap()).collect();
+    let addrs = ports::node_ports(4);
     let (rpc, app, core, p2p) = (addrs[0], addrs[1], addrs[2], addrs[3]);
     let dir = tempfile::tempdir()?;
     setup(dir.path(), rpc, app, core, p2p);
     let log_path = dir.path().join("node.log");
     let log = std::fs::File::create(&log_path)?;
-    drop(sockets);
     let mut node = Node(
         Command::new(env!("CARGO_BIN_EXE_celestia-rs"))
             .args(["--home", dir.path().to_str().unwrap(), "start"])

@@ -24,4 +24,5 @@ libc = "0.2"
 rocksdb = ["dep:rocksdb"]
 
 [dev-dependencies]
+proptest = "1"
 tempfile = "3"

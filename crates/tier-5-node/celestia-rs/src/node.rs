@@ -212,6 +212,9 @@ pub struct StartOptions {
     pub p2p: Option<crate::net::P2pOptions>,
     /// CometBFT `priv_validator_laddr`. Empty uses the local file signer.
     pub priv_validator_laddr: String,
+    /// SecretConnection public keys a TCP remote signer may use. Empty
+    /// allows any key that serves the validator's consensus key, as in Go.
+    pub priv_validator_signer_keys: Vec<[u8; 32]>,
     /// `block_sync`: catch up from peers before consensus (Go default).
     pub block_sync: bool,
     /// `[storage] discard_abci_responses`: retain only the last response.
@@ -263,6 +266,7 @@ impl StartOptions {
             mempool: mempool::MempoolConfig::celestia_app(),
             p2p: None,
             priv_validator_laddr: String::new(),
+            priv_validator_signer_keys: Vec::new(),
             block_sync: true,
             discard_abci_responses: false,
             state_sync: None,
@@ -411,10 +415,11 @@ type Signers = (
 
 fn validator_signer(opts: &StartOptions, chain_id: &str) -> anyhow::Result<Signers> {
     if !opts.priv_validator_laddr.is_empty() {
-        let signer = RemotePv::listen(
+        let signer = RemotePv::listen_allowing(
             &opts.priv_validator_laddr,
             chain_id,
             crate::net::node_key(&opts.home)?,
+            opts.priv_validator_signer_keys.clone(),
         )
         .with_context(|| format!("priv_validator_laddr {}", opts.priv_validator_laddr))?;
         let fibre = opts

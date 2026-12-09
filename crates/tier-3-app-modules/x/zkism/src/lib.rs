@@ -45,10 +45,10 @@ pub type HexAddress = [u8; 32];
 /// `util.DecodeHexAddress`.
 pub fn decode_hex_address(s: &str) -> Result<HexAddress> {
     let s = s.strip_prefix("0x").unwrap_or(s);
-    if s.len() != 64 {
+    if gostr::go_len(s) != 64 {
         return Err(undefined("invalid hex address length"));
     }
-    let b = hex::decode(s).map_err(|e| undefined(e.to_string()))?;
+    let b = x_hyperlane::util::go_hex_decode(s).map_err(undefined)?;
     <HexAddress>::try_from(b.as_slice()).map_err(|_| undefined("invalid hex address length"))
 }
 
@@ -114,7 +114,7 @@ pub fn init_genesis(ctx: &mut Context<'_>, gs: &GenesisState) -> Result<()> {
             )));
         }
         for msg in &m.messages {
-            let mid = hex::decode(msg.strip_prefix("0x").unwrap_or(msg))
+            let mid = x_hyperlane::util::go_hex_decode(msg.strip_prefix("0x").unwrap_or(msg))
                 .map_err(|e| undefined(format!("invalid message id {}: {e}", gostr::quote(msg))))?;
             set_message(ctx, internal_id(&id), &mid)?;
         }

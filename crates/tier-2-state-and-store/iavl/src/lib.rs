@@ -26,6 +26,7 @@ mod nodedb;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+pub use clock::{ClockCache, Touched};
 pub use error::{Error, Result};
 pub use export::{ExportNode, Exporter, Importer};
 pub use kvdb;
@@ -488,6 +489,25 @@ impl Tree {
                 .range(..=version)
                 .map(|(v, r)| (*v, r.clone()))
                 .collect(),
+            v019_first_nodes: false,
+        })
+    }
+
+    /// A detached read-only tree that holds only the requested version.
+    pub fn snapshot_at(&self, version: Version) -> Result<Tree> {
+        let root = self
+            .versions
+            .get(&version)
+            .ok_or(Error::VersionNotFound { version })?
+            .clone();
+        Ok(Tree {
+            ndb: self.ndb.clone(),
+            initial_version: self.initial_version,
+            version,
+            root: root.clone(),
+            dirty: false,
+            orphans: Vec::new(),
+            versions: BTreeMap::from([(version, root)]),
             v019_first_nodes: false,
         })
     }

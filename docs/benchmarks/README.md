@@ -16,7 +16,7 @@ See the [summary charts](https://celestiaorg.github.io/celestia-rs/#benchmarks) 
 
 ## Block sync from genesis
 
-- [Total time, December 2026](genesis-sync-time-2026-12.md) measures one node block-syncing mainnet from genesis over P2P, projects the time to the tip, and estimates hybrid sync (verified changesets) at about 2 days.
+- [Total time, December 2026](genesis-sync-time-2026-12.md) measures one node block-syncing mainnet from genesis to the tip over P2P (about 4 days) and estimates hybrid sync (verified changesets) at about 2 days.
 
 - [Block sync benchmark](sync-bench.md) syncs a fixed window of mainnet blocks over p2p through the whole sync path (download, verification, block saving, execution), with reproduction commands.
 
@@ -25,4 +25,5 @@ See the [summary charts](https://celestiaorg.github.io/celestia-rs/#benchmarks) 
 - [Replay and full-node benchmarks](replay-and-node-benchmarks.md) covers the Mac Mini M4 comparisons, Linux reruns, application-state disk usage, and proposal pipeline tuning. It includes [reproduction commands](replay-and-node-benchmarks.md#reproduce-mac-mini-or-any-machine).
 - [Memory and allocator benchmarks](memory.md) covers long-running memory soaks, RSS charts, and the mimalloc comparison.
 - [Block execution speed, November 2026](block-execution-2026-11.md) records the execution-speed changes at mainnet height ~560k: what merged, what was measured and dropped, the method, and open follow-ups.
+- [Block execution speed, December 2026](block-execution-2026-12.md) does the same at mainnet height 16.6M, with a ranked list of where the time goes now.
 - [Profiling runbook](profiling-runbook.md) gives the exact steps to profile one replay window from a restored checkpoint home.

@@ -14,7 +14,7 @@ is a safety mechanism. Do not remove these stops to improve uptime.
 | Signing and recovery invariants | Hard failure. No signature before durable state; refuse conflicting votes/proposals after restart; refuse missing/corrupt state. Test failed writes as well as successful restarts. | `privval` tests, consensus WAL tests, mixed-validator and double-sign devnets |
 | Uncovered lines, regions, and functions by crate/file | Worth tracking to locate gaps. Prefer tests of adversarial inputs and failure/recovery behavior. A workspace average can hide an untested signer; function/region counts are not branch coverage. | Nightly `coverage`: JSON, Markdown and annotated HTML artifacts |
 | Critical-file uncovered-line budgets | Worth gating after measuring a reproducible baseline. Counts cannot be improved merely by adding covered boilerplate. Any budget increase needs a reason in the PR; decreases should accompany meaningful tests. | PR `coverage-critical` and nightly `coverage`; `scripts/quality/coverage-budgets.json` |
-| Fuzz completion, executions, edges/features, throughput, peak RSS, corpus size | Worth tracking per target and build. Fail on crashes, timeout/OOM exits, or incomplete evidence. Use plateauing exploration to improve seeds and generators; do not optimize raw executions or corpus size as a product goal. | Ten nightly `cargo-fuzz` jobs: `metrics.json`, logs, toolchain, and corpora |
+| Fuzz completion, executions, edges/features, throughput, peak RSS, corpus size | Worth tracking per target and build. Fail on crashes, timeout/OOM exits, or incomplete evidence. Use plateauing exploration to improve seeds and generators; do not optimize raw executions or corpus size as a product goal. | The nightly `cargo-fuzz` job (a short run of each of the 39 targets): `metrics.json` and log for each target, `summary.md`, toolchain; long runs on demand (`docs/fuzz-coverage.md`) |
 | Protocol/scenario coverage | More useful than the number of fuzz targets. Track successful/rejected messages, authority execution, app versions, upgrades and adversarial consensus sequences. Distinguish unreachable messages from harness gaps. | `docs/fuzz-coverage.md`, `crates/fuzz-diff/coverage-table.py`, `saturation-report.py` |
 | Lint violations and dependency advisories | Existing strict Clippy and RustSec gates are useful maintainability/security controls. Fix causes; document justified exceptions. Do not replace well-tested dependencies merely to reduce a count. | PR `clippy` / `deny`, nightly `advisories`, `docs/security.md` |
 | Height/signing lag, signed share, app-hash agreement, restart/recovery time and resource use | Closest operational evidence for validator reliability. Interpret against network conditions, catch-up, version and hardware. Track unplanned incidents separately from required safety stops. | Existing operator monitoring and soak reports; `packaging/macos/monitoring/README.md` |
@@ -43,27 +43,64 @@ handwritten tier crate has no measured lines. Missing critical-file coverage,
 test failures, and reporting failures also fail the job. Stable instrumentation
 does not measure branches here; zero branch counters are not evidence of coverage.
 
-`coverage-critical` runs only `abci-server` and `privval` tests on PRs. Its report
+`coverage-critical` runs only the `abci-server`, `privval`, `p2p`, `nodestore` and
+`consensus` tests on PRs. Its report
 may also contain partially covered dependencies; compare those only with the same
 suite. JSON records the suite, revision and dirty-worktree status, and artifacts
 include `rustc -Vv`. Compare like toolchains, features, platform, exclusions and
 test selection. A toolchain change may require a reviewed budget recalibration.
 
-Initial budgets are **1 uncovered line in the frame codec** and **86 in the
-signer**. These are regression ceilings from measurement, not acceptable long-term
-targets. The new signer tests exercise failed atomic writes and fail-closed loading;
-they reduce its uncovered lines from 94 to 86 (424 executable lines, Rust 1.98.0).
-They do not simulate every storage failure or prove power-loss durability.
+Budgets are **1 uncovered line in the frame codec** and **12 in the signer**
+(`privval/src/lib.rs`: 435 of 447 executable lines covered, Rust 1.100.1). These
+are regression ceilings from measurement, not acceptable long-term targets. The
+signer tests exercise failed atomic writes, fail-closed loading of corrupt key
+and state files, and refusals after a restart; they reduced its uncovered lines
+from 89 to 12. The lines that stay uncovered include decode errors for sign
+bytes that the signer itself has just encoded, and the fallback for a state path
+without a parent directory. The tests do not simulate every storage failure or
+prove power-loss durability.
+
+The socket signer client (`privval/src/remote.rs`) has a budget of **12 uncovered
+lines** (466 of 478 executable lines covered, same toolchain). Its tests are in
+`remote_tests.rs`, so the budget covers implementation code only. They run fake
+signers that answer wrongly, late or not at all, and they reduced the uncovered
+lines from 119 to 12. What stays uncovered is logging arguments, failures to
+start the worker thread or its runtime, and shutdown races. The fake signers do
+not replace tests against tmkms and Horcrux.
+
+Eight more files have budgets. Each is a regression ceiling: the count of the
+fast gate on the revision that added it (Rust 1.100.1, three runs with the same
+result). The nightly workspace run executes more tests, so its counts are the
+same or lower.
+
+| File | Budget | Covered / total | An untested path here can |
+|---|---:|---:|---|
+| `p2p/src/secret_connection.rs` | 5 | 315 / 320 | accept a peer that did not prove its key, or a changed frame |
+| `p2p/src/transport.rs` | 19 | 172 / 191 | accept a peer under another node's ID, or hold a connection slot |
+| `p2p/src/key.rs` | 4 | 248 / 252 | change the node ID, or leave the node key readable |
+| `nodestore/src/handshake.rs` | 39 | 227 / 266 | start a node whose app and stores disagree |
+| `nodestore/src/genesis.rs` | 5 | 245 / 250 | start a node from a genesis file with a wrong chain ID, validator or param |
+| `nodestore/src/execution.rs` | 107 | 621 / 728 | accept an invalid block, or move the state after a failed block |
+| `consensus/src/wal.rs` | 51 | 640 / 691 | lose or misread what the node signed before a crash |
+| `consensus/src/types.rs` | 16 | 277 / 293 | pass an invalid peer message to the state machine |
+
+Only `key.rs` and `genesis.rs` have an inline test module in their count; the
+tests of the other six files are in separate files. Files whose counts depend on timing
+(`p2p/src/mconnection.rs`: 11 or 12 between runs; the gossip routines in
+`consensus/src/reactor.rs`) have no budget. The larger numbers are not targets:
+most of what stays uncovered in `execution.rs` and `wal.rs` is store and file
+error branches that need fault injection below the store.
 
 Reproduce the fast gate (Rust with `llvm-tools`, Python 3.11+):
 
 ```sh
 cargo install cargo-llvm-cov --version 0.9.1 --locked
 mkdir -p target/quality
-cargo llvm-cov --locked -p abci-server -p privval --json --output-path target/quality/llvm.json
+cargo llvm-cov --locked -p abci-server -p privval -p p2p -p nodestore -p consensus \
+  --json --output-path target/quality/llvm.json
 python3 scripts/quality/coverage.py target/quality/llvm.json \
   --policy scripts/quality/coverage-budgets.json --out target/quality \
-  --suite 'cargo llvm-cov --locked -p abci-server -p privval'
+  --suite 'cargo llvm-cov --locked -p abci-server -p privval -p p2p -p nodestore -p consensus'
 ```
 
 For the full report, use `cargo llvm-cov --workspace --all-features --locked`,
@@ -73,18 +110,36 @@ target/quality/html` produces the annotated source without rerunning tests.
 
 ## Fuzz evidence and cost
 
-Each target keeps the existing 600-second fuzzing budget and 60-minute job limit
-(which includes compilation), with a 2 GiB RSS limit and a 30-second per-input
-timeout. These are per-target limits: ten targets consume up to 100 minutes of
-fuzz execution per night, plus compilation. The workspace coverage job is capped
-at 90 minutes; the additional PR coverage job at 20 minutes. There is no paid
-coverage service or new live-mainnet CI dependency.
+The repository has a limited number of GitHub runner minutes, so the nightly
+workflow spends few of them on fuzzing. The nightly `cargo-fuzz` job is a smoke
+run: one job builds all 39 targets one time (all features in one build) and then
+runs each target for 60 seconds (`scripts/fuzz/run-all.sh`), as many at a time as
+the runner has cores, with a 2 GiB RSS limit and a 30-second per-input timeout.
+It shows that each target still builds, replays its seeds and its kept corpus
+without a failure, and fuzzes for a short time. A crash, a failed assertion, a
+timeout, an out-of-memory stop or a run that does not complete fails the job. On
+a 4-core machine the script took 16 minutes (6 minutes of build with a warm
+dependency cache, 10 minutes of fuzzing); the job limit is 90 minutes. Before
+2026-12-08 the workflow had one job of 600 seconds for each target: about 590
+runner-minutes for each night with 39 targets. A manual run of the workflow can
+set `fuzz_seconds` for a longer run.
+
+Long runs are not a nightly task. They are done on demand on a cloud VM, where
+all targets run in parallel for hours: `scripts/fuzz/cloud.sh` (about 5 USD for
+39 targets at 180 minutes each; suggested each week and before a release). The
+commands, the reading of the results and a prompt for a Claude session are in
+`scripts/fuzz/README.md`; `docs/fuzz-coverage.md` ("Long runs") has the policy.
+
+The workspace coverage job is capped at 90 minutes; the additional PR coverage
+job at 20 minutes. There is no paid coverage service or new live-mainnet CI
+dependency.
 
 Checked-in seeds are always supplied. Newly discovered inputs go to a separate
-cached corpus; successful runs save it under a new immutable cache key. Cache
-eviction can reset discovery, so the committed regression seeds remain the minimum
-reproducible corpus. All runs upload logs, metrics, corpus, and available crash
-artifacts for 30 days; failures do not overwrite the successful corpus cache.
+cached corpus (one cache for all targets); successful runs save it under a new
+immutable cache key. Cache eviction can reset discovery, so the committed
+regression seeds remain the minimum reproducible corpus. All runs upload the
+log and the metrics of each target and available crash inputs for 30 days;
+failures do not overwrite the successful corpus cache.
 The compiler and cargo-fuzz versions accompany each report. A missing final
 libFuzzer summary cannot become a successful zero-findings run.
 
@@ -156,7 +211,7 @@ bounded matrix does not complete the other F1 gates or the live observation.
 ## Reviewing progress
 
 GitHub job summaries give the current results; download `workspace-coverage`,
-`critical-coverage` or `cargo-fuzz-<target>` artifacts to compare revisions. JSON
+`critical-coverage` or `cargo-fuzz` artifacts to compare revisions. JSON
 uses `schema_version: 1`. Thirty-day retention supports short-term comparisons;
 archive artifacts alongside a release for longer history. This PR does not create
 a permanent metrics database or claim a live-mainnet reliability baseline.

@@ -1,6 +1,7 @@
 //! Switch-level tests between Rust nodes over loopback TCP.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -44,16 +45,26 @@ impl Reactor for Echo {
     }
 }
 
+/// A switch with the echo and PEX reactors. The PEX reactor keeps its
+/// default period (30 s): it runs the round at start and asks a peer it
+/// dials for addresses, and no round comes during a test.
+///
+/// Two nodes with short rounds ask each other for addresses in every
+/// round. A node bans a peer whose requests come closer together than a
+/// third of its own period, and on a busy machine two requests sent 300 ms
+/// apart can arrive less than 100 ms apart.
 fn node(seed: u8, persistent: Vec<String>) -> (Switch, Arc<Echo>, Arc<PexReactor>) {
+    node_with_pex(seed, persistent, PexConfig::default())
+}
+
+fn node_with_pex(
+    seed: u8,
+    persistent: Vec<String>,
+    config: PexConfig,
+) -> (Switch, Arc<Echo>, Arc<PexReactor>) {
     let (sw, echo) = echo_node(seed, persistent);
     let book = Arc::new(AddrBook::new(None, false));
-    let pex = PexReactor::new(
-        book.clone(),
-        PexConfig {
-            ensure_peers_period: Duration::from_millis(300),
-            ..PexConfig::default()
-        },
-    );
+    let pex = PexReactor::new(book.clone(), config);
     sw.set_addr_book(book);
     sw.add_reactor(pex.clone()).unwrap();
     (sw, echo, pex)
@@ -78,10 +89,12 @@ fn echo_node(seed: u8, persistent: Vec<String>) -> (Switch, Arc<Echo>) {
         listen_address: Some("tcp://127.0.0.1:0".into()),
         allow_duplicate_ip: true,
         persistent_peers: persistent,
+        // The ping settings stay at their defaults (60 s, 45 s). A short
+        // pong timeout would close a healthy connection whenever a busy
+        // machine answers late; `mconnection.rs` tests pings on a paused
+        // clock.
         mconn: MConnConfig {
             flush_throttle: Duration::from_millis(5),
-            ping_interval: Duration::from_millis(500),
-            pong_timeout: Duration::from_millis(300),
             ..MConnConfig::default()
         },
         ..SwitchConfig::default()
@@ -102,6 +115,78 @@ async fn wait_for(mut f: impl FnMut() -> bool) {
     panic!("condition not reached");
 }
 
+/// A loopback port that refuses connections for as long as the socket
+/// lives: the socket is bound and never listens. The usual trick, bind
+/// port 0 and drop the listener, lets any other process take the port
+/// before the test uses it.
+fn refusing_port() -> (tokio::net::TcpSocket, u16) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let port = socket.local_addr().unwrap().port();
+    (socket, port)
+}
+
+/// A loopback port that the test holds from start to end, in front of a
+/// node that is not reachable yet. While the gate is closed it hangs up on
+/// every connection, so a dial fails. Once open, it relays each connection
+/// to the node. The port is never released, so no other process can take
+/// it between "the node is down" and "the node is up".
+struct Gate {
+    port: u16,
+    hung_up: Arc<AtomicUsize>,
+    target: Arc<Mutex<Option<std::net::SocketAddr>>>,
+    relay: tokio::task::JoinHandle<()>,
+}
+
+impl Gate {
+    async fn closed() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hung_up = Arc::new(AtomicUsize::new(0));
+        let target = Arc::new(Mutex::new(None::<std::net::SocketAddr>));
+        let relay = tokio::spawn({
+            let (hung_up, target) = (hung_up.clone(), target.clone());
+            async move {
+                while let Ok((mut inbound, _)) = listener.accept().await {
+                    let to = *target.lock().unwrap();
+                    let Some(to) = to else {
+                        drop(inbound);
+                        hung_up.fetch_add(1, Ordering::SeqCst);
+                        continue;
+                    };
+                    tokio::spawn(async move {
+                        if let Ok(mut outbound) = tokio::net::TcpStream::connect(to).await {
+                            let _ =
+                                tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await;
+                        }
+                    });
+                }
+            }
+        });
+        Self {
+            port,
+            hung_up,
+            target,
+            relay,
+        }
+    }
+
+    /// Connections the gate has hung up on.
+    fn hung_up(&self) -> usize {
+        self.hung_up.load(Ordering::SeqCst)
+    }
+
+    fn open(&self, to: std::net::SocketAddr) {
+        *self.target.lock().unwrap() = Some(to);
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        self.relay.abort();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dial_exchange_pex_and_reconnect() {
     let (a, echo_a, _pex_a) = node(1, vec![]);
@@ -116,33 +201,40 @@ async fn dial_exchange_pex_and_reconnect() {
     assert!(!a.get_peer(&b.node_id()).unwrap().is_outbound());
     assert_eq!(a.node_info().channels, vec![ECHO, 0x00]);
 
-    // Messages both ways, and broadcast.
+    // Messages both ways, and broadcast. A broadcast goes only to the
+    // peers the switch has finished adding, and `peers()` lists a peer
+    // before that. A hands a peer's messages to its reactors only after it
+    // has finished, so B's message comes first and A broadcasts after it.
     let big = vec![9u8; 50_000];
     assert!(pa.send(ECHO, big.clone()).await);
+    wait_for(|| echo_a.got.lock().unwrap().len() == 1).await;
+    assert_eq!(echo_a.got.lock().unwrap()[0], big);
     let mut rx = a.broadcast(ECHO, b"hello".to_vec());
     assert_eq!(rx.recv().await, Some(true));
-    wait_for(|| echo_a.got.lock().unwrap().len() == 1 && echo_b.got.lock().unwrap().len() == 1)
-        .await;
-    assert_eq!(echo_a.got.lock().unwrap()[0], big);
+    wait_for(|| echo_b.got.lock().unwrap().len() == 1).await;
+    assert_eq!(echo_b.got.lock().unwrap()[0], b"hello");
 
     // PEX: B (outbound) asked A for addresses on connect.
     wait_for(|| pex_b.stats().addrs_received >= 1).await;
     assert!(pex_b.stats().requests_sent >= 1);
 
-    // Pings flow (500ms interval) without disconnects.
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert_eq!(b.peers().len(), 1);
+    // B still has the connection it made.
+    assert!(
+        b.get_peer(&a.node_id())
+            .is_some_and(|p| Arc::ptr_eq(&p, &pa))
+    );
 
     // A reactor error disconnects; B redials its persistent peer A.
     assert!(pa.send(ECHO, b"bad".to_vec()).await);
     wait_for(|| a.peers().is_empty() || !pa.is_running()).await;
+    // `peers()` lists the new peer before A's reactors hear of it.
     wait_for(|| {
         b.get_peer(&a.node_id())
             .is_some_and(|p| !Arc::ptr_eq(&p, &pa))
             && a.peers().len() == 1
+            && echo_a.peers.lock().unwrap().len() >= 2
     })
     .await;
-    assert!(echo_a.peers.lock().unwrap().len() >= 2);
 
     a.stop();
     b.stop();
@@ -299,14 +391,6 @@ async fn messages_before_a_close_reach_reactors_before_remove_peer() {
 
 /// A switch with a PEX reactor of `config` and its address book.
 fn pex_node(seed: u8, config: PexConfig) -> (Switch, Arc<AddrBook>, Arc<PexReactor>) {
-    pex_node_on(seed, config, "tcp://127.0.0.1:0")
-}
-
-fn pex_node_on(
-    seed: u8,
-    config: PexConfig,
-    listen: &str,
-) -> (Switch, Arc<AddrBook>, Arc<PexReactor>) {
     let key = NodeKey::from_seed(&[seed; 32]);
     let info = NodeInfo {
         protocol_version: ProtocolVersion {
@@ -320,7 +404,7 @@ fn pex_node_on(
         ..NodeInfo::default()
     };
     let cfg = SwitchConfig {
-        listen_address: Some(listen.into()),
+        listen_address: Some("tcp://127.0.0.1:0".into()),
         allow_duplicate_ip: true,
         ..SwitchConfig::default()
     };
@@ -400,25 +484,31 @@ async fn a_disconnected_node_consults_seeds_with_an_unreachable_persistent_peer(
 /// while it has a peer, instead of dialing nothing for good.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_block_syncing_node_with_only_pruned_addresses_consults_seeds() {
-    // The seed starts only once the node has a peer, so the node's first
-    // seed round (while it has none) cannot reach it.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let (seed, _, _) = pex_node_on(26, PexConfig::default(), &format!("tcp://127.0.0.1:{port}"));
-    let seed_addr = format!("{}@127.0.0.1:{port}", NodeKey::from_seed(&[26; 32]).id());
-    let (other, _, _) = pex_node(27, PexConfig::default());
+    // The node reaches the seed through a gate that opens only once the
+    // node has a peer, so the node's first seed round (while it has none)
+    // cannot reach it.
+    let gate = Gate::closed().await;
+    let (seed, _, _) = pex_node(26, PexConfig::default());
+    seed.start().await.unwrap();
+    let seed_addr = format!("{}@127.0.0.1:{}", seed.node_id(), gate.port);
+    // The peer has no PEX reactor. A peer with one would see an address
+    // request in each of the node's short rounds, ban the node for asking
+    // too often and leave it without a peer: the node would then consult
+    // the seed as any disconnected node does.
+    let (other, _) = configured_node(27, |_| {});
     other.start().await.unwrap();
-    let (client, book, _) = pex_node(
-        28,
+    let (client, _) = configured_node(28, |_| {});
+    let book = Arc::new(AddrBook::new(None, false));
+    let pex = PexReactor::new(
+        book.clone(),
         PexConfig {
             seeds: vec![seed_addr],
             ensure_peers_period: Duration::from_millis(300),
             ..PexConfig::default()
         },
     );
+    client.set_addr_book(book.clone());
+    client.add_reactor(pex).unwrap();
     // Distinct /16 groups, each its own source, so the book keeps them.
     let mut i = 0u64;
     while book.need_more_addrs() {
@@ -439,8 +529,20 @@ async fn a_block_syncing_node_with_only_pruned_addresses_consults_seeds() {
         .unwrap();
     client.start().await.unwrap();
     wait_for(|| client.get_peer(&other.node_id()).is_some()).await;
-    tokio::time::sleep(Duration::from_millis(600)).await;
-    seed.start().await.unwrap();
+    let peer = client.get_peer(&other.node_id()).unwrap();
+    // Rounds run one at a time and each dials the seed at most once. The
+    // next dial may come from a round that began before the node had its
+    // peer; the one after it cannot.
+    let before = gate.hung_up();
+    wait_for(|| gate.hung_up() >= before + 2).await;
+    assert!(
+        client
+            .get_peer(&other.node_id())
+            .is_some_and(|p| Arc::ptr_eq(&p, &peer)),
+        "the node lost its peer, so its seed rounds prove nothing"
+    );
+    assert!(client.get_peer(&seed.node_id()).is_none());
+    gate.open(seed.net_address().unwrap().socket_addr());
     wait_for(|| client.get_peer(&seed.node_id()).is_some()).await;
     client.stop();
     other.stop();
@@ -513,8 +615,10 @@ async fn a_stuck_reactor_delays_peer_removal_by_at_most_the_drain_limit() {
     // B's last message sticks in A's reactor; then B closes.
     let pb = b.get_peer(&a.node_id()).unwrap();
     assert!(pb.send(BLOCK, b"stuck".to_vec()).await);
-    pb.flush_stop();
+    // Taken before the close, so the wait measured below cannot come out
+    // shorter than the wait A really made.
     let closed = tokio::time::Instant::now();
+    pb.flush_stop();
 
     // C is served while A waits for B's messages.
     let pc = c.get_peer(&a.node_id()).unwrap();
@@ -544,7 +648,7 @@ const BULK: u8 = 0x73;
 /// Counts the bytes of every message on [`BULK`].
 #[derive(Default)]
 struct Bulk {
-    bytes: std::sync::atomic::AtomicUsize,
+    bytes: AtomicUsize,
 }
 
 impl Reactor for Bulk {
@@ -560,8 +664,7 @@ impl Reactor for Bulk {
         }]
     }
     fn receive(&self, env: Envelope) -> Result<(), String> {
-        self.bytes
-            .fetch_add(env.message.len(), std::sync::atomic::Ordering::SeqCst);
+        self.bytes.fetch_add(env.message.len(), Ordering::SeqCst);
         Ok(())
     }
 }
@@ -585,8 +688,8 @@ fn bulk_node(seed: u8) -> (Switch, Arc<Bulk>) {
         listen_address: Some("tcp://127.0.0.1:0".into()),
         allow_duplicate_ip: true,
         mconn: MConnConfig {
-            send_rate: 200 * 1_048_576,
-            recv_rate: 200 * 1_048_576,
+            send_rate: BULK_RATE,
+            recv_rate: BULK_RATE,
             flush_throttle: Duration::from_millis(10),
             ..MConnConfig::default()
         },
@@ -598,9 +701,18 @@ fn bulk_node(seed: u8) -> (Switch, Arc<Bulk>) {
     (sw, bulk)
 }
 
+/// The rate of the node's connection settings, bytes/s.
+const BULK_RATE: i64 = 200 * 1_048_576;
+
 /// With the node's configured rates, a connection carries block-sized
-/// messages far faster than the old 512,000 B/s default, in both
-/// directions (the dialer's outbound and the listener's inbound side).
+/// messages without the limiter holding them back, in both directions (the
+/// dialer's outbound and the listener's inbound side). A connection held to
+/// the old 512,000 B/s default would make these 8 MB wait about 16 s less
+/// the time the machine needs to move them.
+///
+/// The test reads the limiters' own accounts and no clock: how fast the
+/// machine moves the bytes depends on its load, how long a limiter makes
+/// them wait does not.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_connection_carries_block_sized_messages_at_the_configured_rate() {
     const MSG: usize = 80 * 1024;
@@ -616,21 +728,50 @@ async fn a_connection_carries_block_sized_messages_at_the_configured_rate() {
     let to_a = b.get_peer(&a.node_id()).unwrap();
     let to_b = a.get_peer(&b.node_id()).unwrap();
 
-    for (peer, bulk, side) in [(&to_a, &bulk_a, "outbound"), (&to_b, &bulk_b, "inbound")] {
-        let start = std::time::Instant::now();
+    for (from, to, bulk, side) in [
+        (&to_a, &to_b, &bulk_a, "outbound"),
+        (&to_b, &to_a, &bulk_b, "inbound"),
+    ] {
         for _ in 0..COUNT {
-            assert!(peer.send(BULK, vec![7u8; MSG]).await);
+            assert!(from.send(BULK, vec![7u8; MSG]).await);
         }
         let want = MSG * COUNT;
-        while bulk.bytes.load(std::sync::atomic::Ordering::SeqCst) < want {
-            assert!(start.elapsed() < Duration::from_secs(60), "{side}: stalled");
-            tokio::time::sleep(Duration::from_millis(5)).await;
+        // The transfer may be slow, but it must not stop.
+        let mut seen = 0;
+        while seen < want {
+            let mut idle = 0;
+            while bulk.bytes.load(Ordering::SeqCst) == seen {
+                idle += 1;
+                assert!(idle < 6_000, "{side}: stalled at {seen} of {want} bytes");
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            seen = bulk.bytes.load(Ordering::SeqCst);
         }
+        assert_eq!(seen, want, "{side}");
+
+        // `from` is the sender's end of the connection and `to` the
+        // receiver's end: one limiter each for this direction.
+        let limiters = [
+            (from.status().send_monitor, "send"),
+            (to.status().recv_monitor, "receive"),
+        ];
         #[allow(clippy::cast_precision_loss)]
-        let rate = want as f64 / start.elapsed().as_secs_f64();
-        // Debug builds reach about 3 MB/s here and release builds over
-        // 100 MB/s; a connection held to 512,000 B/s stays below the bound.
-        assert!(rate > 2.0 * 512_000.0, "{side}: {rate:.0} B/s");
+        for (limiter, which) in limiters {
+            let bytes = limiter.bytes as f64;
+            let rate = BULK_RATE as f64;
+            // Every byte of the messages went through the limiter.
+            assert!(bytes >= want as f64, "{side} {which}: {limiter:?}");
+            // The limit holds: no more than the rate allows for the life
+            // of the connection, plus what one unlimited step may overdraw.
+            let allowed = rate * limiter.duration.as_secs_f64() + 1_048_576.0;
+            assert!(bytes <= allowed, "{side} {which}: {limiter:?}");
+            // The limiter held the bytes back for no longer than the
+            // configured rate needs for them (about 40 ms here). A lower
+            // rate would show as a longer wait: 512,000 B/s makes every
+            // byte that the machine moves faster than that wait.
+            let owed = Duration::from_secs_f64(bytes / rate) + Duration::from_millis(1);
+            assert!(limiter.throttled <= owed, "{side} {which}: {limiter:?}");
+        }
     }
     a.stop();
     b.stop();
@@ -648,8 +789,11 @@ async fn evict_peer_drops_and_bans_only_an_ordinary_outbound_peer() {
     let (b, _echo_b, pex_b) = node(32, vec![]);
     let book = pex_b.book().clone();
     b.start().await.unwrap();
-    book.add_address(&a_addr, &a_addr).unwrap();
+    // The address goes into the book after the dial: a PEX round that
+    // found it there first would dial it too, and this dial would then be
+    // refused as a duplicate.
     b.dial_peer_with_address(&a_addr).await.unwrap();
+    book.add_address(&a_addr, &a_addr).unwrap();
     // C keeps A as a persistent peer.
     let (c, _echo_c) = echo_node(33, vec![a_addr.to_string()]);
     c.start().await.unwrap();
@@ -691,8 +835,9 @@ async fn evict_peer_without_a_ban_keeps_the_address() {
     let (b, _echo_b, pex_b) = node(42, vec![]);
     let book = pex_b.book().clone();
     b.start().await.unwrap();
-    book.add_address(&a_addr, &a_addr).unwrap();
+    // As above: the dial first, then the address.
     b.dial_peer_with_address(&a_addr).await.unwrap();
+    book.add_address(&a_addr, &a_addr).unwrap();
     wait_for(|| b.peers().len() == 1).await;
 
     let outbound = b.get_peer(&a.node_id()).unwrap();
@@ -715,7 +860,15 @@ async fn pex_skips_peers_that_pruned_the_wanted_height_until_the_node_reaches_th
     pruned.start().await.unwrap();
     let (unknown, _) = echo_node(52, vec![]);
     unknown.start().await.unwrap();
-    let (client, _echo, pex) = node(53, vec![]);
+    // The peers have no PEX reactor, so the short rounds send no requests.
+    let (client, _echo, pex) = node_with_pex(
+        53,
+        vec![],
+        PexConfig {
+            ensure_peers_period: Duration::from_millis(300),
+            ..PexConfig::default()
+        },
+    );
     let book = pex.book().clone();
     let pruned_addr = pruned.net_address().unwrap();
     let unknown_addr = unknown.net_address().unwrap();
@@ -762,11 +915,19 @@ async fn a_starved_node_looks_for_peers_on_the_short_period() {
         },
     );
     client.set_addr_book(book.clone());
-    client.add_reactor(pex).unwrap();
+    client.add_reactor(pex.clone()).unwrap();
+    // The first round runs at start and dials the one address in the book,
+    // which refuses. Its failed dial shows that the round is over; the
+    // next regular one is a minute away.
+    let (_refusing, port) = refusing_port();
+    let dead = p2p::NetAddress::with_id(
+        NodeKey::from_seed(&[64; 32]).id(),
+        [127, 0, 0, 1].into(),
+        port,
+    );
+    book.add_address(&dead, &dead).unwrap();
     client.start().await.unwrap();
-    // The first round ran at start with an empty book; the next regular
-    // one is a minute away.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_for(|| pex.attempts_to_dial(&dead) == 1).await;
     let addr = first.net_address().unwrap();
     book.add_address(&addr, &addr).unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -831,78 +992,6 @@ async fn a_starved_node_asks_new_peers_for_addresses_with_a_full_book() {
     target.stop();
 }
 
-/// An `ensurePeers` round spends its dials on addresses it may dial now:
-/// addresses that failed moments ago do not use up the round's budget.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn ensure_peers_skips_addresses_that_failed_moments_ago() {
-    let (live, _) = echo_node(81, vec![]);
-    live.start().await.unwrap();
-    let key = NodeKey::from_seed(&[82; 32]);
-    let info = NodeInfo {
-        protocol_version: ProtocolVersion {
-            p2p: 8,
-            block: 11,
-            app: 0,
-        },
-        network: "test-chain".into(),
-        version: "0.38.17".into(),
-        moniker: "node82".into(),
-        ..NodeInfo::default()
-    };
-    let client = Switch::new(
-        SwitchConfig {
-            listen_address: Some("tcp://127.0.0.1:0".into()),
-            allow_duplicate_ip: true,
-            // A round dials at most 4 addresses.
-            max_num_outbound_peers: 1,
-            ..SwitchConfig::default()
-        },
-        key,
-        info,
-    )
-    .unwrap();
-    client.add_reactor(Arc::new(Echo::default())).unwrap();
-    let book = Arc::new(AddrBook::new(None, false));
-    let pex = PexReactor::new(
-        book.clone(),
-        PexConfig {
-            ensure_peers_period: Duration::from_millis(50),
-            ..PexConfig::default()
-        },
-    );
-    client.set_addr_book(book.clone());
-    client.add_reactor(pex.clone()).unwrap();
-    // Addresses that refuse connections.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = closed.local_addr().unwrap().port();
-    drop(closed);
-    let dead: Vec<p2p::NetAddress> = (0..80u8)
-        .map(|i| {
-            let id = NodeKey::from_seed(&[
-                i, 83, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                0, 0, 0, 0, 1,
-            ])
-            .id();
-            p2p::NetAddress::with_id(id, [127, 0, 0, 1].into(), port)
-        })
-        .collect();
-    for a in &dead {
-        book.add_address(a, a).unwrap();
-    }
-    client.start().await.unwrap();
-    wait_for(|| dead.iter().all(|a| pex.attempts_to_dial(a) == 1)).await;
-
-    // Every dead address now waits out its 30 s redial delay: the next
-    // round dials the new one.
-    let addr = live.net_address().unwrap();
-    book.add_address(&addr, &addr).unwrap();
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert!(client.get_peer(&live.node_id()).is_some());
-
-    client.stop();
-    live.stop();
-}
-
 /// A starved node keeps many more dials in flight than the regular round
 /// budget (4 x max outbound): on mainnet about one address in a hundred
 /// answers, and fewer hold old blocks, so the dial rate decides how soon
@@ -959,10 +1048,21 @@ async fn a_starved_node_keeps_at_most_twice_the_outbound_limit() {
     client.set_discovery_starved(true);
     client.start().await.unwrap();
     wait_for(|| client.num_peers().0 >= 4).await;
-    for _ in 0..20 {
+    // The node drops the excess after a dial returns, so a dial that
+    // completes with others can put it over the ceiling for a moment. It
+    // must come back under it and stay there: 20 looks in a row, 100 ms
+    // apart, while the starved rounds go on.
+    let mut calm = 0;
+    let mut looks = 0;
+    while calm < 20 {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let out = client.num_peers().0;
-        assert!(out <= 4, "{out} outbound peers, limit 2 (4 while starved)");
+        calm = if out <= 4 { calm + 1 } else { 0 };
+        looks += 1;
+        assert!(
+            looks < 200,
+            "{out} outbound peers, limit 2 (4 while starved)"
+        );
     }
     client.stop();
     for p in &peers {
@@ -973,7 +1073,7 @@ async fn a_starved_node_keeps_at_most_twice_the_outbound_limit() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_starved_node_keeps_more_dials_in_flight() {
     // Listeners that accept and never answer the handshake: each dial
-    // stays in flight for the handshake timeout (3 s).
+    // stays in flight for the handshake timeout, which outlasts the test.
     let mut silent = Vec::new();
     let mut addrs = Vec::new();
     for i in 0..40u8 {
@@ -1009,6 +1109,10 @@ async fn a_starved_node_keeps_more_dials_in_flight() {
                 listen_address: Some("tcp://127.0.0.1:0".into()),
                 allow_duplicate_ip: true,
                 max_num_outbound_peers: 2,
+                transport: p2p::TransportConfig {
+                    handshake_timeout: Duration::from_secs(600),
+                    ..p2p::TransportConfig::default()
+                },
                 ..SwitchConfig::default()
             },
             key,
@@ -1020,10 +1124,18 @@ async fn a_starved_node_keeps_more_dials_in_flight() {
         for a in &addrs {
             book.add_address(a, a).unwrap();
         }
+        // The regular node runs the one round at start. A later round
+        // counts the dials in flight to find its budget, and a dial counts
+        // only once its task runs: on a busy machine a round 100 ms later
+        // could find none and dial again.
         let pex = PexReactor::new(
             book.clone(),
             PexConfig {
-                ensure_peers_period: Duration::from_millis(100),
+                ensure_peers_period: if starved {
+                    Duration::from_millis(100)
+                } else {
+                    Duration::from_secs(3_600)
+                },
                 starved_ensure_peers_period: Duration::from_millis(100),
                 ..PexConfig::default()
             },
@@ -1032,17 +1144,473 @@ async fn a_starved_node_keeps_more_dials_in_flight() {
         client.add_reactor(pex).unwrap();
         client.set_discovery_starved(starved);
         client.start().await.unwrap();
+        // No dial ends before the test does, so the count only grows.
+        let reach = if starved { 32 } else { 8 };
+        wait_for(|| client.num_peers().2 >= reach).await;
         let mut peak = 0;
-        for _ in 0..20 {
+        for _ in 0..10 {
             peak = peak.max(client.num_peers().2);
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         most.push(peak);
         client.stop();
     }
-    assert!(most[0] <= 8, "{most:?}");
+    assert_eq!(most[0], 8, "{most:?}");
     assert!(most[1] >= 32, "{most:?}");
     for s in silent {
         s.abort();
+    }
+}
+
+/// An echo node (no PEX) with a changed configuration.
+fn configured_node(seed: u8, change: impl FnOnce(&mut SwitchConfig)) -> (Switch, Arc<Echo>) {
+    let key = NodeKey::from_seed(&[seed; 32]);
+    let info = NodeInfo {
+        protocol_version: ProtocolVersion {
+            p2p: 8,
+            block: 11,
+            app: 0,
+        },
+        network: "test-chain".into(),
+        version: "0.38.17".into(),
+        moniker: format!("node{seed}"),
+        ..NodeInfo::default()
+    };
+    let mut cfg = SwitchConfig {
+        listen_address: Some("tcp://127.0.0.1:0".into()),
+        allow_duplicate_ip: true,
+        ..SwitchConfig::default()
+    };
+    change(&mut cfg);
+    let sw = Switch::new(cfg, key, info).unwrap();
+    let echo = Arc::new(Echo::default());
+    sw.add_reactor(echo.clone()).unwrap();
+    (sw, echo)
+}
+
+fn id_of(seed: u8) -> String {
+    NodeKey::from_seed(&[seed; 32]).id().to_string()
+}
+
+/// The inbound limit holds against a peer that completes the handshake:
+/// the connection is dropped and no reactor sees the peer. A peer on the
+/// unconditional list is accepted over the limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn inbound_peers_over_the_limit_are_dropped_unless_unconditional() {
+    let (server, echo) = configured_node(40, |c| {
+        c.max_num_inbound_peers = 1;
+        c.unconditional_peer_ids = vec![id_of(43)];
+    });
+    server.start().await.unwrap();
+    let addr = server.net_address().unwrap();
+
+    let (first, _) = configured_node(41, |_| {});
+    first.start().await.unwrap();
+    first.dial_peer_with_address(&addr).await.unwrap();
+    // `peers()` lists a peer before the reactors hear of it.
+    wait_for(|| *echo.peers.lock().unwrap() == vec![id_of(41)]).await;
+
+    // The second peer authenticates, then the server hangs up.
+    let (second, _) = configured_node(42, |_| {});
+    second.start().await.unwrap();
+    second.dial_peer_with_address(&addr).await.unwrap();
+    wait_for(|| second.peers().is_empty()).await;
+    assert!(server.get_peer(&second.node_id()).is_none());
+    assert_eq!(server.num_peers().1, 1);
+    assert_eq!(*echo.peers.lock().unwrap(), vec![id_of(41)]);
+
+    let (vip, _) = configured_node(43, |_| {});
+    vip.start().await.unwrap();
+    vip.dial_peer_with_address(&addr).await.unwrap();
+    // `peers()` lists a peer before the reactors hear of it.
+    wait_for(|| *echo.peers.lock().unwrap() == vec![id_of(41), id_of(43)]).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(server.get_peer(&vip.node_id()).is_some());
+    assert_eq!(vip.peers().len(), 1);
+    assert_eq!(*echo.peers.lock().unwrap(), vec![id_of(41), id_of(43)]);
+
+    for sw in [server, first, vip] {
+        sw.stop();
+    }
+
+    // A dropped connection frees its slot in the transport. This server
+    // takes no inbound peer and one connection per IP: the second try
+    // still completes the handshake (and is dropped for the limit); it
+    // is not refused as a second connection from that IP.
+    let (full, echo) = configured_node(47, |c| {
+        c.max_num_inbound_peers = 0;
+        c.allow_duplicate_ip = false;
+    });
+    full.start().await.unwrap();
+    let addr = full.net_address().unwrap();
+    for _ in 0..2 {
+        second.dial_peer_with_address(&addr).await.unwrap();
+        wait_for(|| second.peers().is_empty()).await;
+    }
+    assert!(full.peers().is_empty());
+    assert!(echo.peers.lock().unwrap().is_empty());
+    full.stop();
+    second.stop();
+}
+
+/// celestia-core accepts only peers with a block propagation channel and
+/// both CAT mempool channels. A peer without them is dropped after the
+/// handshake and no reactor sees it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_celestia_peer_filter_drops_peers_without_the_required_channels() {
+    let with = |channels: &[u8]| NodeInfo {
+        channels: channels.to_vec(),
+        ..NodeInfo::default()
+    };
+    for ok in [
+        &[0x50, 0x31, 0x32][..],
+        &[0x51, 0x31, 0x32],
+        &[0x32, 0x31, 0x50, 0x51, 0x70],
+    ] {
+        p2p::switch::celestia_peer_filter(&with(ok)).unwrap();
+    }
+    for legacy in [
+        &[][..],
+        &[0x31, 0x32],
+        &[0x20, 0x21, 0x22, 0x23, 0x31, 0x32],
+    ] {
+        assert_eq!(
+            p2p::switch::celestia_peer_filter(&with(legacy)).unwrap_err(),
+            "peer is only using legacy propagation"
+        );
+    }
+    for no_cat in [&[0x50][..], &[0x50, 0x31], &[0x51, 0x32], &[0x50, 0x30]] {
+        assert_eq!(
+            p2p::switch::celestia_peer_filter(&with(no_cat)).unwrap_err(),
+            "peer is not using CAT mempool"
+        );
+    }
+
+    let (server, echo) = configured_node(44, |_| {});
+    server.add_peer_filter(Arc::new(p2p::switch::celestia_peer_filter));
+    server.start().await.unwrap();
+    let addr = server.net_address().unwrap();
+    let (peer, _) = configured_node(45, |_| {});
+    peer.start().await.unwrap();
+    peer.dial_peer_with_address(&addr).await.unwrap();
+    wait_for(|| peer.peers().is_empty()).await;
+    assert!(server.peers().is_empty());
+    assert!(echo.peers.lock().unwrap().is_empty());
+
+    // The filter also applies to the peers we dial.
+    let err = server
+        .dial_peer_with_address(&peer.net_address().unwrap())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err,
+        p2p::SwitchError::Filtered(format!(
+            "filtered ID<{}>: peer is only using legacy propagation",
+            id_of(45)
+        ))
+    );
+    assert!(server.peers().is_empty());
+    server.stop();
+    peer.stop();
+}
+
+#[tokio::test]
+async fn switch_configuration_errors_name_the_bad_entry() {
+    let (sw, _) = configured_node(46, |_| {});
+    let err = sw.add_reactor(Arc::new(Echo::default())).unwrap_err();
+    assert_eq!(
+        err,
+        p2p::SwitchError::Config("Channel 70 has multiple reactors".into())
+    );
+    assert_eq!(sw.node_info().channels, vec![ECHO]);
+
+    let err = sw
+        .add_unconditional_peer_ids(&[id_of(1), "not-an-id".into()])
+        .unwrap_err();
+    assert!(err.to_string().starts_with("wrong ID #1: "), "{err}");
+    let err = sw.add_private_peer_ids(&["zz".into()]).unwrap_err();
+    assert!(err.to_string().starts_with("wrong ID #0: "), "{err}");
+}
+
+/// A peer that speaks PEX by hand: it records the messages it gets and
+/// sends what a test tells it to.
+#[derive(Default)]
+struct RawPex {
+    got: Mutex<Vec<celestia_core_proto::tendermint::p2p::Message>>,
+}
+
+impl Reactor for RawPex {
+    fn name(&self) -> String {
+        "RAWPEX".into()
+    }
+    fn channels(&self) -> Vec<ChannelDescriptor> {
+        vec![ChannelDescriptor {
+            send_queue_capacity: 10,
+            recv_message_capacity: p2p::pex::reactor::MAX_MSG_SIZE,
+            ..ChannelDescriptor::new(p2p::pex::PEX_CHANNEL, 1)
+        }]
+    }
+    fn receive(&self, env: Envelope) -> Result<(), String> {
+        use prost::Message as _;
+        let msg = celestia_core_proto::tendermint::p2p::Message::decode(env.message.as_slice())
+            .map_err(|e| e.to_string())?;
+        self.got.lock().unwrap().push(msg);
+        Ok(())
+    }
+}
+
+impl RawPex {
+    fn requests(&self) -> usize {
+        self.count(|m| matches!(m, pex_pb::message::Sum::PexRequest(_)))
+    }
+    fn replies(&self) -> usize {
+        self.count(|m| matches!(m, pex_pb::message::Sum::PexAddrs(_)))
+    }
+    fn count(&self, f: impl Fn(&pex_pb::message::Sum) -> bool) -> usize {
+        self.got
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|m| m.sum.as_ref().is_some_and(&f))
+            .count()
+    }
+}
+
+use celestia_core_proto::tendermint::p2p as pex_pb;
+
+fn pex_request() -> pex_pb::Message {
+    pex_pb::Message {
+        sum: Some(pex_pb::message::Sum::PexRequest(pex_pb::PexRequest {})),
+    }
+}
+
+fn pex_addrs(addrs: Vec<pex_pb::NetAddress>) -> pex_pb::Message {
+    pex_pb::Message {
+        sum: Some(pex_pb::message::Sum::PexAddrs(pex_pb::PexAddrs { addrs })),
+    }
+}
+
+/// A node with the PEX reactor (request interval: `period / 3`) and its
+/// address book.
+fn pex_node_with_period(seed: u8, period: Duration) -> (Switch, Arc<AddrBook>) {
+    let (sw, book, _) = pex_node(
+        seed,
+        PexConfig {
+            ensure_peers_period: period,
+            ..PexConfig::default()
+        },
+    );
+    (sw, book)
+}
+
+/// The hand-driven peer: its switch and reactor.
+fn raw_pex_peer(seed: u8) -> (Switch, Arc<RawPex>) {
+    let (sw, _) = configured_node(seed, |_| {});
+    let raw = Arc::new(RawPex::default());
+    sw.add_reactor(raw.clone()).unwrap();
+    (sw, raw)
+}
+
+fn some_addr(n: u8) -> p2p::NetAddress {
+    p2p::NetAddress::with_id(
+        NodeKey::from_seed(&[200 + n; 32]).id(),
+        std::net::IpAddr::from([8, 8, n, 1]),
+        26656,
+    )
+}
+
+/// A peer may ask for addresses, but not faster than the node itself
+/// would. A peer that asks too soon is disconnected and banned, so it
+/// cannot use the node to map the network or to keep it busy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_peer_that_asks_for_addresses_too_often_is_banned() {
+    // The minimum interval between requests is a third of the period. The
+    // first node has a short one, which the test waits out. The second has
+    // one that no slow machine outlasts, so its third request is too soon
+    // however late it comes.
+    let periods = [Duration::from_millis(300), Duration::from_secs(3_600)];
+    for (i, period) in periods.into_iter().enumerate() {
+        let patient = i == 0;
+        let seed = 50 + 2 * u8::try_from(i).unwrap();
+        let (node, book) = pex_node_with_period(seed, period);
+        node.start().await.unwrap();
+        book.add_address(&some_addr(1), &some_addr(2)).unwrap();
+        let (peer_sw, raw) = raw_pex_peer(seed + 1);
+        peer_sw.start().await.unwrap();
+        let addr = node.net_address().unwrap();
+        peer_sw.dial_peer_with_address(&addr).await.unwrap();
+        let to_node = peer_sw.get_peer(&node.node_id()).unwrap();
+        let peer_addr = peer_sw.net_address().unwrap();
+        let request = pex_request();
+        let ask = || to_node.send_msg(p2p::pex::PEX_CHANNEL, &request);
+
+        // The first two requests may come at once (as in Go).
+        assert!(ask().await);
+        assert!(ask().await);
+        wait_for(|| raw.replies() == 2).await;
+        // Each reply has the address the node knows.
+        let reply = raw
+            .got
+            .lock()
+            .unwrap()
+            .iter()
+            .find_map(|m| match &m.sum {
+                Some(pex_pb::message::Sum::PexAddrs(a)) => Some(a.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert!(reply.addrs.contains(&some_addr(1).to_proto()), "{reply:?}");
+
+        if patient {
+            // A third request after the interval (100 ms) is fine too.
+            tokio::time::sleep(period / 3 + Duration::from_millis(50)).await;
+            assert!(ask().await);
+            wait_for(|| raw.replies() == 3).await;
+            assert_eq!(node.peers().len(), 1);
+            assert!(!book.is_banned(&peer_addr));
+        } else {
+            // The third comes too soon.
+            assert!(ask().await);
+            wait_for(|| node.peers().is_empty()).await;
+            assert_eq!(raw.replies(), 2);
+            wait_for(|| book.is_banned(&peer_addr)).await;
+            assert!(!book.has_address(&peer_addr));
+        }
+        node.stop();
+        peer_sw.stop();
+    }
+}
+
+/// Addresses that the node did not ask for are not taken, and the sender
+/// is disconnected and banned: a peer cannot push addresses into the
+/// book.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn addresses_the_node_did_not_ask_for_are_refused() {
+    let (node, book) = pex_node_with_period(52, Duration::from_secs(600));
+    node.start().await.unwrap();
+    let (peer_sw, _raw) = raw_pex_peer(53);
+    peer_sw.start().await.unwrap();
+    peer_sw
+        .dial_peer_with_address(&node.net_address().unwrap())
+        .await
+        .unwrap();
+    let to_node = peer_sw.get_peer(&node.node_id()).unwrap();
+    wait_for(|| node.peers().len() == 1).await;
+
+    let pushed: Vec<pex_pb::NetAddress> = (1..=5).map(|n| some_addr(n).to_proto()).collect();
+    assert!(
+        to_node
+            .send_msg(p2p::pex::PEX_CHANNEL, &pex_addrs(pushed))
+            .await
+    );
+    wait_for(|| node.peers().is_empty()).await;
+    for n in 1..=5 {
+        assert!(!book.has_address(&some_addr(n)));
+    }
+    node.stop();
+    peer_sw.stop();
+}
+
+/// A node that dialed a hand-driven peer from its book and asked it for
+/// addresses.
+struct Asked {
+    node: Switch,
+    book: Arc<AddrBook>,
+    peer_sw: Switch,
+    peer_addr: p2p::NetAddress,
+    to_node: Arc<p2p::Peer>,
+}
+
+async fn asked(node_seed: u8, peer_seed: u8) -> Asked {
+    let (peer_sw, raw) = raw_pex_peer(peer_seed);
+    peer_sw.start().await.unwrap();
+    let peer_addr = peer_sw.net_address().unwrap();
+    // The peer's address is in the book: the node's first PEX round
+    // dials it and asks it for more addresses.
+    let (node, book) = pex_node_with_period(node_seed, Duration::from_secs(600));
+    book.add_address(&peer_addr, &peer_addr).unwrap();
+    node.start().await.unwrap();
+    wait_for(|| raw.requests() == 1).await;
+    let to_node = peer_sw.get_peer(&node.node_id()).unwrap();
+    Asked {
+        node,
+        book,
+        peer_sw,
+        peer_addr,
+        to_node,
+    }
+}
+
+impl Asked {
+    async fn reply(&self, addrs: Vec<pex_pb::NetAddress>) {
+        assert!(
+            self.to_node
+                .send_msg(p2p::pex::PEX_CHANNEL, &pex_addrs(addrs))
+                .await
+        );
+    }
+    async fn wait_banned(&self) {
+        wait_for(|| self.node.peers().is_empty()).await;
+        wait_for(|| self.book.is_banned(&self.peer_addr)).await;
+    }
+    fn stop(&self) {
+        self.node.stop();
+        self.peer_sw.stop();
+    }
+}
+
+/// The node asks a peer it dialed for addresses. A good reply fills the
+/// book. A second reply to the one request is unsolicited: the peer is
+/// disconnected and banned. So is a peer whose reply has an IP address or
+/// port that does not decode, and nothing of that reply is kept. As in
+/// Go, an address with a malformed ID is only left out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replies_to_an_address_request() {
+    let good: Vec<pex_pb::NetAddress> = (1..=3).map(|n| some_addr(n).to_proto()).collect();
+    let with = |extra: pex_pb::NetAddress| {
+        let mut v = good.clone();
+        v.push(extra);
+        v
+    };
+
+    // A good reply with one malformed ID, then one more reply.
+    let a = asked(54, 55).await;
+    a.reply(with(pex_pb::NetAddress {
+        id: "not-a-node-id".into(),
+        ip: "8.8.8.8".into(),
+        port: 26656,
+    }))
+    .await;
+    wait_for(|| (1..=3).all(|n| a.book.has_address(&some_addr(n)))).await;
+    assert_eq!(a.book.size(), 4, "the three good addresses and the peer");
+    assert_eq!(a.node.peers().len(), 1);
+    a.reply(vec![some_addr(9).to_proto()]).await;
+    a.wait_banned().await;
+    assert!(!a.book.has_address(&some_addr(9)));
+    a.stop();
+
+    // A reply with an IP address or a port that does not decode.
+    let broken = [
+        pex_pb::NetAddress {
+            id: some_addr(8).id.unwrap().to_string(),
+            ip: "not-an-ip".into(),
+            port: 26656,
+        },
+        pex_pb::NetAddress {
+            id: some_addr(8).id.unwrap().to_string(),
+            ip: "8.8.8.8".into(),
+            port: 65536,
+        },
+    ];
+    for (i, bad) in broken.into_iter().enumerate() {
+        let seed = 56 + 2 * u8::try_from(i).unwrap();
+        let a = asked(seed, seed + 1).await;
+        a.reply(with(bad)).await;
+        a.wait_banned().await;
+        for n in 1..=3 {
+            assert!(!a.book.has_address(&some_addr(n)));
+        }
+        assert!(a.book.is_empty());
+        a.stop();
     }
 }

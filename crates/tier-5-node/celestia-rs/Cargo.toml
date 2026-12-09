@@ -68,6 +68,7 @@ libp2p = { version = "=0.57.1", default-features = false, features = ["ed25519",
 abci-server = { path = "../../tier-4-runtime/abci-server" }
 anyhow.workspace = true
 axum = { version = "=0.7.9", default-features = false, features = ["http1", "http2", "tokio"] }
+hyper-util = { version = "0.1", features = ["server-auto", "service", "tokio"] }
 base64 = "0.23"
 api-server = { path = "../../tier-4-runtime/api-server", default-features = false }
 app = { path = "../../tier-4-runtime/app", default-features = false }
@@ -139,7 +140,6 @@ grpc-query = { path = "../../tier-4-runtime/grpc-query" }
 # and a TLS client that checks the server's tlsid certificate.
 celestia-fibre = { version = "=1.3.0", git = "https://github.com/celestiaorg/lumina", rev = "ccdbed9dbcd23fe31c7fb4b7001648a45262bc33" }
 http = "1"
-hyper-util = { version = "0.1", features = ["tokio"] }
 k256 = { version = "0.14", features = ["ecdsa"] }
 fibre-types = { package = "celestia-types", version = "=1.3.0", git = "https://github.com/celestiaorg/lumina", rev = "ccdbed9dbcd23fe31c7fb4b7001648a45262bc33", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }

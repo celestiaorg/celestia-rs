@@ -239,4 +239,144 @@ mod tests {
         connection.await??;
         Ok(())
     }
+
+    /// An application whose handler can panic, and whose envelope can be empty.
+    struct Faulty;
+    impl Application for Faulty {
+        fn handle(&self, request: request::Value) -> response::Value {
+            match request {
+                request::Value::Echo(e) if e.message == "panic" => panic!("handler failed"),
+                request::Value::Echo(e) => {
+                    response::Value::Echo(ResponseEcho { message: e.message })
+                }
+                _ => response::Value::Exception(ResponseException {
+                    error: "unsupported".into(),
+                }),
+            }
+        }
+
+        fn handle_envelope(&self, request: request::Value) -> Option<response::Value> {
+            match request {
+                request::Value::Echo(e) if e.message == "empty" => None,
+                other => Some(self.handle(other)),
+            }
+        }
+    }
+
+    fn echo(message: &str) -> Vec<u8> {
+        Request {
+            value: Some(request::Value::Echo(RequestEcho {
+                message: message.into(),
+            })),
+        }
+        .encode_to_vec()
+    }
+
+    async fn next_response(client: &mut TcpStream) -> anyhow::Result<Option<Response>> {
+        let frame =
+            tokio::time::timeout(std::time::Duration::from_secs(5), read_frame(client)).await??;
+        Ok(frame
+            .map(|frame| Response::decode(frame.as_slice()))
+            .transpose()?)
+    }
+
+    #[tokio::test]
+    async fn handler_panic_closes_its_connection_without_a_response() -> anyhow::Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let server = tokio::spawn(serve(listener, Arc::new(Faulty)));
+
+        let mut client = TcpStream::connect(addr).await?;
+        write_frame(&mut client, &echo("panic")).await?;
+        // A request after the failed one must never be answered: the peer
+        // would pair that answer with the failed request.
+        write_frame(&mut client, &echo("after")).await?;
+        write_frame(
+            &mut client,
+            &Request {
+                value: Some(request::Value::Flush(RequestFlush {})),
+            }
+            .encode_to_vec(),
+        )
+        .await?;
+        assert_eq!(next_response(&mut client).await?, None);
+
+        // The server still accepts and serves other connections.
+        let mut healthy = TcpStream::connect(addr).await?;
+        write_frame(&mut healthy, &echo("ok")).await?;
+        healthy.shutdown().await?;
+        assert_eq!(
+            next_response(&mut healthy).await?.and_then(|r| r.value),
+            Some(response::Value::Echo(ResponseEcho {
+                message: "ok".into()
+            }))
+        );
+        assert!(!server.is_finished());
+        server.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn empty_envelope_and_application_exception_keep_request_order() -> anyhow::Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let mut client = TcpStream::connect(listener.local_addr()?).await?;
+        let (stream, _) = listener.accept().await?;
+        let connection = tokio::spawn(serve_conn(stream, Arc::new(Faulty)));
+        write_frame(&mut client, &echo("empty")).await?;
+        write_frame(
+            &mut client,
+            &Request {
+                value: Some(request::Value::Info(
+                    celestia_core_proto::abci::RequestInfo::default(),
+                )),
+            }
+            .encode_to_vec(),
+        )
+        .await?;
+        write_frame(&mut client, &echo("last")).await?;
+        client.shutdown().await?;
+        // A response with no value is still one frame, so later responses
+        // stay paired with their requests.
+        assert_eq!(
+            next_response(&mut client).await?,
+            Some(Response { value: None })
+        );
+        assert_eq!(
+            next_response(&mut client).await?.and_then(|r| r.value),
+            Some(response::Value::Exception(ResponseException {
+                error: "unsupported".into(),
+            }))
+        );
+        assert_eq!(
+            next_response(&mut client).await?.and_then(|r| r.value),
+            Some(response::Value::Echo(ResponseEcho {
+                message: "last".into(),
+            }))
+        );
+        assert_eq!(next_response(&mut client).await?, None);
+        connection.await??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn truncated_request_ends_the_connection_with_an_error() -> anyhow::Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let mut client = TcpStream::connect(listener.local_addr()?).await?;
+        let (stream, _) = listener.accept().await?;
+        let connection = tokio::spawn(serve_conn(stream, Arc::new(Faulty)));
+        write_frame(&mut client, &echo("first")).await?;
+        // A frame that announces more bytes than the peer sends.
+        let mut torn = crate::codec::encode_frame(&echo("second"));
+        torn.truncate(torn.len() - 2);
+        client.write_all(&torn).await?;
+        client.shutdown().await?;
+        // The torn request is not dispatched, and the connection reports the
+        // error instead of a clean end.
+        let error = connection.await?.expect_err("torn frame is an error");
+        let io_error = error
+            .downcast_ref::<std::io::Error>()
+            .expect("an I/O error");
+        assert_eq!(io_error.kind(), std::io::ErrorKind::UnexpectedEof);
+        Ok(())
+    }
 }

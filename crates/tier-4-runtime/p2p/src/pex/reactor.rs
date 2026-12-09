@@ -358,24 +358,27 @@ impl PexReactor {
             }
             max_out * 4
         };
-        // While block-syncing, peers that hold the blocks come first and
-        // those that pruned them are left out. The round's budget goes to
-        // addresses it may dial now: not those connected or being dialed,
-        // nor those that failed moments ago.
-        let selection = self.book.dial_selection();
-        let book_empty = selection.is_empty();
-        let candidates: Vec<NetAddress> = selection
-            .into_iter()
-            .filter(|a| {
-                !sw.is_dialing_or_existing_address(a)
-                    && !sw.is_backing_off(a)
-                    && self
-                        .dial_attempts_info(a)
-                        .1
-                        .is_none_or(|t| t.elapsed() >= MIN_TIME_BETWEEN_DIALS)
-            })
-            .take(budget)
-            .collect();
+        // Reserve part of the budget for peers whose reported range is
+        // missing or stale. Count only addresses that can be dialed now.
+        let (preferred, exploratory) = self.book.dial_groups();
+        let book_empty = preferred.is_empty() && exploratory.is_empty();
+        let eligible = |addr: &NetAddress| {
+            !sw.is_dialing_or_existing_address(addr)
+                && !sw.is_backing_off(addr)
+                && self
+                    .dial_attempts_info(addr)
+                    .1
+                    .is_none_or(|t| t.elapsed() >= MIN_TIME_BETWEEN_DIALS)
+        };
+        let mut exploratory = exploratory.into_iter().filter(eligible);
+        let mut candidates: Vec<_> = exploratory.by_ref().take(budget.div_ceil(4)).collect();
+        candidates.extend(
+            preferred
+                .into_iter()
+                .filter(eligible)
+                .chain(exploratory)
+                .take(budget - candidates.len()),
+        );
         let dialed = candidates.len();
         for addr in candidates {
             let me = self.clone();
@@ -661,5 +664,110 @@ impl Reactor for PexReactor {
 
     fn queue_size(&self) -> usize {
         REACTOR_INCOMING_MESSAGE_QUEUE_SIZE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{NodeInfo, NodeKey, ProtocolVersion, SwitchConfig};
+
+    /// A started switch with a PEX reactor that runs one round at start
+    /// and no other by itself: the test calls the later rounds.
+    async fn node(seed: u8, max_num_outbound_peers: usize) -> (Switch, Arc<PexReactor>) {
+        let info = NodeInfo {
+            protocol_version: ProtocolVersion {
+                p2p: 8,
+                block: 11,
+                app: 0,
+            },
+            network: "test-chain".into(),
+            version: "0.38.17".into(),
+            moniker: format!("node{seed}"),
+            ..NodeInfo::default()
+        };
+        let sw = Switch::new(
+            SwitchConfig {
+                listen_address: Some("tcp://127.0.0.1:0".into()),
+                allow_duplicate_ip: true,
+                max_num_outbound_peers,
+                ..SwitchConfig::default()
+            },
+            NodeKey::from_seed(&[seed; 32]),
+            info,
+        )
+        .unwrap();
+        let book = Arc::new(AddrBook::new(None, false));
+        let pex = PexReactor::new(
+            book.clone(),
+            PexConfig {
+                ensure_peers_period: Duration::from_secs(3_600),
+                ..PexConfig::default()
+            },
+        );
+        sw.set_addr_book(book);
+        sw.add_reactor(pex.clone()).unwrap();
+        sw.start().await.unwrap();
+        (sw, pex)
+    }
+
+    async fn wait_for(mut f: impl FnMut() -> bool) {
+        for _ in 0..200 {
+            if f() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("condition not reached");
+    }
+
+    /// An `ensurePeers` round spends its dials on addresses it may dial now:
+    /// addresses that failed moments ago do not use up the round's budget.
+    ///
+    /// The test runs the rounds itself, so it counts rounds and no clock:
+    /// the one round after the new address arrives must dial it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn ensure_peers_skips_addresses_that_failed_moments_ago() {
+        let (live, _) = node(81, 10).await;
+        // A round dials at most 4 addresses.
+        let (client, pex) = node(82, 1).await;
+        // Addresses that refuse connections: the socket is bound and never
+        // listens, and it holds the port until the test ends.
+        let refusing = tokio::net::TcpSocket::new_v4().unwrap();
+        refusing.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = refusing.local_addr().unwrap().port();
+        let dead: Vec<NetAddress> = (0..80u8)
+            .map(|i| {
+                let mut seed = [0; 32];
+                seed[0] = i;
+                seed[1] = 83;
+                seed[31] = 1;
+                NetAddress::with_id(NodeKey::from_seed(&seed).id(), [127, 0, 0, 1].into(), port)
+            })
+            .collect();
+        for a in &dead {
+            pex.book().add_address(a, a).unwrap();
+        }
+        let failed = || dead.iter().filter(|a| pex.attempts_to_dial(a) == 1).count();
+        // Each round dials four addresses that did not fail yet; every
+        // dial fails. The round at start may run before or after the first
+        // one here.
+        while failed() < dead.len() {
+            let before = failed();
+            pex.ensure_peers(&client, true).await;
+            wait_for(|| failed() >= (before + 4).min(dead.len()) && client.num_peers().2 == 0)
+                .await;
+        }
+        assert!(dead.iter().all(|a| pex.attempts_to_dial(a) == 1));
+
+        // Every dead address now waits out its 30 s redial delay: the next
+        // round dials the new one.
+        let addr = live.net_address().unwrap();
+        pex.book().add_address(&addr, &addr).unwrap();
+        pex.ensure_peers(&client, true).await;
+        wait_for(|| client.get_peer(&live.node_id()).is_some()).await;
+
+        client.stop();
+        live.stop();
     }
 }
