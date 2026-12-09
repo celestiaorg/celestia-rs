@@ -248,7 +248,7 @@ pub fn route(ctx: &mut Context<'_>, msg: &Any) -> Option<Result<Any>> {
     } else if msg.type_url == authz::MsgRevoke::type_url() {
         decode(msg).and_then(|m| revoke(ctx, &m).map(|r| Any::pack(&r)))
     } else if msg.type_url == authz::MsgExec::type_url() {
-        decode(msg).and_then(|m| exec(ctx, &m).map(|r| Any::pack(&r)))
+        decode(msg).and_then(|m| exec(ctx, m).map(|r| Any::pack(&r)))
     } else {
         return None;
     })
@@ -909,24 +909,55 @@ pub(super) fn router_handle(ctx: &mut Context<'_>, m: &Any) -> Result<Any> {
     }
 }
 
-/// `fmt.Sprintf("%v", msg)` of a dispatched message.
+/// `fmt.Sprintf("%v", msg)` of a dispatched message: v0.46's gogoproto
+/// text writer panics on any `Any` the message holds (a nested `MsgExec`).
 fn msg_text(msg: &Any) -> String {
+    if x_ante::gogotext::holds_any(&msg.type_url, &msg.value) == Some(true) {
+        return x_ante::gogotext::STRING_PANIC_V046.to_owned();
+    }
     x_ante::gogotext::compact_text(&msg.type_url, &msg.value, 1)
         .unwrap_or_else(|| msg.type_url.clone())
 }
 
+/// The stack one dispatch level may use before the next level checks it
+/// (well above what one level of `exec` and the handlers it calls use).
+const DISPATCH_RED_ZONE: usize = 1 << 20;
+/// The size of each stack segment a deep dispatch maps.
+const DISPATCH_STACK_SEGMENT: usize = 16 << 20;
+
+/// [`router_handle`] of a message the caller gives up: a nested `MsgExec`
+/// is decoded and its bytes dropped before its messages run, so a chain
+/// of nested `MsgExec`s holds each level's bytes once (as Go's decoded
+/// transaction does), not once per enclosing level.
+fn router_handle_owned(ctx: &mut Context<'_>, m: Any) -> Result<Any> {
+    if m.type_url != authz::MsgExec::type_url() {
+        return router_handle(ctx, &m);
+    }
+    // `MsgExec` has no `GetAmount`: its `ValidateBasic` error stands.
+    router_validate_basic(&m)?;
+    super::tx::circuit_breaker(ctx, &m.type_url)?;
+    // `msgs::route`'s gogoproto view of `m` is `m` itself (`exec` passes
+    // its view), and it routes a `MsgExec` to [`route`].
+    let inner = decode::<authz::MsgExec>(&m)?;
+    drop(m);
+    exec(ctx, inner).map(|r| Any::pack(&r))
+}
+
 /// authz `msgServer.Exec` and `Keeper.DispatchActions` (v0.46).
-fn exec(ctx: &mut Context<'_>, msg: &authz::MsgExec) -> Result<authz::MsgExecResponse> {
+fn exec(ctx: &mut Context<'_>, msg: authz::MsgExec) -> Result<authz::MsgExecResponse> {
     let grantee = server_acc(&msg.grantee)?;
     let now = ctx.header.time;
     let mut results = Vec::with_capacity(msg.msgs.len());
-    for (i, m) in msg.msgs.iter().enumerate() {
+    for (i, m) in msg.msgs.into_iter().enumerate() {
         // The nested message as Go holds it (the `MsgExec` keeps them as
-        // received).
-        let m = &msgs::gogo_view(m)?;
+        // received); the received bytes are dropped.
+        let m = {
+            let received = m;
+            msgs::gogo_view(&received)?
+        };
         // `msg.GetSigners()` (every type `decode_v1` accepts has them):
         // exactly one.
-        let signers = super::signers::signers(m)?.ok_or_else(|| {
+        let signers = super::signers::signers(&m)?.ok_or_else(|| {
             super::not_ported(errs::unknown_request(format!(
                 "the cosmos-sdk v0.46 signers of {}",
                 m.type_url
@@ -959,7 +990,7 @@ fn exec(ctx: &mut Context<'_>, msg: &authz::MsgExec) -> Result<authz::MsgExecRes
                 Some(any) => Authorization::from_any(any)?
                     .ok_or_else(|| errs::invalid_type("expected <nil>, got <nil>"))?,
             };
-            let resp = auth.accept(ctx, m)?;
+            let resp = auth.accept(ctx, &m)?;
             if resp.delete {
                 delete_grant(ctx, &grantee, &granter, &m.type_url)?;
             } else if let Some(u) = &resp.updated {
@@ -970,9 +1001,26 @@ fn exec(ctx: &mut Context<'_>, msg: &authz::MsgExec) -> Result<authz::MsgExecRes
         // the circuit breaker (the gatekeeper already accepted every
         // nested message), then the msg server.
         let outer = std::mem::take(&mut ctx.events);
-        let resp = router_handle(ctx, m);
+        // A nested `MsgExec`'s text is known before its bytes go.
+        let exec_text = (m.type_url == authz::MsgExec::type_url()).then(|| msg_text(&m));
+        let (resp, m) = if exec_text.is_some() {
+            // A nested `MsgExec` recurses here once per level, at any
+            // depth the decoder accepts (Go's goroutine stack grows to
+            // 1 GB): a new stack segment is mapped whenever less than
+            // `DISPATCH_RED_ZONE` is left, so no depth overflows the
+            // thread's stack.
+            let resp = stacker::maybe_grow(DISPATCH_RED_ZONE, DISPATCH_STACK_SEGMENT, || {
+                router_handle_owned(ctx, m)
+            });
+            (resp, None)
+        } else {
+            (router_handle(ctx, &m), Some(m))
+        };
         let nested = std::mem::replace(&mut ctx.events, outer).take();
-        let resp = resp.map_err(|e| wrap_failed(e, m))?;
+        let resp = resp.map_err(|e| {
+            let text = exec_text.unwrap_or_else(|| m.as_ref().map(msg_text).unwrap_or_default());
+            e.wrap(format!("failed to execute message; message {text}"))
+        })?;
         let before = ctx.events.len();
         for e in nested {
             ctx.events.emit(e);
@@ -982,13 +1030,6 @@ fn exec(ctx: &mut Context<'_>, msg: &authz::MsgExec) -> Result<authz::MsgExecRes
         results.push(resp.value);
     }
     Ok(authz::MsgExecResponse { results })
-}
-
-fn wrap_failed(e: SdkError, msg: &Any) -> SdkError {
-    e.wrap(format!(
-        "failed to execute message; message {}",
-        msg_text(msg)
-    ))
 }
 
 #[cfg(test)]

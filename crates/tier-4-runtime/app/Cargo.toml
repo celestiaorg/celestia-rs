@@ -35,6 +35,9 @@ base64 = "0.23"
 prost-types = "0.13"
 math = { path = "../../tier-0-primitives/math" }
 prost = "0.13"
+# Grows the stack on demand for authz `MsgExec` dispatch, which recurses
+# once per nesting level (Go v0.46 has no depth limit).
+stacker = "0.1"
 square = { path = "../../tier-1-protocol-types/square" }
 hash = { path = "../../tier-0-primitives/hash" }
 hex = "0.4"
