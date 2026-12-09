@@ -2,10 +2,9 @@
 //! `modules/light-clients/06-solomachine`, protobuf package
 //! `ibc.lightclients.solomachine.v2`): `MsgCreateClient`'s checks and
 //! `Initialize`, and the proofs of the connection and channel handshakes
-//! and of a received packet (`VerifyClientState` ... `VerifyPacketCommitment`:
+//! and of packets (`VerifyClientState` ... `VerifyPacketReceiptAbsence`:
 //! a signature over v2 `SignBytes` whose data names the path). Header
-//! updates, misbehaviour and the other proofs are not ported: they abort
-//! the block ([`super::not_ported`]).
+//! updates, misbehaviour and upgrades are in [`super::ibc_solomachine_client`].
 //!
 //! Public keys and signatures are checked with the 06-solomachine helpers
 //! of `x-ibc` (ibc-go v8): the key types, `UnmarshalSignatureData` and
@@ -71,7 +70,7 @@ fn invalid_proof(log: impl AsRef<str>) -> SdkError {
 /// to the same bytes. A public key `Any` keeps unknown fields in Go
 /// (`XXX_unrecognized`: stored, compared and signed over), which prost
 /// drops; such a message is not ported.
-fn check_reencodes<M: Message + Default>(raw: &[u8]) -> Result<M> {
+pub(super) fn check_reencodes<M: Message + Default>(raw: &[u8]) -> Result<M> {
     let m = M::decode(raw).map_err(|e| errs::unpack_any(e.to_string()))?;
     if m.encode_to_vec() != raw {
         return Err(super::not_ported(errs::not_supported(
@@ -246,8 +245,11 @@ pub(super) fn verify(
     match value {
         Proven::ClientState(_) => h.revision_height = h.revision_height.wrapping_add(1),
         Proven::ConsensusState(_) => h.revision_height = h.revision_height.wrapping_add(2),
-        Proven::Connection(_) | Proven::Channel(_) | Proven::PacketCommitment(_) => {}
-        Proven::Acknowledgement(_) | Proven::ReceiptAbsence => return Err(kind_not_ported()),
+        Proven::Connection(_)
+        | Proven::Channel(_)
+        | Proven::PacketCommitment(_)
+        | Proven::Acknowledgement(_)
+        | Proven::ReceiptAbsence => {}
     }
     // `produceVerificationArgs`.
     if h.revision_number != 0 {
@@ -354,19 +356,23 @@ fn sign_data(value: &Proven<'_>, path: Vec<u8>) -> Result<(sm::DataType, Vec<u8>
             }
             .encode_to_vec(),
         ),
-        Proven::Acknowledgement(_) | Proven::ReceiptAbsence => return Err(kind_not_ported()),
+        Proven::Acknowledgement(ack) => (
+            sm::DataType::PacketAcknowledgement,
+            sm::PacketAcknowledgementData {
+                path,
+                acknowledgement: ack.to_vec(),
+            }
+            .encode_to_vec(),
+        ),
+        Proven::ReceiptAbsence => (
+            sm::DataType::PacketReceiptAbsence,
+            sm::PacketReceiptAbsenceData { path }.encode_to_vec(),
+        ),
     })
 }
 
-/// The proofs that [`verify`] refuses before it reads the proof.
-fn kind_not_ported() -> SdkError {
-    super::not_ported(errs::not_supported(
-        "the ibc-go v6 06-solomachine proof of an acknowledgement or a receipt absence",
-    ))
-}
-
 /// v6 `ConsensusState.GetPubKey`.
-fn consensus_pub_key(c: &sm::ConsensusState) -> Result<x_ante::pubkey::PubKey> {
+pub(super) fn consensus_pub_key(c: &sm::ConsensusState) -> Result<x_ante::pubkey::PubKey> {
     let Some(any) = c.public_key.as_ref() else {
         return Err(clerr::invalid_consensus(
             "consensus state PublicKey cannot be nil",

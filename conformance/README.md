@@ -792,6 +792,22 @@ v6 06-solomachine client:
 - Block 11: a `ConnectionOpenAck` fails at its client state proof, after
   its connection proof verified.
 - Block 12: a packet is received with a proof at sequence 6.
+- Block 13: `MsgUpdateClient` headers fail (stale sequence, early
+  timestamp, bad signature, sequence 0, no signature, no key, a
+  misbehaviour). Then 06-solomachine-0 rotates to another key, and
+  06-solomachine-1 updates with a multisig signature.
+- Block 14: `MsgSubmitMisbehaviour` fails (sequence 0, equal data, client
+  ID mismatch, no signature, bad signature, `HEADER` data, garbage data),
+  then freezes 06-solomachine-2. An update, a misbehaviour and an upgrade
+  of the frozen client fail, and the upgrade of a solo machine client
+  fails.
+- Block 15: an acknowledgement proof signed by the old key fails, then an
+  error acknowledgement refunds the transfer of block 8.
+- Block 16: two timeouts fail. At the proof height 0-8 there is no
+  consensus state, and at 0-7 the sequence is stale. ibc-go v6 reads the
+  timeout timestamp from the consensus state at the proof height, which a
+  solo machine stores one sequence behind its client state, so a solo
+  machine timeout cannot succeed.
 
 [`fixtures/synthetic/solomachine-v1`](fixtures/synthetic/solomachine-v1)
 holds the fixture; `go test` rebuilds it.

@@ -2,9 +2,11 @@
 //! `ValidateBasic`, the core msg server (the no-op of an already timed-out
 //! packet), 04-channel `TimeoutPacket` and `TimeoutExecuted`, and the
 //! transfer callback behind the token filter (the refund and the `timeout`
-//! event). Only unordered channels and tendermint clients are ported: the
+//! event). Only unordered channels are ported (07-tendermint and
+//! 06-solomachine clients): the
 //! next-sequence-receive proof of an ordered channel aborts the block.
 
+use super::ibc_solomachine_client::V6Consensus;
 use celestia_proto::Any;
 use celestia_proto::ibc::core::channel::v1::{self as chpb, Channel, Packet, State};
 use celestia_proto::ibc::core::client::v1::Height;
@@ -13,7 +15,6 @@ use sdk::error::sdk as errs;
 use sdk::event::event;
 use sdk::{Context, Result};
 use x_ibc::errors::{channel as cherr, client as clerr};
-use x_ibc::lightclients::tendermint as tmc;
 use x_ibc::{channel, height, host};
 use x_transfer::relay as tr;
 
@@ -161,30 +162,20 @@ fn timeout_packet(
     let conn = x_ibc::connection::get_connection(ctx, &hop)?
         .ok_or_else(|| x_ibc::errors::connection::connection_not_found(&hop))?;
     // `GetTimestampAtHeight`: the client's consensus state at the proof
-    // height (one store read). Only a tendermint consensus state decodes
-    // here; another client type's is not ported.
-    let stored = match tmc::get_consensus_state(ctx, &conn.client_id, proof_height) {
-        Ok(cs) => cs,
-        // The read itself ran out of gas.
-        Err(e) if ctx.gas.first_out_of_gas().is_some() => return Err(e.into()),
-        Err(e) => {
-            return Err(super::not_ported(errs::not_supported(format!(
-                "the ibc-go v6 consensus state of this client type is not ported: {}",
-                e.log
-            )))
-            .into());
-        }
+    // height (one store read).
+    let stored =
+        super::ibc_solomachine_client::consensus_state(ctx, &conn.client_id, proof_height)?
+            .ok_or_else(|| {
+                clerr::consensus_state_not_found(format!(
+                    "clientID ({}), height ({})",
+                    conn.client_id,
+                    height::to_string(proof_height)
+                ))
+            })?;
+    let proof_ts = match stored {
+        V6Consensus::Tendermint(c) => c.timestamp.map_or(0, |t| go_unix_nano_u64(&t)),
+        V6Consensus::Solomachine(c) => c.timestamp,
     };
-    let proof_ts = stored
-        .ok_or_else(|| {
-            clerr::consensus_state_not_found(format!(
-                "clientID ({}), height ({})",
-                conn.client_id,
-                height::to_string(proof_height)
-            ))
-        })?
-        .timestamp
-        .map_or(0, |t| go_unix_nano_u64(&t));
     let timeout_height = p.timeout_height.unwrap_or_default();
     if (height::is_zero(&timeout_height) || height::lt(proof_height, &timeout_height))
         && (p.timeout_timestamp == 0 || proof_ts < p.timeout_timestamp)

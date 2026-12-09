@@ -17,6 +17,8 @@ package main
 //	   signed by another key: its connection proof verifies (sequence 6)
 //	   and then the transaction fails.
 //	12 carol receives packet 2 (proof at sequence 6).
+//	13 to 16: client updates, misbehaviour, upgrades, an acknowledgement
+//	   and timeouts (synthetic_solomachine_clients.go).
 
 import (
 	"crypto/sha256"
@@ -39,7 +41,7 @@ import (
 )
 
 const (
-	soloHeights = 12
+	soloHeights = 16
 	// soloSequence is 06-solomachine-0's sequence after block 9.
 	soloSequence = 6
 )
@@ -47,7 +49,12 @@ const (
 // soloUsers are the chain's accounts: one per failing case.
 var soloUsers = append(append([]string{}, syntheticUsers...),
 	"sm-badsig", "sm-stale", "sm-revision", "sm-early", "sm-garbage", "sm-nosig", "sm-multidata",
-	"sm-seq0", "sm-mismatch", "sm-blank", "sm-ts0", "sm-multikey", "sm-edkey", "sm-ack")
+	"sm-seq0", "sm-mismatch", "sm-blank", "sm-ts0", "sm-multikey", "sm-edkey", "sm-ack",
+	// synthetic_solomachine_clients.go
+	"sm-u-seq", "sm-u-early", "sm-u-badsig", "sm-u-zero", "sm-u-nosig", "sm-u-nokey", "sm-u-mb", "sm-u-ok", "sm-u-multi",
+	"sm-m-seq0", "sm-m-samedata", "sm-m-id", "sm-m-nosig", "sm-m-badsig", "sm-m-header", "sm-m-garbage", "sm-m-ok",
+	"sm-m-frozen-upd", "sm-m-frozen-mb", "sm-g-up", "sm-g-frozen",
+	"sm-a-badsig", "sm-a-ok", "sm-t-send", "sm-t-nocons", "sm-t-seq")
 
 var soloSpec = &chainSpec{
 	heights:         soloHeights,
@@ -187,8 +194,9 @@ func soloTxs(b *txBuilder) error {
 			return err
 		}
 		return b.msg(channeltypes.NewMsgRecvPacket(packet, proof, clienttypes.NewHeight(0, soloSequence), b.addr("carol").String()), big...)
+	default:
+		return soloClientTxs(b)
 	}
-	return nil
 }
 
 // soloBadAck is sm-ack's ConnectionOpenAck of connection-1: a valid

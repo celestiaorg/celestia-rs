@@ -11,7 +11,10 @@
 //! (sequence 0, a 07-tendermint consensus state, a blank diversifier,
 //! timestamp 0), then clients with a multisig key and an ed25519 key.
 //! Block 11 fails a ConnectionOpenAck at its client state proof after
-//! its connection proof verified; block 12 receives packet 2.
+//! its connection proof verified; block 12 receives packet 2. Blocks 13
+//! to 16 update clients (a key rotation, a multisig signature), submit
+//! misbehaviour (freezing a client), refuse upgrades, acknowledge the
+//! transfer of block 8, and fail two timeouts, each with failing cases.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -45,12 +48,12 @@ fn solomachine_fixture_files_match_their_record() {
         r["kv"]["kv-diffs.jsonl"],
         sha(&f.gunzip("kv-diffs.jsonl.gz"))
     );
-    assert_eq!(f.last_height(), 12);
+    assert_eq!(f.last_height(), 16);
 }
 
 /// celestia-rs commits every block with the oracle's app hash, results
 /// hash and KV writes.
 #[test]
 fn solomachine_blocks_match_the_oracle() {
-    fix().run_blocks(12);
+    fix().run_blocks(16);
 }

@@ -242,6 +242,266 @@
           },
           "account_number": "20",
           "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1x2zcz32gnx6w9zzrqn65muuyqc4v9ywurqesks",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AnoJHKn5HddetO8JnXr8Ueyeh+myxV46/iBUR+NOXa24"
+          },
+          "account_number": "21",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1fv2yfs75rwzx3jqh75uhr632weha56mg3y3t6z",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AxslN2zJutV72VjvOT8wt3EO1ShM4ZqpEEUPfvfqXt/h"
+          },
+          "account_number": "22",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1ehve6gurckqecdkuxrklp28f058gp2aax76h2s",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A+GMEu2uWMZIp2yo0kwk3ER/FPOYrMMY4FsmJAT9SO+9"
+          },
+          "account_number": "23",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1rp6x0vq0ygr4s33ln5vtl2mtv5atvgjpm4gcp2",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A+MTeEnf/mHVAAur06B7N5dzr7L7qq4nrQlm7JXC/NcD"
+          },
+          "account_number": "24",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia13w4de5zclqjyk9c0sfvy330zpgmcv2lvym636x",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AhNfr++9qXFWnJICsGbJcOt758m7GTj0BVUMPe1CMcxK"
+          },
+          "account_number": "25",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1ajy3v30xvatypqx9zkup8y0neqtpy9ryz2h4w4",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AwDSt91aTwGBuUwQDiUauNGUswN8MnucQ/dyuOk8fxj+"
+          },
+          "account_number": "26",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1gg3zzxjju380lak6z0xrjjatp3hgx6dl5mypfy",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AlLmqbxu98RANpXcJSYeAfJsXm04aYX82pSYAJYSCtP9"
+          },
+          "account_number": "27",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia13a3rn5tcnklh5y96c9s4n9p7dum0t964kyz933",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "Ao98ZV6/LGh2Vs0+yf9l3OlgdnJKQe7lUejtbdnmvTJn"
+          },
+          "account_number": "28",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia15gqmzqsfqc4w6va8tktqlvuna4fap6dzyzw6kg",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "Al3Bzg/tRERvb5karD5/kcu0Zzls0FBwMk7wco7jj5Zo"
+          },
+          "account_number": "29",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia152ke87vg6fv2a7mdknq885zt87zghqcm7fj5tm",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A0Fxj05r2JGM5ZKyUOwhy/92a5DfP87Tib9dZiUupfj5"
+          },
+          "account_number": "30",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1ze67a4gqhwrnqnfd3vms7h64cdfmw0wcg4hesx",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A2oO8Z4PX95/M1tkUahivawuM6OGyVpTfDYEroxYUqz6"
+          },
+          "account_number": "31",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1cuayhpyrw86nlfekd8dde4mpcsjtm326wp5r57",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "Ai7xUKxhkfGaJqu1IwUh2S7ToK7X45HFk42qF+LBAXmr"
+          },
+          "account_number": "32",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia158xjrfskvjjx40p2rw932f4ltvgr434nwqxy38",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "Azr7RUC5b78wP4U8HGwe6ShX1Rcju47WLtXnf+S6vHK0"
+          },
+          "account_number": "33",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1d2e043j800cy5nyefv7vjucuuh4myrm4fzyx0l",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A756RGkGJvJXkEB6FHUE6codG62lhoQUJ5SU7MBRi7Co"
+          },
+          "account_number": "34",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1lclzvyprajyatwm5qv3hz76t962nqnv0sjtr27",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "Av6XsjJVjtbGc9P8LNQISdbOhp5MedFcZi4dxWpBIZUs"
+          },
+          "account_number": "35",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1ngm93axjxzdzs47ef5jcehrm5z3t0way9teasm",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A0a3rGJ+50O58L7rzW/PDNkwpggPYkKYostKoVYb0TgW"
+          },
+          "account_number": "36",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia15prkmufhqf5tpwdddqsh86u9jqja2h7vpqru9n",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A9Tk/+/DcSRZ44IF4sVIgvVM+/8SwxhlfXGYbviQlPIF"
+          },
+          "account_number": "37",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1u5890qcegvvlchrcn4ecwnu8dw4v5488n83uhp",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A5e0YkoZekEQ6jjHTM202L0t+fN1hPib3CNuvy1OBDr8"
+          },
+          "account_number": "38",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1wtr47utn5af6t9gaeuusamz9kyp5j5n5q3e4ey",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A4kRTTq9Sjzmpm0lJKwjiEb0nLYxuuk5AUluEAl4xhgZ"
+          },
+          "account_number": "39",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1etrl9nyu7vxlqcts9znszpyry7u4pcuzrt687p",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "ApbQ620RGC91LF5q6GMF6mcgjDrHv1nCT+fkKqBCtmOZ"
+          },
+          "account_number": "40",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1sg624wkxulm6d7322lv0xpswzzth6hkggdk7uf",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AlYouxVTSgdgjY3kg4LXPQ5chvXwDNk4XhwtevUYeqaL"
+          },
+          "account_number": "41",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1xx3yyl4y6aq2mt6enjnagrq70rqwpqallqzd6g",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A0S9g4mzwITBx7qbrREBKm2kzCJSGfVWsFc2b40zzL1h"
+          },
+          "account_number": "42",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia125xv3krg3a99gqvek876r7xvt5qmmcy7z0tnad",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "Az4djqUimurDnGzE888cSzQNUBKqKQgWlUPNEot1ERzl"
+          },
+          "account_number": "43",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1wrp4l7k28vz9uwcmlqxw5xjmg9t0ztxgd69r4x",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AioPYSg7svV2AxcJJLN9D7IIG+bZCSxgACyCTwXkUMy7"
+          },
+          "account_number": "44",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1c368d93s9upkt4rlr853mqam32q9vw76625ze4",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A1BdxQzo7FCEBMfz3e84GZL8QQyeopU4bMaOVonsO5wF"
+          },
+          "account_number": "45",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1neehqcj02xfrwnft2nztk8vy2mvkdp92wrry9c",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AnUTPKAOpw8h19h8FUiSbWhskSZGfLls3lyCNfWEGTCN"
+          },
+          "account_number": "46",
+          "sequence": "0"
         }
       ]
     },
@@ -254,6 +514,24 @@
         "default_send_enabled": true
       },
       "balances": [
+        {
+          "address": "celestia1ze67a4gqhwrnqnfd3vms7h64cdfmw0wcg4hesx",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1rp6x0vq0ygr4s33ln5vtl2mtv5atvgjpm4gcp2",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
         {
           "address": "celestia1r2akkyvrkqe4g6mn5wgk624qsxh7j5adw6t04k",
           "coins": [
@@ -300,7 +578,34 @@
           ]
         },
         {
+          "address": "celestia1xx3yyl4y6aq2mt6enjnagrq70rqwpqallqzd6g",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1x2zcz32gnx6w9zzrqn65muuyqc4v9ywurqesks",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
           "address": "celestia18ef8a4757z70mk56yz5v6teyng7kjkmn2tcgsd",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1gg3zzxjju380lak6z0xrjjatp3hgx6dl5mypfy",
           "coins": [
             {
               "denom": "utia",
@@ -318,7 +623,25 @@
           ]
         },
         {
+          "address": "celestia1fv2yfs75rwzx3jqh75uhr632weha56mg3y3t6z",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
           "address": "celestia1fn3nc4wvhmz7zkgjj7zh65sp4h68cx59u2jnpy",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia125xv3krg3a99gqvek876r7xvt5qmmcy7z0tnad",
           "coins": [
             {
               "denom": "utia",
@@ -336,11 +659,38 @@
           ]
         },
         {
+          "address": "celestia1d2e043j800cy5nyefv7vjucuuh4myrm4fzyx0l",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
           "address": "celestia1d2lvl3ds3ectyr5tpm7ph84zrfdpg9wzwcfqgz",
           "coins": [
             {
               "denom": "utia",
               "amount": "51000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1wrp4l7k28vz9uwcmlqxw5xjmg9t0ztxgd69r4x",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1wtr47utn5af6t9gaeuusamz9kyp5j5n5q3e4ey",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
             }
           ]
         },
@@ -372,7 +722,52 @@
           ]
         },
         {
+          "address": "celestia1sg624wkxulm6d7322lv0xpswzzth6hkggdk7uf",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia13w4de5zclqjyk9c0sfvy330zpgmcv2lvym636x",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia13a3rn5tcnklh5y96c9s4n9p7dum0t964kyz933",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1ngm93axjxzdzs47ef5jcehrm5z3t0way9teasm",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
           "address": "celestia1njmz22tf6nqpsrgwx9v6rnnfytp2rcdaecv4wx",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1neehqcj02xfrwnft2nztk8vy2mvkdp92wrry9c",
           "coins": [
             {
               "denom": "utia",
@@ -390,11 +785,83 @@
           ]
         },
         {
+          "address": "celestia15prkmufhqf5tpwdddqsh86u9jqja2h7vpqru9n",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia158xjrfskvjjx40p2rw932f4ltvgr434nwqxy38",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia15gqmzqsfqc4w6va8tktqlvuna4fap6dzyzw6kg",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia152ke87vg6fv2a7mdknq885zt87zghqcm7fj5tm",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
           "address": "celestia1cys0wrdxlt5u9dt9qx8w6lfv0cvnhcuwj8xcj3",
           "coins": [
             {
               "denom": "utia",
               "amount": "401000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1c368d93s9upkt4rlr853mqam32q9vw76625ze4",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1cuayhpyrw86nlfekd8dde4mpcsjtm326wp5r57",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1etrl9nyu7vxlqcts9znszpyry7u4pcuzrt687p",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1ehve6gurckqecdkuxrklp28f058gp2aax76h2s",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
             }
           ]
         },
@@ -408,7 +875,25 @@
           ]
         },
         {
+          "address": "celestia1u5890qcegvvlchrcn4ecwnu8dw4v5488n83uhp",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
           "address": "celestia1apm3yz9uwdu3gdr4jhgzmdv9ytrj6x862tkc45",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1ajy3v30xvatypqx9zkup8y0neqtpy9ryz2h4w4",
           "coins": [
             {
               "denom": "utia",
@@ -436,6 +921,15 @@
         },
         {
           "address": "celestia1l8t0glx5zffpzplpugrpqx2ewexavth2r9f9sh",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1lclzvyprajyatwm5qv3hz76t962nqnv0sjtr27",
           "coins": [
             {
               "denom": "utia",
