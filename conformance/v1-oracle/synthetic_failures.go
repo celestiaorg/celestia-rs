@@ -22,7 +22,8 @@ package main
 //     unbonding, and parameter changes whose values every kind of
 //     Subspace.Update decodes or rejects, in every subspace; MsgExec of a
 //     nested MsgExec, a vesting account, an ibc message and a two-signer
-//     message; gov v1 proposals of non-legacy messages);
+//     message; gov v1 proposals of non-legacy messages; MsgVerifyInvariant
+//     of every registered invariant);
 //   - round 2: a transitive redelegation, MsgExec of an expired grant, a
 //     fee allowance spent past its limit and an expired one.
 //
@@ -54,6 +55,7 @@ import (
 	vestingtypes "github.com/cosmos/cosmos-sdk/x/auth/vesting/types"
 	"github.com/cosmos/cosmos-sdk/x/authz"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	crisistypes "github.com/cosmos/cosmos-sdk/x/crisis/types"
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
 	"github.com/cosmos/cosmos-sdk/x/feegrant"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
@@ -83,7 +85,20 @@ var failUsers = append([]string{
 	"f-zero-undel", "f-zero-redel", "f-zero-cancel",
 	"f-exec-nested", "f-exec-multi", "f-exec-vesting", "f-exec-ibc",
 	"f-prop-gov-send", "f-prop-signer", "f-prop-unroutable",
+	"f-crisis-0", "f-crisis-1", "f-crisis-2", "f-crisis-3", "f-crisis-4", "f-crisis-5",
+	"f-crisis-6", "f-crisis-7", "f-crisis-8", "f-crisis-9", "f-crisis-10",
 }, append(failPhaseUsers(), failParamUsers()...)...)
+
+// failInvariants are the invariant routes the module manager registers
+// (bank, distribution, gov and staking RegisterInvariants).
+var failInvariants = [][2]string{
+	{"bank", "nonnegative-outstanding"}, {"bank", "total-supply"},
+	{"distribution", "nonnegative-outstanding"}, {"distribution", "can-withdraw"},
+	{"distribution", "reference-count"}, {"distribution", "module-account"},
+	{"gov", "module-account"},
+	{"staking", "module-accounts"}, {"staking", "nonnegative-power"},
+	{"staking", "positive-delegation"}, {"staking", "delegator-shares"},
+}
 
 // failParams are parameter changes whose submission runs Subspace.Update
 // (amino JSON decoding, then validation) in a cached context: a bad one
@@ -468,6 +483,12 @@ func (b *aminoBuilder) failureRound(p, r int) error {
 		propose("f-prop-gov-send", banktypes.NewMsgSend(govAcct, b.addr("alice"), coins(1)))
 		propose("f-prop-signer", banktypes.NewMsgSend(b.addr("alice"), b.addr("bob"), coins(1)))
 		propose("f-prop-unroutable", icacontrollertypes.NewMsgRegisterInterchainAccount("connection-0", govAcct.String(), ""))
+		// MsgVerifyInvariant of every registered invariant: each runs on
+		// the transaction's gas meter, so its gas depends on the state.
+		for i, r := range failInvariants {
+			n := fmt.Sprintf("f-crisis-%d", i)
+			tx(n, crisistypes.NewMsgVerifyInvariant(b.addr(n), r[0], r[1]))
+		}
 		undel := make([]sdk.Msg, 8)
 		for i := range undel {
 			undel[i] = stakingtypes.NewMsgUndelegate(b.addr("f-unbond"), val0, coin(tia/10))

@@ -933,6 +933,11 @@ fail at the same point of the ante handler or message handler as Go:
   the empty delegator is the granter, and the grant key holds no length
   byte for an empty address (`address.MustLengthPrefix`), so the failed
   grant read (authz 2) costs three gas less than with one;
+- crisis `MsgVerifyInvariant` of each of the eleven registered invariant
+  routes (blocks 3, 7, 15): cosmos-sdk v0.46 runs the invariant on the
+  transaction's gas meter (its cache context keeps the meter), so the
+  gas depends on the chain state (`distribution/can-withdraw` withdraws
+  every reward and costs most); every invariant holds, so all succeed;
 - BeginBlock evidence at app version 3: val2 double-signs (block 14:
   slashed, jailed and tombstoned), then again (block 15: ignored, already
   tombstoned) with evidence for an address that is not a validator
