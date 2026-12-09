@@ -2987,6 +2987,12 @@ impl Gen {
     }
 
     fn int_field(&mut self, fd: &FieldDescriptor) -> u64 {
+        // Go's staking BeginBlock allocates `max_validators` entries up
+        // front: a passed near-u32::MAX value runs the Go app out of
+        // memory, which leaves nothing to compare.
+        if fd.name() == "max_validators" {
+            return [0, 1, 2, 3, 100, 1000][self.m.rng.below(6)];
+        }
         if let Some(v) = self.dict.ints.get(fd.name()).cloned()
             && !v.is_empty()
             && self.m.rng.one_in(2)
@@ -16766,6 +16772,28 @@ mod tests {
         }
         for _ in 0..200 {
             assert!(g.tx().is_some());
+        }
+    }
+
+    /// Go v10's staking BeginBlock allocates `max_validators` validators
+    /// up front (`GetLastValidators`), so a passed `MsgUpdateParams` with
+    /// a near-`u32::MAX` value kills the Go app with an out-of-memory
+    /// error instead of giving a result to compare. The synthesizer keeps
+    /// the field small.
+    #[test]
+    fn synthesized_max_validators_stays_small() {
+        use celestia_proto::cosmos::staking::v1beta1 as staking;
+        let md = desc_for_type_url(b"/cosmos.staking.v1beta1.MsgUpdateParams").unwrap();
+        let mut g = offline_gen(10, 3, false);
+        let who = Gen::gov_who();
+        for _ in 0..3000 {
+            let b = g.synth(&md, &who, 1);
+            let b = g.mutate_fields(&md, &b, &who, 1);
+            let Ok(m) = staking::MsgUpdateParams::decode(b.as_slice()) else {
+                continue;
+            };
+            let max = m.params.map_or(0, |p| p.max_validators);
+            assert!(max <= 1000, "max_validators {max}");
         }
     }
 
