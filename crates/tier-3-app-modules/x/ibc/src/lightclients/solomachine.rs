@@ -68,7 +68,8 @@ pub fn unpack_client_message(any: &Any) -> Option<Result<ClientMessage>> {
 /// The public key packed in `any` (`GetCachedValue().(cryptotypes.PubKey)`).
 /// The tx decoder keeps a solo machine key's `Any` as received (Go stores
 /// and compares those bytes), so the cached value is its gogoproto decoding.
-fn unpack_pub_key(any: &Any) -> Option<PubKey> {
+#[must_use]
+pub fn unpack_pub_key(any: &Any) -> Option<PubKey> {
     PubKey::from_any(&cached(any)).ok()
 }
 
@@ -83,7 +84,7 @@ fn cached(any: &Any) -> std::borrow::Cow<'_, Any> {
 /// public key or empty. A multisig key's `Bytes()` is its amino encoding,
 /// which panics on a sub-key that was never unpacked (an empty type URL:
 /// `UnpackAny` leaves it nil) or has no amino registration (secp256r1).
-fn key_missing(any: Option<&Any>) -> Result<bool> {
+pub fn key_missing(any: Option<&Any>) -> Result<bool> {
     fn has_empty_sub_key(any: &Any) -> bool {
         any.type_url == x_ante::pubkey::MULTISIG_TYPE_URL
             && celestia_proto::cosmos::crypto::multisig::LegacyAminoPubKey::decode(
@@ -239,13 +240,21 @@ fn signature_data_from_proto(d: &Data) -> Result<SigData> {
 }
 
 /// `UnmarshalSignatureData`.
-fn unmarshal_signature_data(bz: &[u8]) -> Result<SigData> {
+pub fn unmarshal_signature_data(bz: &[u8]) -> Result<SigData> {
     let d = crate::gogo_decode::<Data>(bz).map_err(|e| {
         crate::errors::unregistered(format!(
             "failed to unmarshal proof into type *signing.SignatureDescriptor_Data: {e}"
         ))
     })?;
     signature_data_from_proto(&d)
+}
+
+/// gogoproto `Unmarshal` of a `TimestampedSignatureData` proof (`Err` is
+/// Go's unmarshal error; the v2 message of ibc-go v6 has the same wire).
+pub fn decode_timestamped_signature_data(
+    bz: &[u8],
+) -> core::result::Result<sm::TimestampedSignatureData, String> {
+    crate::gogo_decode(bz)
 }
 
 fn ante_fail(f: x_ante::Fail) -> SdkError {
@@ -256,7 +265,7 @@ fn ante_fail(f: x_ante::Fail) -> SdkError {
 }
 
 /// `VerifySignature`.
-fn verify_signature(pk: &PubKey, sign_bytes: &[u8], sig: &SigData) -> Result<()> {
+pub fn verify_signature(pk: &PubKey, sign_bytes: &[u8], sig: &SigData) -> Result<()> {
     if matches!(pk, PubKey::Multisig { .. }) {
         let SigData::Multi { .. } = sig else {
             return Err(serr::signature_verification_failed(

@@ -12,7 +12,6 @@ use celestia_proto::Any;
 use celestia_proto::ibc::applications::transfer::v1 as trpb;
 use celestia_proto::ibc::core::channel::v1::{self as chpb, Channel, Packet, State};
 use celestia_proto::ibc::core::client::v1::Height;
-use celestia_proto::ibc::lightclients::tendermint::v1 as tmpb;
 use prost::{Message, Name};
 use sdk::coins::{Coin, Coins};
 use sdk::error::sdk as errs;
@@ -22,6 +21,8 @@ use x_ibc::errors::{channel as cherr, client as clerr};
 use x_ibc::lightclients::tendermint as tmc;
 use x_ibc::{channel, height, host};
 use x_transfer::relay as tr;
+
+use super::ibc_solomachine::V6Client;
 
 fn decode<M: Message + Default>(msg: &Any) -> Result<M> {
     M::decode(msg.value.as_slice()).map_err(|e| errs::tx_decode(e.to_string()))
@@ -296,23 +297,33 @@ fn send_packet(
     let conn = x_ibc::connection::get_connection(ctx, &hop)?
         .ok_or_else(|| x_ibc::errors::connection::connection_not_found(&hop))?;
     let client_id = conn.client_id.clone();
-    let cs: tmpb::ClientState = match x_ibc::client::client_state(ctx, &client_id)? {
-        Some(x_ibc::client::ClientState::Tendermint(cs)) => *cs,
-        Some(_) => {
-            return Err(super::not_ported(errs::not_supported(
-                "the ibc-go v6 send over this client type is not ported",
-            )));
+    let not_active = |status: &str| {
+        super::ibc::client_not_active(format!(
+            "cannot send packet using client ({client_id}) with status {status}"
+        ))
+    };
+    // `latest`, and whether the client is a tendermint one (v6 skips
+    // `GetTimestampAtHeight` for a solo machine).
+    let (latest, tendermint) = match V6Client::read(ctx, &client_id)? {
+        Some(V6Client::Tendermint(cs)) => {
+            let status = tmc::status(ctx, &client_id, &cs)?;
+            if status != x_ibc::client::Status::Active {
+                return Err(not_active(status.as_str()));
+            }
+            (cs.latest_height.unwrap_or_default(), true)
+        }
+        Some(V6Client::Solomachine(cs)) => {
+            if cs.is_frozen {
+                return Err(not_active("Frozen"));
+            }
+            let latest = Height {
+                revision_number: 0,
+                revision_height: cs.sequence,
+            };
+            (latest, false)
         }
         None => return Err(clerr::consensus_state_not_found("")),
     };
-    let status = tmc::status(ctx, &client_id, &cs)?;
-    if status != x_ibc::client::Status::Active {
-        return Err(super::ibc::client_not_active(format!(
-            "cannot send packet using client ({client_id}) with status {}",
-            status.as_str()
-        )));
-    }
-    let latest = cs.latest_height.unwrap_or_default();
     if !height::is_zero(timeout_height) && height::gte(&latest, timeout_height) {
         return Err(cherr::packet_timeout(format!(
             "receiving chain block height >= packet timeout height ({} >= {})",
@@ -320,21 +331,30 @@ fn send_packet(
             height::to_string(timeout_height)
         )));
     }
-    // `GetTimestampAtHeight`: the consensus state at the latest height.
-    let latest_cons = tmc::get_consensus_state(ctx, &client_id, &latest)?.ok_or_else(|| {
-        clerr::consensus_state_not_found(format!(
-            "clientID ({client_id}), height ({})",
-            height::to_string(&latest)
-        ))
-    })?;
-    let latest_ts = x_ibc::lightclients::light::ts_nanos(latest_cons.timestamp.as_ref());
-    let latest_ts = u64::try_from(latest_ts).unwrap_or(0);
-    if timeout_timestamp != 0 && latest_ts >= timeout_timestamp {
-        return Err(cherr::packet_timeout(format!(
-            "receiving chain block timestamp >= packet timeout timestamp ({} >= {})",
-            unix_nanos_string(latest_ts),
-            unix_nanos_string(timeout_timestamp)
+    // v6 decides by the client identifier's type, which the client
+    // state's matches (identifiers are generated from it).
+    if tendermint == client_id.starts_with("06-solomachine-") {
+        return Err(super::not_ported(errs::not_supported(
+            "a client whose identifier's type is not its state's",
         )));
+    }
+    if tendermint {
+        // `GetTimestampAtHeight`: the consensus state at the latest height.
+        let latest_cons = tmc::get_consensus_state(ctx, &client_id, &latest)?.ok_or_else(|| {
+            clerr::consensus_state_not_found(format!(
+                "clientID ({client_id}), height ({})",
+                height::to_string(&latest)
+            ))
+        })?;
+        let latest_ts = x_ibc::lightclients::light::ts_nanos(latest_cons.timestamp.as_ref());
+        let latest_ts = u64::try_from(latest_ts).unwrap_or(0);
+        if timeout_timestamp != 0 && latest_ts >= timeout_timestamp {
+            return Err(cherr::packet_timeout(format!(
+                "receiving chain block timestamp >= packet timeout timestamp ({} >= {})",
+                unix_nanos_string(latest_ts),
+                unix_nanos_string(timeout_timestamp)
+            )));
+        }
     }
     let commitment = channel::commit_packet(&packet);
     channel::set_next_sequence_send(ctx, port, chan, seq.wrapping_add(1))?;
@@ -481,15 +501,13 @@ fn acknowledge_packet(
         ))
         .into());
     }
-    super::ibc::verify_with_delay(
+    super::ibc::verify_packet(
         ctx,
         &conn,
         proof_height,
         proof,
         &host::packet_acknowledgement_key(&p.destination_port, &p.destination_channel, p.sequence),
-        &channel::commit_acknowledgement(ack),
-        "failed packet acknowledgement verification for client",
-        true,
+        &super::ibc::Proven::Acknowledgement(&channel::commit_acknowledgement(ack)),
     )?;
     if ch.ordering == chpb::Order::Ordered as i32 {
         let next = channel::get_next_sequence_ack(ctx, port, chan)?.ok_or_else(|| {
@@ -746,15 +764,13 @@ fn recv_packet(
         .into());
     }
     let commitment = channel::commit_packet(p);
-    super::ibc::verify_with_delay(
+    super::ibc::verify_packet(
         ctx,
         &conn,
         proof_height,
         proof,
         &host::packet_commitment_key(&p.source_port, &p.source_channel, p.sequence),
-        &commitment,
-        "failed packet commitment verification for client",
-        true,
+        &super::ibc::Proven::PacketCommitment(&commitment),
     )
     .map_err(|e| e.wrap("couldn't verify counterparty packet commitment"))?;
     if ch.ordering == chpb::Order::Ordered as i32 {

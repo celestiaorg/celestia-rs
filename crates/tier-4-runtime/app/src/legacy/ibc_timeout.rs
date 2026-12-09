@@ -216,13 +216,13 @@ fn timeout_packet(
         .into());
     }
     if ch.ordering == chpb::Order::Unordered as i32 {
-        super::ibc::verify_absence_with_delay(
+        super::ibc::verify_packet(
             ctx,
             &conn,
             proof_height,
             proof,
             &host::packet_receipt_key(&p.destination_port, &p.destination_channel, p.sequence),
-            "failed packet receipt absence verification for client",
+            &super::ibc::Proven::ReceiptAbsence,
         )?;
     } else if ch.ordering == chpb::Order::Ordered as i32 {
         let _ = next_sequence_recv;
@@ -418,13 +418,13 @@ fn timeout_on_close_packet(
         ))
         .into());
     }
-    super::ibc::verify_absence_with_delay(
+    super::ibc::verify_packet(
         ctx,
         &conn,
         &proof_height,
         &m.proof_unreceived,
         &host::packet_receipt_key(&p.destination_port, &p.destination_channel, p.sequence),
-        "failed packet receipt absence verification for client",
+        &super::ibc::Proven::ReceiptAbsence,
     )?;
     Ok(())
 }

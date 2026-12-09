@@ -1,0 +1,908 @@
+{
+  "genesis_time": "2024-01-02T03:04:05.6Z",
+  "chain_id": "test",
+  "initial_height": "1",
+  "consensus_params": {
+    "block": {
+      "max_bytes": "1974272",
+      "max_gas": "-1",
+      "time_iota_ms": "1"
+    },
+    "evidence": {
+      "max_age_num_blocks": "120961",
+      "max_age_duration": "1814400000000000",
+      "max_bytes": "1048576"
+    },
+    "validator": {
+      "pub_key_types": [
+        "ed25519"
+      ]
+    },
+    "version": {
+      "app_version": "1"
+    }
+  },
+  "app_hash": "",
+  "app_state": {
+    "auth": {
+      "params": {
+        "max_memo_characters": "256",
+        "tx_sig_limit": "7",
+        "tx_size_cost_per_byte": "10",
+        "sig_verify_cost_ed25519": "590",
+        "sig_verify_cost_secp256k1": "1000"
+      },
+      "accounts": [
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1cys0wrdxlt5u9dt9qx8w6lfv0cvnhcuwj8xcj3",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A4+p7h0xlO24JZxg1+iBMhW/rVAW3n0HYDGnMI1HJ8px"
+          },
+          "account_number": "0",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1r2akkyvrkqe4g6mn5wgk624qsxh7j5adw6t04k",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AgahMkSzs8BOZN8aUIZPny+w9sG6OqEEvhuIIrq5jBtq"
+          },
+          "account_number": "1",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1ga0360xsv6jmrmgpxaf3tfpghnkf8uducxx8s5",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A9LoIzM6wyvrB78cXDSGfC6uS3In/2VL5G+KS6peW20z"
+          },
+          "account_number": "2",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1d2lvl3ds3ectyr5tpm7ph84zrfdpg9wzwcfqgz",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AxUu+duYhsURpar03elAI+suQgd8Ovz0xUfXk5t5/2wr"
+          },
+          "account_number": "3",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1n6nrv8xr3k89tunm4j47gt4fkndwjkwtqgd86m",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "Axaf99l1HOldPsB5vXXbHjbcCpYMrSHqyQe6B7cuOrLG"
+          },
+          "account_number": "4",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1ws68ym96um5g8c9h9st9jmwjq85gz7gwcrxrpj",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AghJ3F5PEax/t6La8z0vHBTh8E7t5C3c5APxSJKdX/Ze"
+          },
+          "account_number": "5",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia100uvnlfa7h7d3pdsarmjn76gp0h7jkzegdewkr",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A8+a3cGrq2nR6hOA0LesxgeXKk0ATbInoT3aR6vrpx0f"
+          },
+          "account_number": "6",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1t702xmzxqmlwp42ckuaslny85ucj4hepvfvlnx",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A45vhi4Rnz+vVoncn4RlneG2XzcIiX5/6IZuMd7VgRHu"
+          },
+          "account_number": "7",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1l8t0glx5zffpzplpugrpqx2ewexavth2r9f9sh",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AqczooO5SQrdiekisH7Q58H0x7wmZBaxCb9agPbXLbi7"
+          },
+          "account_number": "8",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1yupl3xaphymxv03576uhh7e8a3lqcpzxg4u7dz",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "Ak0VCNMM5CuyiDXY8QUacoTFdzpgKIfz+Zg/r2bZLPdh"
+          },
+          "account_number": "9",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia17yx9yffg6r6ade8k37hvcmpduns8v4ecz0ecfr",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AlDWiy1arv7/GSFeiy4ftvRSXk8DDYWWAPgM6Aif7PHi"
+          },
+          "account_number": "10",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia19eu4pwp4def3k3mujhj0p3fqnuzm4gfanlv823",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A3s3PauR9DUksyu2XBPmQ2DtS4WnAlsjji+AKZJsKEw+"
+          },
+          "account_number": "11",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia199manx035zhyct3r0d5j0m6rp8nsus3vjshujg",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "ApjTDr8krnvWwBoRqQHpSBZkMXU3KpQ65NKDLaQj8DtJ"
+          },
+          "account_number": "12",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia10ufn0g7walewc4lsklajz285vau97jykpllkvu",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "Aiz5WqWR2ij93nxfXDpMQ9DgSRs0Std0PYXNJKcw+hc/"
+          },
+          "account_number": "13",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia18ef8a4757z70mk56yz5v6teyng7kjkmn2tcgsd",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A0XFeQ7iXFFj2M3cSqkq6ctiuM5a8Dp+Z25mGZLJvt2M"
+          },
+          "account_number": "14",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1apm3yz9uwdu3gdr4jhgzmdv9ytrj6x862tkc45",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "Awb05b3Ztto6G0ZNG1QegDdrzfDyyjq4IN36PQV6B01U"
+          },
+          "account_number": "15",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia17l8c8g0qgr9v8vltqex0qq9hr2cpa9ax7ry52c",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AxqnTx7AV5AGCEbI6Zawjk6jdv45JJT5Ua4Homk9j9ET"
+          },
+          "account_number": "16",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1fn3nc4wvhmz7zkgjj7zh65sp4h68cx59u2jnpy",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AkWTHb+3oWIFLjwoe4rO5PdjvEIwwRBHNV2SGNvZc44U"
+          },
+          "account_number": "17",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1njmz22tf6nqpsrgwx9v6rnnfytp2rcdaecv4wx",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "At2Idri8rxvYc5N2XCA7KYpos9lMztvx/6AF/E4wQRXv"
+          },
+          "account_number": "18",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1rtdu7ms7mcjweqznvugwzyyxgcn7uxy6x5uzd4",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "AreCd72KxIxsk5wQUg10+pspcXDERPQ6c2ELIu4NzsIn"
+          },
+          "account_number": "19",
+          "sequence": "0"
+        },
+        {
+          "@type": "/cosmos.auth.v1beta1.BaseAccount",
+          "address": "celestia1mg2gx8n8dal702u97rp0svjjnlc2wyeu2f2s3d",
+          "pub_key": {
+            "@type": "/cosmos.crypto.secp256k1.PubKey",
+            "key": "A3X4uKGBtdK1c1D9xwgQNeuTbJZJKd5+MICdKQ7f/YVZ"
+          },
+          "account_number": "20",
+          "sequence": "0"
+        }
+      ]
+    },
+    "authz": {
+      "authorization": []
+    },
+    "bank": {
+      "params": {
+        "send_enabled": [],
+        "default_send_enabled": true
+      },
+      "balances": [
+        {
+          "address": "celestia1r2akkyvrkqe4g6mn5wgk624qsxh7j5adw6t04k",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "301000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1rtdu7ms7mcjweqznvugwzyyxgcn7uxy6x5uzd4",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1yupl3xaphymxv03576uhh7e8a3lqcpzxg4u7dz",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia199manx035zhyct3r0d5j0m6rp8nsus3vjshujg",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia19eu4pwp4def3k3mujhj0p3fqnuzm4gfanlv823",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia18ef8a4757z70mk56yz5v6teyng7kjkmn2tcgsd",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1ga0360xsv6jmrmgpxaf3tfpghnkf8uducxx8s5",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "251000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1fn3nc4wvhmz7zkgjj7zh65sp4h68cx59u2jnpy",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1t702xmzxqmlwp42ckuaslny85ucj4hepvfvlnx",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1d2lvl3ds3ectyr5tpm7ph84zrfdpg9wzwcfqgz",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "51000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1ws68ym96um5g8c9h9st9jmwjq85gz7gwcrxrpj",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia100uvnlfa7h7d3pdsarmjn76gp0h7jkzegdewkr",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia10ufn0g7walewc4lsklajz285vau97jykpllkvu",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1njmz22tf6nqpsrgwx9v6rnnfytp2rcdaecv4wx",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1n6nrv8xr3k89tunm4j47gt4fkndwjkwtqgd86m",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1cys0wrdxlt5u9dt9qx8w6lfv0cvnhcuwj8xcj3",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "401000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1mg2gx8n8dal702u97rp0svjjnlc2wyeu2f2s3d",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1apm3yz9uwdu3gdr4jhgzmdv9ytrj6x862tkc45",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia17yx9yffg6r6ade8k37hvcmpduns8v4ecz0ecfr",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia17l8c8g0qgr9v8vltqex0qq9hr2cpa9ax7ry52c",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        },
+        {
+          "address": "celestia1l8t0glx5zffpzplpugrpqx2ewexavth2r9f9sh",
+          "coins": [
+            {
+              "denom": "utia",
+              "amount": "1000000000000"
+            }
+          ]
+        }
+      ],
+      "supply": [],
+      "denom_metadata": []
+    },
+    "blob": {
+      "params": {
+        "gas_per_blob_byte": 8,
+        "gov_max_square_size": "64"
+      }
+    },
+    "capability": {
+      "index": "1",
+      "owners": []
+    },
+    "crisis": {
+      "constant_fee": {
+        "denom": "utia",
+        "amount": "1000"
+      }
+    },
+    "distribution": {
+      "params": {
+        "community_tax": "0.020000000000000000",
+        "base_proposer_reward": "0.000000000000000000",
+        "bonus_proposer_reward": "0.000000000000000000",
+        "withdraw_addr_enabled": true
+      },
+      "fee_pool": {
+        "community_pool": []
+      },
+      "delegator_withdraw_infos": [],
+      "previous_proposer": "",
+      "outstanding_rewards": [],
+      "validator_accumulated_commissions": [],
+      "validator_historical_rewards": [],
+      "validator_current_rewards": [],
+      "delegator_starting_infos": [],
+      "validator_slash_events": []
+    },
+    "evidence": {
+      "evidence": []
+    },
+    "feegrant": {
+      "allowances": []
+    },
+    "genutil": {
+      "gen_txs": [
+        {
+          "body": {
+            "messages": [
+              {
+                "@type": "/cosmos.staking.v1beta1.MsgCreateValidator",
+                "description": {
+                  "moniker": "val0",
+                  "identity": "",
+                  "website": "",
+                  "security_contact": "",
+                  "details": ""
+                },
+                "commission": {
+                  "rate": "0.500000000000000000",
+                  "max_rate": "1.000000000000000000",
+                  "max_change_rate": "1.000000000000000000"
+                },
+                "min_self_delegation": "200000000000",
+                "delegator_address": "celestia1cys0wrdxlt5u9dt9qx8w6lfv0cvnhcuwj8xcj3",
+                "validator_address": "celestiavaloper1cys0wrdxlt5u9dt9qx8w6lfv0cvnhcuwhcypyh",
+                "pubkey": {
+                  "@type": "/cosmos.crypto.ed25519.PubKey",
+                  "key": "chCym1slDIHGHkTE6fjHQh26xndO66IEC352pA19DPc="
+                },
+                "value": {
+                  "denom": "utia",
+                  "amount": "400000000000"
+                }
+              }
+            ],
+            "memo": "",
+            "timeout_height": "0",
+            "extension_options": [],
+            "non_critical_extension_options": []
+          },
+          "auth_info": {
+            "signer_infos": [
+              {
+                "public_key": {
+                  "@type": "/cosmos.crypto.secp256k1.PubKey",
+                  "key": "A4+p7h0xlO24JZxg1+iBMhW/rVAW3n0HYDGnMI1HJ8px"
+                },
+                "mode_info": {
+                  "single": {
+                    "mode": "SIGN_MODE_DIRECT"
+                  }
+                },
+                "sequence": "0"
+              }
+            ],
+            "fee": {
+              "amount": [
+                {
+                  "denom": "utia",
+                  "amount": "20000"
+                }
+              ],
+              "gas_limit": "1000000",
+              "payer": "",
+              "granter": ""
+            },
+            "tip": null
+          },
+          "signatures": [
+            "O3SxJHrHpbIyQYtqlXi7tnzs8XC2jUnpZ8Xtj2mvxeJLE2nF+Z9vNJt42OW/Q1h+2aSg7WUAKthLC4dcknom8g=="
+          ]
+        },
+        {
+          "body": {
+            "messages": [
+              {
+                "@type": "/cosmos.staking.v1beta1.MsgCreateValidator",
+                "description": {
+                  "moniker": "val1",
+                  "identity": "",
+                  "website": "",
+                  "security_contact": "",
+                  "details": ""
+                },
+                "commission": {
+                  "rate": "0.500000000000000000",
+                  "max_rate": "1.000000000000000000",
+                  "max_change_rate": "1.000000000000000000"
+                },
+                "min_self_delegation": "150000000000",
+                "delegator_address": "celestia1r2akkyvrkqe4g6mn5wgk624qsxh7j5adw6t04k",
+                "validator_address": "celestiavaloper1r2akkyvrkqe4g6mn5wgk624qsxh7j5adt9fkrs",
+                "pubkey": {
+                  "@type": "/cosmos.crypto.ed25519.PubKey",
+                  "key": "hK8ABuS680FvfyRT7opFolhR2r6DFRYkmmlxeOXglEA="
+                },
+                "value": {
+                  "denom": "utia",
+                  "amount": "300000000000"
+                }
+              }
+            ],
+            "memo": "",
+            "timeout_height": "0",
+            "extension_options": [],
+            "non_critical_extension_options": []
+          },
+          "auth_info": {
+            "signer_infos": [
+              {
+                "public_key": {
+                  "@type": "/cosmos.crypto.secp256k1.PubKey",
+                  "key": "AgahMkSzs8BOZN8aUIZPny+w9sG6OqEEvhuIIrq5jBtq"
+                },
+                "mode_info": {
+                  "single": {
+                    "mode": "SIGN_MODE_DIRECT"
+                  }
+                },
+                "sequence": "0"
+              }
+            ],
+            "fee": {
+              "amount": [
+                {
+                  "denom": "utia",
+                  "amount": "20000"
+                }
+              ],
+              "gas_limit": "1000000",
+              "payer": "",
+              "granter": ""
+            },
+            "tip": null
+          },
+          "signatures": [
+            "Vm9dPbLWmfqo2lKQ4x5IfVn97UrsTr67zYUJRByt9f5k+mIq7mHvCtzf9HtWerLNm+vNbF8bl0DFtH4SxQHqmA=="
+          ]
+        },
+        {
+          "body": {
+            "messages": [
+              {
+                "@type": "/cosmos.staking.v1beta1.MsgCreateValidator",
+                "description": {
+                  "moniker": "val2",
+                  "identity": "",
+                  "website": "",
+                  "security_contact": "",
+                  "details": ""
+                },
+                "commission": {
+                  "rate": "0.500000000000000000",
+                  "max_rate": "1.000000000000000000",
+                  "max_change_rate": "1.000000000000000000"
+                },
+                "min_self_delegation": "125000000000",
+                "delegator_address": "celestia1ga0360xsv6jmrmgpxaf3tfpghnkf8uducxx8s5",
+                "validator_address": "celestiavaloper1ga0360xsv6jmrmgpxaf3tfpghnkf8uduaey7xj",
+                "pubkey": {
+                  "@type": "/cosmos.crypto.ed25519.PubKey",
+                  "key": "ioDkcXX1DWEC+ZtCrjfDYBz1EyLgZWQ62P+zV/qMhnU="
+                },
+                "value": {
+                  "denom": "utia",
+                  "amount": "250000000000"
+                }
+              }
+            ],
+            "memo": "",
+            "timeout_height": "0",
+            "extension_options": [],
+            "non_critical_extension_options": []
+          },
+          "auth_info": {
+            "signer_infos": [
+              {
+                "public_key": {
+                  "@type": "/cosmos.crypto.secp256k1.PubKey",
+                  "key": "A9LoIzM6wyvrB78cXDSGfC6uS3In/2VL5G+KS6peW20z"
+                },
+                "mode_info": {
+                  "single": {
+                    "mode": "SIGN_MODE_DIRECT"
+                  }
+                },
+                "sequence": "0"
+              }
+            ],
+            "fee": {
+              "amount": [
+                {
+                  "denom": "utia",
+                  "amount": "20000"
+                }
+              ],
+              "gas_limit": "1000000",
+              "payer": "",
+              "granter": ""
+            },
+            "tip": null
+          },
+          "signatures": [
+            "sKJW6FbWEZhsD/NgFWJNmnnQIPvmg1w/DWWiLivfCgExt/aJ9rbNKk6Z61dA3oxlxwd2zQ6sS1xz7KfIFFDG0w=="
+          ]
+        },
+        {
+          "body": {
+            "messages": [
+              {
+                "@type": "/cosmos.staking.v1beta1.MsgCreateValidator",
+                "description": {
+                  "moniker": "val3",
+                  "identity": "",
+                  "website": "",
+                  "security_contact": "",
+                  "details": ""
+                },
+                "commission": {
+                  "rate": "0.500000000000000000",
+                  "max_rate": "1.000000000000000000",
+                  "max_change_rate": "1.000000000000000000"
+                },
+                "min_self_delegation": "25000000000",
+                "delegator_address": "celestia1d2lvl3ds3ectyr5tpm7ph84zrfdpg9wzwcfqgz",
+                "validator_address": "celestiavaloper1d2lvl3ds3ectyr5tpm7ph84zrfdpg9wzt8te7y",
+                "pubkey": {
+                  "@type": "/cosmos.crypto.ed25519.PubKey",
+                  "key": "1ifWLbnC2fvIvtc9xrzgfxYK2Ljd8gweVsyk1aexJ2c="
+                },
+                "value": {
+                  "denom": "utia",
+                  "amount": "50000000000"
+                }
+              }
+            ],
+            "memo": "",
+            "timeout_height": "0",
+            "extension_options": [],
+            "non_critical_extension_options": []
+          },
+          "auth_info": {
+            "signer_infos": [
+              {
+                "public_key": {
+                  "@type": "/cosmos.crypto.secp256k1.PubKey",
+                  "key": "AxUu+duYhsURpar03elAI+suQgd8Ovz0xUfXk5t5/2wr"
+                },
+                "mode_info": {
+                  "single": {
+                    "mode": "SIGN_MODE_DIRECT"
+                  }
+                },
+                "sequence": "0"
+              }
+            ],
+            "fee": {
+              "amount": [
+                {
+                  "denom": "utia",
+                  "amount": "20000"
+                }
+              ],
+              "gas_limit": "1000000",
+              "payer": "",
+              "granter": ""
+            },
+            "tip": null
+          },
+          "signatures": [
+            "cbSgTVGeHJiS9Aq0zSmZek/XlCnsGx3Q/2XReV9Ni8dC6caKWpvvAuzl7Mg8BdvV9LKv32Q0R22VQ38fVib6xw=="
+          ]
+        }
+      ]
+    },
+    "gov": {
+      "starting_proposal_id": "1",
+      "deposits": [],
+      "votes": [],
+      "proposals": [],
+      "deposit_params": {
+        "min_deposit": [
+          {
+            "denom": "utia",
+            "amount": "10000000000"
+          }
+        ],
+        "max_deposit_period": "604800s"
+      },
+      "voting_params": {
+        "voting_period": "604800s"
+      },
+      "tally_params": {
+        "quorum": "0.334000000000000000",
+        "threshold": "0.500000000000000000",
+        "veto_threshold": "0.334000000000000000"
+      }
+    },
+    "ibc": {
+      "client_genesis": {
+        "clients": [],
+        "clients_consensus": [],
+        "clients_metadata": [],
+        "params": {
+          "allowed_clients": [
+            "06-solomachine",
+            "07-tendermint"
+          ]
+        },
+        "create_localhost": false,
+        "next_client_sequence": "0"
+      },
+      "connection_genesis": {
+        "connections": [],
+        "client_connection_paths": [],
+        "next_connection_sequence": "0",
+        "params": {
+          "max_expected_time_per_block": "75000000000"
+        }
+      },
+      "channel_genesis": {
+        "channels": [],
+        "acknowledgements": [],
+        "commitments": [],
+        "receipts": [],
+        "send_sequences": [],
+        "recv_sequences": [],
+        "ack_sequences": [],
+        "next_channel_sequence": "0"
+      }
+    },
+    "interchainaccounts": {
+      "controller_genesis_state": {
+        "active_channels": [],
+        "interchain_accounts": [],
+        "ports": [],
+        "params": {
+          "controller_enabled": false
+        }
+      },
+      "host_genesis_state": {
+        "active_channels": [],
+        "interchain_accounts": [],
+        "port": "icahost",
+        "params": {
+          "host_enabled": true,
+          "allow_messages": [
+            "/ibc.applications.transfer.v1.MsgTransfer",
+            "/cosmos.bank.v1beta1.MsgSend",
+            "/cosmos.staking.v1beta1.MsgDelegate",
+            "/cosmos.staking.v1beta1.MsgBeginRedelegate",
+            "/cosmos.staking.v1beta1.MsgUndelegate",
+            "/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation",
+            "/cosmos.distribution.v1beta1.MsgSetWithdrawAddress",
+            "/cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward",
+            "/cosmos.distribution.v1beta1.MsgFundCommunityPool",
+            "/cosmos.gov.v1.MsgVote",
+            "/cosmos.feegrant.v1beta1.MsgGrantAllowance",
+            "/cosmos.feegrant.v1beta1.MsgRevokeAllowance"
+          ]
+        }
+      }
+    },
+    "minfee": {
+      "network_min_gas_price": "0.000001000000000000"
+    },
+    "mint": {
+      "bond_denom": "utia"
+    },
+    "packetfowardmiddleware": {
+      "params": {
+        "fee_percentage": "0.000000000000000000"
+      },
+      "in_flight_packets": {}
+    },
+    "params": null,
+    "qgb": {
+      "params": {
+        "data_commitment_window": "400"
+      }
+    },
+    "signal": {},
+    "slashing": {
+      "params": {
+        "signed_blocks_window": "5000",
+        "min_signed_per_window": "0.750000000000000000",
+        "downtime_jail_duration": "60s",
+        "slash_fraction_double_sign": "0.020000000000000000",
+        "slash_fraction_downtime": "0.000000000000000000"
+      },
+      "signing_infos": [],
+      "missed_blocks": []
+    },
+    "staking": {
+      "params": {
+        "unbonding_time": "1814400s",
+        "max_validators": 100,
+        "max_entries": 7,
+        "historical_entries": 10000,
+        "bond_denom": "utia",
+        "min_commission_rate": "0.050000000000000000"
+      },
+      "last_total_power": "0",
+      "last_validator_powers": [],
+      "validators": [],
+      "delegations": [],
+      "unbonding_delegations": [],
+      "redelegations": [],
+      "exported": false
+    },
+    "transfer": {
+      "port_id": "transfer",
+      "denom_traces": [],
+      "params": {
+        "send_enabled": true,
+        "receive_enabled": true
+      }
+    },
+    "vesting": {}
+  }
+}

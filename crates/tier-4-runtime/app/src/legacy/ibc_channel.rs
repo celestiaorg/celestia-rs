@@ -308,8 +308,7 @@ pub(super) fn verify_channel_state(
         proof_height,
         proof,
         &host::channel_key(port, chan),
-        &expected.encode_to_vec(),
-        "failed channel state verification for client",
+        &super::ibc::Proven::Channel(expected),
     )
 }
 

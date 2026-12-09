@@ -776,6 +776,27 @@ and [`fixtures/synthetic/v3-ibc-v4`](fixtures/synthetic/v3-ibc-v4) the v4
 side; both `go test`s rebuild them.
 `cargo test -p app --test synthetic_v4_ibc_oracle` pins the outcomes.
 
+#### Solo machine chain at app version 1
+
+`v1-oracle -synthetic -chain solomachine-v1` (`synthetic_solomachine.go`)
+runs blocks 2 to 9 of the IBC chain from a genesis at app version 1, so
+the Rust legacy driver replays it from genesis. Then it checks the ibc-go
+v6 06-solomachine client:
+
+- Block 10: one failing transaction per proof check (a bad signature, a
+  stale sequence, revision 1, an early timestamp, garbage bytes, no
+  signature data, multisig data for a secp256k1 key) and per
+  `MsgCreateClient` check (sequence 0, a 07-tendermint consensus state, a
+  blank diversifier, timestamp 0). Then clients with a multisig key and an
+  ed25519 key are created.
+- Block 11: a `ConnectionOpenAck` fails at its client state proof, after
+  its connection proof verified.
+- Block 12: a packet is received with a proof at sequence 6.
+
+[`fixtures/synthetic/solomachine-v1`](fixtures/synthetic/solomachine-v1)
+holds the fixture; `go test` rebuilds it.
+`cargo test -p app --test solomachine_oracle` replays it.
+
 #### Governance chain for app versions 1 to 3
 
 `v1-oracle -synthetic -chain gov-v1-v3` (`synthetic_gov.go`) runs the synthetic

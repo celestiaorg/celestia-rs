@@ -246,4 +246,5 @@ var chainSpecs = map[string]*chainSpec{
 	"v3-ibc":         ibcSpec,
 	"amino-v1-v3":    aminoSpec,
 	"failures-v1-v3": failuresSpec,
+	"solomachine-v1": soloSpec,
 }
