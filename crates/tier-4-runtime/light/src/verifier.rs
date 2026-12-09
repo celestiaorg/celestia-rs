@@ -61,7 +61,7 @@ pub fn verify_non_adjacent(
 ) -> Result<()> {
     let th = header(trusted_header)?;
     let uh = header(untrusted_header)?;
-    if uh.height == th.height + 1 {
+    if th.height.checked_add(1) == Some(uh.height) {
         return Err(Error::msg("headers must be non adjacent in height"));
     }
     if header_expired(th, trusting_period, now) {
@@ -104,7 +104,7 @@ pub fn verify_adjacent(
 ) -> Result<()> {
     let th = header(trusted_header)?;
     let uh = header(untrusted_header)?;
-    if uh.height != th.height + 1 {
+    if th.height.checked_add(1) != Some(uh.height) {
         return Err(Error::msg("headers must be adjacent in height"));
     }
     if header_expired(th, trusting_period, now) {
@@ -147,7 +147,7 @@ pub fn verify(
     max_clock_drift: i64,
     trust_level: Fraction,
 ) -> Result<()> {
-    if header(untrusted_header)?.height != header(trusted_header)?.height + 1 {
+    if header(trusted_header)?.height.checked_add(1) != Some(header(untrusted_header)?.height) {
         return verify_non_adjacent(
             trusted_header,
             trusted_vals,
@@ -258,4 +258,53 @@ pub fn verify_backwards(untrusted: &Header, trusted: &Header) -> Result<()> {
         ))));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(height: i64) -> SignedHeader {
+        SignedHeader {
+            header: Some(Header {
+                height,
+                ..Header::default()
+            }),
+            ..SignedHeader::default()
+        }
+    }
+
+    #[test]
+    fn a_trusted_header_at_the_largest_height_does_not_overflow() {
+        let (top, other) = (at(i64::MAX), at(1));
+        let vals = ValidatorSet::default();
+        let err = verify_adjacent(&top, &other, &vals, 1, Time::default(), 0).unwrap_err();
+        assert!(err.to_string().contains("must be adjacent"), "{err}");
+        assert!(
+            verify_non_adjacent(
+                &top,
+                &vals,
+                &other,
+                &vals,
+                1,
+                Time::default(),
+                0,
+                DEFAULT_TRUST_LEVEL
+            )
+            .is_err()
+        );
+        assert!(
+            verify(
+                &top,
+                &vals,
+                &other,
+                &vals,
+                1,
+                Time::default(),
+                0,
+                DEFAULT_TRUST_LEVEL
+            )
+            .is_err()
+        );
+    }
 }

@@ -148,7 +148,7 @@ impl Inner {
     fn is_expired(&self, height: i64, time: Time) -> bool {
         let params = self.state.consensus_params.evidence;
         let age_duration = nodestore::state::sub_times(self.state.last_block_time, time);
-        let age_blocks = self.state.last_block_height - height;
+        let age_blocks = self.state.last_block_height.saturating_sub(height);
         age_blocks > params.max_age_num_blocks && age_duration > params.max_age_duration
     }
 

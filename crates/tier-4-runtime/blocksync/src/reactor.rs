@@ -797,7 +797,7 @@ impl Reactor {
                 first.header.height
             ));
         }
-        if first.header.height + 1 != second.header.height {
+        if first.header.height.checked_add(1) != Some(second.header.height) {
             return Err(format!(
                 "heights of first and second block are not consecutive; expected {}, got {}",
                 state.last_block_height, first.header.height
@@ -952,7 +952,7 @@ impl Reactor {
             }
             let peer2 = self
                 .pool
-                .remove_peer_and_redo_all_peer_requests(height + 1, now);
+                .remove_peer_and_redo_all_peer_requests(height.saturating_add(1), now);
             if let Some(net) = &net
                 && !peer2.is_empty()
                 && peer2 != peer1

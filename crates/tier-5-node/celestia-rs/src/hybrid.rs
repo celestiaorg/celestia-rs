@@ -94,7 +94,7 @@ pub fn verify_down(
     let mut prev_height: Option<i64> = None;
     for h in headers {
         if let Some(p) = prev_height
-            && h.height != p - 1
+            && p.checked_sub(1) != Some(h.height)
         {
             bail!(
                 "header {} follows header {p}: heights must descend by one",
@@ -120,7 +120,7 @@ pub fn verify_down(
             );
         }
         rows.push(Row {
-            height: h.height - 1,
+            height: h.height.saturating_sub(1),
             app_hash: h.app_hash.clone(),
             next_header_hash: got,
             last_results_hash: h.last_results_hash.clone(),
