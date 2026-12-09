@@ -933,6 +933,12 @@ fail at the same point of the ante handler or message handler as Go:
   the empty delegator is the granter, and the grant key holds no length
   byte for an empty address (`address.MustLengthPrefix`), so the failed
   grant read (authz 2) costs three gas less than with one;
+- a self-granted `MsgExec` nested 100 deep (blocks 3, 7, 15): cosmos-sdk
+  v0.46 authz and celestia's gatekeeper recurse without a depth limit.
+  A send that succeeds, the same signed in LEGACY_AMINO_JSON mode, and a
+  send above the balance, whose error each level wraps with the `%v` of
+  its `MsgExec` (v0.46's gogoproto text writer panics on an `Any`, so
+  the log holds `%!v(PANIC=String method: ...)`);
 - crisis `MsgVerifyInvariant` of each of the eleven registered invariant
   routes (blocks 3, 7, 15): cosmos-sdk v0.46 runs the invariant on the
   transaction's gas meter (its cache context keeps the meter), so the

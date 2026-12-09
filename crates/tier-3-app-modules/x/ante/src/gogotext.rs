@@ -520,6 +520,38 @@ pub fn compact_text(type_url: &str, value: &[u8], app_version: u64) -> Option<St
     Some(w)
 }
 
+/// Whether the Go struct of the message `value` of type `type_url` holds a
+/// `google.protobuf.Any` (a field present on the wire, at any depth below
+/// the message, not inside the `Any`). cosmos-sdk v0.46's gogoproto
+/// (regen-network v1.3.3) text writer then panics on the `Any`'s
+/// unexported `cachedValue`, so `%v` prints [`STRING_PANIC_V046`]. `None`
+/// when the type is unknown or the bytes are malformed.
+#[must_use]
+pub fn holds_any(type_url: &str, value: &[u8]) -> Option<bool> {
+    let name = type_url.rsplit('/').next()?;
+    let mut stack = vec![(pool().get_message_by_name(name)?, value)];
+    while let Some((md, b)) = stack.pop() {
+        let occs = fields(b)?;
+        for f in md.fields() {
+            let Kind::Message(sub) = f.kind() else {
+                continue;
+            };
+            for (_, o) in occs.iter().filter(|(n, _)| *n == u64::from(f.number())) {
+                let Occd::Bytes(v) = o.data else { return None };
+                if sub.full_name() == "google.protobuf.Any" {
+                    return Some(true);
+                }
+                stack.push((sub.clone(), v));
+            }
+        }
+    }
+    Some(false)
+}
+
+/// What cosmos-sdk v0.46's `fmt.Sprintf("%v", msg)` prints for a message
+/// that [`holds_any`].
+pub const STRING_PANIC_V046: &str = "%!v(PANIC=String method: reflect.Value.Interface: cannot return value obtained from unexported field or method)";
+
 #[cfg(test)]
 mod tests {
     use super::*;

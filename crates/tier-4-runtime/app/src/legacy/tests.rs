@@ -2319,21 +2319,56 @@ fn nested_exec(levels: usize) -> celestia_proto::Any {
 }
 
 /// `MsgVersioningGateKeeper.hasInvalidMsg` recurses into `MsgExec`
-/// without a limit: past the legacy layer's nesting cap Go would go on
-/// to the ante handler, so the block aborts instead of failing the tx.
+/// without a limit: at any depth the decoder accepts, the gatekeeper
+/// accepts and the ante handler runs (here it fails the signature). The
+/// decoder copies each level's bytes, as Go's does, so the deepest case
+/// stays well below the decoder limit to keep memory low.
 #[test]
-fn v1_gatekeeper_nesting_cap_aborts_the_block() {
-    let (out, record) = run_v1_tx(&raw_tx(vec![nested_exec(70)]));
-    assert!(out.result.is_err());
-    let what = record.expect("not recorded");
-    assert!(
-        what.contains("MsgExec nesting deeper than 64 is not supported; Go v3.13.0 has no limit"),
-        "{what}"
-    );
-    // Within the cap the gatekeeper accepts and the ante handler runs.
-    let (out, record) = run_v1_tx(&raw_tx(vec![nested_exec(60)]));
-    assert!(out.result.is_err());
-    assert!(record.is_none(), "{record:?}");
+fn v1_gatekeeper_checks_msg_exec_at_any_depth() {
+    for levels in [60, 70, 2_000] {
+        let (out, record) = run_v1_tx(&raw_tx(vec![nested_exec(levels)]));
+        let e = out.result.unwrap_err();
+        assert!(record.is_none(), "{levels}: {record:?}");
+        assert!(
+            !e.log.contains("is not supported in version"),
+            "{levels}: {}",
+            e.log
+        );
+    }
+}
+
+/// The deepest `MsgExec` nesting the v1 decoder accepts (its recursion
+/// limit, which Go v0.46 does not have, aborts the block one level
+/// deeper; see [`v1_decoder_recursion_limit_aborts_the_block`]).
+const V1_DECODER_MAX_EXEC_LEVELS: usize = 9_998;
+
+/// Go's authz dispatches a `MsgExec` at any depth (cosmos-sdk v0.46 has
+/// no limit). The deepest nesting the v1 decoder accepts must run on a
+/// 2 MiB thread (a query or blocking-pool thread) without overflowing its
+/// stack: every dispatch level grows the stack on demand.
+#[test]
+fn v046_msg_exec_at_the_decoder_depth_limit_does_not_overflow() {
+    let run = || {
+        let _v046 = sdk::version::SdkV046Scope::enter(1);
+        let mut ms = v1_store();
+        let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        ctx.consensus_params = mainnet_consensus_params();
+        // The innermost send has no coins (`ValidateBasic` fails): the
+        // error unwinds every level.
+        let e = msgs::route(&mut ctx, &nested_exec(V1_DECODER_MAX_EXEC_LEVELS)).unwrap_err();
+        assert_eq!((e.codespace, e.code), ("sdk", 10), "{}", e.log);
+        let prefix = format!(
+            "failed to execute message; message {}: ",
+            x_ante::gogotext::STRING_PANIC_V046
+        );
+        assert!(e.log.starts_with(&prefix.repeat(3)), "{}", &e.log[..300]);
+    };
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 /// The decoder's recursion limit, which Go v0.46 does not have, aborts

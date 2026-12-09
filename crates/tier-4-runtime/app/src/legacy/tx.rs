@@ -120,30 +120,41 @@ fn header_app_version(ctx: &Context<'_>) -> u64 {
     ctx.consensus_params.version.as_ref().map_or(0, |v| v.app)
 }
 
-/// The type URLs of `msgs` in the order `hasInvalidMsg` checks them: a
-/// `MsgExec`'s nested messages before the `MsgExec` itself.
-fn gatekeeper_order(msgs: &[Any], depth: usize, out: &mut Vec<String>) -> Result<(), SdkError> {
+/// `hasInvalidMsg`: each message's type URL must be accepted at app
+/// version `v`, a `MsgExec`'s nested messages checked before the
+/// `MsgExec` itself. Go recurses without a depth limit; this walks an
+/// explicit stack, so any nesting the decoder accepted is checked in
+/// Go's order without growing the call stack.
+fn has_invalid_msg(v: u64, msgs: &[Any]) -> Result<(), SdkError> {
     use prost::Message as _;
-    for msg in msgs {
-        if msg.type_url == "/cosmos.authz.v1beta1.MsgExec" {
-            // Go's `hasInvalidMsg` recurses without a limit and would go
-            // on to the ante handler; this cap bounds the recursion here,
-            // so exceeding it is not ported (the block aborts). Known open
-            // item: a self-exec needs no grant, so Go executes any depth
-            // that fits in a block; mainnet has never been seen to nest.
-            if depth > 64 {
-                return Err(super::not_ported(errs::invalid_request(
-                    "MsgExec nesting deeper than 64 is not supported; Go v3.13.0 has no limit",
-                )));
-            }
-            // Read as gogoproto decodes it (`decode_v1` accepted it).
-            let view = msgs::gogo_view(msg)?;
-            let exec =
-                celestia_proto::cosmos::authz::v1beta1::MsgExec::decode(view.value.as_slice())
-                    .map_err(|e| errs::tx_decode(e.to_string()))?;
-            gatekeeper_order(&exec.msgs, depth + 1, out)?;
+    enum Step {
+        Visit(Any),
+        Check(String),
+    }
+    let check = |url: &str| {
+        if gatekeeper_accepts(v, url) == Some(true) {
+            Ok(())
+        } else {
+            Err(errs::not_supported(format!(
+                "message type {url} is not supported in version {v}"
+            )))
         }
-        out.push(msg.type_url.clone());
+    };
+    let mut stack: Vec<Step> = msgs.iter().rev().cloned().map(Step::Visit).collect();
+    while let Some(step) = stack.pop() {
+        match step {
+            Step::Check(url) => check(&url)?,
+            Step::Visit(msg) if msg.type_url == "/cosmos.authz.v1beta1.MsgExec" => {
+                // Read as gogoproto decodes it (`decode_v1` accepted it).
+                let view = msgs::gogo_view(&msg)?;
+                let exec =
+                    celestia_proto::cosmos::authz::v1beta1::MsgExec::decode(view.value.as_slice())
+                        .map_err(|e| errs::tx_decode(e.to_string()))?;
+                stack.push(Step::Check(msg.type_url));
+                stack.extend(exec.msgs.into_iter().rev().map(Step::Visit));
+            }
+            Step::Visit(msg) => check(&msg.type_url)?,
+        }
     }
     Ok(())
 }
@@ -158,16 +169,7 @@ fn gatekeeper(ctx: &Context<'_>, tx: &Tx) -> Result<(), SdkError> {
             "app version {v} is not supported"
         )));
     }
-    let mut urls = Vec::new();
-    gatekeeper_order(tx.msgs(), 0, &mut urls)?;
-    for url in urls {
-        if gatekeeper_accepts(v, &url) != Some(true) {
-            return Err(errs::not_supported(format!(
-                "message type {url} is not supported in version {v}"
-            )));
-        }
-    }
-    Ok(())
+    has_invalid_msg(v, tx.msgs())
 }
 
 /// The ante keepers of the v1 ante handler: a keeper path that is not

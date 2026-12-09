@@ -1165,14 +1165,9 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()?;
     let res = rt.block_on(async move { dispatch(cli, home).await });
+    ops::debug_open_databases();
     rt.shutdown_timeout(std::time::Duration::from_secs(2));
-    let open = kvdb::close_all_rocksdb();
-    if open > 0 {
-        tracing::debug!(
-            databases = open,
-            "background work stopped for databases still open at exit"
-        );
-    }
+    ops::close_databases_at_exit();
     res
 }
 
