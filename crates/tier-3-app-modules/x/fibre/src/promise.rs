@@ -349,9 +349,9 @@ mod tests {
         let a_bytes = crypto::ed25519::public_key_from_private_key(&pk).unwrap_or([0; 32]);
         let mut a = [0u8; 32];
         a.copy_from_slice(&hash::sha512(&seed)[..32]);
-        a[0] &= 248;
-        a[31] &= 127;
-        a[31] |= 64;
+        a[0] &= 0b1111_1000;
+        a[31] &= 0b0111_1111;
+        a[31] |= 0b0100_0000;
         let a = Scalar::from_bits(a);
         let msg = b"certificate sign bytes";
         let r = Scalar::from_bytes_mod_order([3u8; 32]);
