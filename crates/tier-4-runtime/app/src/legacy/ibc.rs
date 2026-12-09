@@ -19,6 +19,7 @@ use x_ibc::lightclients::tendermint as tmc;
 use x_ibc::{client, commitment, connection, height, host};
 
 use super::ibc_solomachine::V6Client;
+use super::ibc_solomachine_client as smcl;
 
 pub(super) const TENDERMINT: &str = "07-tendermint";
 
@@ -132,6 +133,7 @@ fn validate_basic_v6(msg: &Any) -> Option<Result<()>> {
                 return Err(errs::unpack_any("protobuf Any message cannot be nil"));
             };
             match tmc::unpack_client_message(cm) {
+                _ if smcl::is_header(cm) => smcl::validate_header(cm)?,
                 Some(Ok(tmc::ClientMessage::Header(h))) => tmc::validate_header_basic(&h)?,
                 Some(Ok(tmc::ClientMessage::Misbehaviour(_))) => {
                     return Err(errs::unpack_any("cannot unpack Any into Header *types.Any"));
@@ -264,7 +266,7 @@ pub(super) fn allowed_clients(ctx: &mut Context<'_>) -> Result<Vec<String>> {
         .map_err(|e| sdk::error::go_panic(format!("subspace ibc: AllowedClients: {e}")))
 }
 
-fn client_message_event(ctx: &mut Context<'_>) {
+pub(super) fn client_message_event(ctx: &mut Context<'_>) {
     ctx.events
         .emit(event("message", [("module", "ibc_client")]));
 }
@@ -355,6 +357,9 @@ fn update_client(ctx: &mut Context<'_>, m: &clpb::MsgUpdateClient) -> Result<Any
         .client_message
         .as_ref()
         .ok_or_else(|| errs::unpack_any("protobuf Any message cannot be nil"))?;
+    if smcl::is_header(header_any) {
+        return smcl::update_client(ctx, m, header_any);
+    }
     if header_any.type_url != tmpb::Header::type_url() {
         return Err(super::not_ported(errs::unpack_any(format!(
             "the ibc-go v6 header type {} is not ported",
@@ -448,11 +453,16 @@ fn go_path_escape(s: &str) -> String {
 /// misbehaviour's own client ID to equal the message's.
 fn validate_submit_misbehaviour_v6(m: &clpb::MsgSubmitMisbehaviour) -> Result<()> {
     check_signer_v6(&m.signer)?;
-    let mb = unpack_misbehaviour_v6(m.misbehaviour.as_ref())?;
-    tmc::validate_misbehaviour_basic(&mb)?;
-    #[allow(deprecated)]
-    let inner = &mb.client_id;
-    if *inner != m.client_id {
+    let inner = match m.misbehaviour.as_ref() {
+        Some(any) if smcl::is_misbehaviour(any) => smcl::validate_misbehaviour(any)?.client_id,
+        any => {
+            let mb = unpack_misbehaviour_v6(any)?;
+            tmc::validate_misbehaviour_basic(&mb)?;
+            #[allow(deprecated)]
+            mb.client_id
+        }
+    };
+    if inner != m.client_id {
         return Err(clerr::invalid_misbehaviour(format!(
             "misbehaviour client-id doesn't match client-id from message ({inner} \u{2260} {})",
             m.client_id
@@ -482,9 +492,13 @@ fn unpack_misbehaviour_v6(any: Option<&Any>) -> Result<tmpb::Misbehaviour> {
 /// `MsgSubmitMisbehaviour` (02-client keeper
 /// `CheckMisbehaviourAndUpdateState` and its 07-tendermint v6 namesake).
 fn submit_misbehaviour(ctx: &mut Context<'_>, m: &clpb::MsgSubmitMisbehaviour) -> Result<Any> {
+    let wrap = |e: sdk::SdkError| e.wrap("failed to process misbehaviour for IBC client");
+    if let Some(any) = m.misbehaviour.as_ref().filter(|a| smcl::is_misbehaviour(a)) {
+        smcl::submit_misbehaviour(ctx, any).map_err(wrap)?;
+        return Ok(Any::pack(&clpb::MsgSubmitMisbehaviourResponse {}));
+    }
     let mb = unpack_misbehaviour_v6(m.misbehaviour.as_ref())?;
-    check_misbehaviour_v6(ctx, &mb)
-        .map_err(|e| e.wrap("failed to process misbehaviour for IBC client"))?;
+    check_misbehaviour_v6(ctx, &mb).map_err(wrap)?;
     Ok(Any::pack(&clpb::MsgSubmitMisbehaviourResponse {}))
 }
 
@@ -580,11 +594,7 @@ fn upgrade_client(ctx: &mut Context<'_>, m: &clpb::MsgUpgradeClient) -> Result<A
     let upgraded = client::ClientState::from_any(&upgraded_any)?;
     let cs = match V6Client::read(ctx, client_id)? {
         Some(V6Client::Tendermint(cs)) => *cs,
-        Some(_) => {
-            return Err(super::not_ported(errs::not_supported(
-                "the ibc-go v6 upgrade of this client type is not ported",
-            )));
-        }
+        Some(V6Client::Solomachine(cs)) => return smcl::upgrade_client(client_id, &cs),
         None => {
             return Err(clerr::client_not_found(format!(
                 "cannot update client with ID {client_id}"
@@ -870,7 +880,7 @@ pub(super) enum Proven<'a> {
     Channel(&'a celestia_proto::ibc::core::channel::v1::Channel),
     /// `VerifyPacketCommitment` (the commitment bytes).
     PacketCommitment(&'a [u8]),
-    /// `VerifyPacketAcknowledgement` (the acknowledgement commitment).
+    /// `VerifyPacketAcknowledgement` (the acknowledgement bytes).
     Acknowledgement(&'a [u8]),
     /// `VerifyPacketReceiptAbsence`.
     ReceiptAbsence,
@@ -885,7 +895,10 @@ impl Proven<'_> {
             Self::ConsensusState(c) => Some(tmc::consensus_state_any(c).encode_to_vec()),
             Self::Connection(c) => Some(c.encode_to_vec()),
             Self::Channel(c) => Some(c.encode_to_vec()),
-            Self::PacketCommitment(b) | Self::Acknowledgement(b) => Some(b.to_vec()),
+            Self::PacketCommitment(b) => Some(b.to_vec()),
+            // 07-tendermint proves the commitment; 06-solomachine signs
+            // the acknowledgement itself.
+            Self::Acknowledgement(ack) => Some(x_ibc::channel::commit_acknowledgement(ack)),
             Self::ReceiptAbsence => None,
         }
     }

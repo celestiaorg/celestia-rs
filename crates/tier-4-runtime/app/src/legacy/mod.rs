@@ -38,6 +38,7 @@ pub mod gov;
 pub mod ibc;
 pub mod ibc_channel;
 pub mod ibc_solomachine;
+pub mod ibc_solomachine_client;
 pub mod ibc_timeout;
 pub mod ibc_transfer;
 pub mod ica_host;

@@ -507,7 +507,7 @@ fn acknowledge_packet(
         proof_height,
         proof,
         &host::packet_acknowledgement_key(&p.destination_port, &p.destination_channel, p.sequence),
-        &super::ibc::Proven::Acknowledgement(&channel::commit_acknowledgement(ack)),
+        &super::ibc::Proven::Acknowledgement(ack),
     )?;
     if ch.ordering == chpb::Order::Ordered as i32 {
         let next = channel::get_next_sequence_ack(ctx, port, chan)?.ok_or_else(|| {
