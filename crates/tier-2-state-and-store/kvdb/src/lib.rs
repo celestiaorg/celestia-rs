@@ -47,6 +47,16 @@ pub fn close_all_rocksdb() -> usize {
     0
 }
 
+/// Directories of the RocksDB databases still open in this process; empty
+/// without the `rocksdb` feature.
+#[must_use]
+pub fn open_rocksdb_paths() -> Vec<PathBuf> {
+    #[cfg(feature = "rocksdb")]
+    return rocks::open_paths();
+    #[cfg(not(feature = "rocksdb"))]
+    Vec::new()
+}
+
 /// Result alias for backend operations.
 pub type Result<T> = core::result::Result<T, Error>;
 
@@ -1459,6 +1469,17 @@ mod tests {
         let db = RocksBackend::open(&path, RocksOptions::default()).unwrap();
         assert_eq!(db.get(b"y").unwrap(), Some(b"2".to_vec()));
         assert_eq!(collect(db.range(None, None, false).unwrap()).len(), 2_505);
+    }
+
+    #[cfg(feature = "rocksdb")]
+    #[test]
+    fn open_rocksdb_paths_lists_a_database_until_it_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("listed");
+        let db = RocksBackend::open(&path, RocksOptions::default()).unwrap();
+        assert!(open_rocksdb_paths().contains(&path));
+        drop(db);
+        assert!(!open_rocksdb_paths().contains(&path));
     }
 
     #[cfg(feature = "rocksdb")]
