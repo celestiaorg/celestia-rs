@@ -370,10 +370,13 @@ impl NodeChainState {
                         pub_key: *pk,
                         voting_power: v.voting_power,
                     }),
-                    ctypes::PubKey::Secp256k1(_) => Err(StateError::other(format!(
-                        "validator {} has a secp256k1 key; Fibre needs Ed25519 consensus keys",
-                        hex::encode_upper(&v.address)
-                    ))),
+                    ctypes::PubKey::Secp256k1(_) | ctypes::PubKey::MlDsa65(_) => {
+                        Err(StateError::other(format!(
+                            "validator {} has a {} key; Fibre needs Ed25519 consensus keys",
+                            hex::encode_upper(&v.address),
+                            v.pub_key.key_type()
+                        )))
+                    }
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(ValidatorSet {
@@ -576,10 +579,12 @@ impl Signer for NodeSigner {
             ))),
             Self::Remote(r) => match r.pub_key() {
                 ctypes::PubKey::Ed25519(pk) => Ok(pk),
-                ctypes::PubKey::Secp256k1(_) => Err(SignerError(
-                    "the remote signer holds a secp256k1 key; Fibre needs an Ed25519 consensus key"
-                        .into(),
-                )),
+                pk @ (ctypes::PubKey::Secp256k1(_) | ctypes::PubKey::MlDsa65(_)) => {
+                    Err(SignerError(format!(
+                        "the remote signer holds a {} key; Fibre needs an Ed25519 consensus key",
+                        pk.key_type()
+                    )))
+                }
             },
         };
         Box::pin(async move { res })

@@ -10260,12 +10260,11 @@ fn dump_split(go: &mut GoApp, conn: u32, rust: &mut app::App) -> Vec<String> {
 fn update_address(u: &abci::ValidatorUpdate) -> Option<Vec<u8>> {
     use celestia_proto::celestia_core_proto::tendermint::crypto::public_key::Sum;
     match u.pub_key.as_ref()?.sum.as_ref()? {
-        Sum::Ed25519(k) => Some(hash::sha256(k)[..20].to_vec()),
+        // ML-DSA-65 addresses are SHA-256(pubkey)[..20], as for ed25519.
+        Sum::Ed25519(k) | Sum::Mldsa65(k) => Some(hash::sha256(k)[..20].to_vec()),
         Sum::Secp256k1(k) => {
             Some(crypto::secp256k1::address(&k.as_slice().try_into().ok()?).to_vec())
         }
-        #[allow(unreachable_patterns)]
-        _ => None,
     }
 }
 

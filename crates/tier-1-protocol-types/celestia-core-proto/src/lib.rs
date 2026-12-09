@@ -14,6 +14,11 @@ include!("gen/mod.rs");
 
 pub use tendermint::abci;
 
+/// Whether `tendermint.crypto.PublicKey` decodes field 4 (`mldsa65`), the
+/// `mldsa65-consensus` feature. Off, field 4 is an unknown field, as in
+/// celestia-core v0.42.
+pub const MLDSA65_CONSENSUS: bool = cfg!(feature = "mldsa65-consensus");
+
 /// Decodes `bz` as celestia-core's gogoproto generated `Unmarshal` does
 /// (key and varint rules, unknown fields, stdtime / stdduration): use it
 /// for every message that comes from a peer or another node, so a message

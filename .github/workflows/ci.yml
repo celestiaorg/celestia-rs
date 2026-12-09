@@ -189,6 +189,12 @@ jobs:
       # mimalloc. Build that binary and check it reports mimalloc.
       - name: Default-feature binary uses mimalloc
         run: cargo nextest run --locked -p celestia-rs --test allocator --profile ci
+      # `--all-features` also turns on `ctypes/mldsa65-consensus`. The
+      # default build follows celestia-core v0.42 (no ML-DSA-65 on the
+      # wire, `MaxSignatureSize` 64): test it, with the v0.42.3 ctypes
+      # vectors, without that feature.
+      - name: Default-feature consensus types (ctypes-default)
+        run: cargo nextest run --locked -p ctypes -p celestia-core-proto -p nodestore -p light --profile ci
 
   doctests:
     needs: changes

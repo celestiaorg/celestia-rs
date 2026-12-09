@@ -13,7 +13,7 @@ use ctypes::block::{Block, Data};
 use ctypes::block_id::BlockId;
 use ctypes::block_meta::BlockMeta;
 use ctypes::canonical::{vote_extension_sign_bytes, vote_sign_bytes};
-use ctypes::commit::{BLOCK_ID_FLAG_COMMIT, Commit, CommitSig};
+use ctypes::commit::{BLOCK_ID_FLAG_COMMIT, Commit, CommitSig, MAX_SIGNATURE_SIZE};
 use ctypes::gofmt::{duration_string, fingerprint, fingerprint_hex, hex_upper};
 use ctypes::header::{Consensus, Header};
 use ctypes::part_set::PartSetHeader;
@@ -25,6 +25,11 @@ use ctypes::vote::{PRECOMMIT_TYPE, PREVOTE_TYPE, PROPOSAL_TYPE, Vote, is_vote_ty
 use proptest::prelude::*;
 
 const CHAIN_ID: &str = "messages-test";
+
+/// Signature lengths that pass `MaxSignatureSize` (64, or 3,309 with
+/// `mldsa65-consensus`) and lengths that do not.
+const SIGNATURE_OK: &[usize] = &[1, MAX_SIGNATURE_SIZE];
+const SIGNATURE_BAD: &[usize] = &[0, MAX_SIGNATURE_SIZE + 1];
 
 fn bytes(len: usize) -> impl Strategy<Value = Vec<u8>> {
     proptest::collection::vec(any::<u8>(), len)
@@ -102,9 +107,9 @@ fn any_vote() -> impl Strategy<Value = Vote> {
         (
             prop_oneof![8 => bytes(20), 1 => bytes_of(&[0, 19, 21])],
             mostly(0i32..100, &[-1, i32::MAX]),
-            prop_oneof![8 => bytes_of(&[1, 64]), 1 => bytes_of(&[0, 65])],
+            prop_oneof![8 => bytes_of(SIGNATURE_OK), 1 => bytes_of(SIGNATURE_BAD)],
             prop_oneof![3 => Just(Vec::new()), 1 => bytes_of(&[1, 40])],
-            prop_oneof![3 => Just(Vec::new()), 2 => bytes_of(&[1, 64]), 1 => bytes(65)],
+            prop_oneof![3 => Just(Vec::new()), 2 => bytes_of(SIGNATURE_OK), 1 => bytes(MAX_SIGNATURE_SIZE + 1)],
         ),
     )
         .prop_map(
@@ -136,9 +141,9 @@ fn vote_is_valid(vote: &Vote) -> bool {
         && (block_id_is_zero(&vote.block_id) || block_id_is_complete(&vote.block_id))
         && vote.validator_address.len() == 20
         && vote.validator_index >= 0
-        && (1..=64).contains(&vote.signature.len())
+        && (1..=MAX_SIGNATURE_SIZE).contains(&vote.signature.len())
         && if for_block {
-            vote.extension_signature.len() <= 64
+            vote.extension_signature.len() <= MAX_SIGNATURE_SIZE
                 && (vote.extension.is_empty() || !vote.extension_signature.is_empty())
         } else {
             vote.extension.is_empty() && vote.extension_signature.is_empty()
@@ -233,9 +238,9 @@ proptest! {
     /// A vote is valid when it is a prevote or a precommit at a height
     /// above 0 and a round of 0 or more, for nil or for a complete block
     /// ID, from an address of 20 bytes at an index of 0 or more, with a
-    /// signature of 1 to 64 bytes. Only a precommit for a block may have
-    /// an extension, and then an extension needs its signature (of at
-    /// most 64 bytes). Such a precommit without an extension signature
+    /// signature of 1 to `MaxSignatureSize` bytes. Only a precommit for a
+    /// block may have an extension, and then an extension needs its
+    /// signature (of at most `MaxSignatureSize` bytes). Such a precommit without an extension signature
     /// does not pass `ensure_extension`. The conversion from protobuf
     /// checks only the lengths of the block ID.
     #[test]
@@ -264,7 +269,7 @@ proptest! {
 
     /// A proposal is valid when its type is the proposal type, its height
     /// and round are not negative, its POL round is -1 or more, its block
-    /// ID is complete and its signature has 1 to 64 bytes. The conversion
+    /// ID is complete and its signature has 1 to `MaxSignatureSize` bytes. The conversion
     /// from protobuf accepts exactly the valid ones.
     #[test]
     fn a_proposal_is_valid_only_for_a_complete_block(
@@ -274,7 +279,7 @@ proptest! {
         pol_round in mostly(-1i32..5, &[-2, i32::MIN, i32::MAX]),
         block_id in any_block_id(),
         timestamp in time(),
-        signature in prop_oneof![8 => bytes_of(&[1, 64]), 1 => bytes_of(&[0, 65])],
+        signature in prop_oneof![8 => bytes_of(SIGNATURE_OK), 1 => bytes_of(SIGNATURE_BAD)],
     ) {
         let made = Proposal::new(height, round, pol_round, block_id.clone(), timestamp);
         prop_assert_eq!(made.msg_type, PROPOSAL_TYPE);
@@ -287,7 +292,7 @@ proptest! {
             && pol_round >= -1
             && block_id_is_valid(&block_id)
             && block_id_is_complete(&block_id)
-            && (1..=64).contains(&proposal.signature.len());
+            && (1..=MAX_SIGNATURE_SIZE).contains(&proposal.signature.len());
         prop_assert_eq!(proposal.validate_basic().is_ok(), valid, "{:?}", proposal);
         let proto = proposal.to_proto();
         prop_assert_eq!(Proposal::from_proto_unvalidated(&proto).unwrap(), proposal.clone());

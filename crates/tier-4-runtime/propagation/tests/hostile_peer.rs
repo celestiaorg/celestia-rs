@@ -712,7 +712,8 @@ async fn invalid_messages_disconnect_the_sender() {
     let mut short_parity_root = compact_block(|_| {}).to_proto();
     short_parity_root.bp_hash = vec![1; 31];
     let mut long_signature = compact_block(|_| {}).to_proto();
-    long_signature.signature = vec![1; 65];
+    // One byte over `MaxSignatureSize` (64, or 3,309 with `mldsa65-consensus`).
+    long_signature.signature = vec![1; ctypes::commit::MAX_SIGNATURE_SIZE + 1];
     let mut short_part_hash = compact_block(|_| {}).to_proto();
     short_part_hash.parts_hashes[0] = vec![1; 31];
     let wrong_leaf = {
@@ -755,7 +756,7 @@ async fn invalid_messages_disconnect_the_sender() {
             wrap(pp::message::Sum::CompactBlock(short_parity_root)),
         ),
         (
-            "a compact block with a signature over 64 bytes",
+            "a compact block with a signature over MaxSignatureSize",
             DATA_CHANNEL,
             wrap(pp::message::Sum::CompactBlock(long_signature)),
         ),

@@ -1,6 +1,6 @@
 //! Public-key cryptography primitives for celestia-rs.
 //!
-//! This crate centralizes Ed25519, secp256k1, and BLS12-381 behavior used by
+//! This crate centralizes Ed25519, ML-DSA-65, secp256k1, and BLS12-381 behavior used by
 //! downstream protocol crates.
 
 #![forbid(unsafe_code)]
@@ -10,6 +10,8 @@
 pub mod bls12381;
 /// `CometBFT` Ed25519 consensus signature helpers.
 pub mod ed25519;
+/// `CometBFT` ML-DSA-65 (FIPS 204) consensus signature helpers.
+pub mod mldsa65;
 /// Order-preserving parallel checks for signature batches.
 pub mod parallel;
 /// Cosmos SDK secp256k1 account signature helpers.

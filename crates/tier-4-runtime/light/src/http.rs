@@ -737,6 +737,12 @@ fn pub_key_from_json(v: &Value) -> RpcResult<PubKey> {
         "tendermint/PubKeySecp256k1" => <[u8; 33]>::try_from(key.as_slice())
             .map(PubKey::Secp256k1)
             .map_err(|_| rpc_err("invalid secp256k1 key size")),
+        // celestia-core v0.42 has no ML-DSA-65 amino type.
+        ctypes::pubkey::MLDSA65_PUB_KEY_NAME if ctypes::pubkey::MLDSA65_CONSENSUS => {
+            <[u8; ctypes::pubkey::MLDSA65_PUB_KEY_SIZE]>::try_from(key.as_slice())
+                .map(PubKey::new_mldsa65)
+                .map_err(|_| rpc_err("invalid ml_dsa_65 key size"))
+        }
         other => Err(rpc_err(format!("unsupported pubkey type {other:?}"))),
     }
 }
@@ -1007,6 +1013,29 @@ pub mod fuzzing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mldsa65_validator_from_rpc_json() {
+        // CometBFT v0.40 amino JSON: `{"type":"cometbft/PubKeyMlDsa65","value":<b64>}`.
+        let b64 = &base64::engine::general_purpose::STANDARD;
+        let pk = [7u8; 1952];
+        let v = serde_json::json!({
+            "address": hex::encode_upper(PubKey::new_mldsa65(pk).address()),
+            "pub_key": {"type": "cometbft/PubKeyMlDsa65", "value": b64.encode(pk)},
+            "voting_power": "10",
+            "proposer_priority": "0",
+        });
+        if !ctypes::pubkey::MLDSA65_CONSENSUS {
+            // celestia-core v0.42: an unsupported pubkey type.
+            assert!(validator_from_json(&v).is_err());
+            return;
+        }
+        let val = validator_from_json(&v).unwrap();
+        assert_eq!(val.pub_key, PubKey::new_mldsa65(pk));
+        let mut short = v.clone();
+        short["pub_key"]["value"] = b64.encode([7u8; 1951]).into();
+        assert!(validator_from_json(&short).is_err());
+    }
 
     #[test]
     fn retry_jitter_stays_within_one_second_of_the_base_delay() {

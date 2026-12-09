@@ -698,7 +698,8 @@ fn public_key_text(
     match key.sum.as_ref() {
         Some(Sum::Ed25519(bytes)) => format!("ed25519:{} ", quoted_bytes(bytes)),
         Some(Sum::Secp256k1(bytes)) => format!("secp256k1:{} ", quoted_bytes(bytes)),
-        None => String::new(),
+        // Unknown to celestia-app v10's protos (see `PubKey::from_proto`).
+        Some(Sum::Mldsa65(_)) | None => String::new(),
     }
 }
 

@@ -25,6 +25,7 @@ pub fn pub_key(pk: &PubKey) -> J {
     let name = match pk {
         PubKey::Ed25519(_) => "tendermint/PubKeyEd25519",
         PubKey::Secp256k1(_) => "tendermint/PubKeySecp256k1",
+        PubKey::MlDsa65(_) => ctypes::pubkey::MLDSA65_PUB_KEY_NAME,
     };
     J::obj([("type", J::str(name)), ("value", J::b64(pk.bytes()))])
 }
@@ -591,6 +592,10 @@ pub fn proto_public_key(pk: Option<&pcrypto::PublicKey>) -> J {
             ("type", J::str("tendermint.crypto.PublicKey_Secp256K1")),
             ("value", J::obj([("secp256k1", J::b64n(b))])),
         ]),
+        Some(Sum::Mldsa65(b)) => J::obj([
+            ("type", J::str("tendermint.crypto.PublicKey_Mldsa65")),
+            ("value", J::obj([("mldsa65", J::b64n(b))])),
+        ]),
     };
     J::obj([("Sum", sum)])
 }
@@ -772,6 +777,23 @@ pub fn share_proof_is_zero(p: &ptypes::ShareProof) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mldsa65_pub_key_json_uses_cometbft_names() {
+        let pk = PubKey::new_mldsa65([1u8; 1952]);
+        let amino = pub_key(&pk).encode();
+        assert!(
+            amino.starts_with(r#"{"type":"cometbft/PubKeyMlDsa65","value":"AQEB"#),
+            "{amino}"
+        );
+        let proto = proto_public_key(Some(&pk.to_proto())).encode();
+        assert!(
+            proto.starts_with(
+                r#"{"Sum":{"type":"tendermint.crypto.PublicKey_Mldsa65","value":{"mldsa65":"AQEB"#
+            ),
+            "{proto}"
+        );
+    }
 
     #[test]
     fn response_check_tx_empty_data_is_an_empty_base64_string() {

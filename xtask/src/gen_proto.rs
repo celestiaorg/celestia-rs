@@ -59,6 +59,89 @@ const TARGETS: &[Target] = &[
     },
 ];
 
+/// Fields celestia-rs adds to the vendored celestia-core protos before
+/// celestia-core and celestia-app know them, each with the
+/// celestia-core-proto cargo feature that turns it on.
+///
+/// - The app-side schemas (`wire_table.rs`, `services.rs`) always leave
+///   them out: Go celestia-app's `unknownproto` still rejects them in
+///   transactions, so the Rust tx decoder must reject them too.
+/// - celestia-core-proto decodes them only with the feature on. Off, the
+///   field is not in its oneof's `tags`, so prost skips it as an unknown
+///   field, as celestia-core's gogoproto `Unmarshal` does (a later field 4
+///   must not replace an earlier, known oneof field).
+const CORE_ONLY_FIELDS: &[(&str, u32, &str)] = &[
+    // ML-DSA-65 consensus key (`bytes mldsa65 = 4`), from CometBFT v0.40.
+    ("tendermint.crypto.PublicKey", 4, "mldsa65-consensus"),
+];
+
+fn is_core_only(message: &str, number: u32) -> bool {
+    CORE_ONLY_FIELDS
+        .iter()
+        .any(|&(m, n, _)| m == message && n == number)
+}
+
+/// Puts each [`CORE_ONLY_FIELDS`] oneof tag of `package`'s messages behind
+/// its feature: the oneof's `#[prost(..., tags = "...")]` becomes two
+/// `cfg_attr`s, with and without the tag. The enum variant stays, so code
+/// that matches on it builds either way; with the feature off, decoding
+/// never produces it.
+fn gate_core_only_oneof_tags(body: &str, package: &str) -> Result<String> {
+    let mut out = body.to_owned();
+    for &(full, number, feature) in CORE_ONLY_FIELDS {
+        let Some((pkg, message)) = full.rsplit_once('.') else {
+            continue;
+        };
+        if pkg != package {
+            continue;
+        }
+        let head = format!("pub struct {message} {{\n");
+        let start = out
+            .find(&head)
+            .with_context(|| format!("gen-proto: {full} not found"))?;
+        let attr_start = start
+            + head.len()
+            + out[start + head.len()..]
+                .find("#[prost(oneof = ")
+                .with_context(|| format!("gen-proto: {full}: field {number} is not in a oneof"))?;
+        let attr_end = attr_start + out[attr_start..].find('\n').unwrap_or(0);
+        let attr = out[attr_start..attr_end].to_owned();
+        let inner = attr
+            .strip_prefix("#[prost(")
+            .and_then(|a| a.strip_suffix(")]"))
+            .with_context(|| format!("gen-proto: {full}: unexpected attribute {attr}"))?;
+        let (before, tags) = inner
+            .split_once("tags = \"")
+            .with_context(|| format!("gen-proto: {full}: no tags in {attr}"))?;
+        let tags = tags.trim_end_matches('"');
+        let kept: Vec<&str> = tags
+            .split(", ")
+            .filter(|t| *t != number.to_string())
+            .collect();
+        anyhow::ensure!(
+            kept.len() != tags.split(", ").count(),
+            "gen-proto: {full}: no tag {number}"
+        );
+        let indent = &out[out[..attr_start].rfind('\n').map_or(0, |i| i + 1)..attr_start];
+        let gated = format!(
+            "#[cfg_attr(feature = \"{feature}\", prost({inner}))]\n\
+             {indent}#[cfg_attr(not(feature = \"{feature}\"), prost({before}tags = \"{}\"))]",
+            kept.join(", ")
+        );
+        out.replace_range(attr_start..attr_end, &gated);
+    }
+    Ok(out)
+}
+
+fn app_schema_fields(m: &prost_reflect::MessageDescriptor) -> Vec<prost_reflect::FieldDescriptor> {
+    let mut fields: Vec<prost_reflect::FieldDescriptor> = m
+        .fields()
+        .filter(|f| !is_core_only(m.full_name(), f.number()))
+        .collect();
+    fields.sort_by_key(prost_reflect::FieldDescriptor::number);
+    fields
+}
+
 #[allow(clippy::too_many_lines)]
 pub fn run(dry_run: bool) -> Result<()> {
     let root = repo_root()?;
@@ -136,7 +219,14 @@ pub fn run(dry_run: bool) -> Result<()> {
             let path = entry?.path();
             if path.extension().is_some_and(|e| e == "rs") {
                 let body = std::fs::read_to_string(&path)?;
-                let fixed = gogo_oneofs(&body);
+                let mut fixed = gogo_oneofs(&body);
+                if let Some(package) = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_suffix(".rs"))
+                {
+                    fixed = gate_core_only_oneof_tags(&fixed, package)?;
+                }
                 if fixed != body {
                     std::fs::write(&path, fixed)?;
                 }
@@ -385,8 +475,7 @@ fn write_wire_table(out: &Path, pool: &prost_reflect::DescriptorPool) -> Result<
     messages.sort_by(|a, b| a.full_name().cmp(b.full_name()));
     let mut body = String::new();
     for m in &messages {
-        let mut fields: Vec<prost_reflect::FieldDescriptor> = m.fields().collect();
-        fields.sort_by_key(prost_reflect::FieldDescriptor::number);
+        let fields = app_schema_fields(m);
         let mut fs = String::new();
         for f in &fields {
             let proto = f.field_descriptor_proto();
@@ -533,8 +622,7 @@ fn write_services(
     let mut schema = String::new();
     for m in &messages {
         let mut fs = String::new();
-        let mut fields: Vec<prost_reflect::FieldDescriptor> = m.fields().collect();
-        fields.sort_by_key(prost_reflect::FieldDescriptor::number);
+        let fields = app_schema_fields(m);
         for f in &fields {
             let proto = f.field_descriptor_proto();
             let ty = proto.r#type.unwrap_or_default();

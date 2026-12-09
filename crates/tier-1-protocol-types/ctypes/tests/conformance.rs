@@ -2,7 +2,13 @@
 //! (`conformance/ctypesvectors`, celestia-core v0.42.3). Every vector must
 //! match exactly; Go panics ("PANIC: ...") must be errors here (with the
 //! same message when the panic carries one we reproduce).
+//!
+//! The vectors pin celestia-core v0.42.3, which has no ML-DSA-65
+//! (`MaxSignatureSize` 64, no `PublicKey` field 4), so they run only
+//! without the `mldsa65-consensus` feature. CI runs this default build in
+//! the `ctypes-default` step.
 
+#![cfg(not(feature = "mldsa65-consensus"))]
 #![allow(
     clippy::expect_used,
     clippy::panic,
