@@ -68,6 +68,7 @@ pub const MAX_PROMISE_CLOCK_SKEW_NANOS: i128 = 600 * 1_000_000_000;
 const GENESIS_HEIGHT_KEY: &[u8] = &[0x08];
 
 /// The app version whose rules `ctx` executes.
+#[must_use]
 pub fn executing_version(ctx: &Context<'_>) -> u64 {
     sdk::version::executing(ctx.consensus_params.version.as_ref().map_or(0, |v| v.app))
 }
