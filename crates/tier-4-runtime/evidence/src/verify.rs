@@ -75,7 +75,7 @@ pub fn verify(
         return Err(format!(
             "evidence from height {ev_height} (created at: {}) is too old; min height is {} and evidence can not be older than {}",
             ev_time.go_string(),
-            height - params.max_age_num_blocks,
+            height.saturating_sub(params.max_age_num_blocks),
             add_duration(state.last_block_time, params.max_age_duration).go_string()
         ));
     }
