@@ -481,15 +481,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SecretConnection<S> {
                     SecretConnectionError::Decode(format!("invalid ed25519 key size {}", k.len()))
                 })?
             }
-            Some(pbcrypto::public_key::Sum::Secp256k1(_)) => {
-                return Err(SecretConnectionError::UnsupportedKey(
-                    "secp256k1.PubKey".into(),
-                ));
-            }
-            Some(pbcrypto::public_key::Sum::Mldsa65(_)) => {
-                return Err(SecretConnectionError::UnsupportedKey(
-                    "mldsa65.PubKey".into(),
-                ));
+            Some(other) => {
+                let name = go_key_type(&other);
+                return Err(SecretConnectionError::UnsupportedKey(name.into()));
             }
             None => return Err(SecretConnectionError::Decode("nil PublicKey".into())),
         };
@@ -519,6 +513,16 @@ impl<S> SecretConnection<S> {
     #[must_use]
     pub fn into_split(self) -> (SecretReader<ReadHalf<S>>, SecretWriter<WriteHalf<S>>) {
         (self.reader, self.writer)
+    }
+}
+
+/// Go's `%T` name for a key type (`ed25519.PubKey`), as in the
+/// unsupported-key error.
+fn go_key_type(sum: &pbcrypto::public_key::Sum) -> &'static str {
+    match sum {
+        pbcrypto::public_key::Sum::Ed25519(_) => "ed25519.PubKey",
+        pbcrypto::public_key::Sum::Secp256k1(_) => "secp256k1.PubKey",
+        pbcrypto::public_key::Sum::Mldsa65(_) => "mldsa65.PubKey",
     }
 }
 

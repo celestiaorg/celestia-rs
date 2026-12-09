@@ -228,6 +228,15 @@ async fn peer_authentication_requires_a_signature_over_this_handshakes_challenge
     assert_eq!(error.to_string(), "challenge verification failed");
 }
 
+/// Go's `%T` name for each key type, used in the unsupported-key error.
+#[test]
+fn key_type_names_match_go() {
+    use pbcrypto::public_key::Sum;
+    assert_eq!(go_key_type(&Sum::Ed25519(vec![])), "ed25519.PubKey");
+    assert_eq!(go_key_type(&Sum::Secp256k1(vec![])), "secp256k1.PubKey");
+    assert_eq!(go_key_type(&Sum::Mldsa65(vec![])), "mldsa65.PubKey");
+}
+
 /// An identity key that is not a usable ed25519 key is refused with the
 /// reason, whatever the signature is.
 #[tokio::test]
@@ -247,6 +256,39 @@ async fn peer_identity_key_must_be_a_full_size_ed25519_key() {
     assert_eq!(
         secp.to_string(),
         "expected ed25519 pubkey, got secp256k1.PubKey"
+    );
+
+    // A full-size ML-DSA-65 key does not fit in the handshake message.
+    let mldsa_full = handshake_against(|c| {
+        auth_message(
+            Some(pbcrypto::public_key::Sum::Mldsa65(vec![2; 1952])),
+            key.sign(&c).to_vec(),
+        )
+    })
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(
+        mldsa_full.to_string(),
+        "message exceeds max size (2024 > 1024)"
+    );
+    // celestia-core v0.42 skips field 4 (a nil key); #3891 decodes it.
+    let mldsa = handshake_against(|c| {
+        auth_message(
+            Some(pbcrypto::public_key::Sum::Mldsa65(vec![2; 32])),
+            key.sign(&c).to_vec(),
+        )
+    })
+    .await
+    .err()
+    .unwrap();
+    let want = [
+        "handshake decode: nil PublicKey",
+        "expected ed25519 pubkey, got mldsa65.PubKey",
+    ];
+    assert_eq!(
+        mldsa.to_string(),
+        want[usize::from(celestia_core_proto::MLDSA65_CONSENSUS)]
     );
 
     let missing = handshake_against(|c| auth_message(None, key.sign(&c).to_vec()))

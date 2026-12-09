@@ -287,6 +287,41 @@ fn validator_keys_must_have_a_known_type_and_the_right_length() {
     assert_eq!(loaded.validators[1].name, "");
 }
 
+/// celestia-core v0.42 has no ML-DSA-65 amino type; celestia-core#3891
+/// (`ctypes/mldsa65-consensus`) registers it.
+#[test]
+fn mldsa65_validator_keys_follow_the_core_release() {
+    let on = usize::from(ctypes::pubkey::MLDSA65_CONSENSUS);
+    let unsupported = "genesis: unsupported key type Some(\"cometbft/PubKeyMlDsa65\")";
+    let short = refused(|d| {
+        d["validators"][0]["pub_key"] =
+            json!({"type": "cometbft/PubKeyMlDsa65", "value": b64(&[3; 32])});
+    });
+    assert_eq!(
+        short,
+        [unsupported, "genesis: invalid ml_dsa_65 key length"][on]
+    );
+
+    let pk = [3u8; ctypes::pubkey::MLDSA65_PUB_KEY_SIZE];
+    let mut doc = document();
+    doc["validators"][1] = json!({
+        "pub_key": {"type": "cometbft/PubKeyMlDsa65", "value": b64(&pk)},
+        "power": "3",
+    });
+    let loaded = load(&doc).map(|g| {
+        (
+            g.validators[1].pub_key.clone(),
+            g.validators[1].address.clone(),
+        )
+    });
+    let key = PubKey::new_mldsa65(pk);
+    let want = [
+        Err(unsupported.to_string()),
+        Ok((key.clone(), key.address())),
+    ];
+    assert_eq!(loaded, want[on].clone());
+}
+
 #[test]
 fn consensus_params_that_fail_their_checks_are_refused() {
     assert_eq!(
