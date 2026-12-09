@@ -197,6 +197,26 @@ fn staking_encoding_json(v: &mut Value, msg: &str) {
 pub fn go_style(v: &mut Value, msg: &str) {
     go_style_fields(v, msg);
     staking_encoding_json(v, msg);
+    fibre_genesis_json(v, msg);
+}
+
+/// `ProcessedPayment.creation_timestamp` exists from celestia-app v12, which
+/// always sets it. Go v10 and v11 have no such field, so an unset one is
+/// left out instead of printed as `null`.
+fn fibre_genesis_json(v: &mut Value, msg: &str) {
+    if msg != "celestia.fibre.v1.GenesisState" {
+        return;
+    }
+    let Some(Value::Array(payments)) = v.get_mut("processed_payments") else {
+        return;
+    };
+    for p in payments {
+        if let Value::Object(p) = p
+            && p.get("creation_timestamp") == Some(&Value::Null)
+        {
+            p.remove("creation_timestamp");
+        }
+    }
 }
 
 /// Serializes jsonpb output in protobuf declaration order, as Go's
@@ -423,6 +443,18 @@ fn scalar_default(field: &services::Field) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fibre_genesis_leaves_out_an_unset_creation_timestamp() {
+        let mut v = serde_json::json!({"processed_payments": [
+            {"payment_promise_hash": "AQ==", "creation_timestamp": null},
+            {"payment_promise_hash": "Ag==", "creation_timestamp": "0001-01-01T00:00:00Z"},
+        ]});
+        go_style(&mut v, "celestia.fibre.v1.GenesisState");
+        let ps = &v["processed_payments"];
+        assert!(ps[0].get("creation_timestamp").is_none());
+        assert_eq!(ps[1]["creation_timestamp"], "0001-01-01T00:00:00Z");
+    }
     use serde_json::json;
 
     #[test]

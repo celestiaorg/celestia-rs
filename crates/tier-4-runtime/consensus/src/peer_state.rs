@@ -187,7 +187,7 @@ impl PeerRoundState {
             } else {
                 return None;
             }
-        } else if self.height == height + 1 {
+        } else if height.checked_add(1) == Some(self.height) {
             if self.last_commit_round == round && vote_type == PRECOMMIT_TYPE {
                 &mut self.last_commit
             } else {
@@ -225,7 +225,7 @@ impl PeerRoundState {
                     *ba = BitArray::new(n);
                 }
             }
-        } else if self.height == height + 1 && self.last_commit.is_nil() {
+        } else if height.checked_add(1) == Some(self.height) && self.last_commit.is_nil() {
             self.last_commit = BitArray::new(n);
         }
     }
@@ -402,7 +402,9 @@ impl PeerState {
         prs.step = msg.step;
         prs.start_time = nodestore::state::add_duration(
             now,
-            -msg.seconds_since_start_time.saturating_mul(1_000_000_000),
+            msg.seconds_since_start_time
+                .saturating_mul(1_000_000_000)
+                .saturating_neg(),
         );
         if ps_height != msg.height || ps_round != msg.round {
             prs.proposal = false;
@@ -418,7 +420,7 @@ impl PeerState {
             prs.precommits = ps_catchup_commit;
         }
         if ps_height != msg.height {
-            if ps_height + 1 == msg.height && ps_round == msg.last_commit_round {
+            if ps_height.checked_add(1) == Some(msg.height) && ps_round == msg.last_commit_round {
                 prs.last_commit_round = msg.last_commit_round;
                 prs.last_commit = last_precommits;
             } else {
@@ -854,5 +856,33 @@ mod tests {
         );
         assert_eq!(ps.height(), 5);
         assert_eq!(ps.round_state_and_stats(), (ps.round_state(), ps.stats()));
+    }
+    /// Heights and times a peer sends at the edge of `i64` neither panic
+    /// nor match a height they do not name (Go wraps; it never matches).
+    #[test]
+    fn extreme_peer_values_do_not_overflow() {
+        let ps = at(5, 0, 4);
+        let neg = NewRoundStep {
+            seconds_since_start_time: -9_223_372_037,
+            ..nrs(5, 1, RoundStep::Propose, 0)
+        };
+        ps.apply_new_round_step(&neg, Time::from_unix(1_700_000_000, 0));
+        assert_eq!(ps.round_state().round, 1);
+
+        // A vote one height past the largest is not the "last commit".
+        let vote = Vote {
+            vote_type: PRECOMMIT_TYPE,
+            height: i64::MAX,
+            ..Vote::default()
+        };
+        ps.set_has_vote(&vote);
+        ps.apply_vote_set_bits(i64::MAX, 0, PRECOMMIT_TYPE, &BitArray(vec![true; 4]), None);
+        ps.ensure_vote_bit_arrays(i64::MAX, 4);
+
+        // The peer at the largest height, then a new height after it.
+        ps.apply_new_round_step(&nrs(i64::MAX, 0, RoundStep::Prevote, 0), Time::ZERO);
+        ps.set_has_vote(&vote);
+        assert_eq!(ps.height(), i64::MAX);
+        assert!(ps.round_state().last_commit.is_nil());
     }
 }

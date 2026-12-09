@@ -5,10 +5,13 @@
 //! - `0x02 || signer` → `EscrowAccount`
 //! - `0x03 || signer || "/" || time(requested)` → `Withdrawal`
 //! - `0x04 || time(available) || "/" || time(requested) || "/" || signer` → `Withdrawal`
-//! - `0x05 || hash` → `ProcessedPayment`
-//! - `0x06 || time(processed) || "/" || hash` → `ProcessedPayment`
+//! - `0x05 || hash` → `ProcessedPayment` (legacy from v12)
+//! - `0x06 || time(processed) || "/" || hash` → `ProcessedPayment` (legacy
+//!   from v12)
 //! - `0x07` → promise freshness floor (`sdk.FormatTimeBytes`)
 //! - `0x08` → first block height (v12 genesis, big-endian int64)
+//! - `0x09 || time(creation) || hash` → `ProcessedPayment` (v12)
+//! - `0x0A` → creation time of the last pruned `0x09` record (v12)
 //!
 //! `time(t)` is `sdk.FormatTimeBytes`. The Msg server, stateful promise
 //! validation and validator-signature checks are in [`msgs`]; payment
@@ -54,13 +57,19 @@ pub const PROCESSED_BY_HASH_PREFIX: u8 = 0x05;
 pub const PROCESSED_BY_TIME_PREFIX: u8 = 0x06;
 /// `PromiseFreshnessFloorKey`.
 pub const PROMISE_FRESHNESS_FLOOR_KEY: &[u8] = &[0x07];
+/// v12 `ProcessedPaymentsKeyPrefix`.
+pub const PROCESSED_PAYMENTS_PREFIX: u8 = 0x09;
+/// v12 `ProcessedPaymentsPrunedThroughKey`.
+pub const PROCESSED_PAYMENTS_PRUNED_THROUGH_KEY: &[u8] = &[0x0A];
 /// `MaxPromiseClockSkew` (10 minutes) in nanoseconds.
 pub const MAX_PROMISE_CLOCK_SKEW_NANOS: i128 = 600 * 1_000_000_000;
 
 /// Height of the first block, introduced by the v12 executable.
 const GENESIS_HEIGHT_KEY: &[u8] = &[0x08];
 
-fn executing_version(ctx: &Context<'_>) -> u64 {
+/// The app version whose rules `ctx` executes.
+#[must_use]
+pub fn executing_version(ctx: &Context<'_>) -> u64 {
     sdk::version::executing(ctx.consensus_params.version.as_ref().map_or(0, |v| v.app))
 }
 
@@ -137,8 +146,11 @@ fn normalize_withdrawal(mut w: Withdrawal) -> Withdrawal {
     w
 }
 
-fn normalize_processed(mut p: ProcessedPayment) -> ProcessedPayment {
+/// The value Go stores: non-nullable times are always encoded. The creation
+/// time exists from v12 only.
+fn normalize_processed(mut p: ProcessedPayment, is_v12: bool) -> ProcessedPayment {
     p.processed_at = Some(ts_or_zero(p.processed_at));
+    p.creation_timestamp = is_v12.then(|| ts_or_zero(p.creation_timestamp));
     p
 }
 
@@ -266,9 +278,27 @@ fn processed_by_time_key(at: &Timestamp, hash: &[u8]) -> Vec<u8> {
     k
 }
 
-/// `Keeper.SetProcessedPayment`.
+/// v12 `ProcessedPaymentKey`.
+fn processed_payment_key(creation: &Timestamp, hash: &[u8]) -> Vec<u8> {
+    let mut k = vec![PROCESSED_PAYMENTS_PREFIX];
+    k.extend_from_slice(&format_time_bytes(creation));
+    k.extend_from_slice(hash);
+    k
+}
+
+/// `Keeper.SetProcessedPayment`: from v12 one record under the promise's
+/// creation time, before v12 the two legacy indexes.
 pub fn set_processed_payment(ctx: &mut Context<'_>, p: &ProcessedPayment) -> Result<()> {
-    let p = normalize_processed(p.clone());
+    if sdk::version::is_v12(executing_version(ctx)) {
+        let p = normalize_processed(p.clone(), true);
+        let key = processed_payment_key(&ts_or_zero(p.creation_timestamp), &p.payment_promise_hash);
+        return ctx.set(STORE_KEY, key, p.encode_to_vec());
+    }
+    set_legacy_processed_payment(ctx, &normalize_processed(p.clone(), false))
+}
+
+/// v12 `setLegacyProcessedPayment` (and the pre-v12 `SetProcessedPayment`).
+fn set_legacy_processed_payment(ctx: &mut Context<'_>, p: &ProcessedPayment) -> Result<()> {
     let bz = p.encode_to_vec();
     let at = ts_or_zero(p.processed_at);
     ctx.set(
@@ -293,9 +323,57 @@ pub fn delete_processed_payment(ctx: &mut Context<'_>, p: &ProcessedPayment) -> 
     )
 }
 
-/// `Keeper.IsPaymentProcessedByHash`.
+/// `Keeper.IsPaymentProcessedByHash`: the legacy index only.
 pub fn is_payment_processed_by_hash(ctx: &mut Context<'_>, hash: &[u8]) -> Result<bool> {
     ctx.has(STORE_KEY, &processed_by_hash_key(hash))
+}
+
+/// v12 `Keeper.IsPromiseProcessed` (before v12 `IsPaymentProcessedByHash`).
+pub fn is_promise_processed(
+    ctx: &mut Context<'_>,
+    creation: &Timestamp,
+    hash: &[u8],
+) -> Result<bool> {
+    if sdk::version::is_v12(executing_version(ctx))
+        && ctx.has(STORE_KEY, &processed_payment_key(creation, hash))?
+    {
+        return Ok(true);
+    }
+    is_payment_processed_by_hash(ctx, hash)
+}
+
+/// v12 `Keeper.GetProcessedPayment` (before v12 by hash only).
+pub fn get_processed_payment(
+    ctx: &mut Context<'_>,
+    creation: &Timestamp,
+    hash: &[u8],
+) -> Result<Option<ProcessedPayment>> {
+    let mut bz = None;
+    if sdk::version::is_v12(executing_version(ctx)) {
+        bz = ctx.get(STORE_KEY, &processed_payment_key(creation, hash))?;
+    }
+    if bz.is_none() {
+        bz = ctx.get(STORE_KEY, &processed_by_hash_key(hash))?;
+    }
+    bz.map(|bz| decode(&bz)).transpose()
+}
+
+/// The processed payments of `ExportGenesis`: from v12 the creation-time
+/// index first, then the legacy one.
+pub fn export_processed_payments(ctx: &mut Context<'_>) -> Result<Vec<ProcessedPayment>> {
+    let is_v12 = sdk::version::is_v12(executing_version(ctx));
+    let mut prefixes = vec![PROCESSED_BY_HASH_PREFIX];
+    if is_v12 {
+        prefixes.insert(0, PROCESSED_PAYMENTS_PREFIX);
+    }
+    let mut out = Vec::new();
+    for prefix in prefixes {
+        for (_, v) in ctx.prefix_iter(STORE_KEY, &[prefix])?.into_items()? {
+            // v12 decodes a v10/v11 record's missing creation time as zero.
+            out.push(normalize_processed(decode(&v)?, is_v12));
+        }
+    }
+    Ok(out)
 }
 
 /// `InitGenesis`.
@@ -366,7 +444,12 @@ fn write_genesis(ctx: &mut Context<'_>, gs: &GenesisState, is_v12: bool) -> Resu
         genesis::migrate_legacy_escrows(ctx, gs)?;
     }
     for p in &gs.processed_payments {
-        set_processed_payment(ctx, p)?;
+        if is_v12 && is_zero(&ts_or_zero(p.creation_timestamp)) {
+            // Payments processed before v12 keep the legacy indexes.
+            set_legacy_processed_payment(ctx, &normalize_processed(p.clone(), true))?;
+        } else {
+            set_processed_payment(ctx, p)?;
+        }
     }
     let floor = ts_or_zero(gs.promise_freshness_floor);
     if !is_zero(&floor) {
@@ -487,20 +570,14 @@ fn prune_processed_payments(ctx: &mut Context<'_>, params: &Params) -> Result<()
     let retention =
         duration_nanos(&params.withdrawal_delay.unwrap_or_default()) + MAX_PROMISE_CLOCK_SKEW_NANOS;
     let cutoff = add(&ctx.header.time, -retention);
+    if sdk::version::is_v12(executing_version(ctx)) {
+        return prune_processed_payments_v12(ctx, &cutoff);
+    }
     let mut upto = vec![PROCESSED_BY_TIME_PREFIX];
     upto.extend_from_slice(&format_time_bytes(&cutoff));
     let end = sdk::context::prefix_end(&upto);
-    let is_v12 = sdk::version::is_v12(executing_version(ctx));
-    let budget = if is_v12 {
-        MAX_PROCESSED_PAYMENT_PRUNES_PER_BLOCK
-    } else {
-        usize::MAX
-    };
     let mut it = ctx.iterator(STORE_KEY, Some(&[PROCESSED_BY_TIME_PREFIX]), end.as_deref())?;
-    for _ in 0..budget {
-        let Some((k, v)) = it.next(ctx)? else {
-            break;
-        };
+    while let Some((k, v)) = it.next(ctx)? {
         let Some(ts_bytes) = k.get(1..=SORTABLE_TIME_LEN) else {
             // Go slices key[:29] and would panic on a short key.
             return Err(sdkerr::logic("processed payment key too short"));
@@ -522,8 +599,7 @@ fn prune_processed_payments(ctx: &mut Context<'_>, params: &Params) -> Result<()
                 payment_promise_hash: hash.to_vec(),
                 processed_at: Some(processed_at),
             },
-            // Payments in the legacy index predate the creation-time field.
-            creation_timestamp: is_v12.then(sdk::time::go_zero),
+            creation_timestamp: None,
         };
         if let Ok(ev) = sdk::event::typed_event_with_name(
             <EventProcessedPaymentPruned as prost::Name>::full_name(),
@@ -533,6 +609,76 @@ fn prune_processed_payments(ctx: &mut Context<'_>, params: &Params) -> Result<()
         }
     }
     Ok(())
+}
+
+/// v12 `pruneProcessedPayments`: the creation-time index from the last
+/// pruned creation time, then the legacy index with the rest of the budget.
+fn prune_processed_payments_v12(ctx: &mut Context<'_>, cutoff: &Timestamp) -> Result<()> {
+    let mut upto = vec![PROCESSED_PAYMENTS_PREFIX];
+    upto.extend_from_slice(&format_time_bytes(cutoff));
+    let end = sdk::context::prefix_end(&upto).unwrap_or_default();
+    let mut start = vec![PROCESSED_PAYMENTS_PREFIX];
+    if let Some(through) = ctx.get(STORE_KEY, PROCESSED_PAYMENTS_PRUNED_THROUGH_KEY)? {
+        start.extend_from_slice(&through);
+    }
+    let mut pruned = 0;
+    if start < end {
+        let mut last = None;
+        let mut it = ctx.iterator(STORE_KEY, Some(&start), Some(&end))?;
+        while pruned < MAX_PROCESSED_PAYMENT_PRUNES_PER_BLOCK {
+            let Some((k, v)) = it.next(ctx)? else {
+                break;
+            };
+            let p: ProcessedPayment = decode(&v)?;
+            ctx.delete(STORE_KEY, &k)?;
+            emit_processed_payment_pruned(ctx, &p);
+            last = Some(p);
+            pruned += 1;
+        }
+        if let Some(last) = last {
+            ctx.set(
+                STORE_KEY,
+                PROCESSED_PAYMENTS_PRUNED_THROUGH_KEY.to_vec(),
+                format_time_bytes(&ts_or_zero(last.creation_timestamp)),
+            )?;
+        }
+    }
+
+    let mut budget = MAX_PROCESSED_PAYMENT_PRUNES_PER_BLOCK - pruned;
+    if budget == 0 {
+        return Ok(());
+    }
+    let mut upto = vec![PROCESSED_BY_TIME_PREFIX];
+    upto.extend_from_slice(&format_time_bytes(cutoff));
+    let end = sdk::context::prefix_end(&upto);
+    let mut it = ctx.iterator(STORE_KEY, Some(&[PROCESSED_BY_TIME_PREFIX]), end.as_deref())?;
+    while budget > 0 {
+        let Some((_, v)) = it.next(ctx)? else {
+            break;
+        };
+        budget -= 1;
+        let p: ProcessedPayment = decode(&v)?;
+        delete_processed_payment(ctx, &p)?;
+        emit_processed_payment_pruned(ctx, &p);
+    }
+    Ok(())
+}
+
+/// v12 `emitProcessedPaymentPruned` (emission errors are logged in Go).
+fn emit_processed_payment_pruned(ctx: &mut Context<'_>, p: &ProcessedPayment) {
+    let event = PaymentEvent {
+        base: EventProcessedPaymentPruned {
+            payment_promise_hash: p.payment_promise_hash.clone(),
+            processed_at: Some(ts_or_zero(p.processed_at)),
+        },
+        creation_timestamp: Some(ts_or_zero(p.creation_timestamp)),
+    };
+    if let Ok(ev) = sdk::event::typed_event_with_name(
+        <EventProcessedPaymentPruned as prost::Name>::full_name(),
+        &event,
+    ) {
+        ctx.events.emit(ev);
+    }
 }
 
 /// `BeginBlocker`.
@@ -635,6 +781,7 @@ mod tests {
         let payment = ProcessedPayment {
             payment_promise_hash: vec![1],
             processed_at: Some(Timestamp::default()),
+            creation_timestamp: None,
         };
         for (invalid, reason) in [
             (
@@ -649,6 +796,7 @@ mod tests {
                 ProcessedPayment {
                     payment_promise_hash: vec![2],
                     processed_at: None,
+                    creation_timestamp: None,
                 },
                 "invalid timestamp",
             ),
@@ -656,6 +804,7 @@ mod tests {
                 ProcessedPayment {
                     payment_promise_hash: vec![2],
                     processed_at: Some(sdk::time::go_zero()),
+                    creation_timestamp: None,
                 },
                 "invalid timestamp",
             ),
@@ -695,10 +844,12 @@ mod tests {
         let old = ProcessedPayment {
             payment_promise_hash: vec![1; 32],
             processed_at: Some(add(&now, -(25 * 3600) * 1_000_000_000)),
+            creation_timestamp: None,
         };
         let fresh = ProcessedPayment {
             payment_promise_hash: vec![2; 32],
             processed_at: Some(add(&now, -3600 * 1_000_000_000)),
+            creation_timestamp: None,
         };
         set_processed_payment(&mut ctx, &old)?;
         set_processed_payment(&mut ctx, &fresh)?;
@@ -744,6 +895,7 @@ mod tests {
                     &ProcessedPayment {
                         payment_promise_hash: hash(i).to_vec(),
                         processed_at: Some(expired),
+                        creation_timestamp: None,
                     },
                 )?;
             }
@@ -786,5 +938,209 @@ mod tests {
             parse_withdrawals_by_available_key(&k),
             Some((a, r, "celestia1xyz".to_string()))
         );
+    }
+    const HOUR_NANOS: i128 = 3600 * 1_000_000_000;
+
+    fn ctx_at(ms: &mut MultiStore, app: u64, now: Timestamp) -> Context<'_> {
+        use celestia_proto::celestia_core_proto::tendermint::types::VersionParams;
+        let mut ctx = Context::new(
+            ms,
+            Header {
+                time: now,
+                ..Header::default()
+            },
+            ExecMode::Finalize,
+        );
+        ctx.consensus_params.version = Some(VersionParams { app });
+        ctx
+    }
+
+    fn payment(hash: u8, processed: Timestamp, creation: Option<Timestamp>) -> ProcessedPayment {
+        ProcessedPayment {
+            payment_promise_hash: vec![hash; 32],
+            processed_at: Some(processed),
+            creation_timestamp: creation,
+        }
+    }
+
+    fn keys(ctx: &mut Context<'_>) -> Result<Vec<Vec<u8>>> {
+        Ok(ctx
+            .prefix_iter(STORE_KEY, &[])?
+            .into_items()?
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect())
+    }
+
+    /// celestia-app v12 records a payment once, under
+    /// `0x09 || time(creation) || hash`, and its value carries the creation
+    /// time. Before v12 the two legacy indexes are written, without it.
+    #[test]
+    fn v12_records_a_payment_under_its_creation_time() -> Result<()> {
+        let now = Timestamp {
+            seconds: 10 * 86_400,
+            nanos: 0,
+        };
+        let creation = Timestamp {
+            seconds: 10 * 86_400 - 60,
+            nanos: 7,
+        };
+        let p = payment(1, now, Some(creation));
+
+        let mut store = ms();
+        let mut ctx = ctx_at(&mut store, 12, now);
+        set_processed_payment(&mut ctx, &p)?;
+        let mut key = vec![0x09];
+        key.extend_from_slice(&format_time_bytes(&creation));
+        key.extend_from_slice(&[1; 32]);
+        assert_eq!(keys(&mut ctx)?, vec![key.clone()]);
+        assert_eq!(ctx.get(STORE_KEY, &key)?, Some(p.encode_to_vec()));
+        assert!(is_promise_processed(&mut ctx, &creation, &[1; 32])?);
+        assert!(!is_promise_processed(&mut ctx, &now, &[1; 32])?);
+        assert_eq!(
+            get_processed_payment(&mut ctx, &creation, &[1; 32])?,
+            Some(p.clone())
+        );
+
+        let mut ms = ms();
+        let mut ctx = ctx_at(&mut ms, 11, now);
+        set_processed_payment(&mut ctx, &p)?;
+        let legacy = ProcessedPayment {
+            creation_timestamp: None,
+            ..p.clone()
+        };
+        assert_eq!(
+            ctx.get(STORE_KEY, &processed_by_hash_key(&[1; 32]))?,
+            Some(legacy.encode_to_vec())
+        );
+        assert_eq!(keys(&mut ctx)?.len(), 2);
+        assert!(is_promise_processed(&mut ctx, &creation, &[1; 32])?);
+        Ok(())
+    }
+
+    /// v12 duplicate checks still see payments in the legacy indexes.
+    #[test]
+    fn v12_duplicate_check_reads_the_legacy_index() -> Result<()> {
+        let now = Timestamp {
+            seconds: 10 * 86_400,
+            nanos: 0,
+        };
+        let mut store = ms();
+        let mut ctx = ctx_at(&mut store, 11, now);
+        set_processed_payment(&mut ctx, &payment(3, now, None))?;
+        ctx.consensus_params.version =
+            Some(celestia_proto::celestia_core_proto::tendermint::types::VersionParams { app: 12 });
+        assert!(is_promise_processed(&mut ctx, &now, &[3; 32])?);
+        assert_eq!(
+            get_processed_payment(&mut ctx, &now, &[3; 32])?,
+            Some(payment(3, now, None))
+        );
+        // Go v12 exports the non-nullable creation time as zero.
+        assert_eq!(
+            export_processed_payments(&mut ctx)?,
+            vec![payment(3, now, Some(sdk::time::go_zero()))]
+        );
+        Ok(())
+    }
+
+    /// v12 prunes by creation time from the last pruned creation time, then
+    /// the legacy index with the rest of the budget.
+    #[test]
+    fn v12_prunes_by_creation_time_and_records_where_it_stopped() -> Result<()> {
+        let now = Timestamp {
+            seconds: 10 * 86_400,
+            nanos: 0,
+        };
+        // Retention: 24 h withdrawal delay + 10 min skew.
+        let old = add(&now, -25 * HOUR_NANOS);
+        let older = add(&now, -26 * HOUR_NANOS);
+        let fresh = add(&now, -HOUR_NANOS);
+        let mut ms = ms();
+        let mut ctx = ctx_at(&mut ms, 11, now);
+        set_processed_payment(&mut ctx, &payment(9, old, None))?;
+        ctx.consensus_params.version =
+            Some(celestia_proto::celestia_core_proto::tendermint::types::VersionParams { app: 12 });
+        set_processed_payment(&mut ctx, &payment(1, now, Some(older)))?;
+        set_processed_payment(&mut ctx, &payment(2, now, Some(old)))?;
+        set_processed_payment(&mut ctx, &payment(3, now, Some(fresh)))?;
+
+        begin_block(&mut ctx)?;
+        assert!(!is_promise_processed(&mut ctx, &older, &[1; 32])?);
+        assert!(!is_promise_processed(&mut ctx, &old, &[2; 32])?);
+        assert!(is_promise_processed(&mut ctx, &fresh, &[3; 32])?);
+        assert!(!is_payment_processed_by_hash(&mut ctx, &[9; 32])?);
+        assert_eq!(
+            ctx.get(STORE_KEY, PROCESSED_PAYMENTS_PRUNED_THROUGH_KEY)?,
+            Some(format_time_bytes(&old))
+        );
+        let pruned: Vec<_> = ctx
+            .events
+            .events()
+            .iter()
+            .filter(|e| e.r#type == "celestia.fibre.v1.EventProcessedPaymentPruned")
+            .map(|e| {
+                e.attributes
+                    .iter()
+                    .find(|a| a.key == "creation_timestamp")
+                    .map(|a| a.value.clone())
+            })
+            .collect();
+        assert_eq!(
+            pruned,
+            vec![
+                Some(format!("\"{}\"", sdk::time::format_rfc3339_nano(&older))),
+                Some(format!("\"{}\"", sdk::time::format_rfc3339_nano(&old))),
+                Some(r#""0001-01-01T00:00:00Z""#.to_owned()),
+            ]
+        );
+
+        // A record created before the recorded point is no longer visited.
+        set_processed_payment(&mut ctx, &payment(4, now, Some(older)))?;
+        ctx.header.height += 1;
+        begin_block(&mut ctx)?;
+        assert!(is_promise_processed(&mut ctx, &older, &[4; 32])?);
+        Ok(())
+    }
+
+    /// v12 genesis keeps payments without a creation time in the legacy
+    /// indexes, and rejects a creation time after `processed_at + skew`.
+    #[test]
+    fn v12_genesis_splits_payments_by_creation_time() -> Result<()> {
+        let now = Timestamp {
+            seconds: 10 * 86_400,
+            nanos: 0,
+        };
+        let created = add(&now, -HOUR_NANOS);
+        let gs = GenesisState {
+            processed_payments: vec![
+                payment(1, now, Some(created)),
+                payment(2, now, Some(sdk::time::go_zero())),
+            ],
+            ..Default::default()
+        };
+        let mut store = ms();
+        let mut ctx = ctx_at(&mut store, 12, now);
+        init_genesis(&mut ctx, &gs)?;
+        assert!(is_promise_processed(&mut ctx, &created, &[1; 32])?);
+        assert!(!is_payment_processed_by_hash(&mut ctx, &[1; 32])?);
+        assert!(is_payment_processed_by_hash(&mut ctx, &[2; 32])?);
+        assert_eq!(
+            export_processed_payments(&mut ctx)?,
+            vec![
+                payment(1, now, Some(created)),
+                payment(2, now, Some(sdk::time::go_zero()))
+            ]
+        );
+
+        let late = add(&now, MAX_PROMISE_CLOCK_SKEW_NANOS + 1);
+        let bad = GenesisState {
+            processed_payments: vec![payment(1, now, Some(late))],
+            ..Default::default()
+        };
+        let mut ms = ms();
+        let mut ctx = ctx_at(&mut ms, 12, now);
+        let err = init_genesis(&mut ctx, &bad).unwrap_err();
+        assert_eq!(err.log, "invalid fibre genesis state: invalid timestamp");
+        Ok(())
     }
 }

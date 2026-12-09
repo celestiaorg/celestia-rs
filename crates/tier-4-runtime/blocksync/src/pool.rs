@@ -626,7 +626,9 @@ impl BlockPool {
         // makeRequestersRoutine
         if now.saturating_duration_since(g.start_time) >= PEER_CONN_WAIT {
             let max_created = g.requesters.len() >= DEFAULT_MAX_REQUESTERS;
-            let next_height = g.height + i64::try_from(g.requesters.len()).unwrap_or(0);
+            let next_height = g
+                .height
+                .saturating_add(i64::try_from(g.requesters.len()).unwrap_or(0));
             if max_created {
                 for id in g.remove_timedout_peers(now) {
                     errors.push(("peer is not sending us data fast enough".into(), id));
@@ -751,7 +753,7 @@ impl BlockPool {
         let longest = if g.max_peer_height == 0 {
             !g.any_peer_has_blocks()
         } else {
-            g.height >= g.max_peer_height - 1
+            g.height >= g.max_peer_height.saturating_sub(1)
         };
         received_block_or_timed_out && longest
     }

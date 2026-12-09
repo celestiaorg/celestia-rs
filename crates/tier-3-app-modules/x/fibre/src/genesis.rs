@@ -7,10 +7,12 @@ use celestia_proto::celestia::fibre::v1::{
 };
 use sdk::address::{ACC_PREFIX, acc_from_bech32_go, to_bech32};
 use sdk::coins::{Amount, Coin};
-use sdk::time::{before, go_time_string, is_zero};
+use sdk::time::{add, after, before, go_time_string, is_zero};
 use sdk::{Result, SdkError};
 
-use crate::{PbCoin, msgs::BOND_DENOM, ts_or_zero, withdrawal_by_signer_key};
+use crate::{
+    MAX_PROMISE_CLOCK_SKEW_NANOS, PbCoin, msgs::BOND_DENOM, ts_or_zero, withdrawal_by_signer_key,
+};
 
 fn invalid(reason: impl std::fmt::Display) -> SdkError {
     sdk::error::go_panic(format!("invalid fibre genesis state: {reason}"))
@@ -111,7 +113,7 @@ fn validate_withdrawals(
     Ok(())
 }
 
-/// Checks the legacy payment fields in v12's `GenesisState.ValidateRecords`.
+/// Checks the payment fields in v12's `GenesisState.ValidateRecords`.
 fn validate_legacy_payments(payments: &[ProcessedPayment]) -> Result<()> {
     let mut hashes = HashSet::new();
     for payment in payments {
@@ -121,6 +123,16 @@ fn validate_legacy_payments(payments: &[ProcessedPayment]) -> Result<()> {
         } else if !hashes.insert(hash) {
             "duplicate hash"
         } else if is_zero(&ts_or_zero(payment.processed_at)) {
+            "invalid timestamp"
+        } else if after(
+            &ts_or_zero(payment.creation_timestamp),
+            &add(
+                &ts_or_zero(payment.processed_at),
+                MAX_PROMISE_CLOCK_SKEW_NANOS,
+            ),
+        ) {
+            // A promise is accepted at most MaxPromiseClockSkew before its
+            // creation time; zero marks a payment processed before v12.
             "invalid timestamp"
         } else {
             continue;

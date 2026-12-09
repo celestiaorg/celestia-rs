@@ -40,6 +40,7 @@ impl Reactor for Echo {
         if env.message == b"bad" {
             return Err("bad message".into());
         }
+        assert!(env.message != b"panic", "reactor bug");
         self.got.lock().unwrap().push(env.message);
         Ok(())
     }
@@ -1613,4 +1614,33 @@ async fn replies_to_an_address_request() {
         assert!(a.book.is_empty());
         a.stop();
     }
+}
+
+/// As Go's peer goroutine recovers a reactor's panic: a message that
+/// panics the reactor stops only the peer that sent it. The reactor keeps
+/// serving the other peers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reactor_panic_stops_only_the_sending_peer() {
+    let (a, echo_a) = echo_node(81, vec![]);
+    a.start().await.unwrap();
+    let a_addr = a.net_address().unwrap();
+    let (b, _echo_b) = echo_node(82, vec![]);
+    b.start().await.unwrap();
+    let (c, _echo_c) = echo_node(83, vec![]);
+    c.start().await.unwrap();
+    b.dial_peer_with_address(&a_addr).await.unwrap();
+    c.dial_peer_with_address(&a_addr).await.unwrap();
+    wait_for(|| a.peers().len() == 2).await;
+
+    let pb = b.get_peer(&a.node_id()).unwrap();
+    assert!(pb.send(ECHO, b"panic".to_vec()).await);
+    wait_for(|| a.get_peer(&b.node_id()).is_none()).await;
+
+    let pc = c.get_peer(&a.node_id()).unwrap();
+    assert!(pc.send(ECHO, b"after".to_vec()).await);
+    wait_for(|| echo_a.got.lock().unwrap().contains(&b"after".to_vec())).await;
+    assert!(a.get_peer(&c.node_id()).is_some());
+    a.stop();
+    b.stop();
+    c.stop();
 }

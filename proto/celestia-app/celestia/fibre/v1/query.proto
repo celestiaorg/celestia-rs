@@ -78,6 +78,8 @@ message QueryWithdrawalsResponse {
 // QueryIsPaymentProcessedRequest is the request type for the Query/IsPaymentProcessed RPC method.
 message QueryIsPaymentProcessedRequest {
   bytes promise_hash = 1;
+  // celestia-rs: field 2 from celestia-app v12 (#8689), required from v12.
+  google.protobuf.Timestamp creation_timestamp = 2 [(gogoproto.stdtime) = true];
 }
 
 // QueryIsPaymentProcessedResponse is the response type for the Query/IsPaymentProcessed RPC method.

@@ -455,6 +455,24 @@ fn reactor_does_not_gossip_committed_or_old_evidence() {
     assert!(peer.sent.lock().unwrap().is_empty());
 }
 
+/// Heights at the edge of `i64` neither panic the age checks nor make old
+/// evidence look new.
+#[test]
+fn extreme_heights_do_not_overflow_the_age_checks() {
+    let e = env(10);
+    let p = pool(&e);
+    let r = Reactor::new(p.clone());
+    let peer = FakePeer {
+        id: "a".into(),
+        height: Mutex::new(Some(i64::MAX)),
+        sent: Mutex::new(Vec::new()),
+    };
+    assert_eq!(r.prepare_evidence_message(&peer, &dve(-5)), None);
+    let g = p.lock();
+    assert!(g.is_expired(i64::MIN, t(-10_000)));
+    assert!(!g.is_expired(i64::MAX, t(10)));
+}
+
 // ---------------------------------------------------------------------
 // Failure behaviour
 

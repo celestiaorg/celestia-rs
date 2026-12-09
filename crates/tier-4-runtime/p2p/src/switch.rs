@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::Duration;
@@ -219,6 +220,14 @@ impl fmt::Debug for Switch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Switch({})", self.node_id())
     }
+}
+
+/// The text of a panic payload (`&str` or `String`), else a placeholder.
+fn panic_message(p: &(dyn std::any::Any + Send)) -> &str {
+    p.downcast_ref::<&str>()
+        .copied()
+        .or_else(|| p.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("non-string payload")
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -490,7 +499,11 @@ impl Switch {
                 _ = quit.changed() => return,
             };
             let src = env.src.clone();
-            let res = entry.reactor.receive(env);
+            // Go recovers a panic in the peer's receive routine and stops
+            // that peer. Do the same here: one task serves every peer of the
+            // reactor, so a panic must not end it.
+            let res = std::panic::catch_unwind(AssertUnwindSafe(|| entry.reactor.receive(env)))
+                .unwrap_or_else(|p| Err(format!("panic: {}", panic_message(&*p))));
             src.message_done();
             if let Err(e) = res {
                 self.stop_peer_for_error(&src, &format!("error in reactor processing: {e}"));

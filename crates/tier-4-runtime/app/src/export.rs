@@ -114,11 +114,7 @@ fn export_fibre(ctx: &mut Context<'_>) -> Result<ModuleGenesis> {
         x_fibre::STORE_KEY,
         &[x_fibre::WITHDRAWALS_BY_SIGNER_PREFIX],
     )?;
-    let processed_payments = all(
-        ctx,
-        x_fibre::STORE_KEY,
-        &[x_fibre::PROCESSED_BY_HASH_PREFIX],
-    )?;
+    let processed_payments = x_fibre::export_processed_payments(ctx)?;
     let floor = x_fibre::get_promise_freshness_floor(ctx)?;
     Ok(proto(&pb::GenesisState {
         params: Some(params),

@@ -991,7 +991,7 @@ impl ConsensusState {
             RoundStep::PrevoteWait => self.enter_precommit(ti.height, ti.round),
             RoundStep::PrecommitWait => {
                 self.enter_precommit(ti.height, ti.round);
-                self.enter_new_round(ti.height, ti.round + 1);
+                self.enter_new_round(ti.height, ti.round.saturating_add(1));
             }
             other => fail!(self, "invalid timeout step: {other:?}"),
         }
@@ -1838,7 +1838,7 @@ impl ConsensusState {
     /// `addVote`.
     fn add_vote(&mut self, vote: &Vote, peer: &str) -> Result<bool, (bool, VoteError)> {
         // A precommit for the previous height (during timeout commit).
-        if vote.height + 1 == self.rs.height && vote.vote_type == PRECOMMIT_TYPE {
+        if vote.height.checked_add(1) == Some(self.rs.height) && vote.vote_type == PRECOMMIT_TYPE {
             if self.rs.step != RoundStep::NewHeight {
                 return Ok(false);
             }

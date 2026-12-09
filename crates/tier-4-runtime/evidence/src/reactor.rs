@@ -183,11 +183,15 @@ impl Reactor {
 
     /// `prepareEvidenceMessage`: the evidence if the peer is ready for it
     /// (`peerHeight - maxAge < evHeight < peerHeight`).
-    fn prepare_evidence_message(&self, peer: &dyn GossipPeer, ev: &Evidence) -> Option<Evidence> {
+    pub(crate) fn prepare_evidence_message(
+        &self,
+        peer: &dyn GossipPeer,
+        ev: &Evidence,
+    ) -> Option<Evidence> {
         let ev_height = ev.height();
         let peer_height = peer.consensus_height()?;
         let params = self.pool.state().consensus_params.evidence;
-        let age_num_blocks = peer_height - ev_height;
+        let age_num_blocks = peer_height.saturating_sub(ev_height);
         if peer_height <= ev_height {
             return None;
         }

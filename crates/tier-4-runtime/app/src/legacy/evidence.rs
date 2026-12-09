@@ -105,7 +105,7 @@ fn handle_equivocation(ctx: &mut Context<'_>, e: &Equivocation, cons: &[u8]) -> 
     }
     let infraction_time = e.time.unwrap_or_default();
     let age = sdk::time::sub(&ctx.header.time, &infraction_time);
-    let age_blocks = ctx.header.height - e.height;
+    let age_blocks = ctx.header.height.saturating_sub(e.height);
     if let Some(ev) = &ctx.consensus_params.evidence {
         let max_age = ev.max_age_duration.as_ref().map_or(0, |d| {
             i64::try_from(sdk::time::duration_nanos(d)).unwrap_or(i64::MAX)
