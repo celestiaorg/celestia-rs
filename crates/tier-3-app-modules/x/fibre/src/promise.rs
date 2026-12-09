@@ -226,6 +226,22 @@ pub fn verify_ed25519_go(public_key: &[u8], msg: &[u8], sig: &[u8]) -> bool {
     r.compress().as_bytes() == &sig[..32]
 }
 
+/// A validator's certificate signature: celestia-app v12 verifies it with
+/// the `CometBFT` key (ZIP-215), v10 and v11 with `crypto/ed25519`.
+#[must_use]
+pub fn verify_validator_signature(version: u64, public_key: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    if !sdk::version::is_v12(version) {
+        return verify_ed25519_go(public_key, msg, sig);
+    }
+    let (Ok(key), Ok(sig)) = (
+        <&[u8; 32]>::try_from(public_key),
+        <&[u8; 64]>::try_from(sig),
+    ) else {
+        return false;
+    };
+    crypto::ed25519::verify(key, msg, sig)
+}
+
 /// v11 frozen-account query/ante check. Callers select the activation version.
 /// Matches Go's compressed-key length check without parsing the curve point.
 pub fn signer_is_frozen(chain_id: &str, p: &PaymentPromise) -> sdk::Result<bool> {
@@ -319,5 +335,41 @@ mod tests {
         let mut bad = sig;
         bad[63] |= 0x80;
         assert!(!verify_ed25519_go(&pubk, b"msg", &bad));
+    }
+    /// A signature by an ordinary key whose `R` carries an order-8 torsion
+    /// component: `[8][s]B = [8]R + [8][k]A` holds, `[s]B = R + [k]A` does
+    /// not. celestia-app v12 accepts it (ZIP-215); v10 and v11 reject it.
+    #[test]
+    fn validator_signatures_follow_zip215_from_v12() {
+        use curve25519_dalek_ng::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
+        use curve25519_dalek_ng::scalar::Scalar;
+
+        let seed = [9u8; 32];
+        let pk = crypto::ed25519::private_key_from_seed(&seed);
+        let a_bytes = crypto::ed25519::public_key_from_private_key(&pk).unwrap_or([0; 32]);
+        let mut a = [0u8; 32];
+        a.copy_from_slice(&hash::sha512(&seed)[..32]);
+        a[0] &= 248;
+        a[31] &= 127;
+        a[31] |= 64;
+        let a = Scalar::from_bits(a);
+        let msg = b"certificate sign bytes";
+        let r = Scalar::from_bytes_mod_order([3u8; 32]);
+        let big_r = (r * ED25519_BASEPOINT_POINT + EIGHT_TORSION[1]).compress();
+        let mut input = big_r.as_bytes().to_vec();
+        input.extend_from_slice(&a_bytes);
+        input.extend_from_slice(msg);
+        let k = Scalar::from_bytes_mod_order_wide(&hash::sha512(&input));
+        let mut sig = big_r.as_bytes().to_vec();
+        sig.extend_from_slice((r + k * a).as_bytes());
+
+        assert!(!verify_validator_signature(11, &a_bytes, msg, &sig));
+        assert!(verify_validator_signature(12, &a_bytes, msg, &sig));
+        // A short signature is rejected, as by CometBFT's length check.
+        assert!(!verify_validator_signature(12, &a_bytes, msg, &sig[..63]));
+        // An ordinary signature verifies under both rules.
+        let good = crypto::ed25519::sign(&pk, msg).unwrap_or([0; 64]);
+        assert!(verify_validator_signature(11, &a_bytes, msg, &good));
+        assert!(verify_validator_signature(12, &a_bytes, msg, &good));
     }
 }

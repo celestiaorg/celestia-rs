@@ -257,6 +257,8 @@ pub struct ProcessedPayment {
     pub payment_promise_hash: ::prost::alloc::vec::Vec<u8>,
     #[prost(message, optional, tag = "2")]
     pub processed_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    #[prost(message, optional, tag = "3")]
+    pub creation_timestamp: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 impl ::prost::Name for ProcessedPayment {
     const NAME: &'static str = "ProcessedPayment";
@@ -369,6 +371,8 @@ impl ::prost::Name for QueryWithdrawalsResponse {
 pub struct QueryIsPaymentProcessedRequest {
     #[prost(bytes = "vec", tag = "1")]
     pub promise_hash: ::prost::alloc::vec::Vec<u8>,
+    #[prost(message, optional, tag = "2")]
+    pub creation_timestamp: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 impl ::prost::Name for QueryIsPaymentProcessedRequest {
     const NAME: &'static str = "QueryIsPaymentProcessedRequest";

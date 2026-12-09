@@ -21,7 +21,7 @@ use sdk::{Context, Result, SdkError};
 use crate::promise::{self, ED25519_SIGNATURE_SIZE, SECP256K1_PUBKEY_SIZE};
 use crate::{
     MAX_PROMISE_CLOCK_SKEW_NANOS, MODULE_NAME, STORE_KEY, get_escrow_account, get_params,
-    get_promise_freshness_floor, is_payment_processed_by_hash, normalize_coin, set_escrow_account,
+    get_promise_freshness_floor, is_promise_processed, normalize_coin, set_escrow_account,
     set_params, set_processed_payment, set_withdrawal, ts_or_zero,
 };
 
@@ -432,7 +432,7 @@ pub fn validate_payment_promise_stateful_internal(
     }
     // IsPaymentPromiseProcessed: an unhashable promise reads as unprocessed.
     if let Ok(h) = promise::promise_hash(p)
-        && is_payment_processed_by_hash(ctx, &h)?
+        && is_promise_processed(ctx, &ts_or_zero(p.creation_timestamp), &h)?
     {
         return Ok(Err("payment promise has already been processed".into()));
     }
@@ -568,6 +568,7 @@ fn validate_validator_signatures(
             vals.len()
         )));
     }
+    let version = crate::executing_version(ctx);
     let mut signed: Vec<[u8; 20]> = Vec::new();
     let mut power = 0i64;
     for (i, sig) in signatures.iter().enumerate() {
@@ -576,7 +577,7 @@ fn validate_validator_signatures(
         }
         let (key, vp) = vals[i];
         let addr: [u8; 20] = hash::sha256(&key)[..20].try_into().unwrap_or([0; 20]);
-        if !promise::verify_ed25519_go(&key, sign_bytes, sig) {
+        if !promise::verify_validator_signature(version, &key, sign_bytes, sig) {
             return Err(errs::invalid_request(format!(
                 "invalid signature at index {i}: invalid signature from validator {}",
                 hex::encode_upper(addr)
@@ -721,6 +722,7 @@ pub fn pay_for_fibre(ctx: &mut Context<'_>, m: &MsgPayForFibre) -> Result<MsgPay
         &ProcessedPayment {
             payment_promise_hash: hash,
             processed_at: Some(ctx.header.time),
+            creation_timestamp: p.creation_timestamp,
         },
     )?;
     emit(
@@ -768,6 +770,7 @@ pub fn payment_promise_timeout(
         &ProcessedPayment {
             payment_promise_hash: hash.clone(),
             processed_at: Some(ctx.header.time),
+            creation_timestamp: p.creation_timestamp,
         },
     )?;
     let event = sdk::event::typed_event_with_name(

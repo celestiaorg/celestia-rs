@@ -298,8 +298,15 @@ fn is_payment_processed(
     if req.promise_hash.is_empty() {
         return Err(invalid_arg("payment promise hash cannot be empty"));
     }
-    let key = [&[x_fibre::PROCESSED_BY_HASH_PREFIX][..], &req.promise_hash].concat();
-    let processed: Option<fibre::v1::ProcessedPayment> = get(ctx, x_fibre::STORE_KEY, &key)?;
+    // From v12 payments are keyed by the promise's creation time.
+    let is_v12 = sdk::version::is_v12(x_fibre::executing_version(ctx));
+    if is_v12 && req.creation_timestamp.is_none() {
+        return Err(invalid_arg(
+            "payment promise creation timestamp is required",
+        ));
+    }
+    let creation = req.creation_timestamp.unwrap_or_else(sdk::time::go_zero);
+    let processed = x_fibre::get_processed_payment(ctx, &creation, &req.promise_hash)?;
     Ok(fibre::v1::QueryIsPaymentProcessedResponse {
         found: processed.is_some(),
         processed_at: processed.map(|p| p.processed_at.unwrap_or_else(sdk::time::go_zero)),

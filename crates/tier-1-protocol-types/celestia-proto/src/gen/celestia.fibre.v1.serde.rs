@@ -2941,6 +2941,9 @@ impl serde::Serialize for ProcessedPayment {
         if true {
             len += 1;
         }
+        if true {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("celestia.fibre.v1.ProcessedPayment", len)?;
         if true {
             #[allow(clippy::needless_borrow)]
@@ -2949,6 +2952,9 @@ impl serde::Serialize for ProcessedPayment {
         }
         if let Some(v) = self.processed_at.as_ref() {
             struct_ser.serialize_field("processed_at", v)?;
+        }
+        if let Some(v) = self.creation_timestamp.as_ref() {
+            struct_ser.serialize_field("creation_timestamp", v)?;
         }
         struct_ser.end()
     }
@@ -2964,12 +2970,15 @@ impl<'de> serde::Deserialize<'de> for ProcessedPayment {
             "paymentPromiseHash",
             "processed_at",
             "processedAt",
+            "creation_timestamp",
+            "creationTimestamp",
         ];
 
         #[allow(clippy::enum_variant_names)]
         enum GeneratedField {
             PaymentPromiseHash,
             ProcessedAt,
+            CreationTimestamp,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -2993,6 +3002,7 @@ impl<'de> serde::Deserialize<'de> for ProcessedPayment {
                         match value {
                             "paymentPromiseHash" | "payment_promise_hash" => Ok(GeneratedField::PaymentPromiseHash),
                             "processedAt" | "processed_at" => Ok(GeneratedField::ProcessedAt),
+                            "creationTimestamp" | "creation_timestamp" => Ok(GeneratedField::CreationTimestamp),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -3014,6 +3024,7 @@ impl<'de> serde::Deserialize<'de> for ProcessedPayment {
             {
                 let mut payment_promise_hash__ = None;
                 let mut processed_at__ = None;
+                let mut creation_timestamp__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::PaymentPromiseHash => {
@@ -3030,11 +3041,18 @@ impl<'de> serde::Deserialize<'de> for ProcessedPayment {
                             }
                             processed_at__ = map_.next_value()?;
                         }
+                        GeneratedField::CreationTimestamp => {
+                            if creation_timestamp__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("creationTimestamp"));
+                            }
+                            creation_timestamp__ = map_.next_value()?;
+                        }
                     }
                 }
                 Ok(ProcessedPayment {
                     payment_promise_hash: payment_promise_hash__.unwrap_or_default(),
                     processed_at: processed_at__,
+                    creation_timestamp: creation_timestamp__,
                 })
             }
         }
@@ -3528,11 +3546,17 @@ impl serde::Serialize for QueryIsPaymentProcessedRequest {
         if true {
             len += 1;
         }
+        if true {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("celestia.fibre.v1.QueryIsPaymentProcessedRequest", len)?;
         if true {
             #[allow(clippy::needless_borrow)]
             #[allow(clippy::needless_borrows_for_generic_args)]
             struct_ser.serialize_field("promise_hash", pbjson::private::base64::encode(&self.promise_hash).as_str())?;
+        }
+        if let Some(v) = self.creation_timestamp.as_ref() {
+            struct_ser.serialize_field("creation_timestamp", v)?;
         }
         struct_ser.end()
     }
@@ -3546,11 +3570,14 @@ impl<'de> serde::Deserialize<'de> for QueryIsPaymentProcessedRequest {
         const FIELDS: &[&str] = &[
             "promise_hash",
             "promiseHash",
+            "creation_timestamp",
+            "creationTimestamp",
         ];
 
         #[allow(clippy::enum_variant_names)]
         enum GeneratedField {
             PromiseHash,
+            CreationTimestamp,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -3573,6 +3600,7 @@ impl<'de> serde::Deserialize<'de> for QueryIsPaymentProcessedRequest {
                     {
                         match value {
                             "promiseHash" | "promise_hash" => Ok(GeneratedField::PromiseHash),
+                            "creationTimestamp" | "creation_timestamp" => Ok(GeneratedField::CreationTimestamp),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -3593,6 +3621,7 @@ impl<'de> serde::Deserialize<'de> for QueryIsPaymentProcessedRequest {
                     V: serde::de::MapAccess<'de>,
             {
                 let mut promise_hash__ = None;
+                let mut creation_timestamp__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::PromiseHash => {
@@ -3603,10 +3632,17 @@ impl<'de> serde::Deserialize<'de> for QueryIsPaymentProcessedRequest {
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
+                        GeneratedField::CreationTimestamp => {
+                            if creation_timestamp__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("creationTimestamp"));
+                            }
+                            creation_timestamp__ = map_.next_value()?;
+                        }
                     }
                 }
                 Ok(QueryIsPaymentProcessedRequest {
                     promise_hash: promise_hash__.unwrap_or_default(),
+                    creation_timestamp: creation_timestamp__,
                 })
             }
         }

@@ -24,4 +24,7 @@ message GenesisState {
 message ProcessedPayment {
   bytes payment_promise_hash = 1;
   google.protobuf.Timestamp processed_at = 2 [(gogoproto.nullable) = false, (gogoproto.stdtime) = true];
+  // celestia-rs: field 3 from celestia-app v12 (#8688). Zero for payments
+  // processed before v12; never set by v10/v11 code.
+  google.protobuf.Timestamp creation_timestamp = 3 [(gogoproto.nullable) = false, (gogoproto.stdtime) = true];
 }
