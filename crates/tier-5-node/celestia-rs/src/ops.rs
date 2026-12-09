@@ -203,6 +203,40 @@ fn use_ansi(stdout_is_terminal: bool, no_color: Option<String>) -> bool {
     stdout_is_terminal && no_color.is_none_or(|v| v.is_empty())
 }
 
+/// Warning logged when a database is still open at process exit: a thread
+/// or task that uses it was not stopped (issue #787).
+pub const DATABASES_OPEN_AT_EXIT: &str = "databases still open at exit";
+
+/// Lists the RocksDB databases this process still has open: at debug when
+/// the command returned (a server command such as `abci` may still hold
+/// them in tokio tasks), at warn once the runtime has stopped. Returns how
+/// many are open.
+fn log_open_databases(stage: &str, warn: bool) -> usize {
+    let open = kvdb::open_rocksdb_paths();
+    if !open.is_empty() {
+        let names: Vec<String> = open.iter().map(|p| p.display().to_string()).collect();
+        if warn {
+            tracing::warn!(stage, databases = open.len(), names = ?names, "{DATABASES_OPEN_AT_EXIT}");
+        } else {
+            tracing::debug!(stage, databases = open.len(), names = ?names, "{DATABASES_OPEN_AT_EXIT}");
+        }
+    }
+    open.len()
+}
+
+/// Logs at debug the RocksDB databases still open when the command
+/// returned. `start` closes all of them before it returns.
+pub fn debug_open_databases() {
+    log_open_databases("command returned", false);
+}
+
+/// Last step before the process exits: logs at warn any RocksDB database
+/// still open, then flushes it and stops its background work.
+pub fn close_databases_at_exit() {
+    log_open_databases("runtime stopped", true);
+    let _ = kvdb::close_all_rocksdb();
+}
+
 /// Initializes logging: `RUST_LOG` wins over `level`; `format` is `plain`
 /// (default) or `json`.
 pub fn init_logging(level: &str, format: &str) {

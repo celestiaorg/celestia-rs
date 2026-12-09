@@ -22,7 +22,8 @@ package main
 //     unbonding, and parameter changes whose values every kind of
 //     Subspace.Update decodes or rejects, in every subspace; MsgExec of a
 //     nested MsgExec, a vesting account, an ibc message and a two-signer
-//     message; gov v1 proposals of non-legacy messages);
+//     message, and of a MsgExec nested 100 deep; gov v1 proposals of
+//     non-legacy messages);
 //   - round 2: a transitive redelegation, MsgExec of an expired grant, a
 //     fee allowance spent past its limit and an expired one.
 //
@@ -82,6 +83,7 @@ var failUsers = append([]string{
 	"f-bigdec", "f-ev-nil", "f-ev-empty", "f-exec-empty",
 	"f-zero-undel", "f-zero-redel", "f-zero-cancel",
 	"f-exec-nested", "f-exec-multi", "f-exec-vesting", "f-exec-ibc",
+	"f-exec-deep", "f-exec-deep-fail", "f-exec-deep-amino",
 	"f-prop-gov-send", "f-prop-signer", "f-prop-unroutable",
 }, append(failPhaseUsers(), failParamUsers()...)...)
 
@@ -452,6 +454,23 @@ func (b *aminoBuilder) failureRound(p, r int) error {
 		self("f-exec-multi", banktypes.NewMsgMultiSend(
 			[]banktypes.Input{banktypes.NewInput(b.addr("f-exec-multi"), coins(1)), banktypes.NewInput(b.addr("alice"), coins(1))},
 			[]banktypes.Output{banktypes.NewOutput(b.addr("bob"), coins(2))}))
+		// A MsgExec nested 100 deep (cosmos-sdk v0.46 authz and
+		// celestia's gatekeeper recurse without a limit): a send that
+		// succeeds, one above the balance (the error is wrapped at each
+		// level) and one signed in LEGACY_AMINO_JSON mode.
+		deep := func(n string, inner sdk.Msg) sdk.Msg {
+			m := inner
+			for i := 0; i < 100; i++ {
+				exec := authz.NewMsgExec(b.addr(n), []sdk.Msg{m})
+				m = &exec
+			}
+			return m
+		}
+		tx("f-exec-deep", deep("f-exec-deep", send("f-exec-deep", "alice", 1)))
+		tx("f-exec-deep-fail", deep("f-exec-deep-fail", send("f-exec-deep-fail", "alice", 1_000_000*tia)))
+		with("f-exec-deep-amino", func(f clienttx.Factory) clienttx.Factory {
+			return f.WithSignMode(signing.SignMode_SIGN_MODE_LEGACY_AMINO_JSON)
+		}, deep("f-exec-deep-amino", send("f-exec-deep-amino", "alice", 1)))
 		// gov v1 proposals of messages other than MsgExecLegacyContent:
 		// SubmitProposal checks their signer (the gov account) and route,
 		// but runs only legacy content.

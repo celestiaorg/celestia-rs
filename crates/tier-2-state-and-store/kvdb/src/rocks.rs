@@ -236,6 +236,18 @@ impl RocksBackend {
 /// Every RocksDB opened by this process (weak: closing one is fine).
 static OPEN: std::sync::Mutex<Vec<std::sync::Weak<DB>>> = std::sync::Mutex::new(Vec::new());
 
+/// Directories of the RocksDB databases this process still has open.
+pub fn open_paths() -> Vec<PathBuf> {
+    OPEN.lock()
+        .map(|o| {
+            o.iter()
+                .filter_map(std::sync::Weak::upgrade)
+                .map(|db| db.path().to_path_buf())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Before the process exits: writes out the memtables of every database
 /// still open and stops its background work (flushes, compactions),
 /// waiting for running jobs. Returns how many were open. Callers must stop

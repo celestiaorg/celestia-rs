@@ -443,9 +443,30 @@ fn validator_signer(opts: &StartOptions, chain_id: &str) -> anyhow::Result<Signe
     Ok((Box::new(pv), fibre))
 }
 
-/// `celestia-rs start`.
-#[allow(clippy::too_many_lines)]
+/// How long [`start`] waits for the node's tokio tasks (RPC servers, P2P
+/// connections, metrics) to finish after the node stopped.
+const RUNTIME_SHUTDOWN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// `celestia-rs start`. Returns only after every tokio task the node started
+/// has finished and the app and its databases are dropped, so the process
+/// can exit without a thread still using RocksDB (#787).
 pub fn start(opts: &StartOptions) -> anyhow::Result<()> {
+    // The node's own runtime: shutting it down below drops every task that
+    // holds the app or a store (`Rpc`, the P2P switch, metrics). Tasks on a
+    // caller's runtime would outlive this function.
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let res = {
+        let _guard = rt.enter();
+        run_node(opts)
+    };
+    rt.shutdown_timeout(RUNTIME_SHUTDOWN);
+    res
+}
+
+#[allow(clippy::too_many_lines)]
+fn run_node(opts: &StartOptions) -> anyhow::Result<()> {
     crate::version::register_build_info();
     let home = &opts.home;
     let genesis = load_genesis(home)?;
