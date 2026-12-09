@@ -35,6 +35,7 @@ pub const MAX_COMMIT_OVERHEAD_BYTES: i64 = 91;
 /// (`2 + 22 + 19 + 1 + 2 + MaxSignatureSize`), for every validator set. It
 /// sizes `MaxDataBytes`, so it sets how much block space the proposer gives
 /// the app.
+#[allow(clippy::cast_possible_wrap)] // MAX_SIGNATURE_SIZE is 64 or 3,309.
 pub const MAX_COMMIT_SIG_BYTES: i64 = if crate::pubkey::MLDSA65_CONSENSUS {
     2 + 22 + 19 + 1 + 2 + MAX_SIGNATURE_SIZE as i64
 } else {

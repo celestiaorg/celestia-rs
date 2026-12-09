@@ -27,6 +27,19 @@ use prost::Message as _;
 
 const CHAIN_ID: &str = "structure-test";
 
+/// `MaxSignatureSize`: 64, or 3,309 with `mldsa65-consensus`.
+const MAX_SIG: usize = ctypes::commit::MAX_SIGNATURE_SIZE;
+/// Signature lengths that pass `MaxSignatureSize` and lengths that do not.
+const SIGNATURE_OK: &[usize] = &[1, MAX_SIG];
+const SIGNATURE_BAD: &[usize] = &[0, MAX_SIG + 1];
+/// Bytes per commit signature in `MaxCommitBytes`: 109 + 2 in celestia-core
+/// v0.42, 3,355 + 3 in celestia-core#3891 (`mldsa65-consensus`).
+const COMMIT_SIG_BYTES: i64 = if ctypes::pubkey::MLDSA65_CONSENSUS {
+    3358
+} else {
+    111
+};
+
 fn bytes(len: usize) -> impl Strategy<Value = Vec<u8>> {
     proptest::collection::vec(any::<u8>(), len)
 }
@@ -88,7 +101,7 @@ fn any_commit_sig() -> impl Strategy<Value = CommitSig> {
         proptest::sample::select(&[0u8, 1, 1, 2, 2, 2, 3, 3, 4, 255][..]),
         prop_oneof![1 => bytes_of(&[0, 19, 21]), 3 => bytes(20)],
         time(),
-        prop_oneof![1 => bytes_of(&[0, 65]), 3 => bytes_of(&[1, 63, 64])],
+        prop_oneof![1 => bytes_of(SIGNATURE_BAD), 3 => bytes_of(&[1, 63, MAX_SIG])],
     )
         .prop_map(
             |(block_id_flag, validator_address, timestamp, signature)| CommitSig {
@@ -108,7 +121,7 @@ fn valid_commit_sig() -> impl Strategy<Value = CommitSig> {
             proptest::sample::select(&[BLOCK_ID_FLAG_COMMIT, BLOCK_ID_FLAG_NIL][..]),
             bytes(20),
             time(),
-            bytes_of(&[1, 64]),
+            bytes_of(SIGNATURE_OK),
         )
             .prop_map(|(block_id_flag, validator_address, timestamp, signature)| CommitSig {
                 block_id_flag,
@@ -127,7 +140,7 @@ fn commit_sig_is_valid(sig: &CommitSig) -> bool {
                 && sig.timestamp == Time::ZERO
                 && sig.signature.is_empty()
         }
-        2 | 3 => sig.validator_address.len() == 20 && (1..=64).contains(&sig.signature.len()),
+        2 | 3 => sig.validator_address.len() == 20 && (1..=MAX_SIG).contains(&sig.signature.len()),
         _ => false,
     }
 }
@@ -291,7 +304,8 @@ proptest! {
 
     /// A commit signature is valid by the rule of its flag: an absent one
     /// has no address, no time and no signature; one for a block or for
-    /// nil has an address of 20 bytes and a signature of 1 to 64 bytes;
+    /// nil has an address of 20 bytes and a signature of 1 to
+    /// `MaxSignatureSize` bytes;
     /// no other flag is valid. The validating conversion from protobuf
     /// accepts exactly the valid ones and gives the same value back. The
     /// block ID of a signature is the block ID of the commit only for the
@@ -321,8 +335,8 @@ proptest! {
     }
 
     /// An extended signature must first be a valid commit signature. For a
-    /// block it may then carry any extension with a signature of up to 64
-    /// bytes; for nil or absent, an extension needs an extension
+    /// block it may then carry any extension with a signature of up to
+    /// `MaxSignatureSize` bytes; for nil or absent, an extension needs an extension
     /// signature. With extensions on, a block signature must have an
     /// extension signature and no other signature may have an extension or
     /// its signature; with extensions off, nothing may have either.
@@ -330,13 +344,13 @@ proptest! {
     fn an_extended_signature_adds_the_extension_rules(
         commit_sig in prop_oneof![3 => valid_commit_sig(), 1 => any_commit_sig()],
         extension in bytes_of(&[0, 1, 40]),
-        extension_signature in bytes_of(&[0, 1, 64, 65]),
+        extension_signature in bytes_of(&[0, 1, MAX_SIG, MAX_SIG + 1]),
     ) {
         let sig = ExtendedCommitSig { commit_sig, extension, extension_signature };
         let for_block = sig.commit_sig.block_id_flag == BLOCK_ID_FLAG_COMMIT;
         let valid = commit_sig_is_valid(&sig.commit_sig)
             && if for_block {
-                sig.extension_signature.len() <= 64
+                sig.extension_signature.len() <= MAX_SIG
             } else {
                 sig.extension.is_empty() || !sig.extension_signature.is_empty()
             };
@@ -630,8 +644,8 @@ proptest! {
     }
 
     /// The room for transactions is the block limit less 11 bytes of
-    /// framing, 623 bytes of header, a commit of 91 bytes plus 111 bytes
-    /// for each validator, and the evidence. A limit that leaves less than
+    /// framing, 623 bytes of header, a commit of 91 bytes plus
+    /// `COMMIT_SIG_BYTES` for each validator, and the evidence. A limit that leaves less than
     /// zero bytes is an error; one that leaves zero bytes is not.
     #[test]
     fn the_data_limit_leaves_room_for_header_commit_and_evidence(
@@ -641,7 +655,7 @@ proptest! {
         near in proptest::option::of(-1i64..2),
     ) {
         let count = i64::try_from(validators).unwrap();
-        let commit = 91 + 111 * count;
+        let commit = 91 + COMMIT_SIG_BYTES * count;
         // Some limits are at the edge: one byte short, exact, one over.
         let max_bytes = near.map_or(max_bytes, |room| 11 + 623 + commit + evidence_bytes + room);
         prop_assert_eq!(max_commit_bytes(validators), commit);
