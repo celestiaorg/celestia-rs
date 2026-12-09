@@ -958,7 +958,7 @@ pub fn verify(
 ) -> LResult<()> {
     let h = untrusted.header.as_ref().ok_or("missing header")?;
     let commit = untrusted.commit.as_ref().ok_or("missing commit")?;
-    if h.height != trusted.height + 1 {
+    if trusted.height.checked_add(1) != Some(h.height) {
         // VerifyNonAdjacent.
         if header_expired(trusted, p) {
             return Err(old_header_expired(trusted, p));

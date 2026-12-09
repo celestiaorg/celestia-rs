@@ -991,7 +991,7 @@ impl ConsensusState {
             RoundStep::PrevoteWait => self.enter_precommit(ti.height, ti.round),
             RoundStep::PrecommitWait => {
                 self.enter_precommit(ti.height, ti.round);
-                self.enter_new_round(ti.height, ti.round + 1);
+                self.enter_new_round(ti.height, ti.round.saturating_add(1));
             }
             other => fail!(self, "invalid timeout step: {other:?}"),
         }

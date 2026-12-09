@@ -737,14 +737,14 @@ impl Client {
     fn backwards(&mut self, trusted: ctypes::Header, new_header: ctypes::Header) -> Result<()> {
         let mut verified = trusted;
         while verified.height > new_header.height {
-            let interim_block =
-                self.light_block_from_primary(verified.height - 1)
-                    .map_err(|e| {
-                        e.wrap(format!(
-                            "failed to obtain the header at height #{}: ",
-                            verified.height - 1
-                        ))
-                    })?;
+            let interim_block = self
+                .light_block_from_primary(verified.height.saturating_sub(1))
+                .map_err(|e| {
+                    e.wrap(format!(
+                        "failed to obtain the header at height #{}: ",
+                        verified.height.saturating_sub(1)
+                    ))
+                })?;
             let Some(interim) = interim_block.header().cloned() else {
                 return Err(Error::msg("missing header"));
             };

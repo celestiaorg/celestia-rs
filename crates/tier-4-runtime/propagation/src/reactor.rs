@@ -1152,7 +1152,7 @@ impl Reactor {
                 let Some(peer) = st.peers.get(id) else {
                     continue;
                 };
-                if peer.consensus_peer_state.get_height() < height - 1 {
+                if peer.consensus_peer_state.get_height() < height.saturating_sub(1) {
                     tracing::debug!("retryWants: skipping peer");
                     continue;
                 }
