@@ -3552,3 +3552,90 @@ fn failed_upgrade_migrations_leave_the_store_set_unchanged() {
         assert_eq!(app_version(&ms), 1);
     }
 }
+
+/// crisis `MsgVerifyInvariant` (v0.46) runs the invariant: a holding one
+/// emits the invariant and message events; a broken one panics in the
+/// message server, which runTx recovers, so the transaction fails with
+/// ErrPanic and the chain goes on. An unknown route fails with crisis
+/// code 3.
+#[test]
+fn v046_verify_invariant_runs_the_route() {
+    use celestia_proto::cosmos::crisis::v1beta1::MsgVerifyInvariant;
+    use sdk::coins::Coin;
+    let _v046 = sdk::version::SdkV046Scope::enter(1);
+    let mut ms = v1_store();
+    let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+    ctx.consensus_params = mainnet_consensus_params();
+    write_mainnet_genesis_params(&mut ctx).unwrap();
+    let sender = [7u8; 20];
+    x_bank::set_balance(&mut ctx, &sender, &Coin::new("utia", 5_000)).unwrap();
+    x_bank::set_supply(&mut ctx, &Coin::new("utia", 5_000)).unwrap();
+    let verify = |route: &str| {
+        celestia_proto::Any::pack(&MsgVerifyInvariant {
+            sender: x_auth::bech32(&sender).unwrap(),
+            invariant_module_name: "bank".to_owned(),
+            invariant_route: route.to_owned(),
+        })
+    };
+
+    let _ = ctx.events.take();
+    msgs::route(&mut ctx, &verify("total-supply")).unwrap();
+    let events = ctx.events.take();
+    let kinds: Vec<&str> = events.iter().map(|e| e.r#type.as_str()).collect();
+    assert!(kinds.ends_with(&["invariant", "message"]), "{kinds:?}");
+
+    let e = msgs::route(&mut ctx, &verify("no-such-route")).unwrap_err();
+    assert_eq!((e.codespace, e.code), ("crisis", 3), "{}", e.log);
+
+    // A balance without supply breaks the total supply invariant.
+    x_bank::set_balance(&mut ctx, &[8u8; 20], &Coin::new("utia", 1)).unwrap();
+    let e = msgs::route(&mut ctx, &verify("total-supply")).unwrap_err();
+    assert!(e.is_panic(), "{}", e.log);
+    assert_eq!(
+        e.log,
+        "bank: total supply invariant\n\tsum of accounts coins: 5001utia\n\
+         \tsupply.Total:          5000utia\n\n"
+    );
+}
+
+/// The messages of broken staking invariants (cosmos-sdk v0.46
+/// `DelegatorSharesInvariant` and `ModuleAccountInvariants`): two bonded
+/// validators without delegations or pool balances.
+#[test]
+fn v046_broken_staking_invariants_panic_with_go_messages() {
+    use celestia_proto::cosmos::crisis::v1beta1::MsgVerifyInvariant;
+    let _v046 = sdk::version::SdkV046Scope::enter(1);
+    let mut ms = v1_store();
+    let (mut ctx, _) = v046_two_validators(&mut ms, 2);
+    let sender = [7u8; 20];
+    x_bank::set_balance(&mut ctx, &sender, &sdk::coins::Coin::new("utia", 5_000)).unwrap();
+    let mut verify = |route: &str| {
+        let msg = celestia_proto::Any::pack(&MsgVerifyInvariant {
+            sender: x_auth::bech32(&sender).unwrap(),
+            invariant_module_name: "staking".to_owned(),
+            invariant_route: route.to_owned(),
+        });
+        let e = msgs::route(&mut ctx, &msg).unwrap_err();
+        assert!(e.is_panic(), "{}", e.log);
+        e.log
+    };
+    let broken = "broken delegator shares invariance:\n\
+                  \tvalidator.DelegatorShares: 100000000.000000000000000000\n\
+                  \tsum of Delegator.Shares: 0.000000000000000000\n";
+    assert_eq!(
+        verify("delegator-shares"),
+        format!("staking: delegator shares invariant\n{broken}{broken}\n")
+    );
+    assert_eq!(
+        verify("module-accounts"),
+        "staking: bonded and not bonded module account coins invariant\n\
+         \tPool's bonded tokens: 0utia\n\
+         \tsum of bonded tokens: 200000000\n\
+         not bonded token invariance:\n\
+         \tPool's not bonded tokens: 0utia\n\
+         \tsum of not bonded tokens: 0\n\
+         module accounts total (bonded + not bonded):\n\
+         \tModule Accounts' tokens: 0utia\n\
+         \tsum tokens:              200000000\n\n"
+    );
+}
