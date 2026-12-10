@@ -90,7 +90,7 @@
           </div>
         </div>
         <img src="site/square.webp" width="900" height="780" alt="" />
-        <dl class="stats" aria-label="Mainnet results against celestia-app v11.0.0">
+        <dl class="stats" aria-label="Mainnet results against celestia-app v11">
           <div>
             <dt>Time to a verified tip</dt>
             <dd><strong>4.9×</strong> faster</dd>
@@ -100,8 +100,8 @@
             <dd><strong>65%</strong> less</dd>
           </div>
           <div>
-            <dt>Node home after 1,000 blocks</dt>
-            <dd><strong>62%</strong> smaller</dd>
+            <dt>Node home after 3,000 blocks</dt>
+            <dd><strong>40%</strong> smaller</dd>
           </div>
           <div>
             <dt>Snapshot restore</dt>
@@ -111,7 +111,7 @@
       </section>
 
       <section id="benchmarks">
-        <span class="eyebrow">Benchmarks · 26 Nov 2026</span>
+        <span class="eyebrow">Benchmarks · 26 Nov and 2 Dec 2026</span>
         <h2>Measured on Mainnet, against Go.</h2>
         <p class="deck">
           Each pair started one celestia-rs node and one Go node
@@ -146,9 +146,10 @@
             <div class="bar"><span>Go</span><i class="go" style="--w: 100%"></i><b>9.86 GiB</b></div>
           </figure>
           <figure>
-            <figcaption><strong>Node home on disk</strong><span>After 1,000 blocks</span></figcaption>
-            <div class="bar"><span>Rust</span><i class="rs" style="--w: 36.7%"></i><b>1.8 GiB</b></div>
-            <div class="bar"><span>Go</span><i class="go" style="--w: 100%"></i><b>4.9 GiB</b></div>
+            <figcaption><strong>Node home on disk</strong><span>3,000 blocks after restore · 32 vCPU</span></figcaption>
+            <div class="bar"><span>Rust</span><i class="rs" style="--w: 59.8%"></i><b>2.15 GiB</b></div>
+            <div class="bar"><span>Go</span><i class="go" style="--w: 100%"></i><b>3.59 GiB</b></div>
+            <p class="note">Same pruning on both nodes. Measured 2 Dec against a celestia-app v11.x build that no longer extracts its embedded binaries.</p>
           </figure>
           <figure>
             <figcaption><strong>CPU time, consensus and DA bridge</strong><span>600 blocks</span></figcaption>
