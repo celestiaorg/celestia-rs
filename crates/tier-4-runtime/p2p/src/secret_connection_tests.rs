@@ -53,6 +53,15 @@ async fn handshake_roundtrip_and_data() {
     assert_eq!(got, msg);
 }
 
+/// The low-order-point error reads as Go's message.
+#[test]
+fn small_order_remote_pubkey_error_message() {
+    assert_eq!(
+        SecretConnectionError::SmallOrderRemotePubKey.to_string(),
+        "detected low order point from remote peer"
+    );
+}
+
 /// A sink that cannot reset its transport closes gracefully on abort.
 #[tokio::test]
 async fn default_abort_shuts_the_write_side_down() {
