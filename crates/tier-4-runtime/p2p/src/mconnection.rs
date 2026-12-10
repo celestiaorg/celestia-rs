@@ -1164,19 +1164,24 @@ mod tests {
     struct CloseLog(Arc<Mutex<Vec<&'static str>>>);
 
     impl ByteWrite for CloseLog {
-        async fn write_all_bytes(&mut self, _: &[u8]) -> std::io::Result<()> {
-            Ok(())
+        fn write_all_bytes(
+            &mut self,
+            _: &[u8],
+        ) -> impl std::future::Future<Output = std::io::Result<()>> + Send {
+            std::future::ready(Ok(()))
         }
-        async fn flush_bytes(&mut self) -> std::io::Result<()> {
-            Ok(())
+        fn flush_bytes(&mut self) -> impl std::future::Future<Output = std::io::Result<()>> + Send {
+            std::future::ready(Ok(()))
         }
-        async fn shutdown_bytes(&mut self) -> std::io::Result<()> {
+        fn shutdown_bytes(
+            &mut self,
+        ) -> impl std::future::Future<Output = std::io::Result<()>> + Send {
             lock(&self.0).push("shutdown");
-            Ok(())
+            std::future::ready(Ok(()))
         }
-        async fn abort_bytes(&mut self) -> std::io::Result<()> {
+        fn abort_bytes(&mut self) -> impl std::future::Future<Output = std::io::Result<()>> + Send {
             lock(&self.0).push("abort");
-            Ok(())
+            std::future::ready(Ok(()))
         }
     }
 

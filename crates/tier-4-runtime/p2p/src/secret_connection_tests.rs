@@ -53,6 +53,22 @@ async fn handshake_roundtrip_and_data() {
     assert_eq!(got, msg);
 }
 
+/// Without a socket handle, `Abortable` passes writes through and its
+/// abort falls back to a graceful shutdown.
+#[tokio::test]
+async fn abortable_without_socket_shuts_down_on_abort() {
+    use tokio::io::AsyncReadExt;
+    let (a, mut b) = tokio::io::duplex(1 << 16);
+    let mut w = Abortable::new(Plain(a), None);
+    w.write_all_bytes(b"hi").await.unwrap();
+    w.flush_bytes().await.unwrap();
+    w.abort_bytes().await.unwrap();
+    let mut got = Vec::new();
+    b.read_to_end(&mut got).await.unwrap();
+    assert_eq!(got, b"hi");
+    w.shutdown_bytes().await.unwrap();
+}
+
 /// `abort_bytes` resets a TCP connection: data the peer has not read is
 /// discarded instead of held in kernel buffers until the peer reads it.
 #[tokio::test]
