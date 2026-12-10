@@ -295,6 +295,17 @@ class HomePage(unittest.TestCase):
         self.assertFalse(any("/docs/benchmarks" in h for h in self.page.hrefs if h))
         self.assertIn("celestia-app v11.0.0", self.text)
 
+    def test_disk_benchmark_uses_the_december_component_run(self):
+        # The 26 Nov node-home totals counted extracted Go binaries; the
+        # 2 Dec component run replaced them (operator-disk-2026-12-02.md).
+        self.assertIn("40%", self.text)
+        self.assertIn("3,000 blocks", self.text)
+        for stale in ("62%", "4.9 GiB"):
+            self.assertNotIn(stale, self.text, stale)
+        md = (DOCS / "index.md").read_text(encoding="utf-8")
+        self.assertIn("operator-disk-2026-12-02.md", md)
+        self.assertNotIn("62%", md)
+
     def test_hardware_requirements_per_profile(self):
         self.assertIn("hardware", self.page.ids)
         for phrase in ("8 CPU cores", "16 GB RAM", "500 GB NVMe SSD", "4 TB NVMe SSD"):

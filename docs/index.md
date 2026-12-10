@@ -38,11 +38,13 @@ enabled, `celestia-rs start` performs both jobs.
 Mainnet runs on 26 Nov 2026 against celestia-app v11.0.0 on identical cloud
 VMs: celestia-rs reached a verified tip 4.9x and 4.1x as fast, restored a
 snapshot about 8x as fast, used 65% less peak memory with its DA bridge
-than celestia-app plus celestia-node, and its node home was 62% smaller after
-1,000 blocks. Reports:
-<https://celestiaorg.github.io/celestia-rs/benchmarks/operator-sync-2026-11-26.md>
+than celestia-app plus celestia-node. On 2 Dec, with the same pruning on both
+nodes, its node home was 40% smaller 3,000 blocks after a state-sync restore.
+Reports:
+<https://celestiaorg.github.io/celestia-rs/benchmarks/operator-sync-2026-11-26.md>,
+<https://celestiaorg.github.io/celestia-rs/benchmarks/operator-block-range-2026-11-26.md>
 and
-<https://celestiaorg.github.io/celestia-rs/benchmarks/operator-block-range-2026-11-26.md>.
+<https://celestiaorg.github.io/celestia-rs/benchmarks/operator-disk-2026-12-02.md>.
 See the [benchmark index](https://celestiaorg.github.io/celestia-rs/benchmarks/README.md)
 for the comparison protocol and earlier results.
 
