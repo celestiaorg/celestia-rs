@@ -53,6 +53,19 @@ async fn handshake_roundtrip_and_data() {
     assert_eq!(got, msg);
 }
 
+/// A sink that cannot reset its transport closes gracefully on abort.
+#[tokio::test]
+async fn default_abort_shuts_the_write_side_down() {
+    use tokio::io::AsyncReadExt;
+    let (a, mut b) = tokio::io::duplex(1 << 16);
+    let mut w = Plain(a);
+    w.write_all_bytes(b"bye").await.unwrap();
+    w.abort_bytes().await.unwrap();
+    let mut got = Vec::new();
+    b.read_to_end(&mut got).await.unwrap();
+    assert_eq!(got, b"bye");
+}
+
 /// Without a socket handle, `Abortable` passes writes through and its
 /// abort falls back to a graceful shutdown.
 #[tokio::test]
