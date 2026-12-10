@@ -195,6 +195,53 @@ pub trait ByteWrite: Send {
     fn flush_bytes(&mut self) -> impl Future<Output = io::Result<()>> + Send;
     /// Close the write side.
     fn shutdown_bytes(&mut self) -> impl Future<Output = io::Result<()>> + Send;
+    /// Close without delivering data still queued. Sinks that cannot reset
+    /// their transport close the write side as [`Self::shutdown_bytes`] does.
+    fn abort_bytes(&mut self) -> impl Future<Output = io::Result<()>> + Send {
+        self.shutdown_bytes()
+    }
+}
+
+/// A [`ByteWrite`] whose [`ByteWrite::abort_bytes`] resets its TCP socket.
+///
+/// A graceful close queues a FIN behind the unsent data. When the peer has
+/// stopped reading, the kernel then keeps the socket and its send buffer
+/// (macOS holds them in `LAST_ACK` / `FIN_WAIT_1` with no time limit), so
+/// connection churn exhausts the network buffer pool. A zero linger makes
+/// the final close send a RST and free the buffer at once.
+#[derive(Debug)]
+pub struct Abortable<W> {
+    inner: W,
+    socket: Option<socket2::Socket>,
+}
+
+impl<W> Abortable<W> {
+    /// Wrap `inner`. `socket` is a handle to the same TCP socket (for
+    /// example from [`socket2::SockRef::try_clone`]); `None` makes
+    /// `abort_bytes` a plain shutdown.
+    #[must_use]
+    pub fn new(inner: W, socket: Option<socket2::Socket>) -> Self {
+        Self { inner, socket }
+    }
+}
+
+impl<W: ByteWrite> ByteWrite for Abortable<W> {
+    async fn write_all_bytes(&mut self, buf: &[u8]) -> io::Result<()> {
+        self.inner.write_all_bytes(buf).await
+    }
+    async fn flush_bytes(&mut self) -> io::Result<()> {
+        self.inner.flush_bytes().await
+    }
+    async fn shutdown_bytes(&mut self) -> io::Result<()> {
+        self.inner.shutdown_bytes().await
+    }
+    async fn abort_bytes(&mut self) -> io::Result<()> {
+        match self.socket.take() {
+            // The RST goes out when the last handle to the socket closes.
+            Some(socket) => socket.set_linger(Some(std::time::Duration::ZERO)),
+            None => self.inner.shutdown_bytes().await,
+        }
+    }
 }
 
 /// Wraps a plain tokio stream half as a [`ByteRead`] / [`ByteWrite`]
