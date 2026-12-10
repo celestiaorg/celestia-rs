@@ -53,6 +53,78 @@ async fn handshake_roundtrip_and_data() {
     assert_eq!(got, msg);
 }
 
+/// The low-order-point error reads as Go's message.
+#[test]
+fn small_order_remote_pubkey_error_message() {
+    assert_eq!(
+        SecretConnectionError::SmallOrderRemotePubKey.to_string(),
+        "detected low order point from remote peer"
+    );
+}
+
+/// A sink that cannot reset its transport closes gracefully on abort.
+#[tokio::test]
+async fn default_abort_shuts_the_write_side_down() {
+    use tokio::io::AsyncReadExt;
+    let (a, mut b) = tokio::io::duplex(1 << 16);
+    let mut w = Plain(a);
+    w.write_all_bytes(b"bye").await.unwrap();
+    w.abort_bytes().await.unwrap();
+    let mut got = Vec::new();
+    b.read_to_end(&mut got).await.unwrap();
+    assert_eq!(got, b"bye");
+}
+
+/// Without a socket handle, `Abortable` passes writes through and its
+/// abort falls back to a graceful shutdown.
+#[tokio::test]
+async fn abortable_without_socket_shuts_down_on_abort() {
+    use tokio::io::AsyncReadExt;
+    let (a, mut b) = tokio::io::duplex(1 << 16);
+    let mut w = Abortable::new(Plain(a), None);
+    w.write_all_bytes(b"hi").await.unwrap();
+    w.flush_bytes().await.unwrap();
+    w.abort_bytes().await.unwrap();
+    let mut got = Vec::new();
+    b.read_to_end(&mut got).await.unwrap();
+    assert_eq!(got, b"hi");
+    w.shutdown_bytes().await.unwrap();
+}
+
+/// `abort_bytes` resets a TCP connection: data the peer has not read is
+/// discarded instead of held in kernel buffers until the peer reads it.
+#[tokio::test]
+async fn abort_resets_tcp_connection() {
+    use tokio::io::AsyncReadExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (dialed, accepted) = tokio::join!(tokio::net::TcpStream::connect(addr), listener.accept());
+    let (a, (mut b, _)) = (dialed.unwrap(), accepted.unwrap());
+    let abort = socket2::SockRef::from(&a).try_clone().unwrap();
+    let (ra, wa) = tokio::io::split(a);
+    let mut wa = Abortable::new(Plain(wa), Some(abort));
+    // Fill the kernel buffers: the peer does not read yet.
+    let chunk = vec![7u8; 64 * 1024];
+    while tokio::time::timeout(
+        std::time::Duration::from_millis(100),
+        wa.write_all_bytes(&chunk),
+    )
+    .await
+    .is_ok()
+    {}
+    wa.abort_bytes().await.unwrap();
+    drop((ra, wa));
+    let mut sink = vec![0u8; 64 * 1024];
+    let err = loop {
+        match b.read(&mut sink).await {
+            Ok(0) => panic!("peer saw a graceful close (FIN), want a reset"),
+            Ok(_) => {}
+            Err(e) => break e,
+        }
+    };
+    assert_eq!(err.kind(), io::ErrorKind::ConnectionReset);
+}
+
 /// Low-order points (from the Go test suite's blacklist) are rejected.
 #[tokio::test]
 async fn rejects_low_order_points() {

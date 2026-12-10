@@ -544,7 +544,14 @@ impl<W: ByteWrite> SendRoutine<W> {
                 break;
             }
         }
-        let _ = self.writer.shutdown_bytes().await;
+        // Only a flushing stop has delivered everything it meant to send.
+        // Any other stop drops queued data, so reset the socket rather than
+        // queue a FIN behind data the peer may never read.
+        if *quit.borrow() == Quit::FlushStop {
+            let _ = self.writer.shutdown_bytes().await;
+        } else {
+            let _ = self.writer.abort_bytes().await;
+        }
     }
 
     async fn flush(&mut self) -> Result<(), String> {
@@ -1150,5 +1157,85 @@ mod tests {
             assert_eq!(body, expected, "{i}");
         }
         assert_eq!(conn.closed().await, ConnState::Stopped);
+    }
+
+    /// Records how the send routine closed its writer.
+    #[derive(Clone, Default)]
+    struct CloseLog(Arc<Mutex<Vec<&'static str>>>);
+
+    impl ByteWrite for CloseLog {
+        fn write_all_bytes(
+            &mut self,
+            _: &[u8],
+        ) -> impl std::future::Future<Output = std::io::Result<()>> + Send {
+            std::future::ready(Ok(()))
+        }
+        fn flush_bytes(&mut self) -> impl std::future::Future<Output = std::io::Result<()>> + Send {
+            std::future::ready(Ok(()))
+        }
+        fn shutdown_bytes(
+            &mut self,
+        ) -> impl std::future::Future<Output = std::io::Result<()>> + Send {
+            lock(&self.0).push("shutdown");
+            std::future::ready(Ok(()))
+        }
+        fn abort_bytes(&mut self) -> impl std::future::Future<Output = std::io::Result<()>> + Send {
+            lock(&self.0).push("abort");
+            std::future::ready(Ok(()))
+        }
+    }
+
+    impl CloseLog {
+        async fn wait(&self) -> Vec<&'static str> {
+            for _ in 0..1000 {
+                let got = lock(&self.0).clone();
+                if !got.is_empty() {
+                    return got;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            Vec::new()
+        }
+    }
+
+    fn start_logged(c: MConnConfig) -> (MConnection, CloseLog, tokio::io::DuplexStream) {
+        let (a, b) = tokio::io::duplex(1 << 16);
+        let (ar, _) = tokio::io::split(a);
+        let log = CloseLog::default();
+        let (conn, _r) =
+            MConnection::start(Plain(ar), log.clone(), &[ChannelDescriptor::new(1, 1)], c).unwrap();
+        (conn, log, b)
+    }
+
+    /// `Stop` drops unsent data, so it aborts the socket. A FIN queued
+    /// behind data the peer never reads pins kernel buffers (macOS keeps
+    /// such sockets in `LAST_ACK` / `FIN_WAIT_1` indefinitely).
+    #[tokio::test]
+    async fn stop_aborts_writer() {
+        let (conn, log, _peer) = start_logged(cfg());
+        conn.stop();
+        assert_eq!(log.wait().await, vec!["abort"]);
+    }
+
+    #[tokio::test]
+    async fn flush_stop_shuts_writer_down_gracefully() {
+        let (conn, log, _peer) = start_logged(cfg());
+        conn.flush_stop();
+        assert_eq!(log.wait().await, vec!["shutdown"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn error_aborts_writer() {
+        let c = MConnConfig {
+            ping_interval: Duration::from_secs(2),
+            pong_timeout: Duration::from_secs(1),
+            ..cfg()
+        };
+        let (conn, log, _peer) = start_logged(c);
+        assert_eq!(
+            conn.closed().await,
+            ConnState::Errored("pong timeout".into())
+        );
+        assert_eq!(log.wait().await, vec!["abort"]);
     }
 }

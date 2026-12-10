@@ -16,13 +16,14 @@ use crate::key::{NodeId, NodeKey};
 use crate::netaddress::NetAddress;
 use crate::node_info::{MAX_NODE_INFO_SIZE, NodeInfo};
 use crate::secret_connection::{
-    ByteWrite, SecretConnection, SecretReader, SecretWriter, encode_delimited, read_delimited,
+    Abortable, ByteWrite, SecretConnection, SecretReader, SecretWriter, encode_delimited,
+    read_delimited,
 };
 
 /// Receiving half of a peer connection.
 pub type PeerReader = SecretReader<ReadHalf<TcpStream>>;
 /// Sending half of a peer connection.
-pub type PeerWriter = SecretWriter<WriteHalf<TcpStream>>;
+pub type PeerWriter = Abortable<SecretWriter<WriteHalf<TcpStream>>>;
 
 /// Why a connection was rejected (Go's `ErrRejected` flags).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -247,6 +248,9 @@ impl Transport {
     ) -> Result<UpgradedConn, TransportError> {
         let timeout = self.config.handshake_timeout;
         let auth = |e: String| TransportError::Rejected(RejectReason::AuthFailure(e));
+        // A second handle to the socket, so the writer can reset it on an
+        // abortive stop after `stream` moves into the secret connection.
+        let abort = socket2::SockRef::from(&stream).try_clone().ok();
         let sc = tokio::time::timeout(timeout, SecretConnection::handshake(stream, &self.node_key))
             .await
             .map_err(|_| auth("secret conn failed: i/o timeout".into()))?
@@ -260,7 +264,8 @@ impl Transport {
                 d.id.map(|i| i.to_string()).unwrap_or_default()
             )));
         }
-        let (mut reader, mut writer) = sc.into_split();
+        let (mut reader, writer) = sc.into_split();
+        let mut writer = Abortable::new(writer, abort);
         let ours = self.node_info();
         let out = encode_delimited(&ours.to_proto());
         let exchange = async {
