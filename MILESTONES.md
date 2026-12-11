@@ -149,13 +149,16 @@ Every item must pass on the commit the canary runs.
   retains a full 72-hour attempt on `46acbcb`: local health samples pass,
   but reference/sample gaps and failed comparison attempts at 45 mainnet
   heights prevent qualification. A separately authorized new interval is needed.
+  *2026-12-11 (ADR 0011):* the window is now **24 hours** at the tip on the
+  frozen candidate; the month-long record on earlier commits is supporting
+  evidence only.
 
 - [ ] **C1.2 Execution differentials nightly.** F1.1: nightly jobs run
   `json_*`, `exec`, `pp` and `deliver` (with `DELIVER_IBC`, `DELIVER_HL`,
   `DELIVER_WIRE`, and `DELIVER_UPGRADE` on `v9-upgrade`) against Go
   the current Go target (v10.6.0) and historical v9.0.8, rotating
-  scenarios with a new seed per night. A mismatch fails the job. Exit requires **3 consecutive clean nights**
-  on the qualifying release candidate.
+  scenarios with a new seed per night. A mismatch fails the job. Exit requires **one complete clean nightly run**
+  on the qualifying release candidate (ADR 0011; was three nights under ADR 0009).
   *Running since 2026-10-19:* `.github/workflows/fuzz-exec.yml` (01:17 UTC)
   drives `crates/fuzz-diff/nightly.sh` over 12 jobs: pinned `deliver`
   regressions (`deliver-regressions.txt`), `json_*` at both versions,
@@ -337,13 +340,13 @@ test), then start that harness's count again.
   generated upgrade shards. Exit: all four execution harnesses run every
   night on the qualifying candidate, both pinned Go versions and every
   applicable devnet scenario are covered by the rotation, and a mismatch
-  fails the job. C1.2 / F1.2 retain the separate three-night requirement.
+  fails the job. C1.2 / F1.2 retain the separate clean-night requirement (ADR 0011).
 
 - [ ] **F1.2 Saturate `deliver`.** Exit: after the last fix, at least
   **1 000 000 finalized txs** across every scenario at both
   app versions with no mismatch, **and** no new consensus finding from
-  any harness for **3 consecutive nightly runs** (owner, 2026-10-28;
-  ADR 0009). The finalized-tx requirement still applies separately.
+  any harness in **one complete clean nightly run** on the candidate
+  (owner, 2026-12-11; ADR 0011, replacing ADR 0009's three runs). The finalized-tx requirement still applies separately.
   *Evidence tooling (2026-10-21):* nightly artifacts now retain clean
   outputs, exit codes, source revision / worktree state and finalized-tx
   counts (`DELIVER_STATS`); `crates/fuzz-diff/saturation-report.py`
