@@ -9828,7 +9828,50 @@ fn authority_msgs(
         }],
     }));
     out.extend(failing_authority_msgs(recipient, validator, app_version));
+    if std::env::var("DELIVER_CIRCUIT_TRIP_ALL").is_ok() {
+        let disabled = query_app::<circuit::DisabledListResponse>(
+            rust,
+            "/cosmos.circuit.v1.Query/DisabledList",
+            &circuit::QueryDisabledListRequest {},
+        )
+        .map(|r| r.disabled_list)
+        .unwrap_or_default();
+        out.push(circuit_trip_all_msg(&disabled));
+    }
     out
+}
+
+/// `DELIVER_CIRCUIT_TRIP_ALL`: a gov-signed `MsgTripCircuitBreaker` for
+/// every type URL the app registers as `sdk.Msg`. The gov module account is
+/// the circuit keeper's authority, so the proposal passes the permission
+/// check. Once it executes, a message of those types nested in `MsgExec` or
+/// a proposal fails the router's circuit check (`undefined/1`, `tx type not
+/// allowed`), the outcome F1.3 lists for every type. CheckTx and
+/// ProcessProposal run the circuit ante, so a tripped top-level message
+/// never reaches a block; the wrappers that carry nested messages stay
+/// enabled. Types already `disabled` are left out: the handler fails the
+/// whole message for one (`message ... is already disabled`).
+fn circuit_trip_all_msg(disabled: &[String]) -> Any {
+    const CIRCUIT_TRIP_KEEP: &[&str] = &[
+        "/cosmos.authz.v1beta1.MsgExec",
+        "/cosmos.gov.v1.MsgSubmitProposal",
+        "/cosmos.gov.v1.MsgDeposit",
+        "/cosmos.gov.v1.MsgVote",
+        "/cosmos.gov.v1.MsgVoteWeighted",
+    ];
+    let mut msg_type_urls: Vec<String> = txdecode::testing::type_urls()
+        .iter()
+        .filter(|(_, _, interfaces)| interfaces & 1 != 0)
+        .map(|(url, _, _)| (*url).to_owned())
+        .filter(|url| !disabled.contains(url) && !CIRCUIT_TRIP_KEEP.contains(&url.as_str()))
+        .collect();
+    msg_type_urls.sort();
+    Any::pack(
+        &celestia_proto::cosmos::circuit::v1::MsgTripCircuitBreaker {
+            authority: GOV.to_owned(),
+            msg_type_urls,
+        },
+    )
 }
 
 /// One gov-signed message per gov-routable handler that passes
@@ -16042,6 +16085,48 @@ mod tests {
             }
             assert!(stats.unattributed_errors.is_empty());
         }
+    }
+
+    #[test]
+    fn circuit_trip_all_names_every_registered_msg_type() {
+        let disabled = ["/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade".to_owned()];
+        let any = circuit_trip_all_msg(&disabled);
+        let msg = celestia_proto::cosmos::circuit::v1::MsgTripCircuitBreaker::decode(
+            any.value.as_slice(),
+        )
+        .unwrap();
+        assert_eq!(any.type_url, "/cosmos.circuit.v1.MsgTripCircuitBreaker");
+        assert_eq!(msg.authority, GOV);
+        for url in [
+            "/cosmos.bank.v1beta1.MsgSend",
+            "/cosmos.gov.v1beta1.MsgSubmitProposal",
+            "/cosmos.circuit.v1.MsgResetCircuitBreaker",
+            "/hyperlane.warp.v1.MsgRemoteTransfer",
+            "/ibc.core.client.v1.MsgUpdateClient",
+        ] {
+            assert!(msg.msg_type_urls.iter().any(|u| u == url), "{url}");
+        }
+        // Not sdk.Msg: responses (except warp's, which hyperlane-cosmos
+        // registers as one) and nested-only types are left out.
+        let responses: Vec<_> = msg
+            .msg_type_urls
+            .iter()
+            .filter(|u| u.ends_with("Response"))
+            .collect();
+        assert_eq!(responses, ["/hyperlane.warp.v1.MsgSetTokenResponse"]);
+        assert!(
+            !msg.msg_type_urls
+                .iter()
+                .any(|u| u == "/cosmos.bank.v1beta1.Input")
+        );
+        assert!(!msg.msg_type_urls.contains(&disabled[0]));
+        for kept in [
+            "/cosmos.authz.v1beta1.MsgExec",
+            "/cosmos.gov.v1.MsgSubmitProposal",
+        ] {
+            assert!(!msg.msg_type_urls.iter().any(|u| u == kept), "{kept}");
+        }
+        assert!(msg.msg_type_urls.windows(2).all(|w| w[0] < w[1]));
     }
 
     #[test]
