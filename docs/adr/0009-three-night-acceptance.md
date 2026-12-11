@@ -3,6 +3,8 @@
 **Status:** Accepted (owner direction, 2026-10-28 America/Los_Angeles).
 Supersedes the observation windows and PR workflow in ADR 0001;
 ADR 0008's recommendation scope remains in effect.
+The observation windows below are superseded by
+[ADR 0011](0011-one-day-acceptance.md) (2026-12-11); the PR workflow stays.
 
 ## Decision
 
