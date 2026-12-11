@@ -52,6 +52,25 @@ RS_FATAL = [
     "wrong Block.Header",
 ]
 
+# Default log filter of the Rust nodes. Propagation and consensus log at
+# debug only on unusual paths (parts or wants for an unknown proposal,
+# catch-up requests, votes or parts that fail to add), so the uploaded
+# node logs can tell a propagation stall from a consensus one (#986) at
+# little extra size.
+RS_LOG = "info,propagation=debug,consensus=debug"
+
+
+def rs_env(base, i):
+    """Environment of Rust node `i`: `base`, RS_LOG unless `base` sets
+    RUST_LOG, then the node's own overrides (SOAK_ENV_N<i>="K=V;K2=V2",
+    e.g. a jemalloc build's MALLOC_CONF)."""
+    env = dict(base)
+    env.setdefault("RUST_LOG", RS_LOG)
+    for kv in filter(None, base.get(f"SOAK_ENV_N{i}", "").split(";")):
+        k, _, v = kv.partition("=")
+        env[k] = v
+    return env
+
 
 def now():
     return time.time()
@@ -105,11 +124,7 @@ class Node:
                 if os.environ.get("SOAK_GOMEMLIMIT"):
                     env["GOMEMLIMIT"] = os.environ["SOAK_GOMEMLIMIT"]
             else:
-                env.setdefault("RUST_LOG", "info")
-                # Per-node overrides (memory profile: a jemalloc build, MALLOC_CONF).
-                for kv in filter(None, os.environ.get(f"SOAK_ENV_N{self.i}", "").split(";")):
-                    k, _, v = kv.partition("=")
-                    env[k] = v
+                env = rs_env(os.environ, self.i)
                 cmd = [
                     os.environ.get(f"SOAK_RS_N{self.i}", self.soak.rs), "start", "--home", self.home,
                     "--p2p-laddr", f"127.0.0.1:{self.p2p}",
