@@ -269,3 +269,7 @@ ibc-upgrades 300 8 96073 DELIVER_IBC=1 DELIVER_RECHECK=1 DELIVER_GOVPASS=1 DELIV
 # bank's send-disabled error wraps `send transactions are disabled`; a passed
 # MsgSend proposal stores the text as failed_reason (fuzz-exec 2026-12-06).
 fibre 300 8 95059 DELIVER_IBC=1 DELIVER_GOVPASS=1 DELIVER_GOV_REQUIRE=/ibc.applications.interchain_accounts.host.v1.MsgUpdateParams
+# MsgCreateValidator with secp256r1 / multisig consensus keys fails with
+# staking/6 after Go reads the key's address and type (security.md 132).
+staking-lifecycle 7 0 17367 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/create-validator-pubkey-types.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/create-validator-pubkey-types.expected.json
+v9-staking 7 0 17367 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/create-validator-pubkey-types.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/create-validator-pubkey-types.expected.json

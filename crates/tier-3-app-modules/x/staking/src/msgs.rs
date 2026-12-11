@@ -12,7 +12,7 @@ use sdk::error::sdk as errs;
 use sdk::event::event;
 use sdk::{Context, Result};
 
-use crate::addr::{PubKey, acc_from_string, val_from_string};
+use crate::addr::{CreateValidatorKey, acc_from_string, val_from_string};
 use crate::delegation;
 use crate::errors;
 use crate::store;
@@ -160,8 +160,8 @@ pub fn handle_create_validator(
     if store::get_validator(ctx, &val)?.is_some() {
         return Err(errors::validator_owner_exists());
     }
-    let pk = PubKey::from_any(pk_any)?;
-    if store::get_validator_by_cons_addr(ctx, &pk.address()?)?.is_some() {
+    let key = CreateValidatorKey::from_any(pk_any)?;
+    if store::get_validator_by_cons_addr(ctx, &key.address)?.is_some() {
         return Err(errors::validator_pub_key_exists());
     }
     let denom = store::bond_denom(ctx)?;
@@ -173,14 +173,22 @@ pub fn handle_create_validator(
     }
     types::ensure_description_length(&description)?;
     if let Some(vp) = ctx.consensus_params.validator.as_ref()
-        && !vp.pub_key_types.iter().any(|t| t == pk.type_str())
+        && !vp.pub_key_types.iter().any(|t| t == key.type_str)
     {
         return Err(errors::validator_pub_key_type_not_supported().wrap(format!(
             "got: {}, expected: [{}]",
-            pk.type_str(),
+            key.type_str,
             vp.pub_key_types.join(" ")
         )));
     }
+    // CometBFT's consensus params validation accepts only key types it
+    // knows, so a secp256r1 or multisig consensus key never gets this far.
+    let Some(pk) = key.pubkey else {
+        return Err(sdk::error::go_panic(format!(
+            "unsupported consensus key type {} accepted by the consensus params",
+            key.type_str
+        )));
+    };
 
     // `types.NewValidator` packs the unpacked key again
     // (`NewAnyWithValue`): the stored `Any` is canonical.
