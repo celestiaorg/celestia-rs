@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- The remote-signer end-to-end tests run a validator with celestiaorg/kms
+  v0.1.1-celestia, cosmos/kms with `SignRawBytes` added. It proposes
+  blocks, signs compact blocks and survives a signer restart. Use it for a
+  Celestia validator instead of cosmos/kms v0.1.0, which cannot propose.
+
 ### Changed
 
 - With a remote signer, a vote, proposal or compact-block signature waits

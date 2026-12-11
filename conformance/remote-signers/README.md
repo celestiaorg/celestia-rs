@@ -30,6 +30,7 @@ that change the signer client and once a day.
 | `tmkms-celestia` | tmkms v0.14.0-celestia, `protocol_version = "v0.34"` | softsign file | Unix socket | on (`sign_extensions = true`) | supported |
 | `horcrux` | Horcrux v3.3.3-celestia, 2-of-3 threshold | key shards | TCP | on | supported; one cosigner is stopped and restarted during the run |
 | `cosmos-kms` | cosmos/kms v0.1.0 | file | TCP | off | **cannot propose** |
+| `celestia-kms` | celestiaorg/kms v0.1.1-celestia | file | TCP | off | supported |
 
 Stock tmkms v0.15.0 drops vote-extension signatures from its signed vote
 responses, so use it only with vote extensions off (as on Celestia today), or
@@ -47,6 +48,13 @@ reminder to turn it into a full scenario, once cosmos/kms adds
 `SignRawBytes` and blocks are produced. Go celestia-core has the same
 limitation. Its README also says `algorithm` defaults to `ed25519`, but
 v0.1.0 needs it set in each `keys` entry.
+
+**celestiaorg/kms** is a minimal fork of cosmos/kms that adds
+`SignRawBytes` ([cosmos/kms#105](https://github.com/cosmos/kms/pull/105)
+proposes it upstream). The `celestia-kms` scenario runs the full test with
+it, and also checks that kms logged `signed raw bytes` for the compact
+blocks. Use it, not cosmos/kms, for a Celestia validator until cosmos/kms
+releases `SignRawBytes`.
 
 **YubiHSM 2**: the test uses the `yubihsm` crate's MockHSM (`mockhsm/`) in
 place of a device. tmkms talks to it with the same HTTP protocol it uses

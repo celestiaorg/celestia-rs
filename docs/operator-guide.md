@@ -653,7 +653,9 @@ keys = [{ chain_ids = ["celestia"], key = 1, type = "consensus" }]
 
 cosmos/kms v0.1.0 cannot sign for a Celestia validator yet: it has no
 `SignRawBytes`, so the validator cannot sign its compact blocks and never
-proposes. It still votes, but it misses its proposer turns.
+proposes. It still votes, but it misses its proposer turns. Use
+celestiaorg/kms v0.1.1-celestia instead: it is cosmos/kms with
+`SignRawBytes` added, and its configuration is the same.
 
 Keep the TCP listener on a private interface reachable by the signer.
 For tmkms on the same Unix host, both sides can instead use
@@ -671,8 +673,8 @@ Horcrux leader change then delays the signature but does not lose it.
 
 `conformance/remote-signers/` tests these signers end to end against
 celestia-rs (tmkms with softsign and YubiHSM, Celestia's tmkms with vote
-extensions, a 2-of-3 Horcrux cluster and cosmos/kms). Its README has the
-compatibility table.
+extensions, a 2-of-3 Horcrux cluster, cosmos/kms and celestiaorg/kms).
+Its README has the compatibility table.
 
 As in Go, the listener does not check the signer's SecretConnection key:
 any signer that serves the validator's consensus key may reconnect.
