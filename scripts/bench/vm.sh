@@ -52,11 +52,13 @@ read_inputs() {
     name=$(curl -fsS -m 10 -H Metadata-Flavor:Google "$MD/name")
     read -r role arm < <(bench_name_parts "$name")
   fi
-  if ! { bench_valid campaign "$campaign" && bench_valid role "$role" && bench_valid height "$height_target" &&
+  if ! { bench_valid campaign "$campaign" && bench_valid height "$height_target" &&
     bench_valid commit "$rust_commit" && bench_valid peers "$peers" && bench_valid deadline "$deadline"; }; then
     echo "invalid bench-* metadata" >&2; return 1
   fi
-  if [[ $campaign != genesis-prefix ]] && ! { bench_valid trust_height "$trust_height" && bench_valid trust_hash "$trust_hash"; }; then
+  # The execution campaign runs both apps on one VM; every other VM runs one node.
+  if [[ $campaign == execution ]]; then [[ $role == both ]]; else bench_valid role "$role"; fi || { echo "invalid role" >&2; return 1; }
+  if [[ ! $campaign =~ ^(genesis-prefix|execution)$ ]] && ! { bench_valid trust_height "$trust_height" && bench_valid trust_hash "$trust_hash"; }; then
     echo "invalid trust inputs" >&2; return 1
   fi
   window_min=30
@@ -75,6 +77,16 @@ read_inputs() {
     # celestia-rs --halt-height. The last committed height is range_end_h.
     halt_height=$((range_end_h + 1))
     window_min='' # defined in blocks
+  fi
+  if [[ $campaign == recovery ]]; then
+    start_at=$(meta start-at); halt_h=$(meta halt-height); restart_at=$(meta restart-at); check_h=$(meta check-height)
+    if ! { bench_valid epoch "$start_at" && bench_valid height "$halt_h" && bench_valid epoch "$restart_at" && bench_valid height "$check_h"; } ||
+      ((halt_h <= trust_height || check_h <= halt_h || restart_at <= start_at)); then
+      echo "invalid recovery schedule" >&2; return 1
+    fi
+    # Both implementations commit H and stop before executing H+1.
+    halt_height=$((halt_h + 1))
+    window_min=''
   fi
   if [[ $campaign == disk ]]; then
     range_start=$(meta range-start); disk_b_blocks=$(meta disk-b-blocks); disk_blocks=$(meta disk-blocks); start_at=$(meta start-at)
@@ -146,7 +158,7 @@ host_info() {
   jq -n --arg cpu_model "$model" --arg vcpus "$(nproc 2>/dev/null || true)" \
     --arg mem_KiB "$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || true)" \
     --arg machine_type "$(curl -fsS -m 5 -H Metadata-Flavor:Google "$MD/machine-type" 2>/dev/null | sed 's,.*/,,' || true)" \
-    --arg disk_layout "$disk_desc" \
+    --arg disk_layout "$disk_desc" --arg cpu_flags "${flags#*: }" \
     --arg data_fs_B "$(df -B1 --output=size "$DATA" 2>/dev/null | tail -1 | tr -d ' ' || true)" \
     --argjson gfni "$([[ $flags == *" gfni"* ]] && echo true || echo false)" \
     --argjson sha_ni "$([[ $flags == *" sha_ni"* ]] && echo true || echo false)" \
@@ -170,17 +182,14 @@ build() {
   local src=/opt/src
   fetch_commit https://github.com/celestiaorg/celestia-rs "$rust_commit" "$src/celestia-rs"
   if [[ $role == rs ]]; then
-    run curl -fsSL --retry 5 --retry-all-errors --proto =https https://sh.rustup.rs -o /tmp/rustup-init.sh
-    run sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain none
+    install_rust
     # rust-toolchain.toml applies to the working directory.
     run env -C "$src/celestia-rs" cargo build -q --release --locked -p celestia-rs --features bridge-p2p
     run install -m 755 "$src/celestia-rs/target/release/celestia-rs" /usr/local/bin/celestia-rs
     bin=/usr/local/bin/celestia-rs
     toolchain=$(env -C "$src/celestia-rs" rustc -V 2>/dev/null || echo dry)
   else
-    run curl -fsSL --retry 5 --retry-all-errors -o /tmp/go.tgz "https://go.dev/dl/$BENCH_GOLANG.linux-amd64.tar.gz"
-    [[ -n $DRY ]] || echo "$BENCH_GOLANG_SHA256  /tmp/go.tgz" | sha256sum -c --quiet
-    run tar -C /usr/local -xzf /tmp/go.tgz
+    install_go
     fetch_tag https://github.com/celestiaorg/celestia-app "$BENCH_GO_TAG" "$BENCH_GO_COMMIT" "$src/celestia-app"
     run make -C "$src/celestia-app" build # multiplexer: embeds the v3-v10 binaries
     run install -m 755 "$src/celestia-app/build/celestia-appd" /usr/local/bin/celestia-appd
@@ -201,6 +210,47 @@ build() {
   rm -f "$STATE/stripped.bin"
   [[ $campaign != disk ]] || build_compact_tool "$src" || compact_tool=''
   check_apphash=$src/celestia-rs/packaging/check-apphash.sh
+  (($(now) < deadline)) || { reason=deadline_before_start; return 1; }
+}
+
+install_rust() {
+  run curl -fsSL --retry 5 --retry-all-errors --proto =https https://sh.rustup.rs -o /tmp/rustup-init.sh
+  run sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain none
+}
+install_go() {
+  run curl -fsSL --retry 5 --retry-all-errors -o /tmp/go.tgz "https://go.dev/dl/$BENCH_GOLANG.linux-amd64.tar.gz"
+  [[ -n $DRY ]] || echo "$BENCH_GOLANG_SHA256  /tmp/go.tgz" | sha256sum -c --quiet
+  run tar -C /usr/local -xzf /tmp/go.tgz
+}
+
+# build_execution: the B1 tooling (docs/benchmarks/replay-and-node-benchmarks.md).
+# Go celestia-appd and cometbft come from build-bins.sh at the pinned
+# versions; abci-recorder, bench_load, abci_bench and celestia-rs (default
+# features, as in B1) from rust_commit.
+build_execution() {
+  status build force
+  export HOME=/root PATH=/root/.cargo/bin:/usr/local/go/bin:$PATH
+  exec_src=/opt/src/celestia-rs exec_bin=/opt/src/devnet-bin
+  fetch_commit https://github.com/celestiaorg/celestia-rs "$rust_commit" "$exec_src"
+  install_rust
+  install_go
+  run env -C "$exec_src" APP_VERSION="$BENCH_EXEC_APP_VERSION" CORE_VERSION="$BENCH_EXEC_CORE_VERSION" \
+    GOTOOLCHAIN="$BENCH_EXEC_GOTOOLCHAIN" DEVNET_BIN="$exec_bin" bash conformance/devnet/build-bins.sh
+  run env -C "$exec_src" cargo build -q --release --locked -p abci-server --bin abci-recorder
+  run install -m 755 "$exec_src/target/release/abci-recorder" "$exec_bin/abci-recorder"
+  run env -C "$exec_src" cargo build -q --release --locked -p celestia-rs --example bench_load
+  run env -C "$exec_src" cargo build -q --release --locked -p devnet-conformance --example abci_bench
+  run env -C "$exec_src" cargo build -q --release --locked -p celestia-rs
+  toolchain=$(env -C "$exec_src" rustc -V 2>/dev/null || echo dry)
+  bin=$exec_src/target/release/celestia-rs
+  bin_sha=$(sha256sum "$bin" 2>/dev/null | cut -d' ' -f1 || echo dry)
+  go_commit=$(jq -r .source_commit "$exec_bin/celestia-appd.build.json" 2>/dev/null || echo dry)
+  local f
+  : >"$STATE/execution-bins.tsv"
+  for f in "$exec_bin/celestia-appd" "$exec_bin/cometbft" "$exec_bin/abci-recorder" "$bin" \
+    "$exec_src/target/release/examples/abci_bench" "$exec_src/target/release/examples/bench_load"; do
+    printf '%s\t%s\n' "${f##*/}" "$(sha256sum "$f" 2>/dev/null | cut -d' ' -f1 || echo dry)" >>"$STATE/execution-bins.tsv"
+  done
   (($(now) < deadline)) || { reason=deadline_before_start; return 1; }
 }
 
@@ -320,7 +370,7 @@ configure() {
   bench_toml_set "$a" state-sync snapshot-interval 0
   bench_toml_set "$a" grpc enable true # celestia-node reads blocks over gRPC
   bench_toml_set "$a" grpc address '"127.0.0.1:9090"'
-  [[ $campaign != block-range ]] || bench_toml_set "$a" "" halt-height "$halt_height"
+  [[ ! $campaign =~ ^(block-range|recovery)$ ]] || bench_toml_set "$a" "" halt-height "$halt_height"
   rpcs="${BENCH_REF_RPCS[0]}:443,${BENCH_REF_RPCS[1]}:443"
   if [[ $campaign == genesis-prefix ]]; then
     bench_toml_set "$c" statesync enable false
@@ -333,11 +383,13 @@ configure() {
   fi
   if [[ $role == rs ]]; then
     node_cmd=(/usr/local/bin/celestia-rs start --home "$HOMEDIR")
+    node_plain=("${node_cmd[@]}")
     [[ $campaign == genesis-prefix ]] || node_cmd+=(--statesync-rpc-servers "$rpcs"
       --statesync-trust-height "$trust_height" --statesync-trust-hash "$trust_hash")
-    [[ $campaign != block-range ]] || node_cmd+=(--halt-height "$halt_height")
+    [[ ! $campaign =~ ^(block-range|recovery)$ ]] || node_cmd+=(--halt-height "$halt_height")
   else
     node_cmd=(/usr/local/bin/celestia-appd start --home "$HOMEDIR")
+    node_plain=("${node_cmd[@]}")
   fi
   node_base=("${node_cmd[@]}")
   [[ $campaign != disk ]] || disk_set_halt "$trust_height"
@@ -918,6 +970,199 @@ run_disk() {
   disk_json
 }
 
+# --- execution campaign --------------------------------------------------------
+# B1 phase A (docs/benchmarks/replay-and-node-benchmarks.md) on an otherwise
+# idle VM: gen-chain.sh records one heavy chain with a Go validator, then
+# run.sh replays the recording through Go celestia-appd and celestia-rs over
+# the ABCI socket, one after the other. No mainnet node runs.
+run_logged() { # run_logged LOG CMD...: like run, with the output in LOG
+  if [[ -n $DRY ]]; then printf '%s\n' "$*" >>"$STATE/plan"; else "$@" >"$LOG_TO" 2>&1; fi
+}
+run_execution() {
+  local b=$DATA/b1 t
+  local -a envs=(env -C "$exec_src" DEVNET_BIN="$exec_bin" DEVNET_PORT_OFFSET=21000 BENCH_DIR="$b")
+  # RocksDB and Pebble keep many files open; a step that hangs ends before the publishing deadline.
+  local -a bounded=(bash -c 'ulimit -n 65536 && exec "$@"' _ timeout --kill-after=60)
+  phase=gen-chain; status "$phase" force; t=$SECONDS
+  LOG_TO=$STATE/gen-chain.log run_logged "${bounded[@]}" "$(($(now) < deadline ? deadline - $(now) : 1))" \
+    "${envs[@]}" bash conformance/bench/gen-chain.sh || { reason=gen_chain_failed; execution_json; return 1; }
+  gen_chain_s=$((SECONDS - t))
+  phase=replay; status "$phase" force; t=$SECONDS
+  LOG_TO=$STATE/replay.log run_logged "${bounded[@]}" "$(($(now) < deadline ? deadline - $(now) : 1))" \
+    "${envs[@]}" BENCH_PHASES=A CELESTIA_RS="$bin" bash conformance/bench/run.sh || { reason=replay_failed; execution_json; return 1; }
+  replay_s=$((SECONDS - t))
+  execution_json
+  [[ -z $DRY ]] || return 0
+  jq -e '[.go, .rs] | all(type == "object" and .app_hash_compared > 0 and .app_hash_mismatches == 0)' "$STATE/execution.json" >/dev/null ||
+    { reason=app_hash_mismatch_or_missing_replay; return 1; }
+}
+execution_json() { # execution.json: both replays' metrics, the recorded chain, tools and checksums
+  local res=$DATA/b1/results results='{}'
+  results=$(bench_execution_json "$res") || results='{}'
+  # The per-height replay files stay on the VM: they would exceed the guest-attribute budget.
+  cp "$res/results.md" "$DATA/b1/chain/meta.json" "$STATE/" 2>/dev/null || true
+  jq -n --argjson results "$results" --arg app "$BENCH_EXEC_APP_VERSION" --arg core "$BENCH_EXEC_CORE_VERSION" \
+    --arg go "$BENCH_EXEC_GOTOOLCHAIN" --arg gen "${gen_chain_s:-}" --arg replay "${replay_s:-}" \
+    --arg results_md "$(cat "$res/results.md" 2>/dev/null)" --slurpfile meta <(cat "$DATA/b1/chain/meta.json" 2>/dev/null) \
+    --slurpfile appd <(cat "$exec_bin/celestia-appd.build.json" 2>/dev/null) --slurpfile core_build <(cat "$exec_bin/cometbft.build.json" 2>/dev/null) \
+    --arg bins "$(cat "$STATE/execution-bins.tsv" 2>/dev/null)" '
+    $results + {app_version: $app, core_version: $core, go_toolchain: $go, phases: "A",
+      gen_chain_s: ($gen | tonumber? // null), replay_s: ($replay | tonumber? // null), chain: $meta[0],
+      go_builds: {"celestia-appd": $appd[0], cometbft: $core_build[0]},
+      sha256: ($bins | [splits("\n") | select(. != "") | split("\t") | {key: .[0], value: .[1]}] | from_entries),
+      results_md: $results_md}' >"$STATE/execution.json"
+}
+
+# --- recovery campaign ----------------------------------------------------------
+# 1. Both nodes of a pair start state sync in the same second (start_at) and
+#    run to the verified tip. 2. They follow the chain and halt at the common
+#    height H (committing H, refusing H+1); a node not at tip before H fails.
+# 3. Both stay stopped until the common restart time. 4. Both restart in the
+#    same second on the same home, state sync and halt height off, and run to
+#    the verified tip again; the app hash at a common height after H is
+#    checked against the reference RPC. Each phase has its own unit, so its
+#    memory peak and CPU time are that unit's.
+unit_usage() { # unit_usage UNIT: "memory.peak cpu_usec" of one service of the slice
+  local d=$SLICE/$1.service
+  echo "$(cat "$d/memory.peak" 2>/dev/null || echo -) $(awk '/^usage_usec/ {print $2}' "$d/cpu.stat" 2>/dev/null || echo -)"
+}
+recovery_log_epoch() { # recovery_log_epoch PATTERN: time of the first matching line of the current unit's log
+  journalctl -u "${units[0]}" --no-pager -o short-unix -g "$1" 2>/dev/null | awk '$1 ~ /^[0-9]+(\.[0-9]+)?$/ {print $1; exit}'
+}
+recovery_json() { # recovery.json: the schedule and every completed phase
+  jq -n --argjson start_at "$start_at" --argjson halt_height "$halt_h" --argjson restart_at "$restart_at" --argjson check_height "$check_h" \
+    --slurpfile sync <(cat "$STATE/recovery-sync.json" 2>/dev/null) --slurpfile at_tip <(cat "$STATE/recovery-at_tip.json" 2>/dev/null) \
+    --slurpfile catchup <(cat "$STATE/recovery-catchup.json" 2>/dev/null) '
+    {schedule: {start_at: $start_at, halt_height: $halt_height, restart_at: $restart_at, check_height: $check_height},
+     sync: $sync[0], at_tip: $at_tip[0], catchup: $catchup[0]}' >"$STATE/recovery.json"
+}
+recovery_publish() { recovery_json; put recovery "$STATE/recovery.json"; }
+recovery_sync_until() { # the tip, or past H without it
+  at_tip && return 0
+  [[ $height =~ ^[0-9]+$ ]] && ((height >= halt_h)) && return 0
+  [[ -n $(disk_halt_log_height) ]]
+}
+# recovery_usage START_EPOCH UNIT VERIFY_JSON: the common fields of a timed phase
+recovery_usage() {
+  local peak cpu
+  read -r peak cpu < <(unit_usage "$2")
+  jq -nc --argjson start "$1" --arg tip_t "${tip_t:-}" --arg tip_h "${tip_h:-}" --arg peak "$peak" --arg cpu "$cpu" \
+    --arg rss "$(bench_max "$STATE/polls.tsv" 6 2>/dev/null)" --argjson verify "$3" '
+    {start_epoch: $start, tip_s: ($tip_t | tonumber? // null), tip_h: ($tip_h | tonumber? // null),
+     mem_peak_B: ($peak | tonumber? // null), rss_peak_KiB: ($rss | tonumber? // null), cpu_usec: ($cpu | tonumber? // null), verify: $verify}'
+}
+recovery_sync() {
+  local started v ok=true offered restored snap
+  tip_t='' tip_h=''
+  started=$(now) t0=$(mono); units=(); phase=sync
+  start_unit node-sync "${node_cmd[@]}" || { reason=start_failed; return 1; }
+  measure 5 3600 recovery_sync_until || return 1
+  if ! at_tip || ((tip_h >= halt_h)); then reason=not_at_tip_before_halt; return 1; fi
+  phase=sync-verify
+  verify_block_id || ok=false
+  v=$(cat "$STATE/verify-tip.json" 2>/dev/null) || v=null
+  mv -f "$STATE/verify-tip.json" "$STATE/recovery-verify-sync.json" 2>/dev/null || true
+  offered=$(recovery_log_epoch 'Offering snapshot') || offered=''
+  restored=$(recovery_log_epoch 'Snapshot restored') || restored=''
+  snap=$(disk_snapshot_log_height) || snap=''
+  recovery_usage "$started" "${units[0]}" "$v" | jq -c --arg o "$offered" --arg r "$restored" --arg snap "$snap" --argjson s "$started" '
+    def n: tonumber? // null;
+    . + {snapshot: ($snap | n), discovery_s: (($o | n) as $o | if $o then $o - $s else null end),
+         restore_s: (($o | n) as $o | ($r | n) as $r | if $o and $r then $r - $o else null end)}' >"$STATE/recovery-sync.json"
+  recovery_publish
+  [[ $ok == true ]] || { reason=tip_block_id_mismatch_or_unavailable; return 1; }
+}
+recovery_at_tip() {
+  local h app='' logged='' best=0 since=$SECONDS
+  phase=at-tip
+  while :; do
+    poll
+    status "$phase"
+    if [[ $height =~ ^[0-9]+$ ]] && ((height > best)); then best=$height since=$SECONDS; fi
+    if h=$(node_app_height) && [[ $h =~ ^[0-9]+$ ]]; then app=$h; fi
+    if h=$(disk_halt_log_height) && [[ $h =~ ^[0-9]+$ ]]; then logged=$h; break; fi
+    if [[ $app =~ ^[0-9]+$ ]] && ((app > halt_h)); then break; fi
+    disk_unit_running || { reason=service_exited; return 1; }
+    (($(now) < deadline)) || { reason=deadline; return 1; }
+    ((SECONDS - since < 600)) || { reason=stalled; return 1; }
+    if [[ $height =~ ^[0-9]+$ ]] && ((height >= halt_h - 4)); then sleep 1; else sleep 5; fi
+  done
+  halted_at=$(now)
+  # A node that exited at its halt left no RPC: its last committed height is one below the logged halt.
+  if [[ ! $app =~ ^[0-9]+$ || ($logged =~ ^[0-9]+$ && $app -lt $((logged - 1))) ]] && [[ $logged =~ ^[0-9]+$ ]]; then app=$((logged - 1)); fi
+  local u
+  for u in "${units[@]}"; do run systemctl stop "$u" || true; done
+  past_units+=("${units[@]}")
+  sync || true
+  jq -nc --arg app "$app" --arg logged "$logged" --argjson at "$halted_at" \
+    '{final_app_height: ($app | tonumber? // null), halt_log_height: ($logged | tonumber? // null), halted_epoch: $at}' >"$STATE/recovery-at_tip.json"
+  recovery_publish
+  [[ $app == "$halt_h" ]] || { reason=wrong_halt_height:$app; return 1; }
+}
+recovery_catchup() {
+  local started from=$halt_h v ok=true
+  ((halted_at < restart_at)) || { reason=halted_after_restart_time; return 1; }
+  phase=downtime; status "$phase" force
+  while (($(now) < restart_at)); do sleep 1; done
+  mv -f "$STATE/polls.tsv" "$STATE/polls-sync.tsv"
+  bench_toml_set "$HOMEDIR/config/config.toml" statesync enable false
+  bench_toml_set "$HOMEDIR/config/app.toml" "" halt-height 0
+  tip_t='' tip_h=''
+  started=$(now) t0=$(mono); units=(); phase=catchup
+  start_unit node-catchup "${node_plain[@]}" || { reason=start_failed; return 1; }
+  measure 5 900 at_tip || return 1
+  phase=catchup-verify
+  verify_block_id || ok=false
+  v=$(cat "$STATE/verify-tip.json" 2>/dev/null) || v=null
+  recovery_usage "$started" "${units[0]}" "$v" | jq -c --argjson from "$from" '. + {from_height: $from,
+    blocks: (if .tip_h then .tip_h - $from else null end),
+    blocks_per_s: (if .tip_h and .tip_s and .tip_s > 0 then ((.tip_h - $from) / .tip_s * 100 | round / 100) else null end)}' \
+    >"$STATE/recovery-catchup.json"
+  recovery_check || ok=false
+  jq -c --slurpfile c "$STATE/recovery-check.json" '. + {check: $c[0]}' "$STATE/recovery-catchup.json" >"$STATE/recovery-catchup.tmp" &&
+    mv "$STATE/recovery-catchup.tmp" "$STATE/recovery-catchup.json"
+  recovery_publish
+  [[ $ok == true ]] || { reason=${reason:-tip_block_id_mismatch_or_unavailable}; return 1; }
+}
+# recovery_check: block ID of the check height and the app hash in the next
+# header, local against the reference RPC (tried up to 30 times).
+recovery_check() {
+  local x=$check_h ours='' our_app='' theirs='' their_app='' r i
+  for ((i = 0; i < 30; i++)); do
+    read -r ours our_app < <(rpc "$LOCAL/block?height=$((x + 1))" |
+      jq -r '[.result.block.header.last_block_id.hash // "", .result.block.header.app_hash // ""] | join(" ")') || ours='' our_app=''
+    for r in "${BENCH_REF_RPCS[@]}"; do
+      theirs=$(rpc "$r/block?height=$x" | jq -r '.result.block_id.hash // empty') || theirs=''
+      their_app=$(rpc "$r/block?height=$((x + 1))" | jq -r '.result.block.header.app_hash // empty') || their_app=''
+      [[ -z $theirs || -z $their_app ]] || break
+    done
+    [[ -z $ours || -z $our_app || -z $theirs || -z $their_app ]] || break
+    sleep 2
+  done
+  jq -nc --argjson h "$x" --arg o "$ours" --arg t "$theirs" --arg oa "$our_app" --arg ta "$their_app" \
+    '{height: $h, block_id: $o, reference_block_id: $t, app_hash_next: $oa, reference_app_hash_next: $ta,
+      match: ($o != "" and $o == $t and $oa != "" and $oa == $ta)}' >"$STATE/recovery-check.json"
+  jq -e .match "$STATE/recovery-check.json" >/dev/null || { reason=app_hash_check_mismatch; return 1; }
+}
+run_recovery() {
+  unit_props=(-p RemainAfterExit=yes) # a clean halt leaves the unit active (exited), not gone
+  past_units=() poll_s=5 halted_at=''
+  rm -f "$STATE"/recovery-*.json
+  if [[ -n $DRY ]]; then
+    start_unit node-sync "${node_cmd[@]}"
+    recovery_json
+    return 0
+  fi
+  recovery_json
+  (($(now) <= start_at)) || { reason=missed_start_time; return 1; }
+  phase=wait-start; status "$phase" force
+  while (($(now) < start_at)); do sleep 1; done
+  local rc=0
+  recovery_sync && recovery_at_tip && recovery_catchup || rc=1
+  recovery_json
+  return "$rc"
+}
+
 verify_block_id() { # chain ID and block ID at the local height against the reference
   local h ours theirs chain
   h=$(rpc "$LOCAL/status" | jq -r .result.sync_info.latest_block_height)
@@ -973,7 +1218,7 @@ finish() {
   jq -n --arg campaign "$campaign" --arg role "$role" --arg name "$name" --arg outcome "$outcome" --arg reason "$reason" \
     --arg last_height "$(awk '$2 ~ /^[0-9]+$/ {h = $2} END {print h}' "$STATE/polls.tsv" 2>/dev/null)" \
     --arg target "$height_target" --arg tip_t "$tip_t" --arg tip_h "$tip_h" --arg snapshot "$snap" \
-    --arg rust_commit "$rust_commit" --arg go_commit "$BENCH_GO_COMMIT" --arg node_commit "${node_commit:-}" \
+    --arg rust_commit "$rust_commit" --arg go_commit "${go_commit:-$BENCH_GO_COMMIT}" --arg node_commit "${node_commit:-}" \
     --arg bin_sha "${bin_sha:-}" --arg bin_size_B "${bin_size:-}" --arg bin_stripped_B "${bin_stripped:-}" --arg node_sha "${node_sha:-}" --arg toolchain "${toolchain:-}" \
     --arg trust_height "$trust_height" --arg trust_hash "$trust_hash" --arg egress "$EGRESS_CAP" \
     --arg sync_peak_B "${sync_peak:-}" --arg sync_tip_rss_KiB "${sync_rss:-}" \
@@ -989,8 +1234,10 @@ finish() {
     --arg poll_columns "$POLL_COLUMNS" --arg poll_interval_s "$poll_s" --arg timings "$(timings)" \
     --slurpfile range <(cat "$STATE/range.json" 2>/dev/null) --slurpfile host <(cat "$STATE/host.json" 2>/dev/null) \
     --slurpfile disk <(cat "$STATE/disk.json" 2>/dev/null) --arg arm "${arm:-}" \
+    --slurpfile execution <(cat "$STATE/execution.json" 2>/dev/null) --slurpfile recovery <(cat "$STATE/recovery.json" 2>/dev/null) \
     --arg mem_peak_polled "$(bench_max "$STATE/polls.tsv" 10 2>/dev/null)" \
-    '$ARGS.named + {verify: $verify, bridge: $bridge[0], range: $range[0], host: $host[0], disk: $disk[0]}' \
+    '$ARGS.named + {verify: $verify, bridge: $bridge[0], range: $range[0], host: $host[0], disk: $disk[0],
+      execution: $execution[0], recovery: $recovery[0]}' \
     >"$STATE/summary.json"
   # Guest attributes kept only about 500 KB for each VM in the 2026-11-25
   # runs: chunks after the second were dropped. Two chunks is the budget.
@@ -1009,7 +1256,8 @@ finish() {
   } || {
     tail -c 1000000 "$STATE/polls.tsv" >"$STATE/polls.tail.tsv"
     local evidence=(polls.tail.tsv summary.json)
-    for f in da-reads.tsv da-memory.tsv da-boundaries.tsv bridge-config.toml range-memory.tsv range.json range-du.txt disk.json disk-samples.tsv disk-compact.log; do [[ ! -f $STATE/$f ]] || evidence+=("$f"); done
+    for f in da-reads.tsv da-memory.tsv da-boundaries.tsv bridge-config.toml range-memory.tsv range.json range-du.txt disk.json disk-samples.tsv disk-compact.log \
+      execution.json results.md recovery.json polls-sync.tsv; do [[ ! -f $STATE/$f ]] || evidence+=("$f"); done
     tar -C "$STATE" -cf "$STATE/raw.tar" "${evidence[@]}"
     n=$(bench_chunk "$STATE/raw.tar" "$STATE/raw" 196608 "$RAW_MAX_CHUNKS")
   }
@@ -1037,7 +1285,8 @@ main() {
   read_inputs
   units=() height='' phase=start poll_s=''
   arm_err_trap
-  setup; build; configure
+  setup
+  if [[ $campaign == execution ]]; then build_execution; else build; configure; fi
   if "run_${campaign//-/_}"; then outcome=${DRY:+dry_run}; outcome=${outcome:-ok}; else outcome=failed; fi
   finish
   [[ $outcome != failed ]]
