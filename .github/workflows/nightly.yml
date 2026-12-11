@@ -154,12 +154,12 @@ jobs:
           retention-days: 7
 
   # Differential fuzzing against the pinned Go implementations
-  # (crates/fuzz-diff vs conformance/fuzzoracle: celestia-app v10.6.0 and
-  # v9.0.8), bounded in time. A mismatch fails the job and uploads the
+  # (crates/fuzz-diff vs conformance/fuzzoracle: celestia-app v11.0.0, and
+  # the historical v10.6.0 and v9.0.8; ADR 0012), bounded in time. A mismatch fails the job and uploads the
   # inputs with both outcomes; docs/security.md ("Fuzzing").
   fuzz-diff:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org,direct
@@ -174,7 +174,7 @@ jobs:
       - name: Build the Go oracles
         run: |
           mkdir -p target/fuzzoracle
-          for v in v9 v10; do
+          for v in v9 v10 v11; do
             (cd conformance/fuzzoracle/$v && go build -o "$GITHUB_WORKSPACE/target/fuzzoracle/fuzzoracle-$v" .)
           done
       - run: cargo build --release -p fuzz-diff
@@ -182,7 +182,7 @@ jobs:
         run: |
           set -e
           seed=${{ github.run_number }}
-          for v in 10 9; do
+          for v in 11 10 9; do
             target/release/fuzz-diff --app-version $v --ops tx,blobtx,iw,fibre --iters 1000000000 --max-secs 900 --seed $seed --findings findings
             target/release/fuzz-diff --app-version $v --ops eds --batch 64 --iters 1000000000 --max-secs 600 --seed $seed --findings findings
           done

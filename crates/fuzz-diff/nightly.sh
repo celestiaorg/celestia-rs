@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # Nightly execution differentials (MILESTONES.md C1.2 / F1.1): runs one
 # shard of the `json_*`, `c_*` (consensus types, MILESTONES.md F1.7),
-# `exec`, `pp` and `deliver` harnesses against Go celestia-app v10.6.0 and
-# v9.0.8 (celestia-core v0.42.8 and v0.40.9 respectively), rotating scenarios,
-# modes and flags with the seed so consecutive nights cover different combinations.
+# `exec`, `pp` and `deliver` harnesses against Go celestia-app v11.0.0 (the
+# release Mainnet runs, ADR 0012) and the historical v10.6.0 and v9.0.8
+# (celestia-core v0.42.8, v0.42.8 and v0.40.9 respectively), rotating
+# scenarios, modes and flags with the seed so consecutive nights cover
+# different combinations.
 #
 # usage: crates/fuzz-diff/nightly.sh <job> <seed> [findings-dir]
 #   job: regressions | json | consensus | exec | pp | deliver-<k>of<n> | upgrade-<k>of<n> |
 #        campaign-<k>of<n>
 #
 # Environment:
-#   DEVNET_BIN   Go binaries: $DEVNET_BIN/celestia-appd (v10.6.0) and
+#   DEVNET_BIN   Go binaries: $DEVNET_BIN/celestia-appd (v10.6.0),
+#                $DEVNET_BIN/v11/celestia-appd (v11.0.0) and
 #                $DEVNET_BIN/v9/celestia-appd (v9.0.8)
 #   FUZZ_DIFF    the fuzz-diff binary (default target/release/fuzz-diff)
 #   BUDGET_SECS  wall-clock budget of the shard (default 5400); a run is
@@ -32,6 +35,7 @@ export FUZZ_DIFF=${FUZZ_DIFF:-$ROOT/target/release/fuzz-diff}
 BUDGET=${BUDGET_SECS:-5400}
 BLOCKS=${BLOCKS:-300}
 V10=$BIN/celestia-appd
+V11=$BIN/v11/celestia-appd
 V9=$BIN/v9/celestia-appd
 START=$(date +%s)
 mkdir -p "$FINDINGS"
@@ -40,7 +44,7 @@ git -C "$ROOT" diff --binary HEAD >"$FINDINGS/worktree.patch"
 git -C "$ROOT" status --porcelain >"$FINDINGS/worktree.status"
 printf '%s\n' "$JOB seed=$SEED budget=$BUDGET blocks=$BLOCKS" >"$FINDINGS/job.txt"
 if command -v go >/dev/null 2>&1; then
-  go version -m "$V10" "$V9" >"$FINDINGS/go-build-info.txt" 2>&1
+  go version -m "$V11" "$V10" "$V9" >"$FINDINGS/go-build-info.txt" 2>&1
 fi
 FAILED=0
 RUNS=0
@@ -51,11 +55,15 @@ SUMMARY=$FINDINGS/summary.txt
 # `comet-queries` record query traffic only; `v9-upgrade` and
 # `v9-upgrade-boundary` cross versions (upgrade-* jobs); `upgrade` signals
 # v11 and halts, so its generated blocks start at the signal
-# (DELIVER_REPLAY_STOP=signal).
+# (DELIVER_REPLAY_STOP=signal). `v11-upgrade` replays the same recording
+# through the v10 -> v11 upgrade (Go switches from v10.6.0 to v11.0.0 after
+# the signalled commit, as the multiplexer does) and generates every block at
+# app version 11: Mainnet's current release.
 V10_SCENARIOS=(gov staking staking-lifecycle hyperlane authz-feegrant fibre vesting
   zkism-forwarding ibc ibc-edge ibc-upgrades utf8 blob consensus evidence empty upgrade)
 V9_SCENARIOS=(v9-gov v9-staking v9-hyperlane v9-authz-feegrant v9-vesting
   v9-zkism-forwarding v9-ibc v9-utf8 v9-blob v9-exec v9-empty)
+V11_SCENARIOS=(v11-upgrade)
 
 elapsed() { echo $(($(date +%s) - START)); }
 
@@ -167,6 +175,11 @@ deliver_run() { # <scenario> <seed> <flags...>
   # environment, but do not let their path separators escape the findings
   # directory when constructing the human-readable artifact name.
   tag=$(echo "$@" | sed 's/DELIVER_//g; s/=1//g; s#/#%2F#g; s/ /+/g')
+  if [ "$scen" = v11-upgrade ]; then
+    run "deliver-$scen-s$s-${tag:-plain}" $((BLOCKS / 2)) GO_APPD="$V10" GO_APPD_NEXT="$V11" "$@" -- \
+      "$ROOT/crates/fuzz-diff/deliver-diff.sh" upgrade "$BLOCKS" 8 "$s"
+    return
+  fi
   run "deliver-$scen-s$s-${tag:-plain}" $((BLOCKS / 2)) GO_APPD="$(appd_for "$scen")" "$@" -- \
     "$ROOT/crates/fuzz-diff/deliver-diff.sh" "$scen" "$BLOCKS" 8 "$s"
 }
@@ -220,10 +233,10 @@ regressions)
   ;;
 json)
   OPS=json_count,json_gov,json_pfm,json_pfm_ack,json_pfm_next,json_ica_tx,json_ica_vb,json_ica_pd,json_ica_md,json_ics20,json_ack,json_ack_check,json_ica_pb
-  half=$((BUDGET / 2 - 60))
-  for v in 10 9; do
-    run "json-v$v-s$SEED" "$half" -- "$FUZZ_DIFF" --app-version $v --ops "$OPS" \
-      --iters 1000000000 --max-secs "$half" --seed "$SEED" --findings "$FINDINGS/json-v$v"
+  share=$((BUDGET / 3 - 60))
+  for v in 11 10 9; do
+    run "json-v$v-s$SEED" "$share" -- "$FUZZ_DIFF" --app-version $v --ops "$OPS" \
+      --iters 1000000000 --max-secs "$share" --seed "$SEED" --findings "$FINDINGS/json-v$v"
   done
   ;;
 consensus)
@@ -231,14 +244,14 @@ consensus)
   # validator sets and updates, params, evidence, part sets, signatures),
   # checked against each app release's pinned celestia-core.
   OPS=c_vote,c_proposal,c_header,c_block,c_commit,c_valset,c_valupd,c_params,c_evidence,c_partset,c_ed25519,c_secp256k1,c_prop,c_secp256r1,c_ics23,c_groth16,c_vblock
-  half=$((BUDGET / 2 - 60))
-  if [ "$half" -le 0 ]; then
-    echo "consensus budget must exceed 120 seconds" >&2
+  share=$((BUDGET / 3 - 60))
+  if [ "$share" -le 0 ]; then
+    echo "consensus budget must exceed 180 seconds" >&2
     exit 2
   fi
-  for v in 10 9; do
-    run "consensus-v$v-s$SEED" "$half" -- "$FUZZ_DIFF" --app-version "$v" --ops "$OPS" \
-      --iters 1000000000 --max-secs "$half" --seed "$SEED" --findings "$FINDINGS/consensus-v$v"
+  for v in 11 10 9; do
+    run "consensus-v$v-s$SEED" "$share" -- "$FUZZ_DIFF" --app-version "$v" --ops "$OPS" \
+      --iters 1000000000 --max-secs "$share" --seed "$SEED" --findings "$FINDINGS/consensus-v$v"
   done
   ;;
 exec)
@@ -275,7 +288,7 @@ deliver-*of*)
   r=0
   while [ $(($(elapsed) + BLOCKS)) -le "$BUDGET" ] && [ -z "${DRY_RUN:-}" -o $r -lt 2 ]; do
     s=$((SEED * 1000 + r))
-    for scen in $(shard "$k" "$n" "$SEED" "${V10_SCENARIOS[@]}" "${V9_SCENARIOS[@]}"); do
+    for scen in $(shard "$k" "$n" "$SEED" "${V11_SCENARIOS[@]}" "${V10_SCENARIOS[@]}" "${V9_SCENARIOS[@]}"); do
       # shellcheck disable=SC2046
       deliver_run "$scen" "$s" $(deliver_flags "$scen" "$s")
     done
@@ -305,7 +318,7 @@ campaign-*of*)
   # upgrade over 10+ seeds; sharded over n jobs.
   k=${JOB#campaign-}; n=${k#*of}; k=${k%of*}
   items=()
-  for scen in "${V10_SCENARIOS[@]}" "${V9_SCENARIOS[@]}"; do
+  for scen in "${V11_SCENARIOS[@]}" "${V10_SCENARIOS[@]}" "${V9_SCENARIOS[@]}"; do
     items+=("d:$scen" "g:$scen")
   done
   items+=("a:gov" "a:v9-gov")

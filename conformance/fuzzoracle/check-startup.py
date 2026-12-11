@@ -36,7 +36,10 @@ def check(binary, driver, version):
                 if len(homes) != 2 or any(not p.name.startswith("celestia-fuzzoracle-")
                                           or not p.is_dir() for p in homes):
                     raise RuntimeError(f"oracles did not create separate homes: {homes}")
-                if any(not (p / "data").is_dir() for p in homes):
+                # Up to v10.6.0 the upgrade setup reads data/upgrade-info.json
+                # from NodeHome at startup. v11.0.0 no longer reads it, so its
+                # app leaves the private home empty.
+                if version < 11 and any(not (p / "data").is_dir() for p in homes):
                     raise RuntimeError("App startup did not use each private home/data directory")
                 for child in children:
                     child.stdin.close()
@@ -95,7 +98,7 @@ def check(binary, driver, version):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
-    parser.add_argument("--version", type=int, choices=[9, 10], required=True)
+    parser.add_argument("--version", type=int, choices=[9, 10, 11], required=True)
     parser.add_argument("--driver", type=Path)
     args = parser.parse_args()
     check(args.binary.resolve(), args.driver.resolve() if args.driver else None, args.version)

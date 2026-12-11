@@ -1,8 +1,9 @@
 //! Differential fuzzing of consensus-critical decoding against the pinned Go
 //! implementations.
 //!
-//! The Go side is `conformance/fuzzoracle/{v9,v10}`: celestia-app v9.0.8 /
-//! v10.6.0 built as a line-oriented server ([`oracle::Oracle`]). For each
+//! The Go side is `conformance/fuzzoracle/{v9,v10,v11}`: celestia-app v9.0.8,
+//! v10.6.0 and v11.0.0 (ADR 0012) built as a line-oriented server
+//! ([`oracle::Oracle`]). For each
 //! input both sides produce an [`Out`] — accept/reject with the ABCI error
 //! code, the decoded tx re-encoded by gogoproto, signer addresses, blobs and
 //! share indexes — and [`compare`] reports any difference. Inputs come from
@@ -780,8 +781,20 @@ impl<T: PartialEq + std::fmt::Debug + 'static> PartialEqDbg for T {
 /// multi-store (over an in-memory backend), as a node does: commits write
 /// IAVL nodes, pruning runs, and reads go through the latest-value cache in
 /// verify mode, so a stale cache entry panics instead of going unnoticed.
+///
+/// When the run switches Go binaries at an upgrade (`DELIVER_SWITCH_CMD`,
+/// the multiplexer's switch), the Rust app activates its bundled release at
+/// the upgrade height in the same process, as `celestia-rs start` does,
+/// instead of halting for a binary swap.
 pub fn rust_app() -> anyhow::Result<app::App> {
-    rust_app_on(std::env::var("FUZZ_RUST_STORE").ok().as_deref())
+    let mut app = rust_app_on(std::env::var("FUZZ_RUST_STORE").ok().as_deref())?;
+    if std::env::var_os("DELIVER_SWITCH_CMD").is_some() {
+        app.set_node_options(app::NodeOptions {
+            activate_bundled_upgrades: true,
+            ..app::NodeOptions::default()
+        });
+    }
+    Ok(app)
 }
 
 fn rust_app_on(store: Option<&str>) -> anyhow::Result<app::App> {

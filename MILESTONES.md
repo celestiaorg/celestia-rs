@@ -1307,8 +1307,8 @@ test), then start that harness's count again.
   future source revisions still require their own evidence.
 
 - [ ] **F1.10 Pin the exact mainnet binaries.** New parity work targets
-  v10.6.0 and historical v9.0.8. Mainnet may ship a later v10.x (and v9 patch
-  releases are possible). Exit: before M14 starts, and before every
+  v11.0.0 and historical v10.6.0 and v9.0.8 (ADR 0012). Mainnet may ship a
+  later v11.x (and v10 or v9 patch releases are possible). Exit: before M14 starts, and before every
   mainnet upgrade the Rust validator will run through, the fuzz oracles,
   devnet fixtures and parity target are re-pinned to the exact tagged
   versions mainnet runs, the Go diff between versions is ported, and
@@ -1357,6 +1357,18 @@ test), then start that harness's count again.
   requires no additional source port. This does not establish uniform
   rollout, reference executable hashes/build recipes, or completion of
   the remaining exact-candidate gates.
+
+  *Retargeted 2026-12-11:* read-only `abci_info` on two public Mainnet RPCs
+  reports celestia-app `11.0.0`, app version 11; `/status` reports
+  `0.38.17`, celestia-core v0.42.8's Comet version. [ADR
+  0012](docs/adr/0012-app-v11-0.md) makes v11.0.0 (`58be8ae9`, Go 1.26.10,
+  core v0.42.8, hyperlane-cosmos v1.3.3; the same module closure as v10.6.0)
+  the current oracle and keeps v10.6.0 and v9.0.8 as historical oracles. The
+  remaining Go diff (inclusion-proof querier and `TxStatusBatch` request
+  bounds) is ported. `fuzzoracle/v11`, the CI binaries and the nightly
+  rotation now cover app version 11, including the `v11-upgrade` deliver
+  scenario that crosses v10.6.0 to v11.0.0. The API identity is `11.0.0`.
+  F1.1 to F1.9 still need a rerun on the frozen candidate against v11.0.0.
 
 - [ ] **F1.11 Known Go nondeterminism decided.** *Policy recorded and
   mainnet reachability checked (`docs/security.md`, open Go items); the
