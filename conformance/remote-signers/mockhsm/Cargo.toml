@@ -1,0 +1,18 @@
+# A YubiHSM 2 stand-in for the remote-signer end-to-end tests: the
+# `yubihsm` crate's MockHSM behind its yubihsm-connector compatible HTTP
+# server, with the validator's Ed25519 key imported. Stock tmkms built with
+# the `yubihsm` feature connects to it as to a real yubihsm-connector.
+# Its own workspace, so the node workspace does not build its dependencies.
+[package]
+name = "mockhsm-connector"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+[dependencies]
+base64 = "0.22"
+serde_json = "1"
+yubihsm = { version = "=0.42.1", features = ["http-server", "mockhsm"] }

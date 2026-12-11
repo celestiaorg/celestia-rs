@@ -638,6 +638,23 @@ For Horcrux, set the `chainNodes` entry's `privValAddr` to
 `tcp://127.0.0.1:26659` (or use `--node tcp://127.0.0.1:26659` when
 initializing the Horcrux config).
 
+To keep the consensus key in a YubiHSM 2, build stock tmkms v0.15.0 with
+`--features yubihsm` and use a `[[providers.yubihsm]]` entry instead of
+`[[providers.softsign]]`. Use `adapter = { type = "usb" }` for a device on
+the signer host, or `adapter = { type = "http", addr = "tcp://127.0.0.1:12345" }`
+for Yubico's `yubihsm-connector`:
+
+```toml
+[[providers.yubihsm]]
+adapter = { type = "usb" }
+auth = { key = 1, password_file = "/path/to/password" }
+keys = [{ chain_ids = ["celestia"], key = 1, type = "consensus" }]
+```
+
+cosmos/kms v0.1.0 cannot sign for a Celestia validator yet: it has no
+`SignRawBytes`, so the validator cannot sign its compact blocks and never
+proposes. It still votes, but it misses its proposer turns.
+
 Keep the TCP listener on a private interface reachable by the signer.
 For tmkms on the same Unix host, both sides can instead use
 `unix:///absolute/path/signer.sock` in a directory with restricted
@@ -646,6 +663,16 @@ waits up to ten seconds for the signer's public key. After a disconnect
 the listener accepts the signer again and checks that its validator key
 matches the key received at startup. Check the active consensus key in
 the node's RPC `/status` response under `validator_info`.
+
+If the signer disconnects while the node waits for a signature, the node
+waits for the signer to come back, as Go does: up to 50 tries 100 ms apart,
+each waiting up to 3 s for a new connection. A quick signer restart or a
+Horcrux leader change then delays the signature but does not lose it.
+
+`conformance/remote-signers/` tests these signers end to end against
+celestia-rs (tmkms with softsign and YubiHSM, Celestia's tmkms with vote
+extensions, a 2-of-3 Horcrux cluster and cosmos/kms). Its README has the
+compatibility table.
 
 As in Go, the listener does not check the signer's SecretConnection key:
 any signer that serves the validator's consensus key may reconnect.

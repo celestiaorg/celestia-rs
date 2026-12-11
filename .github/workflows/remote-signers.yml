@@ -1,0 +1,71 @@
+name: Remote signers
+# celestia-rs validators with real external signers: tmkms (stock and
+# Celestia builds, softsign and YubiHSM), a Horcrux threshold cluster and
+# cosmos/kms (conformance/remote-signers).
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * *"
+  pull_request:
+    paths:
+      - 'crates/tier-4-runtime/privval/**'
+      - 'crates/tier-4-runtime/propagation/**'
+      - 'crates/tier-4-runtime/p2p/src/secret_connection.rs'
+      - 'crates/tier-5-node/celestia-rs/src/node.rs'
+      - 'conformance/remote-signers/**'
+      - '.github/workflows/remote-signers.yml'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  GOPROXY: https://proxy.golang.org,direct
+
+# Cancel superseded runs on the same PR. Other runs get a unique group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  signers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: remote-signers
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.24'
+          cache: false
+      - id: bins
+        uses: actions/cache@v6
+        with:
+          path: target/remote-signers-bin
+          key: remote-signers-${{ hashFiles('conformance/remote-signers/build.sh', 'conformance/remote-signers/mockhsm/**') }}
+      - name: Build the signers
+        if: steps.bins.outputs.cache-hit != 'true'
+        run: conformance/remote-signers/build.sh
+      - name: Build celestia-rs
+        run: cargo build --locked -p celestia-rs
+      - name: Run the scenarios
+        env:
+          WORK_ROOT: ${{ runner.temp }}/remote-signers
+        run: |
+          failed=()
+          for s in tmkms-softsign tmkms-yubihsm tmkms-celestia horcrux cosmos-kms; do
+            WORK=$WORK_ROOT/$s conformance/remote-signers/run.sh "$s" || failed+=("$s")
+          done
+          if [ ${#failed[@]} -gt 0 ]; then echo "failed: ${failed[*]}"; exit 1; fi
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: remote-signers
+          path: ${{ runner.temp }}/remote-signers
+          retention-days: 7

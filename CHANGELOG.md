@@ -4,6 +4,18 @@
 
 ### Changed
 
+- With a remote signer, a vote, proposal or compact-block signature waits
+  for a signer that disconnects and comes back, as Go does (up to 50 tries
+  100 ms apart, each waiting up to 3 s for the signer). Before, a signer
+  restart or a Horcrux leader change at the wrong moment lost the
+  signature, and stopped a single-validator chain for good. A signer
+  answer that does not decode now fails with "remote signer sent an
+  invalid response" and is not retried.
+- End-to-end tests run a validator with tmkms v0.15.0 (softsign and
+  YubiHSM 2), tmkms v0.14.0-celestia, a 2-of-3 Horcrux v3.3.3-celestia
+  cluster and cosmos/kms v0.1.0 (`conformance/remote-signers/`). cosmos/kms
+  cannot propose on Celestia: it has no `SignRawBytes` for compact blocks.
+
 - Block execution keeps the latest value of recently used state keys in a
   cache below gas metering, so a repeated read does not walk its IAVL tree
   (about 5% faster block execution at mainnet height 16.6M, same results).
