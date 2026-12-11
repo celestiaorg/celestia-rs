@@ -1,0 +1,36 @@
+[
+  {
+    "type_url": "/cosmos.staking.v1beta1.MsgCreateValidator",
+    "codespace": "staking",
+    "code": 6,
+    "log_contains": "got: secp256r1, expected: [ed25519]"
+  },
+  {
+    "type_url": "/cosmos.staking.v1beta1.MsgCreateValidator",
+    "codespace": "staking",
+    "code": 6,
+    "log_contains": "got: PubKeyMultisigThreshold, expected: [ed25519]"
+  },
+  {
+    "type_url": "/cosmos.staking.v1beta1.MsgCreateValidator",
+    "codespace": "undefined",
+    "code": 111222
+  },
+  {
+    "type_url": "/cosmos.staking.v1beta1.MsgCreateValidator",
+    "codespace": "staking",
+    "code": 6,
+    "log_contains": "got: PubKeyMultisigThreshold, expected: [ed25519]"
+  },
+  {
+    "type_url": "/cosmos.staking.v1beta1.MsgCreateValidator",
+    "codespace": "staking",
+    "code": 6,
+    "log_contains": "got: secp256k1, expected: [ed25519]"
+  },
+  {
+    "type_url": "/cosmos.staking.v1beta1.MsgCreateValidator",
+    "codespace": "",
+    "code": 0
+  }
+]
