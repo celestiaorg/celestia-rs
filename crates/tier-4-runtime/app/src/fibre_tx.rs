@@ -235,3 +235,53 @@ pub fn try_parse(raw: &[u8]) -> Result<Option<square::v4::FibreTx>, String> {
         system_blob: blob,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use celestia_proto::celestia::fibre::v1::PaymentPromise;
+
+    use super::*;
+
+    /// A `MsgPayForFibre` tx whose body memo is `memo` (raw bytes).
+    fn pff_tx(memo: &[u8]) -> Vec<u8> {
+        let mut namespace = vec![0u8; 19];
+        namespace.extend(1..=10u8);
+        let msg = MsgPayForFibre {
+            signer: encoding::bech32::encode("celestia", &[7u8; 20]).unwrap(),
+            payment_promise: Some(PaymentPromise {
+                namespace,
+                commitment: vec![9u8; 32],
+                ..Default::default()
+            }),
+            validator_signatures: vec![],
+        };
+        let mut body = TxBody {
+            messages: vec![Any {
+                type_url: pff_type_url(),
+                value: msg.encode_to_vec(),
+            }],
+            ..Default::default()
+        }
+        .encode_to_vec();
+        // field 2 (memo), length-delimited, written raw so it may hold
+        // bytes that are not UTF-8.
+        body.push(0x12);
+        body.push(u8::try_from(memo.len()).unwrap());
+        body.extend_from_slice(memo);
+        TxRaw {
+            body_bytes: body,
+            auth_info_bytes: vec![],
+            signatures: vec![vec![1]],
+        }
+        .encode_to_vec()
+    }
+
+    /// gogoproto does not check UTF-8, so Go's `TryParseFibreTx` takes a
+    /// pay-for-fibre tx with a non-UTF-8 memo as a fibre tx (and lays out
+    /// its system blob). Rust must classify it the same way.
+    #[test]
+    fn non_utf8_memo_is_still_a_fibre_tx() {
+        assert!(try_parse(&pff_tx(b"ok")).unwrap().is_some());
+        assert!(try_parse(&pff_tx(&[0xff, 0xfe])).unwrap().is_some());
+    }
+}

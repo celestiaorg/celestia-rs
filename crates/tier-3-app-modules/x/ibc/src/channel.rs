@@ -1386,8 +1386,9 @@ pub fn decode_acknowledgement(bz: &[u8]) -> core::result::Result<AckResponse, St
 }
 
 /// [`decode_acknowledgement`] and whether `result` is a nil `[]byte` (a
-/// `null`: `MarshalJSON` writes it back as `null`).
-fn decode_acknowledgement_go(bz: &[u8]) -> core::result::Result<(AckResponse, bool), String> {
+/// `null`: `MarshalJSON` writes it back as `null`; see
+/// [`marshal_acknowledgement_go`]).
+pub fn decode_acknowledgement_go(bz: &[u8]) -> core::result::Result<(AckResponse, bool), String> {
     let v = gojson::parse_first(bz)?;
     let mut fields: std::collections::BTreeMap<&str, &gojson::Value> = match &v.kind {
         gojson::Kind::Null => return Ok((AckResponse::Empty, false)),
@@ -1421,14 +1422,25 @@ fn decode_acknowledgement_go(bz: &[u8]) -> core::result::Result<(AckResponse, bo
     Ok((out, nil_result))
 }
 
+/// `ModuleCdc.MustMarshalJSON(&ack)` (and `ack.Acknowledgement()`, its
+/// sorted form: one key) as Go bytes, for an acknowledgement decoded by
+/// [`decode_acknowledgement_go`]: a nil `result` (`nil_result`) is
+/// written as `null`.
+#[must_use]
+pub fn marshal_acknowledgement_go(ack: &AckResponse, nil_result: bool) -> Vec<u8> {
+    if nil_result && matches!(ack, AckResponse::Result(r) if r.is_empty()) {
+        return b"{\"result\":null}".to_vec();
+    }
+    gostr::to_go_bytes(&ack.marshal()).into_owned()
+}
+
 /// `AcknowledgePacket`'s marshalling check: a decodable JSON
 /// acknowledgement must re-marshal (sorted) to the same bytes (a nil
 /// `result` marshals as `null`).
 #[must_use]
 pub fn ack_marshalling_mismatch(ack: &[u8]) -> bool {
     match decode_acknowledgement_go(ack) {
-        Ok((_, true)) => ack != b"{\"result\":null}",
-        Ok((a, false)) => *gostr::to_go_bytes(&a.marshal()) != *ack,
+        Ok((a, nil_result)) => marshal_acknowledgement_go(&a, nil_result) != ack,
         Err(_) => false,
     }
 }

@@ -386,9 +386,7 @@ pub fn validate_params(p: &v1::Params) -> Result<()> {
     };
     let vp = positive(&p.voting_period, "voting period")?;
     let evp = positive(&p.expedited_voting_period, "expedited voting period")?;
-    // Go compares Duration.Seconds() as float64.
-    #[allow(clippy::cast_precision_loss)]
-    if (evp as f64) / 1e9 >= (vp as f64) / 1e9 {
+    if go_seconds(evp) >= go_seconds(vp) {
         return Err(undefined(format!(
             "expedited voting period {} must be strictly less that the regular voting period {}",
             go_duration_string(evp),
@@ -462,7 +460,7 @@ pub fn legacy_submit_proposal(
             "runtime error: invalid memory address or nil pointer dereference",
         ));
     };
-    let (title, description) = legacy_content_title_description(content)?;
+    let (title, description) = legacy_content_title_description(content, router)?;
     let gov = x_auth::bech32(&keeper::module_address())?;
     let exec = v1::MsgExecLegacyContent {
         // `NewLegacyContent`: `NewAnyWithValue(content)` re-packs it.
@@ -488,12 +486,18 @@ pub fn legacy_submit_proposal(
 }
 
 /// Title and description of a legacy content after `IsValidProposalType`
-/// and `ValidateAbstract`.
-fn legacy_content_title_description(content: &Any) -> Result<(String, String)> {
+/// and the content's own `ValidateBasic` (cosmos-sdk v0.52.12
+/// `legacyMsgServer.SubmitProposal`).
+fn legacy_content_title_description(
+    content: &Any,
+    router: &dyn MsgRouter,
+) -> Result<(String, String)> {
+    const SOFTWARE_UPGRADE: &str = "/cosmos.upgrade.v1beta1.SoftwareUpgradeProposal";
+    const PARAMETER_CHANGE: &str = "/cosmos.params.v1beta1.ParameterChangeProposal";
     let registered = [
         "/cosmos.gov.v1beta1.TextProposal",
-        "/cosmos.params.v1beta1.ParameterChangeProposal",
-        "/cosmos.upgrade.v1beta1.SoftwareUpgradeProposal",
+        PARAMETER_CHANGE,
+        SOFTWARE_UPGRADE,
         "/cosmos.upgrade.v1beta1.CancelSoftwareUpgradeProposal",
         "/ibc.core.client.v1.ClientUpdateProposal",
         "/ibc.core.client.v1.UpgradeProposal",
@@ -501,12 +505,41 @@ fn legacy_content_title_description(content: &Any) -> Result<(String, String)> {
     if !registered.contains(&content.type_url.as_str()) {
         return Err(errors::invalid_proposal_type().wrap(&content.type_url));
     }
-    // Every registered content type has `title = 1` and `description = 2`
-    // (type-specific ValidateBasic checks beyond ValidateAbstract are not
-    // ported; such proposals fail with ErrNoProposalHandlerExists anyway).
+    // Every registered content type has `title = 1` and `description = 2`.
     let tp = v1beta1::TextProposal::decode(content.value.as_slice())
         .map_err(|e| undefined(e.to_string()))?;
-    // ValidateAbstract.
+    match content.type_url.as_str() {
+        // x/upgrade v0.2.0: `Plan.ValidateBasic`, then `ValidateAbstract`.
+        SOFTWARE_UPGRADE => {
+            let c = celestia_proto::cosmos::upgrade::v1beta1::SoftwareUpgradeProposal::decode(
+                content.value.as_slice(),
+            )
+            .map_err(|e| undefined(e.to_string()))?;
+            validate_plan(&c.plan.unwrap_or_default())?;
+            validate_abstract(&tp)?;
+        }
+        // x/params: `ValidateAbstract`, then `ValidateChanges`.
+        PARAMETER_CHANGE => {
+            validate_abstract(&tp)?;
+            let c = celestia_proto::cosmos::params::v1beta1::ParameterChangeProposal::decode(
+                content.value.as_slice(),
+            )
+            .map_err(|e| undefined(e.to_string()))?;
+            validate_param_changes(&c.changes)?;
+        }
+        // Text and cancel-upgrade proposals check only the abstract; the
+        // IBC proposals check it first, then their own fields (the app's
+        // router knows the IBC types).
+        _ => {
+            validate_abstract(&tp)?;
+            router.validate_legacy_content(content)?;
+        }
+    }
+    Ok((tp.title, tp.description))
+}
+
+/// gov v1beta1 `ValidateAbstract`.
+fn validate_abstract(tp: &v1beta1::TextProposal) -> Result<()> {
     if tp.title.trim().is_empty() {
         return Err(errors::invalid_proposal_content().wrap("proposal title cannot be blank"));
     }
@@ -521,7 +554,56 @@ fn legacy_content_title_description(content: &Any) -> Result<(String, String)> {
         return Err(errors::invalid_proposal_content()
             .wrap("proposal description is longer than max length of 10000"));
     }
-    Ok((tp.title, tp.description))
+    Ok(())
+}
+
+/// x/params `ValidateChanges` (params codes 4 to 7).
+fn validate_param_changes(
+    changes: &[celestia_proto::cosmos::params::v1beta1::ParamChange],
+) -> Result<()> {
+    let err = |code, log: &str| sdk::SdkError::new("params", code, log);
+    if changes.is_empty() {
+        return Err(err(4, "submitted parameter changes are empty"));
+    }
+    for c in changes {
+        if c.subspace.is_empty() {
+            return Err(err(5, "parameter subspace is empty"));
+        }
+        if c.key.is_empty() {
+            return Err(err(6, "parameter key is empty"));
+        }
+        if c.value.is_empty() {
+            return Err(err(7, "parameter value is empty"));
+        }
+    }
+    Ok(())
+}
+
+/// x/upgrade v0.2.0 `Plan.ValidateBasic`.
+#[allow(deprecated)]
+pub fn validate_plan(plan: &celestia_proto::cosmos::upgrade::v1beta1::Plan) -> Result<()> {
+    // gogoproto's non-nullable stdtime: absent is Go's zero time.
+    if plan
+        .time
+        .as_ref()
+        .is_some_and(|t| (t.seconds, t.nanos) != (-62_135_596_800, 0))
+    {
+        return Err(sdkerr::invalid_request(
+            "time-based upgrades have been deprecated in the SDK",
+        ));
+    }
+    if plan.upgraded_client_state.is_some() {
+        return Err(sdkerr::invalid_request(
+            "upgrade logic for IBC has been moved to the IBC module",
+        ));
+    }
+    if plan.name.is_empty() {
+        return Err(sdkerr::invalid_request("name cannot be empty"));
+    }
+    if plan.height <= 0 {
+        return Err(sdkerr::invalid_request("height must be greater than 0"));
+    }
+    Ok(())
 }
 
 /// v1beta1 `MsgVote`.
@@ -594,9 +676,97 @@ pub fn legacy_deposit(
     Ok(v1beta1::MsgDepositResponse {})
 }
 
+/// Go's `time.Duration.Seconds()`: whole seconds and the nanosecond rest
+/// are converted to float64 apart, then added. This rounds differently
+/// from `nanos as f64 / 1e9` for durations above about 1e17 ns.
+#[allow(clippy::cast_precision_loss)]
+fn go_seconds(nanos: i128) -> f64 {
+    (nanos / 1_000_000_000) as f64 + (nanos % 1_000_000_000) as f64 / 1e9
+}
+
 #[cfg(test)]
 mod tests {
     use super::metadata_title_summary as meta;
+
+    /// v1beta1 `MsgSubmitProposal` runs the content's own `ValidateBasic`
+    /// (cosmos-sdk v0.52.12 `legacyMsgServer.SubmitProposal`), not only
+    /// `ValidateAbstract`.
+    #[test]
+    fn legacy_content_runs_its_own_validate_basic() {
+        use celestia_proto::Any;
+        use celestia_proto::cosmos::params::v1beta1::{ParamChange, ParameterChangeProposal};
+        use celestia_proto::cosmos::upgrade::v1beta1::{Plan, SoftwareUpgradeProposal};
+        use prost::{Message, Name};
+
+        struct NoIbc;
+        impl crate::keeper::MsgRouter for NoIbc {
+            fn has_handler(&self, _: &str) -> bool {
+                false
+            }
+            fn validate_basic(&self, _: &Any) -> sdk::Result<()> {
+                Ok(())
+            }
+            fn handle(&self, _: &mut sdk::Context<'_>, _: &Any) -> sdk::Result<Any> {
+                unreachable!()
+            }
+        }
+        let check = |any: Any| {
+            super::legacy_content_title_description(&any, &NoIbc).map_err(|e| (e.codespace, e.code))
+        };
+        let pcp = |changes| Any {
+            type_url: ParameterChangeProposal::type_url(),
+            value: ParameterChangeProposal {
+                title: "t".into(),
+                description: "d".into(),
+                changes,
+            }
+            .encode_to_vec(),
+        };
+        assert_eq!(check(pcp(vec![])), Err(("params", 4)));
+        let change = |s: &str, k: &str, v: &str| ParamChange {
+            subspace: s.into(),
+            key: k.into(),
+            value: v.into(),
+        };
+        assert_eq!(check(pcp(vec![change("", "k", "v")])), Err(("params", 5)));
+        assert_eq!(check(pcp(vec![change("s", "", "v")])), Err(("params", 6)));
+        assert_eq!(check(pcp(vec![change("s", "k", "")])), Err(("params", 7)));
+        assert!(check(pcp(vec![change("s", "k", "v")])).is_ok());
+
+        // The plan is checked before `ValidateAbstract`: a blank title and
+        // an unnamed plan fail on the plan (ErrInvalidRequest).
+        let sup = |title: &str, name: &str, height| {
+            let p = SoftwareUpgradeProposal {
+                title: title.into(),
+                description: "d".into(),
+                plan: Some(Plan {
+                    name: name.into(),
+                    height,
+                    ..Default::default()
+                }),
+            };
+            Any {
+                type_url: SoftwareUpgradeProposal::type_url(),
+                value: p.encode_to_vec(),
+            }
+        };
+        assert_eq!(check(sup("", "", 1)), Err(("sdk", 18)));
+        assert_eq!(check(sup("t", "v12", 0)), Err(("sdk", 18)));
+        assert_eq!(check(sup("", "v12", 1)), Err(("gov", 5)));
+        assert!(check(sup("t", "v12", 1)).is_ok());
+    }
+
+    /// Go compares `Duration.Seconds()`, which rounds whole seconds and
+    /// the nanosecond rest to float64 apart before adding them.
+    #[test]
+    fn expedited_period_comparison_uses_go_seconds() {
+        use super::go_seconds;
+        // Go: 72500495.06101913 >= 72500495.06101912 is true (rejected).
+        assert!(go_seconds(72_500_495_061_019_122) >= go_seconds(72_500_495_061_019_129));
+        // Go: vp - 235ns is strictly less (accepted).
+        let vp = 3_697_771_463_597_728_510;
+        assert!(go_seconds(vp - 235) < go_seconds(vp));
+    }
 
     /// Outcomes of cosmos-sdk v0.52.12's `json.Unmarshal` into
     /// `ProposalMetadata` (the v10.4.0 oracle's `json_gov` op).

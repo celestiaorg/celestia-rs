@@ -63,7 +63,13 @@ fn pubkey(n: u8) -> Any {
 }
 
 fn create(ctx: &mut Context<'_>, n: u8, amt: u64) -> pb::MsgCreateValidator {
-    let msg = pb::MsgCreateValidator {
+    let msg = create_msg(n, amt);
+    crate::handle_create_validator(ctx, &msg).unwrap();
+    msg
+}
+
+fn create_msg(n: u8, amt: u64) -> pb::MsgCreateValidator {
+    pb::MsgCreateValidator {
         description: Some(pb::Description {
             moniker: format!("v{n}"),
             ..Default::default()
@@ -81,9 +87,7 @@ fn create(ctx: &mut Context<'_>, n: u8, amt: u64) -> pb::MsgCreateValidator {
             denom: "utia".into(),
             amount: amt.to_string(),
         }),
-    };
-    crate::handle_create_validator(ctx, &msg).unwrap();
-    msg
+    }
 }
 
 fn coin(amt: u64) -> Option<PbCoin> {
@@ -432,4 +436,37 @@ fn reads_of_an_unchanged_validator_decode_its_record_once() {
     // The old bytes, written back, still decode to the old record.
     store::set_validator(&mut ctx, &first).unwrap();
     assert_eq!(store::validator(&mut ctx, &op).unwrap(), first);
+}
+
+/// cosmos-sdk v0.52.12 `CreateValidator` unpacks any registered public key
+/// (secp256r1 and `LegacyAminoPubKey` too), looks its consensus address up,
+/// checks the denom and description, and only then rejects a key type the
+/// consensus params do not allow (staking code 6).
+#[test]
+fn registered_but_unsupported_pubkey_types_fail_like_go() {
+    let mut m = ms();
+    let mut ctx = Context::new(&mut m, header(1, 1_000_000), ExecMode::Finalize);
+    setup(&mut ctx);
+    fund(&mut ctx, &acc(1), 10_000_000);
+    ctx.consensus_params.validator = Some(
+        celestia_proto::celestia_core_proto::tendermint::types::ValidatorParams {
+            pub_key_types: vec!["ed25519".into()],
+        },
+    );
+    crate::set_other_pubkey_info(|any| {
+        assert_eq!(any.type_url, "/cosmos.crypto.secp256r1.PubKey");
+        Ok(("secp256r1", vec![7u8; 32]))
+    });
+    let r1 = Any {
+        type_url: "/cosmos.crypto.secp256r1.PubKey".into(),
+        value: vec![0x0a, 33, 2],
+    };
+    let mut msg = create_msg(1, 5_000_000);
+    msg.pubkey = Some(r1);
+    let err = crate::handle_create_validator(&mut ctx, &msg).unwrap_err();
+    assert_eq!((err.codespace, err.code), ("staking", 6), "{}", err.log);
+    // The denom is checked first.
+    msg.value.as_mut().unwrap().denom = "foo".into();
+    let err = crate::handle_create_validator(&mut ctx, &msg).unwrap_err();
+    assert_eq!((err.codespace, err.code), ("sdk", 18), "{}", err.log);
 }

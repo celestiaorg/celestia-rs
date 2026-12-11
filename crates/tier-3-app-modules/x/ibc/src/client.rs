@@ -229,8 +229,9 @@ pub fn parse_chain_id(chain_id: &str) -> Result<u64> {
     if !(rev_ok && head_ok) {
         return Ok(0);
     }
+    // Go panics here (`ErrPanic` once baseapp recovers it).
     rev.parse::<u64>().map_err(|_| {
-        sdk::error::sdk::logic(format!(
+        sdk::error::go_panic(format!(
             "regex allowed non-number value as last split element for chainID: {chain_id}"
         ))
     })
@@ -1125,6 +1126,18 @@ mod tests {
         assert!(parse_chain_id("c-99999999999999999999999").is_err());
     }
 
+    /// Go `ParseChainID` panics when the revision overflows `uint64`
+    /// (`ErrPanic`, code 111222), not a registered error.
+    #[test]
+    fn chain_id_revision_overflow_is_go_panic() {
+        let e = sdk::error::recover(|| parse_chain_id("a-99999999999999999999")).unwrap_err();
+        assert!(e.is_panic(), "{e:?}");
+        assert_eq!(
+            e.log,
+            "regex allowed non-number value as last split element for chainID: a-99999999999999999999"
+        );
+    }
+
     #[test]
     fn params() {
         let p = Params {
@@ -1218,7 +1231,6 @@ mod tests {
             run(LOCALHOST_SENTINEL_PROOF, Some(b"v"))
                 .starts_with("value not found for path {[ibc connections/connection-0]}: ")
         );
-        drop(run);
         ctx.set(crate::STORE_KEY, b"connections/connection-0", b"w")
             .unwrap();
         let mut run = |value: Option<&[u8]>| {

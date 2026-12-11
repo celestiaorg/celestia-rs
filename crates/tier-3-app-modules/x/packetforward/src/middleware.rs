@@ -370,13 +370,15 @@ fn move_funds_to_user_recoverable_account(
     relay::sub_escrow(ctx, &token)
 }
 
-/// `WriteAcknowledgementForForwardedPacket`.
+/// `WriteAcknowledgementForForwardedPacket`. `nil_result`: `ack` was
+/// decoded from a `null` `result` (written back as `null`).
 fn write_ack_for_forwarded_packet(
     ctx: &mut Context<'_>,
     p: &Packet,
     data: &PacketData,
     ifp: &InFlightPacket,
     ack: &AckResponse,
+    nil_result: bool,
 ) -> Result<()> {
     let (_, cap) =
         x_ibc::channel::lookup_module_by_channel(ctx, &ifp.refund_port_id, &ifp.refund_channel_id)
@@ -392,7 +394,7 @@ fn write_ack_for_forwarded_packet(
             ack = AckResponse::Result(
                 format!("packet forward failed after point of no return: {err}").into_bytes(),
             );
-            return write_refund_ack(ctx, &cap, ifp, &ack);
+            return write_refund_ack(ctx, &cap, ifp, &ack, false);
         }
         let mut full = data.denom.clone();
         if data.denom.starts_with("ibc/") {
@@ -465,7 +467,7 @@ fn write_ack_for_forwarded_packet(
             relay::add_escrow(ctx, &token)?;
         }
     }
-    write_refund_ack(ctx, &cap, ifp, &ack)
+    write_refund_ack(ctx, &cap, ifp, &ack, nil_result)
 }
 
 /// celestia-app v12 `pfmICS4Wrapper`: a PFM error acknowledgement of a
@@ -480,13 +482,16 @@ fn fixed_forwarded_ack(ctx: &mut Context<'_>, ack: &AckResponse) -> Option<AckRe
     }
 }
 
-/// `ics4Wrapper.WriteAcknowledgement` on the reconstructed inbound packet.
+/// `ics4Wrapper.WriteAcknowledgement` on the reconstructed inbound packet:
+/// it writes `ack.Acknowledgement()`, so a nil `result` (`nil_result`)
+/// stays `{"result":null}`.
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn write_refund_ack(
     ctx: &mut Context<'_>,
     cap: &Capability,
     ifp: &InFlightPacket,
     ack: &AckResponse,
+    nil_result: bool,
 ) -> Result<()> {
     let timeout_height = x_ibc::height::parse(&ifp.packet_timeout_height)
         .map_err(|e| sdk::error::go_panic(format!("MustParseHeight: {}", e.log)))?;
@@ -502,7 +507,8 @@ fn write_refund_ack(
         timeout_height: Some(timeout_height),
         timeout_timestamp: ifp.packet_timeout_timestamp,
     };
-    x_ibc::channel::write_acknowledgement(ctx, cap, &packet, &gostr::to_go_bytes(&ack.marshal()))
+    let bz = x_ibc::channel::marshal_acknowledgement_go(ack, nil_result && fixed.is_none());
+    x_ibc::channel::write_acknowledgement(ctx, cap, &packet, &bz)
 }
 
 /// `TimeoutShouldRetry`: `None` when the packet was not forwarded; the
@@ -775,15 +781,16 @@ impl<A: IbcModule> IbcModule for PacketForwardMiddleware<A> {
                 .app
                 .on_acknowledgement_packet(ctx, p, acknowledgement, relayer);
         };
-        let ack = x_ibc::channel::decode_acknowledgement(acknowledgement).map_err(|e| {
-            sdk::error::sdk::unknown_request(format!(
-                "cannot unmarshal ICS-20 transfer packet acknowledgement: {e}"
-            ))
-        })?;
+        let (ack, nil_result) = x_ibc::channel::decode_acknowledgement_go(acknowledgement)
+            .map_err(|e| {
+                sdk::error::sdk::unknown_request(format!(
+                    "cannot unmarshal ICS-20 transfer packet acknowledgement: {e}"
+                ))
+            })?;
         if let Some(ifp) =
             get_and_clear_in_flight_packet(ctx, &p.source_channel, &p.source_port, p.sequence)?
         {
-            return write_ack_for_forwarded_packet(ctx, p, &data, &ifp, &ack);
+            return write_ack_for_forwarded_packet(ctx, p, &data, &ifp, &ack, nil_result);
         }
         self.app
             .on_acknowledgement_packet(ctx, p, acknowledgement, relayer)
@@ -808,7 +815,7 @@ impl<A: IbcModule> IbcModule for PacketForwardMiddleware<A> {
                 &e,
             );
             let ack = AckResponse::Error(pfm_error_text(ctx, &e));
-            return write_ack_for_forwarded_packet(ctx, p, &data, &ifp, &ack);
+            return write_ack_for_forwarded_packet(ctx, p, &data, &ifp, &ack, false);
         }
         self.app.on_timeout_packet(ctx, p, relayer)?;
         retry_timeout(ctx, &p.source_channel, &p.source_port, &data, ifp)
