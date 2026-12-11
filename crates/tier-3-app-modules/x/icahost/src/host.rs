@@ -1189,7 +1189,7 @@ mod tests {
             signer: "celestia1signer".into(),
             requests: vec![QueryRequest {
                 path: "/ibc.core.client.v1.Query/UpgradedConsensusState".into(),
-                data: Vec::new().into(),
+                data: Vec::new(),
             }],
         };
         let mut routed = false;
