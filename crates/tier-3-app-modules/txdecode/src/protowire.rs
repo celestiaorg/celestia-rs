@@ -37,6 +37,7 @@ pub const ERR_RECURSION_DEPTH: isize = -6;
 pub const DEFAULT_RECURSION_LIMIT: i32 = 10_000;
 
 /// `protowire.ParseError` messages.
+#[must_use]
 pub fn parse_error(n: isize) -> &'static str {
     match n {
         // `io.ErrUnexpectedEOF`; the others are protobuf-go's
@@ -52,6 +53,7 @@ pub fn parse_error(n: isize) -> &'static str {
 }
 
 /// `ConsumeVarint`: at most 10 bytes, the 10th must be `< 2`.
+#[must_use]
 pub fn consume_varint(b: &[u8]) -> (u64, isize) {
     let mut v: u64 = 0;
     for i in 0..10 {
@@ -74,6 +76,7 @@ pub fn consume_varint(b: &[u8]) -> (u64, isize) {
 }
 
 /// `DecodeTag`: field number `-1` if it overflows int32.
+#[must_use]
 pub fn decode_tag(x: u64) -> (i64, WireType) {
     if x >> 3 > i32::MAX as u64 {
         return (-1, 0);
@@ -82,6 +85,7 @@ pub fn decode_tag(x: u64) -> (i64, WireType) {
 }
 
 /// `ConsumeTag`.
+#[must_use]
 pub fn consume_tag(b: &[u8]) -> (i64, WireType, isize) {
     let (v, n) = consume_varint(b);
     if n < 0 {
@@ -95,6 +99,7 @@ pub fn consume_tag(b: &[u8]) -> (i64, WireType, isize) {
 }
 
 /// `ConsumeBytes`: the total length of a length-prefixed value.
+#[must_use]
 pub fn consume_bytes(b: &[u8]) -> (&[u8], isize) {
     let (m, n) = consume_varint(b);
     if n < 0 {
@@ -109,6 +114,7 @@ pub fn consume_bytes(b: &[u8]) -> (&[u8], isize) {
 }
 
 /// `ConsumeFieldValue`.
+#[must_use]
 pub fn consume_field_value(num: i64, typ: WireType, b: &[u8]) -> isize {
     consume_field_value_d(num, typ, b, DEFAULT_RECURSION_LIMIT)
 }
@@ -161,6 +167,7 @@ fn consume_field_value_d(num: i64, typ: WireType, mut b: &[u8], depth: i32) -> i
 }
 
 /// `ConsumeField`: tag plus value.
+#[must_use]
 pub fn consume_field(b: &[u8]) -> (i64, WireType, isize) {
     let (num, typ, n) = consume_tag(b);
     if n < 0 {
@@ -174,6 +181,7 @@ pub fn consume_field(b: &[u8]) -> (i64, WireType, isize) {
 }
 
 /// `SizeVarint`.
+#[must_use]
 pub fn size_varint(v: u64) -> usize {
     let bits = 64 - (v | 1).leading_zeros() as usize;
     bits.div_ceil(7)

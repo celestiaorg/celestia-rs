@@ -329,8 +329,9 @@ func main() {
 	if debug.SetMemoryLimit(-1) == 1<<63-1 {
 		debug.SetMemoryLimit(1500 << 20)
 	}
-	// Even an in-memory app reads upgrade metadata from NodeHome. Isolate
-	// each oracle from the operator's home and from other oracle processes.
+	// v11.0.0 no longer reads upgrade metadata from NodeHome at startup, but
+	// keep each oracle isolated from the operator's home and from other
+	// oracle processes, as the v10 oracle is.
 	oracleHome, err := os.MkdirTemp(os.Getenv("FUZZ_ORACLE_TMPDIR"), "celestia-fuzzoracle-")
 	if err != nil {
 		panic(err)

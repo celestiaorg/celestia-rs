@@ -30,7 +30,7 @@ pub fn repo_root() -> PathBuf {
 }
 
 /// The oracle binary for `app_version`: `$FUZZ_ORACLE_V9` /
-/// `$FUZZ_ORACLE_V10` / `$FUZZ_ORACLE_PFM_FORK` if set, else
+/// `$FUZZ_ORACLE_V10` / `$FUZZ_ORACLE_V11` / `$FUZZ_ORACLE_PFM_FORK` if set, else
 /// `target/fuzzoracle/fuzzoracle-<name>`, built with `go build` when missing
 /// (needs Go and the module cache / proxy; `GOPATH` and `GOTOOLCHAIN` are
 /// taken from the environment).
@@ -64,7 +64,8 @@ pub fn oracle_binary(app_version: u64) -> anyhow::Result<PathBuf> {
 pub fn oracle_source(app_version: u64) -> (&'static str, &'static str) {
     match app_version {
         0..10 => ("v9", "conformance/fuzzoracle/v9"),
-        10..12 => ("v10", "conformance/fuzzoracle/v10"),
+        10 => ("v10", "conformance/fuzzoracle/v10"),
+        11 => ("v11", "conformance/fuzzoracle/v11"),
         _ => ("pfm-fork", "conformance/pfm-fork/cmd/fuzzoracle"),
     }
 }
@@ -77,7 +78,7 @@ pub const RESTART_EVERY: u64 = 50_000;
 pub const TOO_LARGE: &str = "oracle: input too large";
 
 impl Oracle {
-    /// Starts the oracle for `app_version` (9, 10 or 12).
+    /// Starts the oracle for `app_version` (9, 10, 11 or 12).
     pub fn start(app_version: u64) -> anyhow::Result<Self> {
         let bin = oracle_binary(app_version)?;
         let scratch = tempfile::tempdir().context("creating oracle scratch directory")?;
