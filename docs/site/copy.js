@@ -237,3 +237,47 @@ for (const block of document.querySelectorAll(".terminal")) {
   });
   block.prepend(b);
 }
+
+// Recommended releases: the tag each network's release channel runs now, read
+// from the release-channels branch. Without JavaScript, or if the fetch fails,
+// the static links stay.
+const CHANNELS_URL =
+  "https://raw.githubusercontent.com/celestiaorg/celestia-rs/release-channels/channels.json";
+const RELEASE_TAG = /^v\d+\.\d+\.\d+$/;
+
+function promotedAt(channel) {
+  const last = (channel.history || []).filter((h) => h.tag === channel.tag).pop();
+  const at = last && new Date(last.at);
+  return at && !Number.isNaN(at.getTime())
+    ? at.toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" })
+    : null;
+}
+
+async function showReleases() {
+  let state;
+  try {
+    const res = await fetch(CHANNELS_URL, { cache: "no-cache" });
+    if (!res.ok) return;
+    state = await res.json();
+  } catch {
+    return;
+  }
+  const frozen = new Set(Array.isArray(state.frozen) ? state.frozen : []);
+  for (const dd of document.querySelectorAll("[data-channel]")) {
+    const name = dd.dataset.channel;
+    const channel = state.channels && state.channels[name];
+    if (!channel || !RELEASE_TAG.test(channel.tag)) continue;
+    const a = document.createElement("a");
+    a.href = `https://github.com/celestiaorg/celestia-rs/releases/tag/${channel.tag}`;
+    a.textContent = channel.tag;
+    const notes = [];
+    const since = promotedAt(channel);
+    if (since) notes.push(`since ${since}`);
+    if (frozen.has(name)) notes.push("frozen");
+    const small = document.createElement("small");
+    small.textContent = notes.join(" · ");
+    dd.replaceChildren(a, " ", small);
+  }
+}
+
+showReleases();

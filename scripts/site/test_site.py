@@ -331,6 +331,25 @@ class HomePage(unittest.TestCase):
         checked = {a["name"]: a["value"] for a in radios if "checked" in a}
         self.assertEqual(checked, {"network": "mainnet", "role": "full", "retention": "pruned"})
 
+    def test_recommended_release_per_network(self):
+        # The quickstart shows the release each network's channel runs, read
+        # live from the release-channels branch, and works without JavaScript.
+        html = (DOCS / "index.html").read_text(encoding="utf-8")
+        self.assertIn("releases", self.page.ids)
+        self.assertIn("Recommended releases", self.text)
+        for channel in ("mainnet", "mocha"):
+            self.assertIn(f'data-channel="{channel}"', html, channel)
+        self.assertIn(GITHUB + "/releases/latest", self.page.hrefs)
+        self.assertIn(GITHUB + "/tree/release-channels", self.page.hrefs)
+        js = (DOCS / "site" / "copy.js").read_text(encoding="utf-8")
+        self.assertIn(
+            "https://raw.githubusercontent.com/celestiaorg/celestia-rs/release-channels/channels.json", js
+        )
+        # Tags come from another branch: only plain release tags reach a link.
+        self.assertIn(r"/^v\d+\.\d+\.\d+$/", js)
+        md = (DOCS / "index.md").read_text(encoding="utf-8")
+        self.assertIn(GITHUB + "/tree/release-channels", md)
+
     def test_agent_prompt_is_copied_not_shown(self):
         self.assertNotIn("prompt", self.page.ids)
         self.assertNotIn("Use existing hardware", self.text)

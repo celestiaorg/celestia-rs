@@ -247,6 +247,24 @@
         </div>
         <textarea id="prompt-fallback" aria-label="Setup prompt to copy" readonly hidden></textarea>
         <noscript><p>The manual steps below use a pruned Mainnet full node.</p></noscript>
+        <section class="releases" id="releases" aria-labelledby="releases-title">
+          <h3 id="releases-title">Recommended releases</h3>
+          <dl>
+            <div>
+              <dt>Mainnet</dt>
+              <dd data-channel="mainnet"><a href="https://github.com/celestiaorg/celestia-rs/releases/latest">Latest release</a></dd>
+            </div>
+            <div>
+              <dt>Mocha testnet</dt>
+              <dd data-channel="mocha"><a href="https://github.com/celestiaorg/celestia-rs/tree/release-channels">Release channels</a></dd>
+            </div>
+          </dl>
+          <p>A release moves to Mocha after 24 hours on a devnet and to
+            Mainnet after 24 more hours on Mocha.
+            <code>install.sh --channel</code> installs the release shown here.
+            Source: the
+            <a href="https://github.com/celestiaorg/celestia-rs/tree/release-channels">release-channels branch</a>.</p>
+        </section>
         <p class="warn" data-show="mainnet-validator" hidden>
           General Mainnet validator recommendation is pending qualification
           (<a href="https://github.com/celestiaorg/celestia-rs/blob/main/docs/adr/0008-mainnet-recommendation.md">ADR 0008</a>).
