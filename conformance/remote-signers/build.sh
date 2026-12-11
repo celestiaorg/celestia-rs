@@ -7,6 +7,7 @@
 #   tmkms-0.14.0-celestia   celestiaorg/tmkms v0.14.0-celestia, softsign
 #   horcrux                 celestiaorg/horcrux v3.3.3-celestia
 #   cosmos-kms              cosmos/kms v0.1.0
+#   celestia-kms            celestiaorg/kms v0.1.1-celestia (adds SignRawBytes)
 #   mockhsm-connector       ./mockhsm (YubiHSM 2 stand-in)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -19,6 +20,7 @@ TMKMS_STOCK=v0.15.0
 TMKMS_CELESTIA=v0.14.0-celestia
 HORCRUX=v3.3.3-celestia
 COSMOS_KMS=v0.1.0
+CELESTIA_KMS=${CELESTIA_KMS:-v0.1.1-celestia}
 
 checkout() { # <repo url> <tag> <dir>
   [ -d "$3/.git" ] || git -c advice.detachedHead=false clone -q --depth 1 --branch "$2" "$1" "$3"
@@ -46,6 +48,12 @@ if [ ! -x "$BIN/cosmos-kms" ]; then
   echo "== cosmos-kms"
   checkout https://github.com/cosmos/kms $COSMOS_KMS "$SRC/cosmos-kms"
   (cd "$SRC/cosmos-kms" && GOTOOLCHAIN=auto go build -o "$BIN/cosmos-kms" ./cmd/kms)
+fi
+
+if [ ! -x "$BIN/celestia-kms" ]; then
+  echo "== celestia-kms"
+  checkout https://github.com/celestiaorg/kms $CELESTIA_KMS "$SRC/celestia-kms"
+  (cd "$SRC/celestia-kms" && GOTOOLCHAIN=auto go build -o "$BIN/celestia-kms" ./cmd/kms)
 fi
 
 if [ ! -x "$BIN/mockhsm-connector" ]; then
