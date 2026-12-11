@@ -379,13 +379,14 @@ fn has_denom_metadata(ctx: &mut Context<'_>, denom: &str) -> Result<bool> {
 // Escrow
 // ---------------------------------------------------------------------------
 
-/// `currentTotalEscrow.Add(token)` + `SetTotalEscrowForDenom`.
+/// `currentTotalEscrow.Add(token)` + `SetTotalEscrowForDenom` (Go panics
+/// when the sum exceeds 256 bits).
 pub fn add_escrow(ctx: &mut Context<'_>, token: &Coin) -> Result<()> {
     let cur = get_total_escrow_for_denom(ctx, &token.denom)?;
     let cur = Amount::parse(&cur.amount).unwrap_or_else(|_| Amount::zero());
     let new = cur
         .checked_add(&token.amount)
-        .map_err(sdk::coins::math_err)?;
+        .map_err(sdk::coins::add_panic)?;
     set_total_escrow_for_denom(ctx, &Coin::with_amount(token.denom.clone(), new).to_proto())
 }
 
@@ -918,17 +919,18 @@ impl IbcModule for TransferModule {
         acknowledgement: &[u8],
         _relayer: &[u8],
     ) -> Result<()> {
-        let ack = x_ibc::channel::decode_acknowledgement(acknowledgement).map_err(|e| {
-            ierr::unknown_request(format!(
-                "cannot unmarshal ICS-20 transfer packet acknowledgement: {e}"
-            ))
-        })?;
+        let (ack, nil_result) = x_ibc::channel::decode_acknowledgement_go(acknowledgement)
+            .map_err(|e| {
+                ierr::unknown_request(format!(
+                    "cannot unmarshal ICS-20 transfer packet acknowledgement: {e}"
+                ))
+            })?;
         let data = PacketData::decode(&p.data).map_err(|e| {
             ierr::unknown_request(format!("cannot unmarshal ICS-20 transfer packet data: {e}"))
         })?;
-        // `ModuleCdc.MustMarshalJSON(&ack)` must reproduce the bytes.
-        let marshaled = ack.marshal();
-        let bz = gostr::to_go_bytes(&marshaled);
+        // `ModuleCdc.MustMarshalJSON(&ack)` must reproduce the bytes (a
+        // nil `result` from `{"result":null}` marshals back as `null`).
+        let bz = x_ibc::channel::marshal_acknowledgement_go(&ack, nil_result);
         if *bz != *acknowledgement {
             return Err(ierr::invalid_type(format!(
                 "acknowledgement did not marshal to expected bytes: {} \u{2260} {}",
@@ -1019,4 +1021,71 @@ fn proto_text_bytes(b: &[u8]) -> String {
 #[must_use]
 pub fn encode<M: Message>(m: &M) -> Vec<u8> {
     m.encode_to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use sdk::{ExecMode, Header, Kind, MultiStore};
+
+    fn packet() -> Packet {
+        Packet {
+            sequence: 1,
+            source_port: "transfer".into(),
+            source_channel: "channel-0".into(),
+            destination_port: "transfer".into(),
+            destination_channel: "channel-1".into(),
+            data: PacketData {
+                denom: "utia".into(),
+                amount: "1".into(),
+                sender: "celestia1lhzywt3sxla3x7mfm3kep5aycfakqcc90qt5nv".into(),
+                receiver: "r".into(),
+                memo: String::new(),
+            }
+            .get_bytes(),
+            ..Default::default()
+        }
+    }
+
+    /// `{"result":null}`: gogoproto `jsonpb` decodes a nil `Result` and
+    /// `MustMarshalJSON` writes it back as `null`, so ibc-go accepts it as
+    /// a success acknowledgement (no refund).
+    #[test]
+    fn nil_result_acknowledgement_is_a_success() {
+        let mut store = MultiStore::new();
+        let mut ctx = Context::new(&mut store, Header::default(), ExecMode::Finalize);
+        TransferModule
+            .on_acknowledgement_packet(&mut ctx, &packet(), b"{\"result\":null}", &[])
+            .unwrap();
+        let attrs: Vec<(String, String)> = ctx
+            .events
+            .events()
+            .iter()
+            .flat_map(|e| e.attributes.iter())
+            .map(|a| (a.key.clone(), a.value.clone()))
+            .collect();
+        assert!(attrs.contains(&("acknowledgement".into(), "result:\"\" ".into())));
+        assert!(attrs.contains(&("success".into(), String::new())));
+    }
+
+    /// `currentTotalEscrow.Add(token)`: `math.Int.Add` panics past 256
+    /// bits (`ErrPanic`), not `ErrInvalidCoins`.
+    #[test]
+    fn escrow_total_overflow_is_a_go_panic() {
+        let mut store = MultiStore::new();
+        store.mount(crate::STORE_KEY, Kind::Iavl).unwrap();
+        let mut ctx = Context::new(&mut store, Header::default(), ExecMode::Finalize);
+        let max = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+        set_total_escrow_for_denom(
+            &mut ctx,
+            &celestia_proto::cosmos::base::v1beta1::Coin {
+                denom: "utia".into(),
+                amount: max.into(),
+            },
+        )
+        .unwrap();
+        let err = add_escrow(&mut ctx, &Coin::new("utia", 1)).unwrap_err();
+        assert!(err.is_panic(), "{err:?}");
+    }
 }

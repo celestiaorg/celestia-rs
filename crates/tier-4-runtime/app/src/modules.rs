@@ -202,6 +202,45 @@ pub fn install_staking_hooks() {
         // celestia-app v1 only: a no-op unless the `qgb` store is mounted.
         Box::new(x_qgb::Hooks),
     ])));
+    x_staking::set_other_pubkey_info(staking_pubkey_info);
+}
+
+/// `pk.Type()` and `pk.Address()` of the registered public keys x/staking
+/// cannot decode itself (secp256r1, multisig), as x/ante decodes them.
+fn staking_pubkey_info(any: &celestia_proto::Any) -> sdk::Result<(&'static str, Vec<u8>)> {
+    use x_ante::Fail;
+    use x_ante::pubkey::PubKey;
+    let pk = PubKey::from_any(any)?;
+    let ty = match &pk {
+        PubKey::Secp256k1(_) => "secp256k1",
+        PubKey::Ed25519(_) => "ed25519",
+        PubKey::Secp256r1(_) => "secp256r1",
+        PubKey::Multisig { .. } => "PubKeyMultisigThreshold",
+    };
+    let addr = pk.address().map_err(|f| match f {
+        Fail::Err(e) | Fail::ZeroCtx(e) => e,
+        Fail::Panic(m) => sdk::error::go_panic(m),
+    })?;
+    Ok((ty, addr))
+}
+
+#[cfg(test)]
+mod staking_pubkey_tests {
+    /// secp256r1 `Address()` is `address.Hash(protoName, key)` (32 bytes).
+    #[test]
+    fn secp256r1_validator_key_type_and_address() {
+        // The P-256 generator point, compressed.
+        let key = hex::decode("036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296")
+            .unwrap();
+        let any = celestia_proto::Any {
+            type_url: "/cosmos.crypto.secp256r1.PubKey".into(),
+            value: [vec![0x0a, 33], key.clone()].concat(),
+        };
+        let (ty, addr) = super::staking_pubkey_info(&any).unwrap();
+        let mut pre = hash::sha256(b"cosmos.crypto.secp256r1.PubKey").to_vec();
+        pre.extend_from_slice(&key);
+        assert_eq!((ty, addr), ("secp256r1", hash::sha256(&pre).to_vec()));
+    }
 }
 
 /// Runs one module's `PreBlock`; returns whether consensus params may have

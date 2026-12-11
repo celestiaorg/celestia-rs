@@ -26,7 +26,10 @@ pub fn verify_address_format(bz: &[u8]) -> Result<(), SdkError> {
         return Err(sdk::unknown_address("addresses cannot be empty"));
     }
     if bz.len() > 255 {
-        return Err(sdk::unknown_address("address max length is 255"));
+        return Err(sdk::unknown_address(format!(
+            "address max length is 255, got {}",
+            bz.len()
+        )));
     }
     Ok(())
 }
@@ -171,6 +174,17 @@ pub fn module_address(name: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// gov stores a failed proposal's error text (`FailedReason`), so the
+    /// log of a message a passed proposal runs is state.
+    #[test]
+    fn over_long_address_error_names_the_length() {
+        let err = verify_address_format(&[1u8; 300]).unwrap_err();
+        assert_eq!(
+            err.log,
+            "address max length is 255, got 300: unknown address"
+        );
+    }
 
     #[test]
     fn module_address_gov() {

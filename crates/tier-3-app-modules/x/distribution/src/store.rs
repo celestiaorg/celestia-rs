@@ -179,16 +179,16 @@ impl Params {
     pub fn encode(&self) -> Vec<u8> {
         pb::Params {
             community_tax: dec_str(&self.community_tax),
+            // gogoproto writes non-nullable custom fields even when nil, and
+            // `LegacyDec.MarshalTo` writes a nil decimal as "0".
             base_proposer_reward: self
                 .base_proposer_reward
                 .as_ref()
-                .map(dec_str)
-                .unwrap_or_default(),
+                .map_or_else(|| dec_str(&LegacyDec::zero()), dec_str),
             bonus_proposer_reward: self
                 .bonus_proposer_reward
                 .as_ref()
-                .map(dec_str)
-                .unwrap_or_default(),
+                .map_or_else(|| dec_str(&LegacyDec::zero()), dec_str),
             withdraw_addr_enabled: self.withdraw_addr_enabled,
         }
         .encode_to_vec()
@@ -240,6 +240,26 @@ mod params_tests {
         );
         wire.community_tax = "0".into();
         params.validate_basic_wire(&wire).unwrap();
+    }
+
+    /// A `MsgUpdateParams` that leaves out the deprecated proposer rewards
+    /// decodes them as nil `LegacyDec`s. gogoproto still writes every
+    /// non-nullable custom field, and `LegacyDec.MarshalTo` writes nil as
+    /// `"0"`, so the stored params carry `12 01 30` and `1a 01 30`.
+    #[test]
+    fn nil_proposer_rewards_are_stored_as_zero_like_gogoproto() {
+        let params = Params {
+            community_tax: LegacyDec::zero(),
+            base_proposer_reward: None,
+            bonus_proposer_reward: None,
+            withdraw_addr_enabled: true,
+        };
+        assert_eq!(
+            params.encode(),
+            [
+                0x0a, 0x01, b'0', 0x12, 0x01, b'0', 0x1a, 0x01, b'0', 0x20, 0x01
+            ]
+        );
     }
 }
 

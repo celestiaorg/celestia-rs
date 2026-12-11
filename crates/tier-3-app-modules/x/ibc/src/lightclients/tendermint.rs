@@ -1095,9 +1095,13 @@ pub fn verify_membership(
         Some(v) => {
             crate::commitment::verify_membership(&merkle_proof, &cs.proof_specs, &root, path, v)
         }
-        None => {
-            crate::commitment::verify_non_membership(&merkle_proof, &cs.proof_specs, &root, path)
-        }
+        None => crate::commitment::verify_non_membership(
+            &merkle_proof,
+            &cs.proof_specs,
+            &root,
+            path,
+            proof,
+        ),
     }
 }
 
