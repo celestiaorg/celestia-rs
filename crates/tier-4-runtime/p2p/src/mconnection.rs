@@ -191,8 +191,10 @@ struct Shared {
 impl Shared {
     fn stop_with(&self, mode: Quit, state: ConnState) {
         if self.running.swap(false, Ordering::SeqCst) {
-            self.quit.send_replace(mode);
+            // State first: the send routine wakes on `quit` and reads
+            // `state` to choose between a FIN and a reset.
             self.state.send_replace(state);
+            self.quit.send_replace(mode);
         }
     }
 
@@ -1223,6 +1225,19 @@ mod tests {
         let (conn, log, _peer) = start_logged(cfg());
         conn.flush_stop();
         assert_eq!(log.wait().await, vec!["shutdown"]);
+    }
+
+    /// A read-side failure resets the socket too. It reaches the send
+    /// routine only through `stop_with`, which must publish `Errored`
+    /// before it wakes that routine.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn read_error_aborts_writer() {
+        for _ in 0..500 {
+            let (conn, log, peer) = start_logged(cfg());
+            drop(peer);
+            assert!(matches!(conn.closed().await, ConnState::Errored(_)));
+            assert_eq!(log.wait().await, vec!["abort"]);
+        }
     }
 
     #[tokio::test(start_paused = true)]
