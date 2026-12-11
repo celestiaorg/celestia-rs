@@ -36,6 +36,8 @@
 #        [SOAK_DIR=dir] [SOAK_PROFILE=chaos|memory] [SOAK_MEM_SAMPLE=30]
 #        [SOAK_RS_N<i>=path] [SOAK_ENV_N<i>="K=V;K2=V2"] conformance/devnet/soak.sh
 #        [SOAK_PROVIDER_APIS=1] [SOAK_MAINNET_OBSERVATION=/path/to/observe-mainnet.json]
+# Rust nodes log with $RUST_LOG (default info,propagation=debug,consensus=debug;
+# SOAK_ENV_N<i> overrides it per node).
 # Provider mode exercises all six native transports and requires fresh oracle
 # provenance. See soak/README.md for coverage limits and reproducible commands.
 #
