@@ -77,8 +77,9 @@ fn proof_ops_encode_as_cometbft_protobuf() {
         key: b"k".to_vec(),
         data: b"proof".to_vec(),
     };
-    let decoded = tendermint_proto::v0_38::crypto::ProofOp::decode(op.encode_to_vec().as_slice())
-        .expect("decode proof op");
+    let decoded =
+        celestia_core_proto::tendermint::crypto::ProofOp::decode(op.encode_to_vec().as_slice())
+            .expect("decode proof op");
     assert_eq!(decoded.r#type, PROOF_OP_IAVL_COMMITMENT);
     assert_eq!(decoded.key, b"k");
     assert_eq!(decoded.data, b"proof");
@@ -86,8 +87,9 @@ fn proof_ops_encode_as_cometbft_protobuf() {
     let ops = ProofOps {
         ops: vec![op.clone()],
     };
-    let decoded = tendermint_proto::v0_38::crypto::ProofOps::decode(ops.encode_to_vec().as_slice())
-        .expect("decode proof ops");
+    let decoded =
+        celestia_core_proto::tendermint::crypto::ProofOps::decode(ops.encode_to_vec().as_slice())
+            .expect("decode proof ops");
     assert_eq!(decoded.ops.len(), 1);
     assert_eq!(decoded.ops[0].r#type, op.field_type);
 }

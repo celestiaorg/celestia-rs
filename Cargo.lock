@@ -15,19 +15,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "abci-types"
-version = "0.0.1"
-dependencies = [
- "encoding",
- "hex",
- "prost 0.13.5",
- "serde",
- "serde_json",
- "tendermint-proto 0.40.4",
- "tendermint-types",
-]
-
-[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1140,7 +1127,7 @@ dependencies = [
  "rustls-pki-types",
  "send_wrapper 0.6.0",
  "sha2 0.10.9",
- "tendermint-proto 0.41.0",
+ "tendermint-proto",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -1178,7 +1165,7 @@ dependencies = [
  "serde",
  "signature 3.0.0",
  "tendermint",
- "tendermint-proto 0.41.0",
+ "tendermint-proto",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -1226,7 +1213,7 @@ dependencies = [
  "protox 0.9.1",
  "serde",
  "subtle-encoding",
- "tendermint-proto 0.41.0",
+ "tendermint-proto",
  "tonic 0.14.9",
  "tonic-prost",
  "tonic-prost-build",
@@ -1355,7 +1342,7 @@ dependencies = [
  "serde_repr",
  "sha2 0.10.9",
  "tendermint",
- "tendermint-proto 0.41.0",
+ "tendermint-proto",
  "thiserror 2.0.21",
  "time",
 ]
@@ -1664,30 +1651,6 @@ name = "core_detect"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
-
-[[package]]
-name = "cosmos-sdk-proto"
-version = "0.26.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "462e1f6a8e005acc8835d32d60cbd7973ed65ea2a8d8473830e675f050956427"
-dependencies = [
- "prost 0.13.5",
- "tendermint-proto 0.40.4",
-]
-
-[[package]]
-name = "cosmos-types"
-version = "0.0.1"
-dependencies = [
- "cosmos-sdk-proto",
- "crypto",
- "encoding",
- "hash",
- "hex",
- "prost 0.13.5",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "cpubits"
@@ -3345,6 +3308,7 @@ dependencies = [
 name = "ics23-proofs"
 version = "0.0.1"
 dependencies = [
+ "celestia-core-proto",
  "hex",
  "iavl",
  "ics23",
@@ -3352,7 +3316,6 @@ dependencies = [
  "prost 0.13.5",
  "serde",
  "serde_json",
- "tendermint-proto 0.40.4",
 ]
 
 [[package]]
@@ -7351,24 +7314,9 @@ dependencies = [
  "signature 3.0.0",
  "subtle",
  "subtle-encoding",
- "tendermint-proto 0.41.0",
+ "tendermint-proto",
  "time",
  "zeroize",
-]
-
-[[package]]
-name = "tendermint-proto"
-version = "0.40.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2c40e13d39ca19082d8a7ed22de7595979350319833698f8b1080f29620a094"
-dependencies = [
- "bytes",
- "flex-error",
- "prost 0.13.5",
- "serde",
- "serde_bytes",
- "subtle-encoding",
- "time",
 ]
 
 [[package]]
@@ -7383,24 +7331,6 @@ dependencies = [
  "serde",
  "serde_bytes",
  "subtle-encoding",
- "time",
-]
-
-[[package]]
-name = "tendermint-types"
-version = "0.0.1"
-dependencies = [
- "crypto",
- "ctypes",
- "encoding",
- "hash",
- "hex",
- "merkle",
- "proptest",
- "prost 0.13.5",
- "serde",
- "serde_json",
- "tendermint-proto 0.40.4",
  "time",
 ]
 
