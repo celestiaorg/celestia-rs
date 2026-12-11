@@ -12,7 +12,7 @@ pub struct RpcStatus {
     pub message: String,
     /// Details.
     #[prost(message, repeated, tag = "3")]
-    pub details: Vec<pbjson_types::Any>,
+    pub details: Vec<protobuf_wkt::Any>,
 }
 
 /// `google.rpc.RetryInfo`.
@@ -20,7 +20,7 @@ pub struct RpcStatus {
 pub struct RetryInfo {
     /// How long the client should wait before retrying.
     #[prost(message, optional, tag = "1")]
-    pub retry_delay: Option<pbjson_types::Duration>,
+    pub retry_delay: Option<protobuf_wkt::Duration>,
 }
 
 /// Type URL of [`RetryInfo`] in an `Any`.

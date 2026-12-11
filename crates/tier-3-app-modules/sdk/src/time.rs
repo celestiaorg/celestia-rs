@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use pbjson_types::{Duration, Timestamp};
+use protobuf_wkt::{Duration, Timestamp};
 
 /// Go `sdk.SortableTimeFormat`.
 pub const SORTABLE_TIME_FORMAT: &str = "2006-01-02T15:04:05.000000000";

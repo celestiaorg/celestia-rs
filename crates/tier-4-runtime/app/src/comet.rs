@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use celestia_proto::celestia_core_proto::tendermint::{types as tpb, version as vpb};
-use pbjson_types::Timestamp;
+use protobuf_wkt::Timestamp;
 use serde_json::{Map, Value, json};
 
 static RPC_ADDRESS: RwLock<Option<String>> = RwLock::new(None);

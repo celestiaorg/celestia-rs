@@ -397,7 +397,7 @@ fn run(data: &[u8]) {
         blob_size: fixture.upload_size,
         blob_version: 0,
         commitment: fixture.commitment.to_vec(),
-        creation_timestamp: Some(pbjson_types::Timestamp {
+        creation_timestamp: Some(protobuf_wkt::Timestamp {
             seconds: now.as_secs() as i64,
             nanos: 0,
         }),

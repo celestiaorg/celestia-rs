@@ -3,8 +3,8 @@
 
 use celestia_proto::cosmos::base::v1beta1::Coin;
 use celestia_proto::cosmos::gov::v1::{Params, Proposal, ProposalStatus};
-use pbjson_types::Duration;
 use prost::Message as _;
+use protobuf_wkt::Duration;
 use sdk::{Context, Result};
 
 /// `DefaultConstitution` set by the 4 to 5 step when none is stored.

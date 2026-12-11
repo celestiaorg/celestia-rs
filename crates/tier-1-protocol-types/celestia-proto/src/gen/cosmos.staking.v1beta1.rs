@@ -124,7 +124,7 @@ pub struct Commission {
     #[prost(message, optional, tag = "1")]
     pub commission_rates: ::core::option::Option<CommissionRates>,
     #[prost(message, optional, tag = "2")]
-    pub update_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub update_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
 }
 impl ::prost::Name for Commission {
     const NAME: &'static str = "Commission";
@@ -178,7 +178,7 @@ pub struct Validator {
     #[prost(int64, tag = "8")]
     pub unbonding_height: i64,
     #[prost(message, optional, tag = "9")]
-    pub unbonding_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub unbonding_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(message, optional, tag = "10")]
     pub commission: ::core::option::Option<Commission>,
     #[prost(string, tag = "11")]
@@ -322,7 +322,7 @@ pub struct UnbondingDelegationEntry {
     #[prost(int64, tag = "1")]
     pub creation_height: i64,
     #[prost(message, optional, tag = "2")]
-    pub completion_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub completion_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(string, tag = "3")]
     pub initial_balance: ::prost::alloc::string::String,
     #[prost(string, tag = "4")]
@@ -347,7 +347,7 @@ pub struct RedelegationEntry {
     #[prost(int64, tag = "1")]
     pub creation_height: i64,
     #[prost(message, optional, tag = "2")]
-    pub completion_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub completion_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(string, tag = "3")]
     pub initial_balance: ::prost::alloc::string::String,
     #[prost(string, tag = "4")]
@@ -391,7 +391,7 @@ impl ::prost::Name for Redelegation {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Params {
     #[prost(message, optional, tag = "1")]
-    pub unbonding_time: ::core::option::Option<::pbjson_types::Duration>,
+    pub unbonding_time: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(uint32, tag = "2")]
     pub max_validators: u32,
     #[prost(uint32, tag = "3")]
@@ -1213,7 +1213,7 @@ impl ::prost::Name for MsgBeginRedelegate {
 #[derive(Clone, Copy, PartialEq, ::prost::Message)]
 pub struct MsgBeginRedelegateResponse {
     #[prost(message, optional, tag = "1")]
-    pub completion_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub completion_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
 }
 impl ::prost::Name for MsgBeginRedelegateResponse {
     const NAME: &'static str = "MsgBeginRedelegateResponse";
@@ -1247,7 +1247,7 @@ impl ::prost::Name for MsgUndelegate {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct MsgUndelegateResponse {
     #[prost(message, optional, tag = "1")]
-    pub completion_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub completion_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(message, optional, tag = "2")]
     pub amount: ::core::option::Option<super::super::base::v1beta1::Coin>,
 }

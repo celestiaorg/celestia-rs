@@ -130,7 +130,7 @@ fn validate_create_validator(
     if rates == staking::CommissionRates::default() {
         return Err(errs::invalid_request("empty commission"));
     }
-    let commission = x_staking::msgs::commission_rates(&rates, pbjson_types::Timestamp::default())?;
+    let commission = x_staking::msgs::commission_rates(&rates, protobuf_wkt::Timestamp::default())?;
     // A nil `MinSelfDelegation` panics in `IsPositive`.
     if m.min_self_delegation.is_empty() {
         return Err(x_staking::msgs::nil_deref());
@@ -719,7 +719,7 @@ fn server_acc(s: &str) -> Result<Vec<u8>> {
 }
 
 /// Go `time.Format(time.RFC3339)` of a UTC time.
-fn rfc3339(t: &pbjson_types::Timestamp) -> String {
+fn rfc3339(t: &protobuf_wkt::Timestamp) -> String {
     sdk::time::format_rfc3339(t)
 }
 

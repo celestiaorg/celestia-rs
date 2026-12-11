@@ -19,7 +19,7 @@ fn header(height: i64) -> Header {
     Header {
         chain_id: "test".into(),
         height,
-        time: pbjson_types::Timestamp {
+        time: protobuf_wkt::Timestamp {
             seconds: 1_000_000 + height,
             nanos: 0,
         },

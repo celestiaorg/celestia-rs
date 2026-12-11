@@ -153,7 +153,7 @@ fn handle_equivocation(ctx: &mut Context<'_>, e: &Equivocation, cons: &[u8]) -> 
     x_slashing::jail_until(
         ctx,
         cons,
-        &pbjson_types::Timestamp {
+        &protobuf_wkt::Timestamp {
             seconds: x_evidence::DOUBLE_SIGN_JAIL_END_UNIX,
             nanos: 0,
         },

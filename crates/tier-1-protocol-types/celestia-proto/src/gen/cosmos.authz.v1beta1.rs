@@ -19,7 +19,7 @@ pub struct Grant {
     #[prost(message, optional, tag = "1")]
     pub authorization: ::core::option::Option<crate::any::Any>,
     #[prost(message, optional, tag = "2")]
-    pub expiration: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub expiration: ::core::option::Option<::protobuf_wkt::Timestamp>,
 }
 impl ::prost::Name for Grant {
     const NAME: &'static str = "Grant";
@@ -40,7 +40,7 @@ pub struct GrantAuthorization {
     #[prost(message, optional, tag = "3")]
     pub authorization: ::core::option::Option<crate::any::Any>,
     #[prost(message, optional, tag = "4")]
-    pub expiration: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub expiration: ::core::option::Option<::protobuf_wkt::Timestamp>,
 }
 impl ::prost::Name for GrantAuthorization {
     const NAME: &'static str = "GrantAuthorization";

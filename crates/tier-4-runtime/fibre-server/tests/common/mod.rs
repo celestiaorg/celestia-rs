@@ -143,9 +143,9 @@ pub fn namespace() -> Vec<u8> {
     ns
 }
 
-pub fn timestamp(t: SystemTime) -> pbjson_types::Timestamp {
+pub fn timestamp(t: SystemTime) -> protobuf_wkt::Timestamp {
     let d = t.duration_since(UNIX_EPOCH).unwrap();
-    pbjson_types::Timestamp {
+    protobuf_wkt::Timestamp {
         seconds: i64::try_from(d.as_secs()).unwrap(),
         nanos: i32::try_from(d.subsec_nanos()).unwrap(),
     }

@@ -241,11 +241,11 @@ mod tests {
                 denom: "utia".into(),
                 amount: "1000000".into(),
             }),
-            requested_at: Some(pbjson_types::Timestamp {
+            requested_at: Some(protobuf_wkt::Timestamp {
                 seconds: 1_791_969_985,
                 nanos: 444_152_280,
             }),
-            available_at: Some(pbjson_types::Timestamp {
+            available_at: Some(protobuf_wkt::Timestamp {
                 seconds: 1_791_970_045,
                 nanos: 0,
             }),

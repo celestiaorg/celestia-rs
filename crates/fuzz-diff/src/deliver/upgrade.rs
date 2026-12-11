@@ -572,7 +572,7 @@ impl Upgrade {
                         allow_list: Vec::new(),
                     },
                 )),
-                expiration: Some(pbjson_types::Timestamp {
+                expiration: Some(protobuf_wkt::Timestamp {
                     seconds: 1_900_000_000,
                     nanos: 0,
                 }),
@@ -589,7 +589,7 @@ impl Upgrade {
             0 => Any::pack(&basic),
             1 => Any::pack(&feegrant::PeriodicAllowance {
                 basic: Some(basic),
-                period: Some(pbjson_types::Duration {
+                period: Some(protobuf_wkt::Duration {
                     seconds: 30,
                     nanos: 0,
                 }),

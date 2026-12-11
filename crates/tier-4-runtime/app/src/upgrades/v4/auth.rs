@@ -18,7 +18,7 @@ pub fn migrate_auth(ctx: &mut Context<'_>) -> Result<()> {
     let Some(raw) = ctx.get(x_auth::STORE_KEY, LEGACY_GLOBAL_ACCOUNT_NUMBER)? else {
         return Ok(());
     };
-    let n = pbjson_types::UInt64Value::decode(raw.as_slice())
+    let n = protobuf_wkt::UInt64Value::decode(raw.as_slice())
         .map_err(|e| sdk::error::internal(e.to_string()))?
         .value;
     ctx.set(

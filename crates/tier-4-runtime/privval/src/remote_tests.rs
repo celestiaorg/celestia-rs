@@ -140,7 +140,7 @@ fn prevote(height: i64) -> types::Vote {
         r#type: ctypes::vote::PREVOTE_TYPE,
         height,
         round: 0,
-        timestamp: Some(pbjson_types::Timestamp {
+        timestamp: Some(protobuf_wkt::Timestamp {
             seconds: 1_700_000_000,
             nanos: 0,
         }),
@@ -595,7 +595,7 @@ fn proposal(height: i64, block: u8) -> types::Proposal {
         round: 0,
         pol_round: -1,
         block_id: Some(block_id(block)),
-        timestamp: Some(pbjson_types::Timestamp {
+        timestamp: Some(protobuf_wkt::Timestamp {
             seconds: 1_700_000_000,
             nanos: 0,
         }),
@@ -733,7 +733,7 @@ fn wrong_vote_responses_are_refused_and_leave_the_vote_unsigned() {
                 ..sign_with(&mut signer, asked)
             }),
             9 => Some(types::Vote {
-                timestamp: Some(pbjson_types::Timestamp {
+                timestamp: Some(protobuf_wkt::Timestamp {
                     seconds: i64::MAX,
                     nanos: 0,
                 }),
@@ -830,7 +830,7 @@ fn wrong_proposal_responses_are_refused_and_leave_the_proposal_unsigned() {
                 },
             )),
             7 => Some(types::Proposal {
-                timestamp: Some(pbjson_types::Timestamp {
+                timestamp: Some(protobuf_wkt::Timestamp {
                     seconds: i64::MAX,
                     nanos: 0,
                 }),

@@ -11,8 +11,8 @@
 
 use celestia_proto::celestia::mint::v1::{GenesisState, GenesisTime, Minter as PbMinter};
 use math::{Int, LegacyDec};
-use pbjson_types::Timestamp;
 use prost::Message;
+use protobuf_wkt::Timestamp;
 use sdk::address::undefined;
 use sdk::coins::{Coin, Coins};
 use sdk::error::sdk as sdkerr;

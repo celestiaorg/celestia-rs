@@ -125,7 +125,7 @@ impl From<sdk::SdkError> for Failure {
 
 /// `uint64(t.UnixNano())` (Go's conversions wrap).
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn go_unix_nano_u64(t: &pbjson_types::Timestamp) -> u64 {
+fn go_unix_nano_u64(t: &protobuf_wkt::Timestamp) -> u64 {
     sdk::time::to_nanos(t) as i64 as u64
 }
 

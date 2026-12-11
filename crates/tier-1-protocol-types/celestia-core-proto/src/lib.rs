@@ -62,7 +62,7 @@ mod tests {
     #[test]
     fn repeated_timestamp_takes_the_last_occurrence() {
         use super::tendermint::types::Vote;
-        let ts = |seconds, nanos| pbjson_types::Timestamp { seconds, nanos };
+        let ts = |seconds, nanos| protobuf_wkt::Timestamp { seconds, nanos };
         let mut bz = Vote {
             height: 3,
             timestamp: Some(ts(7, 9)),

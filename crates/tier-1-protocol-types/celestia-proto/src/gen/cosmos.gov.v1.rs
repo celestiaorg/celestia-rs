@@ -46,15 +46,15 @@ pub struct Proposal {
     #[prost(message, optional, tag = "4")]
     pub final_tally_result: ::core::option::Option<TallyResult>,
     #[prost(message, optional, tag = "5")]
-    pub submit_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub submit_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(message, optional, tag = "6")]
-    pub deposit_end_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub deposit_end_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(message, repeated, tag = "7")]
     pub total_deposit: ::prost::alloc::vec::Vec<super::super::base::v1beta1::Coin>,
     #[prost(message, optional, tag = "8")]
-    pub voting_start_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub voting_start_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(message, optional, tag = "9")]
-    pub voting_end_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub voting_end_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(string, tag = "10")]
     pub metadata: ::prost::alloc::string::String,
     #[prost(string, tag = "11")]
@@ -125,7 +125,7 @@ pub struct DepositParams {
     #[prost(message, repeated, tag = "1")]
     pub min_deposit: ::prost::alloc::vec::Vec<super::super::base::v1beta1::Coin>,
     #[prost(message, optional, tag = "2")]
-    pub max_deposit_period: ::core::option::Option<::pbjson_types::Duration>,
+    pub max_deposit_period: ::core::option::Option<::protobuf_wkt::Duration>,
 }
 impl ::prost::Name for DepositParams {
     const NAME: &'static str = "DepositParams";
@@ -140,7 +140,7 @@ impl ::prost::Name for DepositParams {
 #[derive(Clone, Copy, PartialEq, ::prost::Message)]
 pub struct VotingParams {
     #[prost(message, optional, tag = "1")]
-    pub voting_period: ::core::option::Option<::pbjson_types::Duration>,
+    pub voting_period: ::core::option::Option<::protobuf_wkt::Duration>,
 }
 impl ::prost::Name for VotingParams {
     const NAME: &'static str = "VotingParams";
@@ -176,9 +176,9 @@ pub struct Params {
     #[prost(message, repeated, tag = "1")]
     pub min_deposit: ::prost::alloc::vec::Vec<super::super::base::v1beta1::Coin>,
     #[prost(message, optional, tag = "2")]
-    pub max_deposit_period: ::core::option::Option<::pbjson_types::Duration>,
+    pub max_deposit_period: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(message, optional, tag = "3")]
-    pub voting_period: ::core::option::Option<::pbjson_types::Duration>,
+    pub voting_period: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(string, tag = "4")]
     pub quorum: ::prost::alloc::string::String,
     #[prost(string, tag = "5")]
@@ -192,7 +192,7 @@ pub struct Params {
     #[prost(string, tag = "9")]
     pub proposal_cancel_dest: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "10")]
-    pub expedited_voting_period: ::core::option::Option<::pbjson_types::Duration>,
+    pub expedited_voting_period: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(string, tag = "11")]
     pub expedited_threshold: ::prost::alloc::string::String,
     #[prost(message, repeated, tag = "12")]
@@ -852,7 +852,7 @@ pub struct MsgCancelProposalResponse {
     #[prost(uint64, tag = "1")]
     pub proposal_id: u64,
     #[prost(message, optional, tag = "2")]
-    pub canceled_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub canceled_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(uint64, tag = "3")]
     pub canceled_height: u64,
 }

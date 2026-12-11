@@ -183,7 +183,7 @@ pub fn load(ctx: &mut Context<'_>, app_version: u64) -> Result<ConsensusParams> 
         let nanos = field_i64(&v, "max_age_duration", "EvidenceParams")?;
         cp.evidence = Some(EvidenceParams {
             max_age_num_blocks: field_i64(&v, "max_age_num_blocks", "EvidenceParams")?,
-            max_age_duration: Some(pbjson_types::Duration {
+            max_age_duration: Some(protobuf_wkt::Duration {
                 seconds: nanos / 1_000_000_000,
                 // |nanos % 1e9| < 1e9 fits in i32.
                 nanos: i32::try_from(nanos % 1_000_000_000).map_err(|_| bad("EvidenceParams"))?,

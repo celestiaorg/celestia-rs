@@ -846,7 +846,7 @@ fn rejection_cases(baseline: &gov::Params) -> anyhow::Result<Vec<Case>> {
     add(
         "voting-period-nonpositive",
         "voting period must be positive:",
-        |p| p.voting_period = Some(pbjson_types::Duration::default()),
+        |p| p.voting_period = Some(protobuf_wkt::Duration::default()),
     )?;
     add(
         "expedited-voting-period-nil",
@@ -856,7 +856,7 @@ fn rejection_cases(baseline: &gov::Params) -> anyhow::Result<Vec<Case>> {
     add(
         "expedited-voting-period-nonpositive",
         "expedited voting period must be positive:",
-        |p| p.expedited_voting_period = Some(pbjson_types::Duration::default()),
+        |p| p.expedited_voting_period = Some(protobuf_wkt::Duration::default()),
     )?;
     add(
         "expedited-voting-period-not-shorter",

@@ -27,7 +27,7 @@ propagation = { path = "../tier-4-runtime/propagation" }
 merkle = { path = "../tier-0-primitives/merkle" }
 shares = { path = "../tier-1-protocol-types/shares" }
 square = { path = "../tier-1-protocol-types/square" }
-pbjson-types = "0.7"
+protobuf-wkt = { path = "../tier-0-primitives/protobuf-wkt" }
 celestia-proto = { path = "../tier-1-protocol-types/celestia-proto" }
 devnet-conformance = { path = "../devnet-conformance" }
 encoding = { path = "../tier-0-primitives/encoding" }

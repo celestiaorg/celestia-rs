@@ -5,7 +5,7 @@ pub struct Plan {
     pub name: ::prost::alloc::string::String,
     #[deprecated]
     #[prost(message, optional, tag = "2")]
-    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(int64, tag = "3")]
     pub height: i64,
     #[prost(string, tag = "4")]

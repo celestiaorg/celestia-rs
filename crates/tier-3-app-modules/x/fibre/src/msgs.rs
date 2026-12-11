@@ -9,7 +9,7 @@ use celestia_proto::celestia::fibre::v1::{
     MsgUpdateFibreParamsResponse, Params, PaymentPromise, ProcessedPayment, Withdrawal,
 };
 use celestia_proto::cosmos::base::v1beta1::Coin as PbCoin;
-use pbjson_types::Timestamp;
+use protobuf_wkt::Timestamp;
 use sdk::address::{ACC_PREFIX, acc_from_bech32, to_bech32};
 use sdk::coins::{Amount, Coin, Coins};
 use sdk::error::sdk as errs;
@@ -292,7 +292,7 @@ pub fn validate_basic_timeout(m: &MsgPaymentPromiseTimeout) -> Result<()> {
         .map_err(|e| e.wrap("invalid payment promise"))
 }
 
-fn dur(d: Option<&pbjson_types::Duration>) -> i128 {
+fn dur(d: Option<&protobuf_wkt::Duration>) -> i128 {
     d.map_or(0, duration_nanos)
 }
 
@@ -1313,7 +1313,7 @@ mod tests {
     fn params_validation() {
         let mut p = crate::default_params();
         assert!(validate_params(&p).is_ok());
-        p.withdrawal_delay = Some(pbjson_types::Duration {
+        p.withdrawal_delay = Some(protobuf_wkt::Duration {
             seconds: 3600,
             nanos: 0,
         });

@@ -8,7 +8,7 @@
 //! return the error instead.
 
 use math::LegacyDec;
-use pbjson_types::Timestamp;
+use protobuf_wkt::Timestamp;
 use sdk::{Context, Result};
 
 use crate::types::{self, Attestation, DataCommitment, Valset};

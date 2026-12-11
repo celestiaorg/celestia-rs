@@ -5,8 +5,8 @@ use celestia_proto::celestia_core_proto::abci::ValidatorUpdate;
 use celestia_proto::cosmos::base::v1beta1::IntProto;
 use celestia_proto::cosmos::staking::v1beta1 as pb;
 use math::{Int, LegacyDec};
-use pbjson_types::Timestamp;
 use prost::Message;
+use protobuf_wkt::Timestamp;
 use sdk::error::sdk as errs;
 use sdk::{Context, Result};
 
@@ -43,7 +43,7 @@ pub fn get_params(ctx: &mut Context<'_>) -> Result<Params> {
         use x_params::v046::{get_dec, get_i64, get_string, get_u32};
         let unbonding = get_i64(ctx, "staking", "UnbondingTime")?;
         return Ok(Params {
-            unbonding_time: pbjson_types::Duration {
+            unbonding_time: protobuf_wkt::Duration {
                 seconds: unbonding / 1_000_000_000,
                 nanos: i32::try_from(unbonding % 1_000_000_000)
                     .map_err(|e| errs::logic(e.to_string()))?,
@@ -89,12 +89,12 @@ fn v046_param<T>(
 }
 
 /// `UnbondingTime`.
-pub fn unbonding_time(ctx: &mut Context<'_>) -> Result<pbjson_types::Duration> {
+pub fn unbonding_time(ctx: &mut Context<'_>) -> Result<protobuf_wkt::Duration> {
     v046_param(
         ctx,
         |ctx| {
             let ns = x_params::v046::get_i64(ctx, "staking", "UnbondingTime")?;
-            Ok(pbjson_types::Duration {
+            Ok(protobuf_wkt::Duration {
                 seconds: ns / 1_000_000_000,
                 nanos: i32::try_from(ns % 1_000_000_000).map_err(|e| errs::logic(e.to_string()))?,
             })
@@ -175,7 +175,7 @@ pub fn set_last_total_power(ctx: &mut Context<'_>, power: &Int) -> Result<()> {
 pub fn get_last_validator_power(ctx: &mut Context<'_>, op: &[u8]) -> Result<i64> {
     Ok(ctx
         .get(STORE_KEY, &keys::last_validator_power(op))?
-        .map(|b| decode::<pbjson_types::Int64Value>(&b))
+        .map(|b| decode::<protobuf_wkt::Int64Value>(&b))
         .transpose()?
         .map_or(0, |v| v.value))
 }
@@ -183,7 +183,7 @@ pub fn get_last_validator_power(ctx: &mut Context<'_>, op: &[u8]) -> Result<i64>
 /// Encodes `gogotypes.Int64Value`.
 #[must_use]
 pub fn int64_value(v: i64) -> Vec<u8> {
-    pbjson_types::Int64Value { value: v }.encode_to_vec()
+    protobuf_wkt::Int64Value { value: v }.encode_to_vec()
 }
 
 /// `SetLastValidatorPower`.

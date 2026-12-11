@@ -46,7 +46,7 @@ impl Timeouts {
         let Some(t) = t else {
             return Ok(Self::default());
         };
-        let d = |x: Option<&pbjson_types::Duration>| duration_from_proto(x).map_err(ctypes_err);
+        let d = |x: Option<&protobuf_wkt::Duration>| duration_from_proto(x).map_err(ctypes_err);
         Ok(Self {
             propose: d(t.timeout_propose.as_ref())?,
             propose_delta: d(t.timeout_propose_delta.as_ref())?,
@@ -83,7 +83,7 @@ impl Timeouts {
         let Some(t) = t else {
             return Ok(Self::default());
         };
-        let d = |x: Option<&pbjson_types::Duration>| duration_from_proto(x).map_err(ctypes_err);
+        let d = |x: Option<&protobuf_wkt::Duration>| duration_from_proto(x).map_err(ctypes_err);
         Ok(Self {
             propose: d(t.timeout_propose.as_ref())?,
             propose_delta: d(t.timeout_propose_delta.as_ref())?,

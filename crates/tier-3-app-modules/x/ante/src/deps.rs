@@ -135,7 +135,7 @@ fn governance_age_limits(ctx: &Context<'_>) -> (i64, i64) {
     }
 }
 
-fn duration_nanos(d: Option<&pbjson_types::Duration>) -> i128 {
+fn duration_nanos(d: Option<&protobuf_wkt::Duration>) -> i128 {
     d.map_or(0, |d| {
         i128::from(d.seconds) * 1_000_000_000 + i128::from(d.nanos)
     })
@@ -469,7 +469,7 @@ mod tests {
             block: Some(BlockParams::default()),
             evidence: Some(EvidenceParams {
                 max_age_num_blocks,
-                max_age_duration: Some(pbjson_types::Duration {
+                max_age_duration: Some(protobuf_wkt::Duration {
                     seconds: UNBONDING_TIME_SECS,
                     nanos: 0,
                 }),

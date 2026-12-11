@@ -118,7 +118,7 @@ mod tests {
     fn protobuf_json_go_forms_become_json_text() {
         let message = Equivocation {
             height: 1,
-            time: Some(pbjson_types::Timestamp {
+            time: Some(protobuf_wkt::Timestamp {
                 seconds: 1,
                 nanos: 0,
             }),
@@ -136,7 +136,7 @@ mod tests {
     fn protobuf_json_text_distinguishes_invalid_bytes_from_reserved_unicode() {
         let message = Equivocation {
             height: 1,
-            time: Some(pbjson_types::Timestamp {
+            time: Some(protobuf_wkt::Timestamp {
                 seconds: 1,
                 nanos: 0,
             }),

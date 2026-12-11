@@ -63,8 +63,8 @@ fn block_id(n: u8) -> pb::BlockId {
     }
 }
 
-fn ts(seconds: i64, nanos: i32) -> Option<pbjson_types::Timestamp> {
-    Some(pbjson_types::Timestamp { seconds, nanos })
+fn ts(seconds: i64, nanos: i32) -> Option<protobuf_wkt::Timestamp> {
+    Some(protobuf_wkt::Timestamp { seconds, nanos })
 }
 
 fn temp_pv() -> (FilePv, tempfile::TempDir) {

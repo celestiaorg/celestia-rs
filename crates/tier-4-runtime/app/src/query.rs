@@ -208,7 +208,7 @@ impl App {
                 .ok()
                 .and_then(|ci| ci.timestamp)
         {
-            header.time = pbjson_types::Timestamp {
+            header.time = protobuf_wkt::Timestamp {
                 seconds: ts.seconds,
                 nanos: ts.nanos,
             };

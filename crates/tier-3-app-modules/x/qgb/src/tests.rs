@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use celestia_proto::celestia_core_proto::tendermint::types::VersionParams;
-use pbjson_types::Timestamp;
+use protobuf_wkt::Timestamp;
 use sdk::{Context, ExecMode, Header, Kind, MultiStore};
 use x_staking::StakingHooks as _;
 

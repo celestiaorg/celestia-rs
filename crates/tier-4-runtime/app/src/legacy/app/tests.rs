@@ -73,7 +73,7 @@ fn consensus_params(app: u64) -> ConsensusParams {
         }),
         evidence: Some(EvidenceParams {
             max_age_num_blocks: 120_961,
-            max_age_duration: Some(pbjson_types::Duration {
+            max_age_duration: Some(protobuf_wkt::Duration {
                 seconds: 1_814_400,
                 nanos: 0,
             }),
@@ -102,7 +102,7 @@ fn finalize_request(height: i64) -> abci::RequestFinalizeBlock {
         height,
         hash: vec![7; 32],
         txs: vec![height.to_be_bytes().to_vec(), b"tx".to_vec()],
-        time: Some(pbjson_types::Timestamp {
+        time: Some(protobuf_wkt::Timestamp {
             seconds: 1_698_000_000 + height,
             nanos: 0,
         }),

@@ -370,7 +370,7 @@ fn genesis_validators(staking: &Kv) -> common::ValidatorSet {
     let mut set = Vec::new();
     for (k, v) in staking.range(vec![0x11]..vec![0x12]) {
         let op = x_staking::keys::address_from_key(k);
-        let power = <pbjson_types::Int64Value as prost::Message>::decode(v.as_slice())
+        let power = <protobuf_wkt::Int64Value as prost::Message>::decode(v.as_slice())
             .unwrap()
             .value;
         let val = x_staking::types::Validator::decode(&staking[&x_staking::keys::validator(&op)])

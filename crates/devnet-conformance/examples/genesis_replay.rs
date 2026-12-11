@@ -44,7 +44,7 @@ fn hexb(v: &Value) -> Vec<u8> {
 }
 
 /// RFC 3339 UTC time (`2026-08-18T12:00:00.123456789Z`) as a timestamp.
-fn timestamp(s: &str) -> anyhow::Result<pbjson_types::Timestamp> {
+fn timestamp(s: &str) -> anyhow::Result<protobuf_wkt::Timestamp> {
     let s = s.trim_end_matches('Z');
     let (date, time) = s.split_once('T').ok_or_else(|| anyhow!("bad time {s}"))?;
     let d: Vec<i64> = date.split('-').map(str::parse).collect::<Result<_, _>>()?;
@@ -64,7 +64,7 @@ fn timestamp(s: &str) -> anyhow::Result<pbjson_types::Timestamp> {
     } else {
         format!("{frac:0<9}")[..9].parse::<i32>()?
     };
-    Ok(pbjson_types::Timestamp {
+    Ok(protobuf_wkt::Timestamp {
         seconds: days * 86_400 + t[0] * 3600 + t[1] * 60 + t[2],
         nanos,
     })
@@ -73,7 +73,7 @@ fn timestamp(s: &str) -> anyhow::Result<pbjson_types::Timestamp> {
 fn consensus_params(v: &Value) -> ConsensusParams {
     let dur = |s: &Value| {
         let ns = num(s);
-        pbjson_types::Duration {
+        protobuf_wkt::Duration {
             seconds: ns / 1_000_000_000,
             nanos: i32::try_from(ns % 1_000_000_000).unwrap_or_default(),
         }

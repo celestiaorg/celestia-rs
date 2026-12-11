@@ -17,7 +17,7 @@ txdecode = { path = "../../txdecode" }
 gostr = { path = "../../../tier-0-primitives/gostr" }
 celestia-proto = { path = "../../../tier-1-protocol-types/celestia-proto" }
 encoding = { path = "../../../tier-0-primitives/encoding" }
-pbjson-types = "0.7"
+protobuf-wkt = { path = "../../../tier-0-primitives/protobuf-wkt" }
 prost = "0.13"
 sdk = { path = "../../sdk" }
 serde = "1"

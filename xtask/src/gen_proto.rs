@@ -28,7 +28,7 @@ const TARGETS: &[Target] = &[
         includes: &["proto/celestia-core", "proto/third_party"],
         sources: &["proto/celestia-core"],
         out: "crates/tier-1-protocol-types/celestia-core-proto/src/gen",
-        extern_paths: &[(".google.protobuf", "::pbjson_types")],
+        extern_paths: &[(".google.protobuf", "::protobuf_wkt")],
         any_registry: false,
     },
     Target {
@@ -53,7 +53,7 @@ const TARGETS: &[Target] = &[
             (".tendermint", "::celestia_core_proto::tendermint"),
             (".cosmos.ics23.v1", "::ics23"),
             (".google.protobuf.Any", "crate::any::Any"),
-            (".google.protobuf", "::pbjson_types"),
+            (".google.protobuf", "::protobuf_wkt"),
         ],
         any_registry: true,
     },

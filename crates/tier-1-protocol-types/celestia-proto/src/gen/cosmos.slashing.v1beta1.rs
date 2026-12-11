@@ -8,7 +8,7 @@ pub struct ValidatorSigningInfo {
     #[prost(int64, tag = "3")]
     pub index_offset: i64,
     #[prost(message, optional, tag = "4")]
-    pub jailed_until: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub jailed_until: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(bool, tag = "5")]
     pub tombstoned: bool,
     #[prost(int64, tag = "6")]
@@ -31,7 +31,7 @@ pub struct Params {
     #[prost(bytes = "vec", tag = "2")]
     pub min_signed_per_window: ::prost::alloc::vec::Vec<u8>,
     #[prost(message, optional, tag = "3")]
-    pub downtime_jail_duration: ::core::option::Option<::pbjson_types::Duration>,
+    pub downtime_jail_duration: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(bytes = "vec", tag = "4")]
     pub slash_fraction_double_sign: ::prost::alloc::vec::Vec<u8>,
     #[prost(bytes = "vec", tag = "5")]

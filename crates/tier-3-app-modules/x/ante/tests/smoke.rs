@@ -27,7 +27,7 @@ fn expired_feegrant_does_not_hide_revoke_out_of_gas() {
     let (sponsor, payer) = ([1u8; 20], [2u8; 20]);
     let allowance = x_feegrant::Allowance::Basic(BasicAllowance {
         spend_limit: vec![],
-        expiration: Some(pbjson_types::Timestamp {
+        expiration: Some(protobuf_wkt::Timestamp {
             seconds: 1,
             nanos: 0,
         }),

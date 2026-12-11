@@ -41,7 +41,7 @@ use celestia_proto::celestia_core_proto::abci::{
 };
 use celestia_proto::celestia_core_proto::tendermint::types::{ConsensusParams, VersionParams};
 use multistore::kvdb::{self, DbOptions, KvBackend};
-use pbjson_types::Duration;
+use protobuf_wkt::Duration;
 use sdk::version::Release;
 use sdk::{Context, ExecMode, Header, MultiStore, Result, SdkError};
 
@@ -783,7 +783,7 @@ impl App {
     fn init_check_header(&self) -> Header {
         let mut header = Header {
             chain_id: self.chain_id.clone(),
-            time: pbjson_types::Timestamp {
+            time: protobuf_wkt::Timestamp {
                 seconds: -62_135_596_800,
                 nanos: 0,
             },
@@ -797,7 +797,7 @@ impl App {
                 .last_commit_info()
                 .and_then(|ci| ci.timestamp.as_ref())
             {
-                header.time = pbjson_types::Timestamp {
+                header.time = protobuf_wkt::Timestamp {
                     seconds: time.seconds,
                     nanos: time.nanos,
                 };
@@ -1650,7 +1650,7 @@ const fn as_i64(v: u64) -> i64 {
     v as i64
 }
 
-fn multistore_timestamp(t: &pbjson_types::Timestamp) -> prost_types::Timestamp {
+fn multistore_timestamp(t: &protobuf_wkt::Timestamp) -> prost_types::Timestamp {
     prost_types::Timestamp {
         seconds: t.seconds,
         nanos: t.nanos,
@@ -2408,7 +2408,7 @@ mod node_options_tests {
             .unwrap();
             app.finalize_block(abci::RequestFinalizeBlock {
                 height: 1,
-                time: Some(pbjson_types::Timestamp {
+                time: Some(protobuf_wkt::Timestamp {
                     seconds: 1_700_000_000,
                     nanos: 0,
                 }),
@@ -2474,7 +2474,7 @@ mod node_options_tests {
             "../../../../conformance/fixtures/devnet/empty/genesis.json"
         ))
         .unwrap();
-        let time = pbjson_types::Timestamp {
+        let time = protobuf_wkt::Timestamp {
             seconds: 1_700_000_000,
             nanos: 123,
         };
@@ -2483,7 +2483,7 @@ mod node_options_tests {
             let mut app = App::open(home.path()).unwrap();
             app.init_chain(abci::RequestInitChain {
                 chain_id: genesis["chain_id"].as_str().unwrap().into(),
-                time: Some(pbjson_types::Timestamp {
+                time: Some(protobuf_wkt::Timestamp {
                     seconds: time.seconds - 1,
                     nanos: 0,
                 }),

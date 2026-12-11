@@ -54,7 +54,7 @@ pub fn export_genesis(ctx: &mut Context<'_>) -> Result<pb::GenesisState> {
     }
     let previous_proposer = match ctx.get(crate::STORE_KEY, store::PROPOSER)? {
         Some(b) => {
-            let v = dec::<pbjson_types::BytesValue>(&b)?.value;
+            let v = dec::<protobuf_wkt::BytesValue>(&b)?.value;
             sdk::address::to_bech32(sdk::address::VALCONS_PREFIX, &v)
         }
         None => String::new(),

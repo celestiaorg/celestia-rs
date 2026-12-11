@@ -27,7 +27,7 @@ fn mainnet_consensus_params() -> ConsensusParams {
         }),
         evidence: Some(EvidenceParams {
             max_age_num_blocks: 120_961,
-            max_age_duration: Some(pbjson_types::Duration {
+            max_age_duration: Some(protobuf_wkt::Duration {
                 seconds: 1_814_400,
                 nanos: 0,
             }),
@@ -1018,7 +1018,7 @@ fn v046_cancel_unbonding_delegation() {
     let mut ms = v1_store();
     let (mut ctx, _) = v046_two_validators(&mut ms, 10);
     x_distribution::store::set_fee_pool(&mut ctx, &sdk::dec_coins::DecCoins::new()).unwrap();
-    ctx.header.time = pbjson_types::Timestamp {
+    ctx.header.time = protobuf_wkt::Timestamp {
         seconds: 1_000,
         nanos: 0,
     };
@@ -1029,7 +1029,7 @@ fn v046_cancel_unbonding_delegation() {
         &del,
         &val,
         3,
-        pbjson_types::Timestamp {
+        protobuf_wkt::Timestamp {
             seconds: 2_000,
             nanos: 0,
         },
@@ -1141,7 +1141,7 @@ fn v046_unjail() {
         address: x_staking::addr::cons_to_string(&cons[0]).unwrap(),
         start_height: 0,
         index_offset: 0,
-        jailed_until: pbjson_types::Timestamp {
+        jailed_until: protobuf_wkt::Timestamp {
             seconds: 60,
             nanos: 0,
         },
@@ -1149,7 +1149,7 @@ fn v046_unjail() {
         missed_blocks_counter: 0,
     };
     x_slashing::set_signing_info(&mut ctx, &cons[0], &info).unwrap();
-    ctx.header.time = pbjson_types::Timestamp {
+    ctx.header.time = protobuf_wkt::Timestamp {
         seconds: 59,
         nanos: 0,
     };
@@ -1843,7 +1843,7 @@ fn v6_create_client_matches_the_oracle() {
         chain_id: "celestia".into(),
         height: 2,
         // Block 2's time.
-        time: pbjson_types::Timestamp {
+        time: protobuf_wkt::Timestamp {
             seconds: 1_698_760_802,
             nanos: 814_598_743,
         },
@@ -2391,7 +2391,7 @@ fn v046_commission_string_is_yaml() {
         rate: dec("0.05"),
         max_rate: dec("0.12"),
         max_change_rate: dec("0.02"),
-        update_time: pbjson_types::Timestamp {
+        update_time: protobuf_wkt::Timestamp {
             seconds: 1_698_760_800,
             nanos: 0,
         },
@@ -2828,7 +2828,7 @@ fn v046_gov_community_pool_spend_proposal_lifecycle() {
     let _v046 = sdk::version::SdkV046Scope::enter(1);
     let mut ms = v1_store();
     let (mut ctx, _) = v046_two_validators(&mut ms, 2);
-    ctx.header.time = pbjson_types::Timestamp {
+    ctx.header.time = protobuf_wkt::Timestamp {
         seconds: 1_700_000_000,
         nanos: 0,
     };
@@ -2945,7 +2945,7 @@ fn v046_gov_community_pool_spend_proposal_lifecycle() {
     let e = msgs::route(&mut ctx, &early).unwrap_err();
     assert_eq!((e.codespace, e.code), ("gov", 3), "{}", e.log);
     // After both periods: proposal 2 is dropped, proposal 1 passes.
-    ctx.header.time = pbjson_types::Timestamp {
+    ctx.header.time = protobuf_wkt::Timestamp {
         seconds: 1_700_000_000 + 604_800 + 1,
         nanos: 0,
     };
@@ -3055,7 +3055,7 @@ fn v1_messages_are_read_as_gogoproto_decodes_them() {
     let mut ms = v1_store();
     let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
     let (giver, taker) = ([1u8; 20], [2u8; 20]);
-    let at = |seconds: i64, nanos: i32| pbjson_types::Timestamp { seconds, nanos };
+    let at = |seconds: i64, nanos: i32| protobuf_wkt::Timestamp { seconds, nanos };
     let grant = |exp| MsgGrant {
         granter: x_auth::bech32(&giver).unwrap(),
         grantee: x_auth::bech32(&taker).unwrap(),
@@ -3118,7 +3118,7 @@ fn v1_nested_std_durations_are_read_as_gogoproto_decodes_them() {
     use celestia_proto::ibc::lightclients::tendermint::v1::ClientState;
     use prost::Message as _;
     let _v046 = sdk::version::SdkV046Scope::enter(1);
-    let d = |seconds: i64, nanos: i32| pbjson_types::Duration { seconds, nanos };
+    let d = |seconds: i64, nanos: i32| protobuf_wkt::Duration { seconds, nanos };
     let mut cs = ClientState {
         chain_id: "x".into(),
         trusting_period: Some(d(100, 5)),
@@ -3153,7 +3153,7 @@ fn v046_create_vesting_account() {
     let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
     ctx.consensus_params.version = Some(VersionParams { app: 1 });
     write_mainnet_genesis_params(&mut ctx).unwrap();
-    ctx.header.time = pbjson_types::Timestamp {
+    ctx.header.time = protobuf_wkt::Timestamp {
         seconds: 1_700_000_000,
         nanos: 5,
     };
@@ -3207,12 +3207,12 @@ fn v046_feegrant_grant_use_revoke() {
     let _v046 = sdk::version::SdkV046Scope::enter(1);
     let mut ms = v1_store();
     let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
-    ctx.header.time = pbjson_types::Timestamp {
+    ctx.header.time = protobuf_wkt::Timestamp {
         seconds: 1_000,
         nanos: 0,
     };
     let (from, to) = ([1u8; 20], [2u8; 20]);
-    let exp = pbjson_types::Timestamp {
+    let exp = protobuf_wkt::Timestamp {
         seconds: 5_000,
         nanos: 0,
     };
@@ -3322,7 +3322,7 @@ fn v046_commission_below_min_rate_reads_the_param_twice() {
     let _v046 = sdk::version::SdkV046Scope::enter(1);
     let mut ms = v1_store();
     let (mut ctx, _) = v046_two_validators(&mut ms, 10);
-    ctx.header.time = pbjson_types::Timestamp {
+    ctx.header.time = protobuf_wkt::Timestamp {
         seconds: 1_000_000,
         nanos: 0,
     };

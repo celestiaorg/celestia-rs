@@ -872,7 +872,7 @@ mod tests {
                 namespace: fibre_namespace.as_bytes().to_vec(),
                 commitment: vec![4; FIBRE_COMMITMENT_SIZE],
                 // The Go encoder includes these non-nullable fields.
-                creation_timestamp: Some(pbjson_types::Timestamp {
+                creation_timestamp: Some(protobuf_wkt::Timestamp {
                     seconds: -62_135_596_800,
                     nanos: 0,
                 }),

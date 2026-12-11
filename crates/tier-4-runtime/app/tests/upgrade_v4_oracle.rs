@@ -91,7 +91,7 @@ fn upgraded_state(f: Fixture) -> BTreeMap<String, Kv> {
 }
 
 /// The block time of the upgrade block (`v1-oracle` block times).
-fn upgrade_time(f: Fixture) -> pbjson_types::Timestamp {
+fn upgrade_time(f: Fixture) -> protobuf_wkt::Timestamp {
     let blocks: BTreeMap<i64, serde_json::Value> =
         common::gz_lines(&format!("{}/blocks.jsonl.gz", f.dir))
             .map(|d| (d["height"].as_i64().unwrap(), d["result"].clone()))

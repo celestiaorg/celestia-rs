@@ -13,5 +13,5 @@ publish = false
 workspace = true
 
 [dependencies]
-pbjson-types = "0.7"
+protobuf-wkt = { path = "../protobuf-wkt" }
 prost-gostr = { path = "../prost-gostr" }

@@ -54,7 +54,7 @@ pub fn init_request(g: &serde_json::Value) -> RequestInitChain {
             }),
             evidence: Some(EvidenceParams {
                 max_age_num_blocks: int(&cp["evidence"]["max_age_num_blocks"]),
-                max_age_duration: Some(pbjson_types::Duration {
+                max_age_duration: Some(protobuf_wkt::Duration {
                     seconds: nanos / 1_000_000_000,
                     nanos: i32::try_from(nanos % 1_000_000_000).unwrap(),
                 }),
@@ -100,9 +100,9 @@ fn hex_field(v: &serde_json::Value) -> Vec<u8> {
 }
 
 /// An RFC 3339 time.
-pub fn timestamp(s: &str) -> pbjson_types::Timestamp {
+pub fn timestamp(s: &str) -> protobuf_wkt::Timestamp {
     let (seconds, nanos) = sdk::time::parse_rfc3339_nano(s.as_bytes()).unwrap();
-    pbjson_types::Timestamp { seconds, nanos }
+    protobuf_wkt::Timestamp { seconds, nanos }
 }
 
 /// The archived mainnet blocks 1 to 11 (`result` of the RPC `block`).

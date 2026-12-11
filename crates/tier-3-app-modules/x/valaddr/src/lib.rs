@@ -10,8 +10,8 @@
 use celestia_proto::celestia::valaddr::v1::{
     FibreProviderInfo, GenesisState, MsgSetFibreProviderInfo, MsgSetFibreProviderInfoResponse,
 };
-use pbjson_types::Timestamp;
 use prost::Message;
+use protobuf_wkt::Timestamp;
 use sdk::address::{cons_from_bech32, undefined};
 use sdk::error::sdk as sdkerr;
 use sdk::{Context, Result, SdkError};

@@ -2,8 +2,8 @@
 //! bridge validators and EVM addresses.
 
 use celestia_proto::Any;
-use pbjson_types::Timestamp;
 use prost::Message;
+use protobuf_wkt::Timestamp;
 use sha3::{Digest as _, Keccak256};
 
 use crate::errors;

@@ -446,11 +446,11 @@ fn legacy_params(
     }
     let mut resp = v1beta1::QueryParamsResponse {
         voting_params: Some(v1beta1::VotingParams {
-            voting_period: Some(pbjson_types::Duration::default()),
+            voting_period: Some(protobuf_wkt::Duration::default()),
         }),
         deposit_params: Some(v1beta1::DepositParams {
             min_deposit: Vec::new(),
-            max_deposit_period: Some(pbjson_types::Duration::default()),
+            max_deposit_period: Some(protobuf_wkt::Duration::default()),
         }),
         tally_params: Some(v1beta1::TallyParams {
             quorum: zero_dec_bytes(),

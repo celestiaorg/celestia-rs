@@ -124,15 +124,15 @@ fn answer(request: Sum, plan: &Plan) -> Answer {
             sig[at] ^= 1 << (plan.b % 8);
         }
     };
-    let new_time = |t: &mut Option<pbjson_types::Timestamp>| match b {
+    let new_time = |t: &mut Option<protobuf_wkt::Timestamp>| match b {
         3 => {
-            *t = Some(pbjson_types::Timestamp {
+            *t = Some(protobuf_wkt::Timestamp {
                 seconds: START + i64::from(plan.a),
                 nanos: i32::from(plan.b),
             });
         }
         14 => {
-            *t = Some(pbjson_types::Timestamp {
+            *t = Some(protobuf_wkt::Timestamp {
                 seconds: i64::from(plan.a) << 56,
                 nanos: i32::from(plan.b) << 24,
             });
@@ -315,7 +315,7 @@ fn vote(kind: i32, a: u8, b: u8) -> types::Vote {
         height: 1 + i64::from(a >> 2),
         round: i32::from(a & 3),
         block_id: (b & 1 == 1).then(|| block_id(b)),
-        timestamp: Some(pbjson_types::Timestamp {
+        timestamp: Some(protobuf_wkt::Timestamp {
             seconds: START,
             nanos: 0,
         }),
@@ -438,7 +438,7 @@ fn run(data: &[u8]) {
                         round: i32::from(a & 3),
                         pol_round: i32::from(b & 3) - 1,
                         block_id: Some(block_id(b)),
-                        timestamp: Some(pbjson_types::Timestamp {
+                        timestamp: Some(protobuf_wkt::Timestamp {
                             seconds: START,
                             nanos: 0,
                         }),

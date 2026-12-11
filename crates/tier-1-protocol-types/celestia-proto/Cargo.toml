@@ -15,7 +15,7 @@ ics23 = { version = "0.12", default-features = false, features = ["std"] }
 prost = { package = "prost-gostr", path = "../../tier-0-primitives/prost-gostr" }
 gostr = { path = "../../tier-0-primitives/gostr" }
 pbjson = "0.7"
-pbjson-types = "0.7"
+protobuf-wkt = { path = "../../tier-0-primitives/protobuf-wkt" }
 serde = "1"
 serde_json = "1"
 

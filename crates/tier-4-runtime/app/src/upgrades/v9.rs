@@ -77,7 +77,7 @@ mod tests {
             }),
             evidence: Some(EvidenceParams {
                 max_age_num_blocks: 242_640,
-                max_age_duration: Some(pbjson_types::Duration {
+                max_age_duration: Some(protobuf_wkt::Duration {
                     seconds: 337 * 3600,
                     nanos: 0,
                 }),

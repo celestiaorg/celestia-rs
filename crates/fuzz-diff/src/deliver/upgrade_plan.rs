@@ -942,7 +942,7 @@ impl Fixture {
         };
         match index {
             0 => {
-                plan.time = Some(pbjson_types::Timestamp {
+                plan.time = Some(protobuf_wkt::Timestamp {
                     seconds: 1,
                     nanos: 0,
                 });

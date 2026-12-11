@@ -4,7 +4,7 @@ pub struct BasicAllowance {
     #[prost(message, repeated, tag = "1")]
     pub spend_limit: ::prost::alloc::vec::Vec<super::super::base::v1beta1::Coin>,
     #[prost(message, optional, tag = "2")]
-    pub expiration: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub expiration: ::core::option::Option<::protobuf_wkt::Timestamp>,
 }
 impl ::prost::Name for BasicAllowance {
     const NAME: &'static str = "BasicAllowance";
@@ -21,13 +21,13 @@ pub struct PeriodicAllowance {
     #[prost(message, optional, tag = "1")]
     pub basic: ::core::option::Option<BasicAllowance>,
     #[prost(message, optional, tag = "2")]
-    pub period: ::core::option::Option<::pbjson_types::Duration>,
+    pub period: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(message, repeated, tag = "3")]
     pub period_spend_limit: ::prost::alloc::vec::Vec<super::super::base::v1beta1::Coin>,
     #[prost(message, repeated, tag = "4")]
     pub period_can_spend: ::prost::alloc::vec::Vec<super::super::base::v1beta1::Coin>,
     #[prost(message, optional, tag = "5")]
-    pub period_reset: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub period_reset: ::core::option::Option<::protobuf_wkt::Timestamp>,
 }
 impl ::prost::Name for PeriodicAllowance {
     const NAME: &'static str = "PeriodicAllowance";

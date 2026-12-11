@@ -11,7 +11,7 @@ pub(super) fn handler(ctx: &mut Context<'_>, from: VersionMap) -> Result<Version
     let versions = run_migrations(ctx, &from, V11_APP_VERSION)?;
     if ctx.header.chain_id == "corto-1" {
         let mut params = x_staking::store::get_params(ctx)?;
-        params.unbonding_time = pbjson_types::Duration {
+        params.unbonding_time = protobuf_wkt::Duration {
             seconds: 600,
             nanos: 0,
         };
@@ -24,7 +24,7 @@ pub(super) fn handler(ctx: &mut Context<'_>, from: VersionMap) -> Result<Version
 mod tests {
     use super::super::Handlers;
     use celestia_proto::cosmos::upgrade::v1beta1::Plan;
-    use pbjson_types::Duration;
+    use protobuf_wkt::Duration;
     use sdk::{Context, Result};
     use x_upgrade::{UpgradeHandlers as _, VersionMap};
 

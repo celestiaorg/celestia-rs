@@ -33,7 +33,7 @@ hyper-util = { version = "0.1", features = ["tokio", "server", "server-auto", "s
 kvdb = { path = "../../tier-2-state-and-store/kvdb" }
 mempool = { path = "../mempool" }
 nodestore = { path = "../nodestore" }
-pbjson-types = "0.7"
+protobuf-wkt = { path = "../../tier-0-primitives/protobuf-wkt" }
 prost = "0.13"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }

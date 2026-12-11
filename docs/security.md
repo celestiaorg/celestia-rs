@@ -155,6 +155,7 @@ parses CVSS 4.0 advisories, which crashed older versions).
 | RUSTSEC-2026-0253 | lru 0.7.8 via reed-solomon-erasure 6.0.0 (block propagation) | **removed** (2026-11-25): the GF(2^8) code is now `propagation::gf8`, so reed-solomon-erasure and lru 0.7 left the lockfile |
 | RUSTSEC-2024-0384 (unmaintained) | instant 0.1.13 via parking_lot 0.11 via reed-solomon-erasure | **removed** (2026-11-25) with reed-solomon-erasure |
 | RUSTSEC-2024-0436 (unmaintained) | paste 1.0.15 (proc macro) via ark-ff (x/zkism) and tendermint-proto | **accepted**: build-time only |
+| RUSTSEC-2026-0543 (unmaintained) | chrono 0.4.45 via pbjson-types 0.7.0 (protobuf `Timestamp` JSON) | **removed** (2026-12-11): the well-known types are now the in-house `protobuf-wkt` crate, so pbjson-types and chrono left the lockfile |
 
 The accepted ones are the `ignore` list of `deny.toml`, each with its
 reason; re-check them at every triage (next: 2027-01-15, or when
@@ -176,14 +177,18 @@ or Ristretto points. The exception covers only Snow 0.10.0 and
 `x25519-dalek` 2.0.1. Revisit it when either dependency upgrades or by
 2027-01-15. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0620.html)
 
-### Chrono maintenance advisory (2026-11-17)
+### Chrono maintenance advisory (2026-11-17, resolved 2026-12-11)
 
-RustSec lists every Chrono version as unmaintained. The workspace resolves
-Chrono 0.4.45 solely through `pbjson-types` 0.7.0, which uses Chrono for
-protobuf timestamps. The scoped exception for RUSTSEC-2026-0543 expires
-on 2026-12-17. A change to the direct dependent or a separate advisory
-still triggers CI. Revisit the exception when upstream ships a replacement
-or by its expiry. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) · [Upstream issue](https://github.com/influxdata/pbjson/issues/162)
+RustSec lists every Chrono version as unmaintained. The workspace resolved
+Chrono 0.4.45 solely through `pbjson-types` 0.7.0, which used Chrono for
+protobuf timestamps, and pbjson-types 0.9 still depends on it. The
+well-known types now come from `crates/tier-0-primitives/protobuf-wkt`:
+pbjson-types 0.7.0's code (MIT) with Chrono's RFC 3339 formatting and
+parsing ported into its `timestamp` module. Timestamp JSON is unchanged:
+`tests/timestamp_vectors.rs` holds vectors recorded from pbjson-types, and
+about six million generated inputs gave identical output and errors. The
+RUSTSEC-2026-0543 exception is removed from `deny.toml`.
+[RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) · [Upstream issue](https://github.com/influxdata/pbjson/issues/162)
 
 ### Updates (2026-10-15)
 
@@ -202,7 +207,7 @@ or by its expiry. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026
 
 | Crates | Latest | Why not now |
 |---|---|---|
-| prost / prost-types / prost-build 0.13, prost-reflect 0.14, protox 0.7, pbjson* 0.7, tonic 0.12, cosmos-sdk-proto 0.26 | 0.14 / 0.16 / 0.10 / 0.9 / 0.14 / 0.27 | Protobuf encoding of every tx, block and query (consensus-critical); one coordinated migration with regenerated code, gated on the full parity suite. |
+| prost / prost-types / prost-build 0.13, prost-reflect 0.14, protox 0.7, pbjson / pbjson-build 0.7, tonic 0.12, cosmos-sdk-proto 0.26 | 0.14 / 0.16 / 0.10 / 0.9 / 0.14 / 0.27 | Protobuf encoding of every tx, block and query (consensus-critical); one coordinated migration with regenerated code, gated on the full parity suite. |
 | sha2, sha3, ripemd, digest, hmac, hkdf, pbkdf2 0.10 – 0.12; k256, p256 0.13; x25519-dalek 2; aes, aes-gcm, chacha20poly1305, argon2, bcrypt | digest-0.11 generation | One RustCrypto migration (the traits changed together): hashing, signatures, secret connection, keyring file encryption. No advisory against the current versions. |
 | rocksdb 0.24, redb 2 | 0.25, 4 | Storage engine of the node (on-disk format, compaction behavior); redb 4 needs rustc 1.90. |
 | bech32 0.9 | 0.12 | Address encoding; the API was rewritten (and Go's btcutil rules are ported in `encoding::bech32`). |

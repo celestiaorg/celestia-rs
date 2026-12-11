@@ -36,7 +36,7 @@ fn plain(msg: impl Into<String>) -> sdk::SdkError {
     sdk::address::undefined(msg)
 }
 
-fn duration_nanos(d: Option<&pbjson_types::Duration>) -> i128 {
+fn duration_nanos(d: Option<&protobuf_wkt::Duration>) -> i128 {
     d.map_or(0, sdk::time::duration_nanos)
 }
 
@@ -303,7 +303,7 @@ mod tests {
             }),
             evidence: Some(EvidenceParams {
                 max_age_num_blocks: 1,
-                max_age_duration: Some(pbjson_types::Duration {
+                max_age_duration: Some(protobuf_wkt::Duration {
                     seconds: 1,
                     nanos: 0,
                 }),

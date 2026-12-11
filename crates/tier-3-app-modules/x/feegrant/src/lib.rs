@@ -17,8 +17,8 @@ use celestia_proto::cosmos::feegrant::v1beta1::{
     GenesisState, Grant, MsgGrantAllowance, MsgGrantAllowanceResponse, MsgPruneAllowances,
     MsgPruneAllowancesResponse, MsgRevokeAllowance, MsgRevokeAllowanceResponse,
 };
-use pbjson_types::Timestamp;
 use prost::Message;
+use protobuf_wkt::Timestamp;
 use sdk::address::acc_from_bech32;
 use sdk::coins::Coins;
 use sdk::error::sdk as sdkerr;

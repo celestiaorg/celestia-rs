@@ -258,7 +258,7 @@ fn merged_coin(a: Option<&PbCoin>, b: Option<&PbCoin>) -> Result<PbCoin> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pbjson_types::Timestamp;
+    use protobuf_wkt::Timestamp;
 
     fn escrow(signer: &str, denom: &str) -> EscrowAccount {
         EscrowAccount {

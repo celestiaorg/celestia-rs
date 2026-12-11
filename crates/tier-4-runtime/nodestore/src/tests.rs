@@ -60,7 +60,7 @@ impl TestApp {
 
 fn timeouts() -> abci::TimeoutInfo {
     let d = |s, n| {
-        Some(pbjson_types::Duration {
+        Some(protobuf_wkt::Duration {
             seconds: s,
             nanos: n,
         })

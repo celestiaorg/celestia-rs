@@ -35,7 +35,7 @@ pub struct Header {
     #[prost(int64, tag = "3")]
     pub height: i64,
     #[prost(message, optional, tag = "4")]
-    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(message, optional, tag = "5")]
     pub last_block_id: ::core::option::Option<
         ::celestia_core_proto::tendermint::types::BlockId,

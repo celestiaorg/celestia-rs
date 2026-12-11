@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use celestia_proto::celestia::fibre::v1::{BlobRow, BlobShard, PaymentPromise};
 use celestia_proto::cosmos::crypto::secp256k1::PubKey;
-use pbjson_types::Timestamp;
+use protobuf_wkt::Timestamp;
 use tokio_util::sync::CancellationToken;
 
 use super::keys::{SHARD_KEY_PREFIX, promise_key, prune_key, shard_key};
