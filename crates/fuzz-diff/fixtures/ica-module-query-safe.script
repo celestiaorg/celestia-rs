@@ -1,0 +1,11 @@
+# ICA host MsgModuleQuerySafe allow list (security.md finding 131).
+# Accounts are the deterministic `fuzz-diff accounts` fixtures, never live keys.
+# One signed plain transaction per block. ibc-go v8.7.2 marks only
+# VerifyMembership of ibc.core.client.v1.Query module_query_safe: Go fails
+# UpgradedConsensusState with ibc/8 before routing it, while a safe query
+# succeeds. Compare authz-feegrant and v9-authz-feegrant against pinned Go.
+0 /ibc.applications.interchain_accounts.host.v1.MsgModuleQuerySafe 0a2f63656c65737469613166347a6e7661343372373363393830366530716b6763677a70646c3270386c7a737537366b6e12320a302f6962632e636f72652e636c69656e742e76312e51756572792f5570677261646564436f6e73656e7375735374617465
+---
+0 /ibc.applications.interchain_accounts.host.v1.MsgModuleQuerySafe 0a2f63656c65737469613166347a6e7661343372373363393830366530716b6763677a70646c3270386c7a737537366b6e12230a212f636f736d6f732e62616e6b2e763162657461312e51756572792f506172616d7312320a302f6962632e636f72652e636c69656e742e76312e51756572792f5570677261646564436f6e73656e7375735374617465
+---
+0 /ibc.applications.interchain_accounts.host.v1.MsgModuleQuerySafe 0a2f63656c65737469613166347a6e7661343372373363393830366530716b6763677a70646c3270386c7a737537366b6e12230a212f636f736d6f732e62616e6b2e763162657461312e51756572792f506172616d73

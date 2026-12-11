@@ -269,3 +269,7 @@ ibc-upgrades 300 8 96073 DELIVER_IBC=1 DELIVER_RECHECK=1 DELIVER_GOVPASS=1 DELIV
 # bank's send-disabled error wraps `send transactions are disabled`; a passed
 # MsgSend proposal stores the text as failed_reason (fuzz-exec 2026-12-06).
 fibre 300 8 95059 DELIVER_IBC=1 DELIVER_GOVPASS=1 DELIVER_GOV_REQUIRE=/ibc.applications.interchain_accounts.host.v1.MsgUpdateParams
+# ICA host MsgModuleQuerySafe: UpgradedConsensusState is not module_query_safe in
+# ibc-go v8.7.2; Go fails ibc/8, Rust ran the query (security.md 131).
+authz-feegrant 4 0 17390 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/ica-module-query-safe.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/ica-module-query-safe.expected.json
+v9-authz-feegrant 4 0 17390 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/ica-module-query-safe.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/ica-module-query-safe.expected.json
