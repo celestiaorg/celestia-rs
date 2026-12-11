@@ -1411,6 +1411,31 @@ Open:
   `MsgExec` grew the Go process past 10 GB (quadratic copying in
   go-amino); the oracle caps amino inputs at 256 KB.
 
+## Independent review (F1.12, 2026-12-11)
+
+Isolated agents that did not write the port compared the F1.12 scope with
+celestia-app v11.0.0 and its pinned dependencies (ADR 0011). The
+[ledger](reviews/2026-12-11-f1-12-review.md) lists the sources, the areas and
+what was not covered. Each finding below failed its test on review base
+`83016586` and is fixed.
+
+| ID | Code | Difference from Go | Effect | Test |
+|---|---|---|---|---|
+| D1 | `x/distribution` `Params::encode` | nil proposer rewards in `MsgUpdateParams` were left out; Go stores `"0"` | app hash | `nil_proposer_rewards_are_stored_as_zero_like_gogoproto` |
+| G1 | `x/gov` `legacy_content_title_description`, app `validate_legacy_ibc_content` | v1beta1 proposals skipped the content's own `ValidateBasic` | tx code, gas | `legacy_content_runs_its_own_validate_basic`, `legacy_ibc_content_runs_its_own_validate_basic` |
+| G2 | `x/gov` `validate_params` | voting periods compared without Go's `Duration.Seconds()` rounding | app hash | `expedited_period_comparison_uses_go_seconds` |
+| S1 | `x/staking` `handle_create_validator` | secp256r1 and multisig consensus keys failed early with sdk/29; Go fails later with staking/6 | tx code, gas | `registered_but_unsupported_pubkey_types_fail_like_go` |
+| B1 | `sdk::address::verify_address_format` | over-long address error left out `, got N` (gov stores the text) | app hash | `over_long_address_error_names_the_length` |
+| I1 | `x/ibc` `commitment.rs`, new `ics23go.rs` | the `ics23` crate differs from Go ics23 v0.11.0 (depth limits, integer widths, neighbour checks) and can panic on client-chosen proof specs | tx code, app hash, node crash | `membership_*`, `non_membership_*` in `commitment.rs` |
+| I2 | `x/ibc` `parse_chain_id` | revision overflow returned sdk/35; Go panics | tx code | `chain_id_revision_overflow_is_go_panic` |
+| A1 | `x/transfer` voucher metadata | `Symbol` used Rust full upper-case mapping, not Go `strings.ToUpper` | app hash | `denom_metadata_symbol_uses_go_simple_upper_case` |
+| A2 | `x/transfer` `on_acknowledgement_packet` | ack `{"result":null}` was rejected; Go accepts it | tx code, app hash | `nil_result_acknowledgement_is_a_success` |
+| A3 | `x/packetforward` `write_refund_ack` | `{"result":null}` from the next hop was written back as `{"result":""}` | app hash | `nil_result_acknowledgement_is_written_back_as_null` |
+| A4 | `x/transfer` `add_escrow` | escrow-total overflow was an error, not a Go panic (not reachable) | none | `escrow_total_overflow_is_a_go_panic` |
+
+The ledger also records differences that no valid state or input reaches at
+app version 11, and two rejected claims.
+
 ## Reviewed reports that are not vulnerabilities
 
 Automated reviewers have reported the behaviours below as bugs. Each was

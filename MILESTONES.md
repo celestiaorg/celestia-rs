@@ -1366,12 +1366,20 @@ test), then start that harness's count again.
   follows whichever side 2/3 commits only if its own execution matches,
   else it halts).
 
-- [ ] **F1.12 Independent review.** Fuzzing cannot reach everything (valid
+- [x] **F1.12 Independent review.** Fuzzing cannot reach everything (valid
   zk proofs, rare state, code paths no harness constructs). Exit: a
   review, by someone who did not write the port, of the consensus-critical
   Rust code against the Go sources it ports (ante chain, square /
   proposal code, msg handlers of every module, IBC core, the upgrade
   handler), with findings fixed or recorded in `docs/security.md`.
+  *Closed (2026-12-11):* under ADR 0011, isolated agents reviewed all 12
+  areas of the scope against celestia-app v11.0.0 and its pinned
+  dependencies. The [F1.12 ledger](docs/reviews/2026-12-11-f1-12-review.md)
+  records the sources, areas and exclusions. The 11 confirmed findings
+  (distribution, gov, staking, address, IBC proof verification and chain IDs,
+  transfer and packet-forward acks) are fixed with tests and listed in
+  `docs/security.md`. Differences that cannot be reached are recorded.
+  Later consensus changes need their own review evidence.
   *Partial source review (2026-11-03):* the
   [bounded review ledger](docs/reviews/2026-11-03-source-review.md) records
   selected feegrant, staking and consensus/local-signing inspections by a
