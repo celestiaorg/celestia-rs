@@ -230,3 +230,13 @@ fn chunk_parts_like_go() {
     assert_eq!(crate::count_remaining_parts(8, 3), 1);
     assert_eq!(crate::count_remaining_parts(8, 5), 0);
 }
+
+#[test]
+fn request_timeout_is_go_s() {
+    // celestia-core v0.43: RequestTimeout = 2*RetryTime - RetryTime/2.
+    use crate::reactor::{REQUEST_TIMEOUT, RETRY_TIME};
+    assert_eq!(
+        Some(REQUEST_TIMEOUT),
+        (RETRY_TIME * 2).checked_sub(RETRY_TIME / 2)
+    );
+}
