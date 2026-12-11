@@ -7,6 +7,8 @@
 # summary.
 #
 # usage: DEVNET_BIN=<dir> crates/fuzz-diff/coverage.sh <out-dir> [blocks]
+# DEVNET_BIN holds celestia-appd (v10.6.0), v9/celestia-appd (v9.0.8) and
+# v11/celestia-appd (v11.0.0).
 #
 # Needs cargo-llvm-cov (`cargo install cargo-llvm-cov --locked`) and the
 # llvm-tools component. For LLVM branch counters, select an explicit nightly:
@@ -57,13 +59,14 @@ FUZZ_DIFF=$CARGO_TARGET_DIR/release/fuzz-diff
 export FUZZ_DIFF
 V10=$BIN/celestia-appd
 V9=$BIN/v9/celestia-appd
+V11=$BIN/v11/celestia-appd
 LOG=$OUT/runs.txt
 : >"$LOG"
 git rev-parse HEAD >"$OUT/revision.txt"
 git diff --binary HEAD >"$OUT/worktree.patch"
 git status --porcelain --untracked-files=all --ignore-submodules=none >"$OUT/worktree.status"
 if command -v go >/dev/null 2>&1; then
-  go version -m "$V10" "$V9" >"$OUT/go-build-info.txt" 2>&1
+  go version -m "$V11" "$V10" "$V9" >"$OUT/go-build-info.txt" 2>&1
 else
   echo "go command unavailable; compiler provenance not captured" >"$OUT/go-build-info.txt"
 fi
@@ -100,11 +103,38 @@ for scen in gov staking staking-lifecycle hyperlane authz-feegrant fibre vesting
   esac
   run "pp-$scen" GO_APPD="$A" -- crates/fuzz-diff/pp-diff.sh "$scen" 20 4
 done
+# App version 11 (celestia-app v11.0.0, ADR 0012): Go switches from v10.6.0
+# to v11.0.0 after the recorded upgrade's signalled commit, and every
+# generated block runs at app version 11 (nightly.sh `v11-upgrade`).
+run "deliver-v11-upgrade" GO_APPD="$V10" GO_APPD_NEXT="$V11" DELIVER_IBC=1 DELIVER_WIRE=1 \
+  DELIVER_SWEEP=1 DELIVER_RECHECK=1 -- crates/fuzz-diff/deliver-diff.sh upgrade "$BLOCKS" 8 1
+run "govpass-v11-upgrade" GO_APPD="$V10" GO_APPD_NEXT="$V11" DELIVER_IBC=1 DELIVER_GOVPASS=1 \
+  DELIVER_SIM=1 DELIVER_GOV_REQUIRE=/ibc.applications.interchain_accounts.host.v1.MsgUpdateParams -- \
+  crates/fuzz-diff/deliver-diff.sh upgrade "$BLOCKS" 8 2
 for scen in hyperlane v9-hyperlane; do
   case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
   run "hyperlane-registry-$scen" GO_APPD="$A" DELIVER_HL=1 DELIVER_HL_ISM=merkle-root \
     DELIVER_HL_REGISTRY_REQUIRE=1 -- \
     crates/fuzz-diff/deliver-diff.sh "$scen" "$BLOCKS" 8 6
+done
+# The connection-confirm handshake leg and a governance MsgRecoverClient.
+for scen in ibc v9-ibc; do
+  case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
+  run "ibc-connection-confirm-$scen" GO_APPD="$A" DELIVER_IBC=1 DELIVER_IBC_CONNECTION_CONFIRM=1 \
+    DELIVER_TYPE_REQUIRE=/ibc.core.connection.v1.MsgConnectionOpenConfirm -- \
+    crates/fuzz-diff/deliver-diff.sh "$scen" 300 8 8083
+  run "ibc-recover-client-$scen" GO_APPD="$A" DELIVER_IBC=1 DELIVER_GOVPASS=1 \
+    DELIVER_GOV_REQUIRE=/ibc.core.client.v1.MsgRecoverClient -- \
+    crates/fuzz-diff/deliver-diff.sh "$scen" 300 8 8083
+done
+# Signed-ISM rejections (missing / duplicate / reversed signatures and the
+# other hyperlane::Rejection cases), as nightly.sh runs them.
+for scen in hyperlane v9-hyperlane; do
+  case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
+  for ism in message-id merkle-root; do
+    run "hyperlane-reject-$ism-$scen" GO_APPD="$A" DELIVER_IBC=1 DELIVER_HL=1 DELIVER_HL_ISM=$ism \
+      DELIVER_HL_REJECT=1 -- crates/fuzz-diff/deliver-diff.sh "$scen" "$BLOCKS" 8 7
+  done
 done
 for scen in hyperlane v9-hyperlane; do
   case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
@@ -131,6 +161,21 @@ for scen in authz-feegrant v9-authz-feegrant; do
     DELIVER_SCRIPT=crates/fuzz-diff/fixtures/authz-boundaries.script \
     DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/authz-boundaries.expected.json -- \
     crates/fuzz-diff/deliver-diff.sh "$scen" 28 1 17362
+done
+for scen in authz-feegrant v9-authz-feegrant; do
+  case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
+  run "ica-module-query-safe-$scen" GO_APPD="$A" \
+    DELIVER_SCRIPT=crates/fuzz-diff/fixtures/ica-module-query-safe.script \
+    DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/ica-module-query-safe.expected.json -- \
+    crates/fuzz-diff/deliver-diff.sh "$scen" 4 0 17390
+done
+# Every registered message type tripped by governance: nested messages and
+# proposal payloads of those types reach the router's circuit check.
+for scen in gov v9-gov; do
+  case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
+  run "circuit-trip-all-$scen" GO_APPD="$A" DELIVER_GOVPASS=1 DELIVER_CIRCUIT_TRIP_ALL=1 \
+    DELIVER_GOV_REQUIRE=/cosmos.circuit.v1.MsgTripCircuitBreaker -- \
+    crates/fuzz-diff/deliver-diff.sh "$scen" 80 8 41
 done
 for scen in authz-feegrant v9-authz-feegrant; do
   case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
@@ -174,6 +219,13 @@ for scen in authz-feegrant v9-authz-feegrant; do
   run "validator-removal-rewards-$scen" GO_APPD="$A" \
     DELIVER_VALIDATOR_REMOVAL_REWARDS_REQUIRE=1 -- \
     crates/fuzz-diff/deliver-diff.sh "$scen" 5 0 17379
+done
+for scen in staking-lifecycle v9-staking; do
+  case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
+  run "create-validator-pubkey-types-$scen" GO_APPD="$A" \
+    DELIVER_SCRIPT=crates/fuzz-diff/fixtures/create-validator-pubkey-types.script \
+    DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/create-validator-pubkey-types.expected.json -- \
+    crates/fuzz-diff/deliver-diff.sh "$scen" 7 0 17367
 done
 for scen in staking-lifecycle v9-staking; do
   case $scen in
