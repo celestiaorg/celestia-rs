@@ -160,8 +160,29 @@ pub fn handle_create_validator(
     if store::get_validator(ctx, &val)?.is_some() {
         return Err(errors::validator_owner_exists());
     }
-    let pk = PubKey::from_any(pk_any)?;
-    if store::get_validator_by_cons_addr(ctx, &pk.address()?)?.is_some() {
+    // Go unpacks every registered key type; secp256r1 and multisig keys
+    // fail only at the consensus-params key-type check below.
+    let (pk, pk_type, cons_addr) = match PubKey::from_any(pk_any) {
+        Ok(pk) => {
+            let addr = pk.address()?;
+            let ty = pk.type_str();
+            (Some(pk), ty, addr)
+        }
+        Err(err) => {
+            let other = [
+                "/cosmos.crypto.secp256r1.PubKey",
+                "/cosmos.crypto.multisig.LegacyAminoPubKey",
+            ];
+            match crate::addr::other_pubkey_info(pk_any) {
+                Some(info) if other.contains(&pk_any.type_url.as_str()) => {
+                    let (ty, addr) = info?;
+                    (None, ty, addr)
+                }
+                _ => return Err(err),
+            }
+        }
+    };
+    if store::get_validator_by_cons_addr(ctx, &cons_addr)?.is_some() {
         return Err(errors::validator_pub_key_exists());
     }
     let denom = store::bond_denom(ctx)?;
@@ -173,14 +194,20 @@ pub fn handle_create_validator(
     }
     types::ensure_description_length(&description)?;
     if let Some(vp) = ctx.consensus_params.validator.as_ref()
-        && !vp.pub_key_types.iter().any(|t| t == pk.type_str())
+        && !vp.pub_key_types.iter().any(|t| t == pk_type)
     {
         return Err(errors::validator_pub_key_type_not_supported().wrap(format!(
-            "got: {}, expected: [{}]",
-            pk.type_str(),
+            "got: {pk_type}, expected: [{}]",
             vp.pub_key_types.join(" ")
         )));
     }
+    // Consensus params that allow secp256r1 or multisig validator keys are
+    // not reachable (the app's param filter pins `["ed25519"]`).
+    let Some(pk) = pk else {
+        return Err(errs::invalid_type(format!(
+            "validator public key type {pk_type} is not supported by this port"
+        )));
+    };
 
     // `types.NewValidator` packs the unpacked key again
     // (`NewAnyWithValue`): the stored `Any` is canonical.

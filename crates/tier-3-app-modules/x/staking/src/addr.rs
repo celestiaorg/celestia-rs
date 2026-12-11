@@ -76,6 +76,28 @@ pub fn cons_from_string(s: &str) -> Result<Vec<u8>> {
     decode(VALCONS_PREFIX, s)
 }
 
+/// `pk.Type()` and `pk.Address()` of a registered public key type the
+/// staking module cannot decode itself (secp256r1 and multisig
+/// `LegacyAminoPubKey`). The app installs it from x/ante.
+pub type OtherPubKeyInfo = fn(&Any) -> Result<(&'static str, Vec<u8>)>;
+
+static OTHER_PUBKEY_INFO: std::sync::RwLock<Option<OtherPubKeyInfo>> = std::sync::RwLock::new(None);
+
+/// Installs [`OtherPubKeyInfo`].
+pub fn set_other_pubkey_info(f: OtherPubKeyInfo) {
+    *OTHER_PUBKEY_INFO
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(f);
+}
+
+/// [`OtherPubKeyInfo`] of `any`, if one is installed.
+pub fn other_pubkey_info(any: &Any) -> Option<Result<(&'static str, Vec<u8>)>> {
+    let f = *OTHER_PUBKEY_INFO
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    f.map(|f| f(any))
+}
+
 /// A consensus public key (`cryptotypes.PubKey`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PubKey {
