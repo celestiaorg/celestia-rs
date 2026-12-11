@@ -448,12 +448,11 @@ fn registered_but_unsupported_pubkey_types_fail_like_go() {
     let mut ctx = Context::new(&mut m, header(1, 1_000_000), ExecMode::Finalize);
     setup(&mut ctx);
     fund(&mut ctx, &acc(1), 10_000_000);
-    ctx.consensus_params.validator = Some(Default::default());
-    ctx.consensus_params
-        .validator
-        .as_mut()
-        .unwrap()
-        .pub_key_types = vec!["ed25519".into()];
+    ctx.consensus_params.validator = Some(
+        celestia_proto::celestia_core_proto::tendermint::types::ValidatorParams {
+            pub_key_types: vec!["ed25519".into()],
+        },
+    );
     crate::set_other_pubkey_info(|any| {
         assert_eq!(any.type_url, "/cosmos.crypto.secp256r1.PubKey");
         Ok(("secp256r1", vec![7u8; 32]))

@@ -186,8 +186,6 @@ mod tests {
         );
     }
 
-    use super::*;
-
     #[test]
     fn module_address_gov() {
         // celestia10d07y265gmmuvt4z0w9aw880jnsr700jtgz4v7 is the gov module.
