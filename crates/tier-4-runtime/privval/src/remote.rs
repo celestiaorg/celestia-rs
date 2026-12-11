@@ -25,6 +25,28 @@ const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const PING_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_RESPONSE_BYTES: usize = 10 * 1024; // celestia-core signer endpoint limit
 
+/// How consensus requests ride out a signer that is away for a moment (a
+/// tmkms restart, a Horcrux leader change), as celestia-core does: its node
+/// wraps the signer client in `RetrySignerClient` (50 tries, 100 ms
+/// apart), and each try waits up to `timeoutAccept` (3 s) for the signer
+/// to connect again. Errors the signer reports are never retried.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Retry {
+    /// Tries per request, the first one included.
+    pub(crate) attempts: u32,
+    /// Pause after a failed try.
+    pub(crate) pause: Duration,
+    /// How long a request waits for a disconnected signer to come back.
+    pub(crate) reconnect_wait: Duration,
+}
+
+/// celestia-core's `node/setup.go` and `privval/socket_listeners.go`.
+pub(crate) const GO_RETRY: Retry = Retry {
+    attempts: 50,
+    pause: Duration::from_millis(100),
+    reconnect_wait: Duration::from_secs(3),
+};
+
 /// Raw-bytes requests ([`RemoteRawBytesSigner`]) queued or in flight at
 /// once; callers beyond it fail at once with a "busy" error.
 pub const RAW_QUEUE_CAP: usize = 2;
@@ -107,6 +129,7 @@ pub struct RemotePv {
     /// pending consensus request.
     raw_requests: async_mpsc::UnboundedSender<Request>,
     raw: std::sync::Arc<RawPath>,
+    retry: Retry,
     worker: Option<(oneshot::Sender<()>, JoinHandle<()>)>,
 }
 
@@ -171,15 +194,15 @@ impl RemoteRawBytesSigner {
         }
         let slot = RawSlot::acquire(&self.raw)?;
         let deadline = std::time::Instant::now() + RAW_DEADLINE;
-        let res = sign_raw(
-            &self.chain_id,
-            &self.pub_key,
-            &self.requests,
-            chain_id,
-            unique_id,
-            raw_bytes,
-            Some((deadline, slot)),
-        );
+        let res = sign_raw(&self.pub_key, chain_id, unique_id, raw_bytes, |request| {
+            send_request(
+                &self.chain_id,
+                &self.requests,
+                chain_id,
+                request,
+                Some((deadline, slot)),
+            )
+        });
         if let Err(e) = &res {
             let refused = e.0.starts_with("remote signer error")
                 && ["unsupported", "not supported", "unknown", "not implemented"]
@@ -228,14 +251,42 @@ fn send_request(
     result.recv().map_err(|_| worker_stopped())?
 }
 
+/// Runs `request` until it succeeds, fails for a reason other than the
+/// signer connection, or has used `retry.attempts` tries. A request may
+/// have been signed before its connection was lost; the signer's own
+/// double-sign state decides about the repeated request, as in Go.
+fn retrying(retry: Retry, mut request: impl FnMut() -> Result<Sum>) -> Result<Sum> {
+    let mut attempt = 1;
+    loop {
+        match request() {
+            Err(e) if attempt < retry.attempts && connection_failure(&e) => {
+                tracing::warn!(attempt, error = %e, "remote signer request failed, retrying");
+                thread::sleep(retry.pause);
+                attempt += 1;
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Failures of the signer connection, not answers of the signer.
+fn connection_failure(error: &Error) -> bool {
+    error.0 == DISCONNECTED
+        || error.0 == TIMED_OUT
+        || error.0.starts_with("remote signer connection: ")
+}
+
+const DISCONNECTED: &str = "remote signer is disconnected";
+const TIMED_OUT: &str = "remote signer request timed out";
+
+/// `SignRawBytes`: `send` delivers the request; the answer is checked
+/// against `pub_key`.
 fn sign_raw(
-    expected_chain: &str,
     pub_key: &PubKey,
-    requests: &async_mpsc::UnboundedSender<Request>,
     chain_id: &str,
     unique_id: &str,
     raw_bytes: &[u8],
-    raw: Option<(std::time::Instant, RawSlot)>,
+    send: impl FnOnce(Sum) -> Result<Sum>,
 ) -> Result<Vec<u8>> {
     let bytes = raw_bytes_message_sign_bytes(chain_id, unique_id, raw_bytes).map_err(type_error)?;
     let request = Sum::SignRawBytesRequest(wire::SignRawBytesRequest {
@@ -243,9 +294,7 @@ fn sign_raw(
         unique_id: unique_id.to_owned(),
         raw_bytes: raw_bytes.to_vec(),
     });
-    let Sum::SignedRawBytesResponse(response) =
-        send_request(expected_chain, requests, chain_id, request, raw)?
-    else {
+    let Sum::SignedRawBytesResponse(response) = send(request)? else {
         return Err(unexpected("raw bytes signature"));
     };
     check_remote_error(response.error)?;
@@ -274,6 +323,16 @@ impl RemotePv {
         node_key: NodeKey,
         signers: Vec<[u8; 32]>,
     ) -> Result<Self> {
+        Self::listen_with(address, chain_id, node_key, signers, GO_RETRY)
+    }
+
+    pub(crate) fn listen_with(
+        address: &str,
+        chain_id: &str,
+        node_key: NodeKey,
+        signers: Vec<[u8; 32]>,
+        retry: Retry,
+    ) -> Result<Self> {
         let (requests, incoming) = async_mpsc::unbounded_channel();
         let (raw_requests, raw_incoming) = async_mpsc::unbounded_channel();
         let (ready, started) = mpsc::sync_channel(1);
@@ -289,7 +348,7 @@ impl RemotePv {
                 match result {
                     Ok(runtime) => runtime.block_on(async {
                         tokio::select! {
-                            () = run(&address, &worker_chain, &node_key, &signers, Queues { consensus: incoming, raw: raw_incoming }, ready) => {},
+                            () = run(&address, &worker_chain, &node_key, &signers, Queues { consensus: incoming, raw: raw_incoming }, retry.reconnect_wait, ready) => {},
                             _ = stopped => {},
                         }
                     }),
@@ -307,6 +366,7 @@ impl RemotePv {
                 requests,
                 raw_requests,
                 raw: std::sync::Arc::default(),
+                retry,
                 worker: Some((stop, thread)),
             }),
             Err(e) => {
@@ -328,8 +388,18 @@ impl RemotePv {
         }
     }
 
+    /// Sends a consensus request, retrying a lost or missing signer
+    /// connection as [`Retry`] describes.
     fn request(&self, chain_id: &str, message: Sum) -> Result<Sum> {
-        send_request(&self.chain_id, &self.requests, chain_id, message, None)
+        retrying(self.retry, || {
+            send_request(
+                &self.chain_id,
+                &self.requests,
+                chain_id,
+                message.clone(),
+                None,
+            )
+        })
     }
 
     fn verify(&self, bytes: &[u8], signature: &[u8], label: &str) -> Result<()> {
@@ -421,15 +491,17 @@ impl PrivValidator for RemotePv {
     }
 
     fn sign_raw_bytes(&self, chain_id: &str, unique_id: &str, raw_bytes: &[u8]) -> Result<Vec<u8>> {
-        sign_raw(
-            &self.chain_id,
-            &self.pub_key,
-            &self.requests,
-            chain_id,
-            unique_id,
-            raw_bytes,
-            None,
-        )
+        sign_raw(&self.pub_key, chain_id, unique_id, raw_bytes, |request| {
+            retrying(self.retry, || {
+                send_request(
+                    &self.chain_id,
+                    &self.requests,
+                    chain_id,
+                    request.clone(),
+                    None,
+                )
+            })
+        })
     }
 }
 
@@ -576,7 +648,7 @@ impl Session {
             }
         })
         .await
-        .map_err(|_| Error::new("remote signer request timed out"))?;
+        .map_err(|_| Error::new(TIMED_OUT))?;
         result.map_err(transport_error)
     }
 }
@@ -594,8 +666,15 @@ async fn exchange(
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "empty signer response"))
 }
 
+/// A failed exchange: an answer that does not decode (or is too large) is
+/// the signer's fault and is not retried; anything else lost the
+/// connection.
 fn transport_error(error: io::Error) -> Error {
-    Error::new(format!("remote signer connection: {error}"))
+    if error.kind() == io::ErrorKind::InvalidData {
+        Error::new(format!("remote signer sent an invalid response: {error}"))
+    } else {
+        Error::new(format!("remote signer connection: {error}"))
+    }
 }
 
 /// The connection worker's request queues.
@@ -624,6 +703,7 @@ async fn run(
     node_key: &NodeKey,
     allowed: &[[u8; 32]],
     mut requests: Queues,
+    reconnect_wait: Duration,
     ready: mpsc::SyncSender<Result<PubKey>>,
 ) {
     let start = tokio::time::timeout(STARTUP_TIMEOUT, async {
@@ -644,19 +724,24 @@ async fn run(
     if ready.send(Ok(pub_key.clone())).is_err() {
         return;
     }
+    let mut held = Held::new();
     loop {
         tracing::info!(address, "remote validator signer connected");
-        match serve(&mut session, &mut requests).await {
+        match serve(&mut session, &mut requests, &mut held).await {
             Ok(()) => return,
             Err(e) => tracing::warn!(address, error = %e, "remote validator signer disconnected"),
         }
         drop(session);
         session = tokio::select! {
             next = reconnect(&listener, node_key, chain_id, allowed, &pub_key, address) => next,
-            () = reject_while_disconnected(&mut requests) => return,
+            () = hold_while_disconnected(&mut requests, &mut held, reconnect_wait) => return,
         };
     }
 }
+
+/// Consensus requests that arrived while the signer was disconnected, with
+/// the instant each stops waiting for it; served first on reconnect.
+type Held = std::collections::VecDeque<(tokio::time::Instant, Request)>;
 
 async fn reconnect(
     listener: &Listener,
@@ -679,42 +764,52 @@ async fn reconnect(
     }
 }
 
-async fn reject_while_disconnected(requests: &mut Queues) {
-    while let Some(request) = requests.next().await {
-        let _ = request
-            .reply
-            .send(Err(Error::new("remote signer is disconnected")));
+/// While the signer is disconnected: consensus requests wait up to
+/// `wait` for it in `held` (Go's `timeoutAccept`), then fail as
+/// disconnected; raw-bytes handle requests fail at once, so they never
+/// delay consensus. Returns once [`RemotePv`] is gone.
+async fn hold_while_disconnected(requests: &mut Queues, held: &mut Held, wait: Duration) {
+    while let Some(request) = next_or_expire(requests, held).await {
+        if request.slot.is_some() || wait.is_zero() {
+            let _ = request.reply.send(Err(Error::new(DISCONNECTED)));
+        } else {
+            held.push_back((tokio::time::Instant::now() + wait, request));
+        }
     }
 }
 
-async fn serve(session: &mut Session, requests: &mut Queues) -> Result<()> {
+/// The next request (`None` once [`RemotePv`] is gone); meanwhile held
+/// requests whose wait is over fail as disconnected.
+async fn next_or_expire(requests: &mut Queues, held: &mut Held) -> Option<Request> {
+    loop {
+        let expiry = held.front().map(|(at, _)| *at);
+        tokio::select! {
+            request = requests.next() => return request,
+            () = async {
+                match expiry {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                let now = tokio::time::Instant::now();
+                let expired = held.partition_point(|(at, _)| *at <= now);
+                for (_, request) in held.drain(..expired) {
+                    let _ = request.reply.send(Err(Error::new(DISCONNECTED)));
+                }
+            }
+        }
+    }
+}
+
+async fn serve(session: &mut Session, requests: &mut Queues, held: &mut Held) -> Result<()> {
+    while let Some((_, request)) = held.pop_front() {
+        serve_one(session, request).await?;
+    }
     loop {
         tokio::select! {
             request = requests.next() => {
                 let Some(request) = request else { return Ok(()) };
-                if request.deadline.is_some_and(|d| std::time::Instant::now() > d) {
-                    let _ = request.reply.send(Err(Error::new(
-                        "remote signer raw-bytes request expired before it was sent",
-                    )));
-                    continue;
-                }
-                if let Some(e) = request.slot.as_ref().and_then(|s| s.0.disabled_error()) {
-                    let _ = request.reply.send(Err(e));
-                    continue;
-                }
-                let result = session.exchange(request.message).await;
-                let connection_error = result.as_ref().err().cloned();
-                if let (Some(error), Some(slot)) = (&connection_error, &request.slot) {
-                    slot.0.disable(&format!(
-                        "a raw-bytes (SignRawBytes) request cost the signer connection: {error}"
-                    ));
-                }
-                // A timed-out request may already have been signed. Let consensus
-                // decide what to request next, with the signer's persisted guard.
-                let _ = request.reply.send(result);
-                if let Some(error) = connection_error {
-                    return Err(error);
-                }
+                serve_one(session, request).await?;
             }
             () = tokio::time::sleep(PING_INTERVAL) => {
                 if !matches!(session.exchange(Sum::PingRequest(wire::PingRequest {})).await?, Sum::PingResponse(_)) {
@@ -724,6 +819,35 @@ async fn serve(session: &mut Session, requests: &mut Queues) -> Result<()> {
         }
     }
 }
+/// Sends one request and replies to its caller. Fails, after the reply,
+/// when the request cost the connection.
+async fn serve_one(session: &mut Session, request: Request) -> Result<()> {
+    if request
+        .deadline
+        .is_some_and(|d| std::time::Instant::now() > d)
+    {
+        let _ = request.reply.send(Err(Error::new(
+            "remote signer raw-bytes request expired before it was sent",
+        )));
+        return Ok(());
+    }
+    if let Some(e) = request.slot.as_ref().and_then(|s| s.0.disabled_error()) {
+        let _ = request.reply.send(Err(e));
+        return Ok(());
+    }
+    let result = session.exchange(request.message).await;
+    let connection_error = result.as_ref().err().cloned();
+    if let (Some(error), Some(slot)) = (&connection_error, &request.slot) {
+        slot.0.disable(&format!(
+            "a raw-bytes (SignRawBytes) request cost the signer connection: {error}"
+        ));
+    }
+    // A timed-out request may already have been signed. Let consensus
+    // decide what to request next, with the signer's persisted guard.
+    let _ = request.reply.send(result);
+    connection_error.map_or(Ok(()), Err)
+}
+
 #[cfg(all(test, unix))]
 #[path = "remote_tests.rs"]
 mod tests;

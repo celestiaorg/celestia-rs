@@ -61,12 +61,15 @@ without a parent directory. The tests do not simulate every storage failure or
 prove power-loss durability.
 
 The socket signer client (`privval/src/remote.rs`) has a budget of **12 uncovered
-lines** (466 of 478 executable lines covered, same toolchain). Its tests are in
+lines** (528 of 540 executable lines covered, same toolchain). Its tests are in
 `remote_tests.rs`, so the budget covers implementation code only. They run fake
 signers that answer wrongly, late or not at all, and they reduced the uncovered
 lines from 119 to 12. What stays uncovered is logging arguments, failures to
 start the worker thread or its runtime, and shutdown races. The fake signers do
-not replace tests against tmkms and Horcrux.
+not replace tests against real signers: `conformance/remote-signers/` runs a
+validator with tmkms (softsign and YubiHSM), Celestia's tmkms, a Horcrux
+threshold cluster and cosmos/kms, daily and on pull requests that change the
+signer client.
 
 Eight more files have budgets. Each is a regression ceiling: the count of the
 fast gate on the revision that added it (Rust 1.100.1, three runs with the same

@@ -112,11 +112,25 @@ fn spawn_signer(socket: PathBuf, mode: Mode) -> (FilePvKey, Arc<Counters>) {
     (key, counters)
 }
 
+/// No retries: one try per request, and no wait for a disconnected
+/// signer. The tests of [`GO_RETRY`] use [`listen_retrying`].
+const NO_RETRY: Retry = Retry {
+    attempts: 1,
+    pause: Duration::ZERO,
+    reconnect_wait: Duration::ZERO,
+};
+
 fn listen(socket: &std::path::Path) -> RemotePv {
-    RemotePv::listen(
+    listen_retrying(socket, NO_RETRY)
+}
+
+fn listen_retrying(socket: &std::path::Path, retry: Retry) -> RemotePv {
+    RemotePv::listen_with(
         &format!("unix://{}", socket.display()),
         CHAIN,
         NodeKey::from_seed(&[1; 32]),
+        Vec::new(),
+        retry,
     )
     .unwrap()
 }
@@ -743,7 +757,7 @@ fn wrong_vote_responses_are_refused_and_leave_the_vote_unsigned() {
         "invalid vote signature from remote signer",
         "invalid vote extension signature from remote signer",
         // Rejected by the decoder, so this answer also costs the connection.
-        "remote signer connection: failed to decode Protobuf message: ",
+        "remote signer sent an invalid response: failed to decode Protobuf message: ",
     ];
     let mut height = 0;
     for want in cases {
@@ -838,7 +852,7 @@ fn wrong_proposal_responses_are_refused_and_leave_the_proposal_unsigned() {
         "invalid proposal signature from remote signer",
         "invalid proposal signature from remote signer",
         // Rejected by the decoder, so this answer also costs the connection.
-        "remote signer connection: failed to decode Protobuf message: ",
+        "remote signer sent an invalid response: failed to decode Protobuf message: ",
     ];
     let mut height = 0;
     for want in cases {
@@ -994,13 +1008,16 @@ fn a_signer_without_a_usable_public_key_fails_the_start() {
         ),
         (
             Some(vec![0]),
-            "remote signer connection: empty signer response",
+            "remote signer sent an invalid response: empty signer response",
         ),
         (
             Some(oversized),
-            "remote signer connection: message exceeds max size (10241 > 10240)",
+            "remote signer sent an invalid response: message exceeds max size (10241 > 10240)",
         ),
-        (Some(vec![2, 0xff, 0xff]), "remote signer connection: "),
+        (
+            Some(vec![2, 0xff, 0xff]),
+            "remote signer sent an invalid response: ",
+        ),
         (None, "remote signer connection: "),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -1267,7 +1284,7 @@ async fn a_queued_raw_request_is_not_sent_once_the_raw_path_is_disabled() {
         })
         .unwrap_or_else(|_| panic!("send"));
     let serving = tokio::spawn(async move {
-        let served = serve(&mut session, &mut queues).await;
+        let served = serve(&mut session, &mut queues, &mut Held::new()).await;
         drop(session);
         served
     });
@@ -1360,4 +1377,181 @@ async fn a_failed_or_stalled_tcp_handshake_does_not_block_the_listener() {
     spawn_tcp_signer(addr, [1; 32], false);
     let (_, key) = listener.connect(&node_key, CHAIN, &[]).await.unwrap();
     assert_eq!(key, file_signer(7).key.pub_key());
+}
+
+/// A signer that restarts while a vote is on the wire (it hangs up and
+/// dials again a second later): with Go's retries the same `sign_vote`
+/// call waits for it and gets the signature, so the node does not miss
+/// the vote. Without them a single-validator chain stops for good.
+#[test]
+fn a_vote_waits_for_a_restarting_signer() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("pv.sock");
+    let mut signer = file_signer(7);
+    let key = signer.key.pub_key();
+    let state = spawn_scripted(socket.clone(), move |connection, request| {
+        if connection == 0 && matches!(request, Sum::SignVoteRequest(_)) {
+            Reply::HangUp
+        } else {
+            Reply::Send(honest(&mut signer, request))
+        }
+    });
+    let mut pv = listen_retrying(&socket, GO_RETRY);
+    // The signer is back only after a second.
+    state.allowed.store(1, Ordering::SeqCst);
+    let back = Arc::clone(&state);
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(1));
+        back.allowed.store(usize::MAX, Ordering::SeqCst);
+    });
+    let started = std::time::Instant::now();
+    let mut vote = prevote(1);
+    pv.sign_vote(CHAIN, &mut vote).unwrap();
+    assert!(started.elapsed() >= Duration::from_secs(1));
+    assert!(key.verify_signature(&vote_sign_bytes(CHAIN, &vote).unwrap(), &vote.signature));
+    let mut p = proposal(2, 1);
+    pv.sign_proposal(CHAIN, &mut p).unwrap();
+    assert_eq!(state.connections.load(Ordering::SeqCst), 2);
+}
+
+/// A signer that stays away fails the request once the tries are used up,
+/// each try having waited for it to come back.
+#[test]
+fn a_signer_that_stays_away_fails_the_request_after_the_retries() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("pv.sock");
+    let mut signer = file_signer(7);
+    let state = spawn_scripted(socket.clone(), move |connection, request| {
+        if connection == 0 && matches!(request, Sum::SignVoteRequest(_)) {
+            Reply::HangUp
+        } else {
+            Reply::Send(honest(&mut signer, request))
+        }
+    });
+    let retry = Retry {
+        attempts: 3,
+        pause: Duration::from_millis(50),
+        reconnect_wait: Duration::from_millis(200),
+    };
+    let mut pv = listen_retrying(&socket, retry);
+    state.allowed.store(1, Ordering::SeqCst);
+    let started = std::time::Instant::now();
+    let mut vote = prevote(1);
+    let error = pv.sign_vote(CHAIN, &mut vote).unwrap_err();
+    // Try 1 loses the connection; tries 2 and 3 each wait 200 ms for it.
+    assert_eq!(error.0, "remote signer is disconnected");
+    assert!(
+        started.elapsed() >= Duration::from_millis(500),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(vote.signature.is_empty());
+    assert_eq!(state.connections.load(Ordering::SeqCst), 1);
+}
+
+/// What the signer reports (a double-sign refusal, say) is its answer:
+/// it is not retried. Raw-bytes requests of the Fibre handle do not wait
+/// for a disconnected signer, so they cannot hold up consensus.
+#[test]
+fn signer_errors_and_raw_handle_requests_are_not_retried() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("pv.sock");
+    let votes = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&votes);
+    let mut signer = file_signer(7);
+    let state = spawn_scripted(socket.clone(), move |connection, request| match request {
+        Sum::SignVoteRequest(_) if connection == 0 => {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Reply::Send(Sum::SignedVoteResponse(wire::SignedVoteResponse {
+                vote: None,
+                error: remote_error(2, "double sign"),
+            }))
+        }
+        Sum::SignProposalRequest(_) => Reply::HangUp,
+        request => Reply::Send(honest(&mut signer, request)),
+    });
+    let mut pv = listen_retrying(&socket, GO_RETRY);
+    let handle = pv.raw_bytes_signer();
+    let started = std::time::Instant::now();
+    let mut vote = prevote(1);
+    assert_eq!(
+        pv.sign_vote(CHAIN, &mut vote).unwrap_err().0,
+        "remote signer error 2: double sign"
+    );
+    assert_eq!(votes.load(Ordering::SeqCst), 1);
+    assert!(started.elapsed() < Duration::from_secs(1));
+
+    // The proposal costs the connection; the signer stays away.
+    state.allowed.store(1, Ordering::SeqCst);
+    let p = std::thread::spawn(move || pv.sign_proposal(CHAIN, &mut proposal(1, 1)).map(|()| pv));
+    wait_until("the signer hung up", || {
+        handle
+            .sign_raw_bytes(CHAIN, "fibre", b"x")
+            .is_err_and(|e| e.0 == "remote signer is disconnected")
+    });
+    let started = std::time::Instant::now();
+    assert_eq!(
+        handle.sign_raw_bytes(CHAIN, "fibre", b"x").unwrap_err().0,
+        "remote signer is disconnected"
+    );
+    assert!(started.elapsed() < Duration::from_millis(500));
+    assert_eq!(handle.disabled(), None);
+    // Let the proposal through so the test ends quickly.
+    state.allowed.store(usize::MAX, Ordering::SeqCst);
+    drop(p);
+}
+
+/// The node's own compact-block signature (`SignRawBytes` through
+/// [`PrivValidator`]) also waits for a restarting signer, as Go's
+/// `RetrySignerClient.SignRawBytes` does.
+#[test]
+fn a_compact_block_signature_waits_for_a_restarting_signer() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("pv.sock");
+    let mut signer = file_signer(7);
+    let key = signer.key.pub_key();
+    let state = spawn_scripted(socket.clone(), move |connection, request| {
+        if connection == 0 && matches!(request, Sum::SignRawBytesRequest(_)) {
+            Reply::HangUp
+        } else {
+            Reply::Send(honest(&mut signer, request))
+        }
+    });
+    let pv = listen_retrying(&socket, GO_RETRY);
+    let signature = pv.sign_raw_bytes(CHAIN, "compactBlock", b"block").unwrap();
+    let bytes = raw_bytes_message_sign_bytes(CHAIN, "compactBlock", b"block").unwrap();
+    assert!(key.verify_signature(&bytes, &signature));
+    assert_eq!(state.connections.load(Ordering::SeqCst), 2);
+}
+
+/// A malformed answer is the signer's fault, not a lost connection: it is
+/// not retried (cosmos/kms answers `SignRawBytes` with an empty message;
+/// 50 tries would cost 50 reconnects for every proposal).
+#[test]
+fn a_malformed_answer_is_not_retried() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("pv.sock");
+    let raw = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&raw);
+    let mut signer = file_signer(7);
+    spawn_scripted(socket.clone(), move |_, request| match request {
+        Sum::SignRawBytesRequest(_) => {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Reply::Bytes(vec![0])
+        }
+        request => Reply::Send(honest(&mut signer, request)),
+    });
+    let pv = listen_retrying(&socket, GO_RETRY);
+    assert_eq!(
+        pv.sign_raw_bytes(CHAIN, "compactBlock", b"block")
+            .unwrap_err()
+            .0,
+        "remote signer sent an invalid response: empty signer response"
+    );
+    assert_eq!(raw.load(Ordering::SeqCst), 1);
 }
