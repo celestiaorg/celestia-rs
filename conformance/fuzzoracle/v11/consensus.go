@@ -22,6 +22,11 @@ package main
 //	            4 common SignedHeader, 5 trusted SignedHeader (LCA optional)
 //	c_partset   1 PartSetHeader, 2.. Part
 //	c_ed25519   1 public key, 2 message, 3 signature
+//	c_ed25519_batch 1.. public keys, 2.. messages, 3.. signatures (item i
+//	            is the i-th of each; a missing message or signature is empty)
+//	c_ed25519_std 1 public key, 2 message, 3 signature: Go's crypto/ed25519
+//	            Verify (RFC 8032, cofactorless; x/fibre before v12), false for
+//	            a key that is not 32 bytes (Verify panics on one)
 //	c_secp256k1 1 public key (33 bytes), 2 message, 3 signature
 //	c_prop      1 propagation.Message
 //	c_secp256r1 1 public key (33 bytes, cosmos-sdk), 2 message, 3 signature
@@ -33,6 +38,7 @@ package main
 
 import (
 	"bytes"
+	stded25519 "crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -613,6 +619,37 @@ func consensusOp(op string, in []byte) (o out) {
 	case "c_ed25519":
 		c.data("ok", func() string {
 			return strconv.FormatBool(ed25519.PubKey(first(m, 1)).VerifySignature(first(m, 2), first(m, 3)))
+		})
+	case "c_ed25519_batch":
+		// ed25519.BatchVerifier as VerifyCommit uses it: Add per item,
+		// then Verify (false for an empty batch, per-item answers only
+		// when the batch fails).
+		bv := ed25519.NewBatchVerifier()
+		nth := func(n protowire.Number, i int) []byte {
+			if i < len(m[n]) {
+				return m[n][i]
+			}
+			return nil
+		}
+		for i := range m[1] {
+			c.run(fmt.Sprintf("add%d", i), func() error {
+				return bv.Add(ed25519.PubKey(nth(1, i)), nth(2, i), nth(3, i))
+			})
+		}
+		ok, valid := bv.Verify()
+		c.put("ok", strconv.FormatBool(ok))
+		parts := make([]string, len(valid))
+		for i, v := range valid {
+			parts[i] = strconv.FormatBool(v)
+		}
+		c.put("valid", strings.Join(parts, ","))
+	case "c_ed25519_std":
+		c.data("ok", func() string {
+			pk := first(m, 1)
+			if len(pk) != stded25519.PublicKeySize {
+				return "false"
+			}
+			return strconv.FormatBool(stded25519.Verify(stded25519.PublicKey(pk), first(m, 2), first(m, 3)))
 		})
 	case "c_secp256k1":
 		c.data("ok", func() string {
