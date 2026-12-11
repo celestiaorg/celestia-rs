@@ -39,6 +39,9 @@ pub const MAX_MSG_SIZE: usize = 512 * 1024;
 pub const REACTOR_INCOMING_MESSAGE_QUEUE_SIZE: usize = 20_000;
 /// `RetryTime`: the catch-up retry period.
 pub const RETRY_TIME: Duration = Duration::from_millis(2500);
+/// `RequestTimeout` (celestia-core v0.43): how long requests to a peer
+/// stay outstanding before a retry asks that peer again (3.75 s).
+pub const REQUEST_TIMEOUT: Duration = Duration::from_millis(2 * 2500 - 2500 / 2);
 
 /// `propagation.Config`.
 #[derive(Clone)]
@@ -1149,13 +1152,19 @@ impl Reactor {
             let have_count = pd.block.bit_array().count();
             peer_ids.shuffle(&mut rand::rng());
             for id in &peer_ids {
-                let Some(peer) = st.peers.get(id) else {
+                let Some(peer) = st.peers.get_mut(id) else {
                     continue;
                 };
                 if peer.consensus_peer_state.get_height() < height.saturating_sub(1) {
                     tracing::debug!("retryWants: skipping peer");
                     continue;
                 }
+                // A peer may drop a request (a full send queue, or a
+                // request without proofs for a height it has committed
+                // since, #986). Old requests expire, so the parts are
+                // asked of this peer again.
+                peer.expire_requests(height, round, REQUEST_TIMEOUT);
+                let peer = &*peer;
                 let mut mc = missing.clone();
                 if let Some(reqs) = peer.requests(height, round) {
                     mc = mc.sub(reqs);

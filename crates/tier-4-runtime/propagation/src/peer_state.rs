@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use ctypes::BitArray;
 
@@ -35,6 +36,8 @@ pub struct PartState {
     pub wants: BitArray,
     /// Parts we requested from the peer.
     pub requests: BitArray,
+    /// When requests were last added (`requestedAt`).
+    pub requested_at: Option<Instant>,
 }
 
 impl PartState {
@@ -43,6 +46,7 @@ impl PartState {
             haves: BitArray::new(size),
             wants: BitArray::new(size),
             requests: BitArray::new(size),
+            requested_at: None,
         }
     }
 }
@@ -158,6 +162,24 @@ impl PeerState {
         self.initialize(height, round, requests.size());
         if let Some(s) = self.part_state_mut(height, round) {
             s.requests.add(requests);
+            s.requested_at = Some(Instant::now());
+        }
+    }
+
+    /// `ExpireRequests` (celestia-core v0.43): forgets the requests made
+    /// to the peer at `height`/`round` once the last ones are `timeout`
+    /// old, so they can be sent to this peer again. A peer can drop a
+    /// request: a full send queue, or a request without proofs for a
+    /// height it has committed since (#986).
+    pub fn expire_requests(&mut self, height: i64, round: i32, timeout: Duration) {
+        let Some(s) = self.part_state_mut(height, round) else {
+            return;
+        };
+        if s.requests.is_empty() {
+            return;
+        }
+        if s.requested_at.is_none_or(|t| t.elapsed() >= timeout) {
+            s.requests = BitArray::new(s.requests.size());
         }
     }
 

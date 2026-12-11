@@ -1305,3 +1305,88 @@ async fn a_node_serves_a_committed_block_with_proofs() {
     assert!(p.outputs().is_empty());
     p.stop();
 }
+
+/// #986: the node asked a peer for parts after its haves, but the peer
+/// had already committed the height and moved on, so it dropped the
+/// request (a request without proofs is only served for the peer's
+/// current height). The node must ask that peer again, with proofs, once
+/// the request is old (celestia-core v0.43 `ExpireRequests`). Before, the
+/// node never asked the same peer for the same part again and stalled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dropped_request_is_asked_again_with_proofs() {
+    // The stand-in for the consensus peer state says the peer is at
+    // height 1: the node asks it for parts up to height 2.
+    const AT: i64 = 2;
+    let (original, _, _) = block();
+    let p = pair().await;
+    p.reactor
+        .set_consensus_state(AT, ROUND, &pub_key(&proposer()));
+    let cb = compact_block(|cb| cb.proposal.height = AT);
+    p.send_block(&cb).await;
+    wait_for(|| !p.proposals().is_empty()).await;
+    let haves = (0..PARTS)
+        .map(|index| PartMetaData {
+            index,
+            hash: cb.parts_hashes[index as usize].clone(),
+        })
+        .collect();
+    p.send(
+        DATA_CHANNEL,
+        &Message::HaveParts(HaveParts {
+            height: AT,
+            round: ROUND,
+            parts: haves,
+        }),
+    )
+    .await;
+    let wants = |p: &Pair| -> Vec<WantParts> {
+        p.take_received()
+            .into_iter()
+            .filter_map(|(_, m)| match m {
+                Message::WantParts(w) => Some(w),
+                _ => None,
+            })
+            .collect()
+    };
+    // The first request, without proofs: the peer drops it.
+    let mut asked = Vec::new();
+    for _ in 0..40 {
+        asked.extend(wants(&p));
+        if !asked.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(!asked.is_empty(), "no request after the haves");
+    assert!(asked.iter().all(|w| !w.prove), "{asked:?}");
+
+    // Retries run every 2.5 s; a request is old after 3.75 s.
+    let mut retried = None;
+    for _ in 0..60 {
+        if let Some(w) = wants(&p).into_iter().find(|w| w.prove) {
+            retried = Some(w);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let w = retried.expect("the node never asked again for the dropped parts");
+    assert_eq!((w.height, w.round), (AT, ROUND));
+    assert_eq!(w.parts.true_indices(), vec![0, 1, 2, 3]);
+
+    for index in 0..PARTS {
+        let part = original.get_part(index as usize).unwrap();
+        p.send(
+            DATA_CHANNEL,
+            &Message::RecoveryPart(RecoveryPart {
+                height: AT,
+                round: ROUND,
+                index,
+                data: part.bytes,
+                proof: Some(part.proof),
+            }),
+        )
+        .await;
+    }
+    wait_for(|| p.parts().len() == PARTS as usize).await;
+    p.stop();
+}
