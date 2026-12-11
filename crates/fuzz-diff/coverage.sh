@@ -134,6 +134,21 @@ for scen in authz-feegrant v9-authz-feegrant; do
 done
 for scen in authz-feegrant v9-authz-feegrant; do
   case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
+  run "ica-module-query-safe-$scen" GO_APPD="$A" \
+    DELIVER_SCRIPT=crates/fuzz-diff/fixtures/ica-module-query-safe.script \
+    DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/ica-module-query-safe.expected.json -- \
+    crates/fuzz-diff/deliver-diff.sh "$scen" 4 0 17390
+done
+# Every registered message type tripped by governance: nested messages and
+# proposal payloads of those types reach the router's circuit check.
+for scen in gov v9-gov; do
+  case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
+  run "circuit-trip-all-$scen" GO_APPD="$A" DELIVER_GOVPASS=1 DELIVER_CIRCUIT_TRIP_ALL=1 \
+    DELIVER_GOV_REQUIRE=/cosmos.circuit.v1.MsgTripCircuitBreaker -- \
+    crates/fuzz-diff/deliver-diff.sh "$scen" 80 8 41
+done
+for scen in authz-feegrant v9-authz-feegrant; do
+  case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
   run "authz-grant-validation-$scen" GO_APPD="$A" \
     DELIVER_SCRIPT=crates/fuzz-diff/fixtures/authz-grant-validation.script \
     DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/authz-grant-validation.expected.json -- \
