@@ -379,6 +379,7 @@ jobs:
           - fixturegen
           - fuzzoracle/v9
           - fuzzoracle/v10
+          - fuzzoracle/v11
           - grpc-limits/recorder
           - grpc-lifecycle/recorder
           - grpc-reflection

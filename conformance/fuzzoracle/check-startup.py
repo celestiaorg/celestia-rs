@@ -95,7 +95,7 @@ def check(binary, driver, version):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
-    parser.add_argument("--version", type=int, choices=[9, 10], required=True)
+    parser.add_argument("--version", type=int, choices=[9, 10, 11], required=True)
     parser.add_argument("--driver", type=Path)
     args = parser.parse_args()
     check(args.binary.resolve(), args.driver.resolve() if args.driver else None, args.version)

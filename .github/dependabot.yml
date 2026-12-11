@@ -135,6 +135,7 @@ updates:
       - /conformance/fixturegen
       - /conformance/fuzzoracle/v9
       - /conformance/fuzzoracle/v10
+      - /conformance/fuzzoracle/v11
       - /conformance/grpc-lifecycle/recorder
       - /conformance/grpc-limits/recorder
       - /conformance/grpc-reflection

@@ -35,11 +35,7 @@ pub fn repo_root() -> PathBuf {
 /// (needs Go and the module cache / proxy; `GOPATH` and `GOTOOLCHAIN` are
 /// taken from the environment).
 pub fn oracle_binary(app_version: u64) -> anyhow::Result<PathBuf> {
-    let (dir, src) = match app_version {
-        0..10 => ("v9", "conformance/fuzzoracle/v9"),
-        10..12 => ("v10", "conformance/fuzzoracle/v10"),
-        _ => ("pfm-fork", "conformance/pfm-fork/cmd/fuzzoracle"),
-    };
+    let (dir, src) = oracle_source(app_version);
     let var = format!("FUZZ_ORACLE_{}", dir.replace('-', "_").to_uppercase());
     if let Ok(p) = std::env::var(var) {
         return Ok(PathBuf::from(p));
@@ -61,6 +57,16 @@ pub fn oracle_binary(app_version: u64) -> anyhow::Result<PathBuf> {
         bail!("go build of the {dir} oracle failed");
     }
     Ok(out)
+}
+
+/// The oracle's name and Go module directory for `app_version`.
+#[must_use]
+pub fn oracle_source(app_version: u64) -> (&'static str, &'static str) {
+    match app_version {
+        0..10 => ("v9", "conformance/fuzzoracle/v9"),
+        10..12 => ("v10", "conformance/fuzzoracle/v10"),
+        _ => ("pfm-fork", "conformance/pfm-fork/cmd/fuzzoracle"),
+    }
 }
 
 /// The driver restarts the oracle after this many inputs, so a slow leak
@@ -140,5 +146,19 @@ impl Drop for Oracle {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::oracle_source;
+
+    #[test]
+    fn each_app_version_uses_its_pinned_release() {
+        // ADR 0012: v9.0.8 and v10.6.0 are historical, v11.0.0 is current.
+        assert_eq!(oracle_source(9).1, "conformance/fuzzoracle/v9");
+        assert_eq!(oracle_source(10).1, "conformance/fuzzoracle/v10");
+        assert_eq!(oracle_source(11), ("v11", "conformance/fuzzoracle/v11"));
+        assert_eq!(oracle_source(12).0, "pfm-fork");
     }
 }
