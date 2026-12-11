@@ -285,7 +285,7 @@ pub fn has_custom_route(route: &str) -> bool {
 
 /// Runs a `/custom/<route>/<args...>` query.
 pub fn custom(
-    _app: &mut App,
+    app: &mut App,
     _state: &mut QueryState,
     route: &str,
     args: &[&str],
@@ -293,10 +293,18 @@ pub fn custom(
 ) -> Result<Vec<u8>, SdkError> {
     match route {
         crate::inclusion_proof::TX_INCLUSION_QUERY_PATH => {
-            crate::inclusion_proof::query_tx_inclusion_proof(args, &req.data)
+            crate::inclusion_proof::query_tx_inclusion_proof(
+                args,
+                &req.data,
+                app.execution_version(),
+            )
         }
         crate::inclusion_proof::SHARE_INCLUSION_QUERY_PATH => {
-            crate::inclusion_proof::query_share_inclusion_proof(args, &req.data)
+            crate::inclusion_proof::query_share_inclusion_proof(
+                args,
+                &req.data,
+                app.execution_version(),
+            )
         }
         _ => Err(errs::unknown_request(format!(
             "no custom querier found for route {route}"

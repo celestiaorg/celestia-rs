@@ -12,6 +12,13 @@ name: Operator benchmark
 # GB as GiB). Upper estimate $1.17 per pair-hour: genesis-prefix and bridge
 # 3 h <= $3.51, state-sync 4 h <= $4.68. Two bridge pairs <= $7.02.
 #
+# The execution and recovery campaigns use n2-highcpu-32 (Ice Lake or newer,
+# $1.147136/h) with four 375 GiB local NVMe SSDs ($0.1644/h), an 80 GB
+# pd-balanced boot disk ($0.011/h), the IPv4 and the egress cap: $1.4805 per
+# VM-hour. execution (one VM, 4 h) <= $5.92; recovery (two VMs per pair, 5 h)
+# <= $14.80 per pair. `provision` refuses when the upper bound for the run
+# (VMs x lifetime x price per VM-hour, lib.sh bench_price) exceeds `max_usd`.
+#
 # The `checkpoints` job is a separate campaign (conformance/README.md, "Where
 # checkpoints come from"): one Go node syncs mainnet from genesis on a
 # retained disk and exports a state snapshot at each planned height. One
@@ -51,13 +58,13 @@ on:
         default: none
       campaign:
         type: choice
-        options: [genesis-prefix, state-sync, bridge]
+        options: [genesis-prefix, state-sync, bridge, execution, recovery]
         default: genesis-prefix
       height:
         description: genesis-prefix target height H
         default: "10"
       pairs:
-        description: Cold pairs, run concurrently (1-3)
+        description: Cold pairs, run concurrently (1-3); for execution, VMs
         default: "1"
       rust_commit:
         description: celestia-rs commit to build (default the dispatching commit)
@@ -68,6 +75,9 @@ on:
       run_id:
         description: collect/delete only, the provisioning workflow run ID
         default: ""
+      max_usd:
+        description: provision refuses above this upper-bound price in USD
+        default: "25"
 
       checkpoints:
         description: Go mainnet checkpoints - none, preflight, provision (creates or resumes), status, collect or delete
@@ -282,6 +292,7 @@ jobs:
       RUST_COMMIT: ${{ inputs.rust_commit || github.sha }}
       EXTRA_PEERS: ${{ inputs.peers }}
       RUN_ID: ${{ inputs.action == 'provision' && github.run_id || inputs.run_id }}
+      MAX_USD: ${{ inputs.max_usd }}
       ZONE: us-central1-a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -292,12 +303,19 @@ jobs:
           set -euo pipefail
           . scripts/bench/lib.sh
           [[ $ACTION != preflight ]] || RUN_ID=0
-          for kv in "campaign:$CAMPAIGN" "height:$HEIGHT" "pairs:$PAIRS" "commit:$RUST_COMMIT" "peers:$EXTRA_PEERS" "run_id:$RUN_ID"; do
+          for kv in "campaign:$CAMPAIGN" "height:$HEIGHT" "pairs:$PAIRS" "commit:$RUST_COMMIT" "peers:$EXTRA_PEERS" "run_id:$RUN_ID" "usd:$MAX_USD"; do
             bench_valid "${kv%%:*}" "${kv#*:}" || { echo "invalid input: ${kv%%:*}"; exit 1; }
           done
-          names=()
-          for ((p = 1; p <= PAIRS; p++)); do names+=("bench-$CAMPAIGN-$RUN_ID-p$p-rs" "bench-$CAMPAIGN-$RUN_ID-p$p-go"); done
-          echo "VM_NAMES=${names[*]}" >>"$GITHUB_ENV"
+          echo "VM_NAMES=$(bench_vm_names "$CAMPAIGN" "$RUN_ID" "$PAIRS")" >>"$GITHUB_ENV"
+          # Upper bound: every VM runs to its lifetime at list price.
+          read -r vms hours rate total < <(bench_price "$CAMPAIGN" "$PAIRS")
+          echo "VM_HOURS=$hours" >>"$GITHUB_ENV"
+          echo "Upper-bound price: \$$total for $vms VM(s) x $hours h at \$$rate per VM-hour; max_usd \$$MAX_USD." |
+            tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ $ACTION == preflight || $ACTION == provision ]] && ! bench_price_ok "$total" "$MAX_USD"; then
+            echo "Refusing: \$$total exceeds max_usd \$$MAX_USD." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
       - name: Exchange GitHub identity for a short-lived benchmark credential
         id: auth
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
@@ -364,21 +382,25 @@ jobs:
           set -euo pipefail
           . scripts/bench/lib.sh
           read -r -a names <<<"$VM_NAMES"
-          case $CAMPAIGN in genesis-prefix) hours=3 ;; state-sync) hours=4 ;; bridge) hours=3 ;; esac
+          hours=$VM_HOURS
           # Identical trust inputs and peers for every VM, from two reference RPCs.
-          trust_height='' trust_hash='' bridge_start=''
-          if [[ $CAMPAIGN != genesis-prefix ]]; then
+          trust_height='' trust_hash='' bridge_start='' schedule=''
+          if [[ ! $CAMPAIGN =~ ^(genesis-prefix|execution)$ ]]; then
             latest=$(curl -fsS -m 20 "${BENCH_REF_RPCS[0]}/status" | jq -er .result.sync_info.latest_block_height)
             bench_valid height "$latest" || { echo 'invalid height from reference RPC'; exit 1; }
             trust_height=$(((latest - 3000) / 1000 * 1000))
+            # Recovery compares nodes that restored the same snapshot, as the
+            # disk campaign: a trust height just below the tip leaves only the
+            # newest snapshots usable.
+            [[ $CAMPAIGN != recovery ]] || trust_height=$((latest - 50))
             bench_valid trust_height "$trust_height" || { echo 'invalid derived trust height'; exit 1; }
             trust_hash=$(curl -fsS -m 20 "${BENCH_REF_RPCS[0]}/block?height=$trust_height" | jq -er .result.block_id.hash)
             other=$(curl -fsS -m 20 "${BENCH_REF_RPCS[1]}/block?height=$trust_height" | jq -er .result.block_id.hash)
             bench_valid trust_hash "$trust_hash" && [[ $trust_hash == "$other" ]]
           fi
-          if [[ $CAMPAIGN == bridge ]]; then
-            # Choose the same future block before launching either VM. The last
-            # 100 blocks estimate 90 minutes for setup, state sync and DA catch-up.
+          if [[ $CAMPAIGN == bridge || $CAMPAIGN == recovery ]]; then
+            # Choose the same future blocks before launching either VM, from
+            # the time the last 100 blocks took.
             block_time() {
               local t
               t=$(curl -fsS -m 20 "${BENCH_REF_RPCS[0]}/block?height=$1" | jq -er .result.block.header.time)
@@ -386,8 +408,18 @@ jobs:
             }
             span=$(($(block_time "$latest") - $(block_time "$((latest - 100))")))
             ((span > 0))
+          fi
+          if [[ $CAMPAIGN == bridge ]]; then
+            # 90 minutes for setup, state sync and DA catch-up.
             bridge_start=$((latest + 540000 / span))
             bench_valid height "$bridge_start"
+          fi
+          if [[ $CAMPAIGN == recovery ]]; then
+            # Common state-sync start, halt height H, restart time and check
+            # height for every VM (lib.sh bench_recovery_schedule).
+            read -r start_at halt_h restart_at check_h < <(bench_recovery_schedule "$(date +%s)" "$latest" "$span")
+            bench_valid height "$halt_h" && bench_valid height "$check_h"
+            schedule=",bench-start-at=$start_at,bench-halt-height=$halt_h,bench-restart-at=$restart_at,bench-check-height=$check_h"
           fi
           curl -fsS -m 20 "${BENCH_REF_RPCS[0]}/net_info" >"$RUNNER_TEMP/net_info.json"
           peers=$(bench_peers "$RUNNER_TEMP/net_info.json" 20)
@@ -397,18 +429,31 @@ jobs:
           # Publishing must start 40 minutes before the VMs delete themselves.
           deadline=$(($(date +%s) + hours * 3600 - 2400))
           { echo '#!/usr/bin/env bash'; cat scripts/bench/lib.sh scripts/bench/vm.sh; } >"$RUNNER_TEMP/startup.sh"
+          (($(wc -c <"$RUNNER_TEMP/startup.sh") < 262144)) || { echo 'startup script exceeds the 256 KiB metadata limit'; exit 1; }
+          # execution and recovery: the validator-class VM of the block-range
+          # and disk campaigns, four local NVMe SSDs striped as RAID 0.
+          machine=(--machine-type=n2-standard-8 '--create-disk=device-name=data,size=200GB,type=pd-balanced,auto-delete=yes')
+          disk=pd
+          if [[ $CAMPAIGN == execution || $CAMPAIGN == recovery ]]; then
+            machine=(--machine-type=n2-highcpu-32 '--min-cpu-platform=Intel Ice Lake')
+            for _ in 1 2 3 4; do machine+=(--local-ssd=interface=NVME); done
+            disk=nvme
+          fi
           gcloud compute instances create "${names[@]}" \
-            --project=fibreda --zone="$ZONE" --machine-type=n2-standard-8 --network-tier=STANDARD \
+            --project=fibreda --zone="$ZONE" "${machine[@]}" --network-tier=STANDARD \
             --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud \
             --boot-disk-type=pd-balanced --boot-disk-size=80GB --boot-disk-auto-delete \
-            --create-disk=device-name=data,size=200GB,type=pd-balanced,auto-delete=yes \
             --no-service-account --no-scopes --max-run-duration="${hours}h" \
             --instance-termination-action=DELETE --no-restart-on-failure \
-            --metadata="block-project-ssh-keys=TRUE,enable-guest-attributes=TRUE,bench-campaign=$CAMPAIGN,bench-height=$HEIGHT,bench-rust-commit=$RUST_COMMIT,bench-trust-height=$trust_height,bench-trust-hash=$trust_hash,bench-bridge-start=$bridge_start,bench-deadline=$deadline" \
+            --metadata="block-project-ssh-keys=TRUE,enable-guest-attributes=TRUE,bench-campaign=$CAMPAIGN,bench-height=$HEIGHT,bench-rust-commit=$RUST_COMMIT,bench-trust-height=$trust_height,bench-trust-hash=$trust_hash,bench-bridge-start=$bridge_start,bench-disk=$disk,bench-deadline=$deadline$schedule" \
             --metadata-from-file="startup-script=$RUNNER_TEMP/startup.sh,bench-peers=$RUNNER_TEMP/peers" \
             --labels="campaign=$CAMPAIGN,bench-run=$RUN_ID"
           {
             echo "Provisioned run \`$RUN_ID\` ($CAMPAIGN, $PAIRS pair(s), celestia-rs \`$RUST_COMMIT\`)."
+            if [[ $CAMPAIGN == recovery ]]; then
+              echo "Both nodes of each pair start state sync at $(date -u -d "@$start_at" +%FT%TZ), halt after height $halt_h," \
+                "restart at $(date -u -d "@$restart_at" +%FT%TZ) and check the app hash at height $check_h."
+            fi
             echo "The VMs delete themselves at $(date -u -d "@$((deadline + 2400))" +%FT%TZ)."
             echo "Before then, dispatch \`collect\` with run_id \`$RUN_ID\`; repeat it until every VM reports done."
           } | tee -a "$GITHUB_STEP_SUMMARY"
@@ -438,13 +483,25 @@ jobs:
               for ((i = 0; i < n; i++)); do attr "raw-$i" >"$d/raw.$i"; done
               bench_unchunk "$n" "$d/raw" >"$d/raw.tar" && rm -f "$d"/raw.[0-9]*
             fi
+            [[ $CAMPAIGN != recovery ]] || attr recovery >"$d/recovery.json" # phases published before the run ended
             echo "$name: $(cat "$d/status")" | tee -a "$GITHUB_STEP_SUMMARY"
           done
           for ((p = 1; p <= PAIRS; p++)); do
-            verdict=$(bench_pair_verdict "$CAMPAIGN" "$out/bench-$CAMPAIGN-$RUN_ID-p$p-rs/summary.json" \
-              "$out/bench-$CAMPAIGN-$RUN_ID-p$p-go/summary.json" || true)
+            stem=$out/bench-$CAMPAIGN-$RUN_ID-p$p
+            case $CAMPAIGN in
+              execution) verdict=$(bench_execution_verdict "$stem-both/summary.json" || true) ;;
+              recovery) verdict=$(bench_recovery_verdict "$stem-rs/summary.json" "$stem-go/summary.json" || true) ;;
+              *) verdict=$(bench_pair_verdict "$CAMPAIGN" "$stem-rs/summary.json" "$stem-go/summary.json" || true) ;;
+            esac
             echo "pair p$p: $verdict" | tee -a "$out/pairs.txt" "$GITHUB_STEP_SUMMARY"
           done
+          if [[ $CAMPAIGN == recovery ]]; then
+            python3 scripts/bench/recovery_report.py "$out" | tee "$out/report.md" >>"$GITHUB_STEP_SUMMARY"
+          elif [[ $CAMPAIGN == execution ]]; then
+            for ((p = 1; p <= PAIRS; p++)); do
+              jq -r '.execution.results_md // empty' "$out/bench-execution-$RUN_ID-p$p-both/summary.json" 2>/dev/null || true
+            done | tee "$out/results.md" >>"$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload results
         if: inputs.action == 'collect'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

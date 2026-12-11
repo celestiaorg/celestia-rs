@@ -22,4 +22,10 @@ pub trait MsgRouter {
     fn msg_text(&self, msg: &Any) -> String {
         msg.type_url.clone()
     }
+    /// The checks of a legacy gov `Content.ValidateBasic` that follow
+    /// `ValidateAbstract` for content types of other modules (the IBC
+    /// client proposals). Routers without those modules check nothing.
+    fn validate_legacy_content(&self, _content: &Any) -> Result<()> {
+        Ok(())
+    }
 }

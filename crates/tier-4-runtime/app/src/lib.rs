@@ -57,7 +57,7 @@ pub const APPLICATION_NAME: &str = "celestia-rs";
 /// Reported by ABCI `Info.version` and `/app/version` for client feature
 /// negotiation. This is neither the Rust software version nor a claim that
 /// every provider API has been qualified; see `docs/rpc-version-identity.md`.
-pub const COMPATIBILITY_VERSION: &str = "10.6.0";
+pub const COMPATIBILITY_VERSION: &str = "11.0.0";
 
 /// The application.
 #[derive(Debug)]
@@ -2049,6 +2049,13 @@ mod finalize_gas_tests {
 #[cfg(test)]
 mod abci_dispatch_tests {
     use super::*;
+
+    /// ADR 0012: the application API targets celestia-app v11.0.0, the
+    /// release Mainnet runs.
+    #[test]
+    fn the_api_targets_the_release_mainnet_runs() {
+        assert_eq!(COMPATIBILITY_VERSION, "11.0.0");
+    }
 
     /// `NodeOptions::v2_upgrade_height` sets the v1 to v2 upgrade height;
     /// leaving it unset keeps the one already set.

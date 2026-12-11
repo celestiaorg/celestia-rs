@@ -11,6 +11,7 @@ use sdk::SdkError;
 use sdk::error::internal;
 use shares::{Namespace, PAY_FOR_BLOB_NAMESPACE, PAY_FOR_FIBRE_NAMESPACE, Share, TX_NAMESPACE};
 use square::v4::{self, Builder, ClassifiedTx};
+use txdecode::protowire;
 
 use crate::proposal::{SQUARE_SIZE_UPPER_BOUND, SUBTREE_ROOT_THRESHOLD, classify_txs};
 
@@ -72,8 +73,14 @@ fn classify(txs: &[Vec<u8>]) -> Result<Vec<ClassifiedTx>, SdkError> {
     classify_txs(txs).map_err(plain)
 }
 
-/// `QueryTxInclusionProof`.
-pub fn query_tx_inclusion_proof(path: &[&str], data: &[u8]) -> Result<Vec<u8>, SdkError> {
+/// `QueryTxInclusionProof` of the executing `release`: from celestia-app
+/// v11.0.0 the block's txs are counted, and the index checked, before the
+/// block is decoded.
+pub fn query_tx_inclusion_proof(
+    path: &[&str],
+    data: &[u8],
+    release: u64,
+) -> Result<Vec<u8>, SdkError> {
     check_size(data)?;
     if path.len() != 1 {
         return Err(plain(format!(
@@ -87,6 +94,13 @@ pub fn query_tx_inclusion_proof(path: &[&str], data: &[u8]) -> Result<Vec<u8>, S
             "path[0] element: {:?} produced a negative value: {index}",
             path[0]
         )));
+    }
+    if release >= V11_QUERIER {
+        let count =
+            count_block_txs(data).map_err(|e| plain(format!("error reading block: {e}")))?;
+        if u64::try_from(index).unwrap_or(u64::MAX) >= count as u64 {
+            return Err(plain(format!("txIndex {index} out of bounds")));
+        }
     }
     let block = read_block(data)?;
     let txs = block.data.map(|d| d.txs).unwrap_or_default();
@@ -163,8 +177,14 @@ fn validate_tx_order(txs: &[ClassifiedTx]) -> Result<(), SdkError> {
     Ok(())
 }
 
-/// `QueryShareInclusionProof`.
-pub fn query_share_inclusion_proof(path: &[&str], data: &[u8]) -> Result<Vec<u8>, SdkError> {
+/// `QueryShareInclusionProof` of the executing `release`: from
+/// celestia-app v11.0.0 the share range and the block's encoding are checked
+/// before the block is decoded.
+pub fn query_share_inclusion_proof(
+    path: &[&str],
+    data: &[u8],
+    release: u64,
+) -> Result<Vec<u8>, SdkError> {
     check_size(data)?;
     if path.len() != 2 {
         return Err(plain(format!(
@@ -174,6 +194,14 @@ pub fn query_share_inclusion_proof(path: &[&str], data: &[u8]) -> Result<Vec<u8>
     }
     let begin = parse_int(path[0])?;
     let end = parse_int(path[1])?;
+    if release >= V11_QUERIER {
+        if begin < 0 || end <= begin || end > MAX_SQUARE_SHARES {
+            return Err(plain(format!(
+                "invalid share range [{begin}, {end}): must satisfy 0 <= begin < end <= {MAX_SQUARE_SHARES}"
+            )));
+        }
+        count_block_txs(data).map_err(|e| plain(format!("error reading block: {e}")))?;
+    }
     let block = read_block(data)?;
     let txs = block.data.map(|d| d.txs).unwrap_or_default();
     let classified = classify(&txs)?;
@@ -184,6 +212,98 @@ pub fn query_share_inclusion_proof(path: &[&str], data: &[u8]) -> Result<Vec<u8>
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let proof = new_share_inclusion_proof(shares, namespace, begin as usize, end as usize)?;
     Ok(proof.encode_to_vec())
+}
+
+/// The first release whose querier validates requests before decoding the
+/// block (celestia-app v11.0.0 `pkg/proof/querier.go`).
+const V11_QUERIER: u64 = 11;
+
+/// `maxSquareShares`: the shares of the largest original data square.
+#[allow(clippy::cast_possible_wrap)]
+const MAX_SQUARE_SHARES: i64 = (MAX_SQUARE * MAX_SQUARE) as i64;
+
+/// Field numbers of `tmproto.Block` and `tmproto.Data`.
+const BLOCK_DATA_FIELD: i64 = 2;
+const DATA_TXS_FIELD: i64 = 1;
+
+/// `blockFieldType`: the wire type of a known `tmproto.Block` field.
+fn block_field_type(num: i64) -> Option<protowire::WireType> {
+    (1..=4).contains(&num).then_some(protowire::BYTES)
+}
+
+/// `dataFieldType`: the wire type of a known `tmproto.Data` field.
+fn data_field_type(num: i64) -> Option<protowire::WireType> {
+    match num {
+        1 | 6 => Some(protowire::BYTES),
+        5 => Some(protowire::VARINT),
+        _ => None,
+    }
+}
+
+/// `checkWireType`.
+fn check_wire_type(
+    num: i64,
+    typ: protowire::WireType,
+    field_type: fn(i64) -> Option<protowire::WireType>,
+) -> Result<(), String> {
+    match field_type(num) {
+        Some(want) if want != typ => Err(format!("wrong wire type {typ} for field {num}")),
+        _ => Ok(()),
+    }
+}
+
+/// The next field of `bz`: its number, wire type and the tag's length, or
+/// Go's `protowire.ParseError` text.
+fn next_tag(bz: &[u8]) -> Result<(i64, protowire::WireType, usize), String> {
+    let (num, typ, n) = protowire::consume_tag(bz);
+    usize::try_from(n)
+        .map(|n| (num, typ, n))
+        .map_err(|_| protowire::parse_error(n).to_owned())
+}
+
+/// A consumed length, or Go's `protowire.ParseError` text.
+fn consumed(n: isize) -> Result<usize, String> {
+    usize::try_from(n).map_err(|_| protowire::parse_error(n).to_owned())
+}
+
+/// `countBlockTxs`: the txs of a serialized `tmproto.Block`, without
+/// decoding it. Rejects empty txs and known fields with the wrong wire type.
+fn count_block_txs(mut bz: &[u8]) -> Result<usize, String> {
+    let mut count = 0;
+    while !bz.is_empty() {
+        let (num, typ, n) = next_tag(bz)?;
+        bz = &bz[n..];
+        check_wire_type(num, typ, block_field_type)?;
+        if num == BLOCK_DATA_FIELD {
+            let (data, n) = protowire::consume_bytes(bz);
+            bz = &bz[consumed(n)?..];
+            count = count_data_txs(data, count)?;
+            continue;
+        }
+        bz = &bz[consumed(protowire::consume_field_value(num, typ, bz))?..];
+    }
+    Ok(count)
+}
+
+/// `countDataTxs`: adds the txs of a serialized `tmproto.Data` to `count`.
+fn count_data_txs(mut bz: &[u8], mut count: usize) -> Result<usize, String> {
+    while !bz.is_empty() {
+        let (num, typ, n) = next_tag(bz)?;
+        bz = &bz[n..];
+        check_wire_type(num, typ, data_field_type)?;
+        if num == DATA_TXS_FIELD {
+            let (tx, n) = protowire::consume_bytes(bz);
+            let n = consumed(n)?;
+            if tx.is_empty() {
+                return Err(format!("empty tx at index {count}"));
+            }
+            bz = &bz[n..];
+            count += 1;
+            continue;
+        }
+        bz = &bz[consumed(protowire::consume_field_value(num, typ, bz))?..];
+    }
+    Ok(count)
 }
 
 /// `ParseNamespace`: the single namespace of the share range.
@@ -783,6 +903,63 @@ pub fn new_share_inclusion_proof(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tx_log(index: &str, data: &[u8], release: u64) -> String {
+        query_tx_inclusion_proof(&[index], data, release)
+            .unwrap_err()
+            .log
+    }
+
+    fn share_log(begin: &str, end: &str, data: &[u8], release: u64) -> String {
+        query_share_inclusion_proof(&[begin, end], data, release)
+            .unwrap_err()
+            .log
+    }
+
+    /// A block whose header has a `Version` with the wrong wire type: the
+    /// full decode fails, the v11.0.0 tx count does not.
+    const BAD_HEADER: &[u8] = &[0x0a, 0x02, 0x08, 0x02];
+
+    #[test]
+    fn v11_tx_query_checks_the_index_before_decoding_the_block() {
+        assert_eq!(tx_log("0", BAD_HEADER, 11), "txIndex 0 out of bounds");
+        assert!(tx_log("0", BAD_HEADER, 10).starts_with("error reading block: "));
+    }
+
+    #[test]
+    fn v11_tx_query_rejects_empty_txs_and_wrong_wire_types() {
+        assert_eq!(
+            tx_log("0", &[0x12, 0x02, 0x0a, 0x00], 11),
+            "error reading block: empty tx at index 0"
+        );
+        assert_eq!(
+            tx_log("0", &[0x10, 0x01], 11),
+            "error reading block: wrong wire type 0 for field 2"
+        );
+        assert_eq!(
+            tx_log("0", &[0x12, 0x02, 0x28, 0x00, 0x12, 0x01, 0x2a], 11),
+            "error reading block: wrong wire type 2 for field 5"
+        );
+        assert_eq!(
+            tx_log("0", &[0x0a], 11),
+            "error reading block: unexpected EOF"
+        );
+    }
+
+    #[test]
+    fn v11_share_query_checks_the_range_and_encoding_before_decoding() {
+        let range = |b: i64, e: i64| {
+            format!("invalid share range [{b}, {e}): must satisfy 0 <= begin < end <= 262144")
+        };
+        assert_eq!(share_log("-1", "2", BAD_HEADER, 11), range(-1, 2));
+        assert_eq!(share_log("3", "3", BAD_HEADER, 11), range(3, 3));
+        assert_eq!(share_log("0", "262145", BAD_HEADER, 11), range(0, 262_145));
+        assert_eq!(
+            share_log("0", "1", &[0x10, 0x01], 11),
+            "error reading block: wrong wire type 0 for field 2"
+        );
+        assert!(share_log("3", "3", BAD_HEADER, 10).starts_with("error reading block: "));
+    }
     #[cfg(feature = "bridge")]
     #[test]
     fn shwap_namespace_ranges_cross_rows_and_prove_absence() {

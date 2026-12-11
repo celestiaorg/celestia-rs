@@ -1,5 +1,5 @@
 # MsgCreateValidator consensus keys of every registered cryptotypes.PubKey
-# (security.md finding 132). Accounts are the deterministic `fuzz-diff
+# (security.md S1). Accounts are the deterministic `fuzz-diff
 # accounts` fixtures, never live keys. Go unpacks secp256r1 and
 # LegacyAminoPubKey keys, reads their consensus address and Type(), and
 # fails with staking/6 (pub key type not supported); a multisig holding a

@@ -4,6 +4,7 @@
 //! `Marshal()` text. Use [`json_msg_to_wire`] before decoding a message from
 //! proto3 JSON (e.g. genesis transactions).
 
+use celestia_proto::Any;
 use celestia_proto::cosmos::base::v1beta1::Coin as PbCoin;
 use celestia_proto::cosmos::staking::v1beta1 as pb;
 use math::{Int, LegacyDec};
@@ -12,7 +13,7 @@ use sdk::error::sdk as errs;
 use sdk::event::event;
 use sdk::{Context, Result};
 
-use crate::addr::{CreateValidatorKey, acc_from_string, val_from_string};
+use crate::addr::{PubKey, acc_from_string, val_from_string};
 use crate::delegation;
 use crate::errors;
 use crate::store;
@@ -107,6 +108,32 @@ pub fn wire_int(s: &str) -> Result<Int> {
     types::int(s, Repr::Wire)
 }
 
+/// `msg.Pubkey.GetCachedValue().(cryptotypes.PubKey)` with its `Type()` and
+/// `Address()`. Go unpacks every registered key type; secp256r1 and
+/// multisig keys fail only at the consensus-params key-type check.
+fn unpack_consensus_pubkey(pk_any: &Any) -> Result<(Option<PubKey>, &'static str, Vec<u8>)> {
+    match PubKey::from_any(pk_any) {
+        Ok(pk) => {
+            let addr = pk.address()?;
+            let ty = pk.type_str();
+            Ok((Some(pk), ty, addr))
+        }
+        Err(err) => {
+            let other = [
+                "/cosmos.crypto.secp256r1.PubKey",
+                "/cosmos.crypto.multisig.LegacyAminoPubKey",
+            ];
+            match crate::addr::other_pubkey_info(pk_any) {
+                Some(info) if other.contains(&pk_any.type_url.as_str()) => {
+                    let (ty, addr) = info?;
+                    Ok((None, ty, addr))
+                }
+                _ => Err(err),
+            }
+        }
+    }
+}
+
 /// `MsgCreateValidator`.
 pub fn handle_create_validator(
     ctx: &mut Context<'_>,
@@ -160,8 +187,8 @@ pub fn handle_create_validator(
     if store::get_validator(ctx, &val)?.is_some() {
         return Err(errors::validator_owner_exists());
     }
-    let key = CreateValidatorKey::from_any(pk_any)?;
-    if store::get_validator_by_cons_addr(ctx, &key.address)?.is_some() {
+    let (pk, pk_type, cons_addr) = unpack_consensus_pubkey(pk_any)?;
+    if store::get_validator_by_cons_addr(ctx, &cons_addr)?.is_some() {
         return Err(errors::validator_pub_key_exists());
     }
     let denom = store::bond_denom(ctx)?;
@@ -173,20 +200,18 @@ pub fn handle_create_validator(
     }
     types::ensure_description_length(&description)?;
     if let Some(vp) = ctx.consensus_params.validator.as_ref()
-        && !vp.pub_key_types.iter().any(|t| t == key.type_str)
+        && !vp.pub_key_types.iter().any(|t| t == pk_type)
     {
         return Err(errors::validator_pub_key_type_not_supported().wrap(format!(
-            "got: {}, expected: [{}]",
-            key.type_str,
+            "got: {pk_type}, expected: [{}]",
             vp.pub_key_types.join(" ")
         )));
     }
-    // CometBFT's consensus params validation accepts only key types it
-    // knows, so a secp256r1 or multisig consensus key never gets this far.
-    let Some(pk) = key.pubkey else {
-        return Err(sdk::error::go_panic(format!(
-            "unsupported consensus key type {} accepted by the consensus params",
-            key.type_str
+    // Consensus params that allow secp256r1 or multisig validator keys are
+    // not reachable (the app's param filter pins `["ed25519"]`).
+    let Some(pk) = pk else {
+        return Err(errs::invalid_type(format!(
+            "validator public key type {pk_type} is not supported by this port"
         )));
     };
 

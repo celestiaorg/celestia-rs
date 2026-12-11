@@ -20,6 +20,25 @@ BENCH_SEEDS=acca7837e4eb5f9dc7f5a94ed1d82edda6931ff8@seed.celestia.pops.one:2665
 BENCH_PEERS=d9bfa29e0cf9c4ce0cc9c26d98e5d97228f93b0b@65.109.88.38:12056,fc25a389790d9f1e8dc39496313e1e0fe2b138f7@135.181.138.95:2890,d513f98bb4f8859f94bde2efc6bf18d29f732c48@188.40.102.137:15656,ce99d7da2530f75d05880d13d9eda384d5a1afe4@peer.celestia.node75.org:23356
 BENCH_BRIDGE_HEIGHTS=600
 BENCH_BRIDGE_STRIDE=20
+# The execution campaign replays the B1 recording with the Go tooling of the
+# 2026-11-25 B1 run (docs/benchmarks/replay-and-node-benchmarks.md), at v11.0.0.
+BENCH_EXEC_APP_VERSION=v11.0.0
+BENCH_EXEC_CORE_VERSION=v0.42.8
+BENCH_EXEC_GOTOOLCHAIN=go1.26.10
+# Recovery schedule, from provisioning: both nodes start state sync together
+# after 45 minutes, halt at the height expected after two hours, stay down
+# for one hour and restart together. The app hash is checked at the height
+# halfway through the downtime.
+BENCH_RECOVERY_START_LEAD_S=2700
+BENCH_RECOVERY_HALT_LEAD_S=7200
+BENCH_RECOVERY_DOWNTIME_S=3600
+# Upper-bound price per VM-hour (us-central1 list prices of 2026-11-26, as in
+# scripts/bench/cloud.sh). Standard: n2-standard-8 $0.388472/h, 80 + 200 GB
+# pd-balanced at $0.000136986/GiB-h, IPv4 $0.005/h, egress capped at 4 Mbit/s
+# ($0.153/h). Local NVMe: n2-highcpu-32 $1.147136/h, 4 x 375 GiB local SSD at
+# $0.000109589/GiB-h, 80 GB pd-balanced boot, IPv4 and the egress cap.
+BENCH_USD_VM_H_STANDARD=0.58482808
+BENCH_USD_VM_H_NVME=1.48047838
 
 # bench_claim_driver STATE: cross-process test-and-set for a VM startup script.
 # The guest agent can invoke the same metadata script concurrently at boot.
@@ -29,7 +48,7 @@ bench_claim_driver() { mkdir "$1/started" 2>/dev/null; }
 bench_valid() {
   local peer='[0-9a-f]{40}@[A-Za-z0-9.-]{1,253}:[0-9]{1,5}'
   case $1 in
-    campaign) [[ $2 =~ ^(genesis-prefix|state-sync|bridge|block-range|disk)$ ]] ;;
+    campaign) [[ $2 =~ ^(genesis-prefix|state-sync|bridge|block-range|disk|execution|recovery)$ ]] ;;
     arm) [[ $2 =~ ^(custom|default|nofastnode)$ ]] ;;
     blocks) [[ $2 =~ ^[1-9][0-9]{0,3}$ ]] ;;
     long_blocks) [[ $2 =~ ^[1-9][0-9]{0,4}$ ]] ;;
@@ -41,6 +60,7 @@ bench_valid() {
     commit) [[ $2 =~ ^[0-9a-f]{40}$ ]] ;;
     run_id | deadline | epoch) [[ $2 =~ ^[0-9]{1,20}$ ]] ;;
     trust_hash) [[ $2 =~ ^[0-9A-F]{64}$ ]] ;;
+    usd) [[ $2 =~ ^[0-9]{1,4}(\.[0-9]{1,2})?$ ]] ;;
     peers) [[ -z $2 || ($2 =~ ^$peer(,$peer){0,31}$) ]] ;;
     *) return 1 ;;
   esac
@@ -129,6 +149,121 @@ bench_pair_verdict() {
   fi
   echo "$verdict"
   [[ $verdict == valid ]]
+}
+
+# bench_price CAMPAIGN PAIRS: "VMs hours usd_per_vm_hour total" for the
+# operator-benchmark workflow, the upper bound if every VM runs to its
+# lifetime. The execution campaign has one VM per pair (it runs both apps).
+bench_price() {
+  local vms hours rate
+  bench_valid pairs "$2" || return 1
+  case $1 in
+    genesis-prefix | bridge) hours=3 vms=$((2 * $2)) rate=$BENCH_USD_VM_H_STANDARD ;;
+    state-sync) hours=4 vms=$((2 * $2)) rate=$BENCH_USD_VM_H_STANDARD ;;
+    execution) hours=4 vms=$2 rate=$BENCH_USD_VM_H_NVME ;;
+    recovery) hours=5 vms=$((2 * $2)) rate=$BENCH_USD_VM_H_NVME ;;
+    *) return 1 ;;
+  esac
+  awk -v n="$vms" -v h="$hours" -v r="$rate" 'BEGIN { printf "%d %d %.6f %.2f\n", n, h, r, n * h * r }'
+}
+
+# bench_price_ok TOTAL MAX_USD: the estimate is at most the ceiling.
+bench_price_ok() {
+  [[ $1 =~ ^[0-9]+(\.[0-9]+)?$ ]] && bench_valid usd "$2" && awk -v t="$1" -v m="$2" 'BEGIN { exit !(t <= m) }'
+}
+
+# bench_vm_names CAMPAIGN RUN_ID PAIRS: the workflow's instance names.
+bench_vm_names() {
+  local p names=()
+  for ((p = 1; p <= $3; p++)); do
+    if [[ $1 == execution ]]; then names+=("bench-$1-$2-p$p-both"); else names+=("bench-$1-$2-p$p-rs" "bench-$1-$2-p$p-go"); fi
+  done
+  echo "${names[*]}"
+}
+
+# bench_recovery_schedule NOW LATEST SPAN: "start_at halt_height restart_at
+# check_height" from the provisioning time, the reference tip and the
+# seconds the last 100 blocks took.
+bench_recovery_schedule() {
+  [[ $3 =~ ^[1-9][0-9]*$ ]] || return 1
+  local halt=$(($2 + BENCH_RECOVERY_HALT_LEAD_S * 100 / $3))
+  echo "$(($1 + BENCH_RECOVERY_START_LEAD_S)) $halt $(($1 + BENCH_RECOVERY_HALT_LEAD_S + BENCH_RECOVERY_DOWNTIME_S))" \
+    "$((halt + BENCH_RECOVERY_DOWNTIME_S * 50 / $3))"
+}
+
+# bench_execution_json RESULTS_DIR: the headline metrics of both phase A
+# replays (conformance/bench/run.sh writes replay-go.json and replay-rs.json).
+bench_execution_json() {
+  jq -nc --slurpfile go "$1/replay-go.json" --slurpfile rs "$1/replay-rs.json" '
+    def pct: {p50_ms, p99_ms};
+    def side: .summary | {heights, txs, heavy_blocks, max_block_bytes, app_hash_compared, app_hash_mismatches,
+      exec_blocks_per_s, exec_txs_per_s, finalize_commit: (.finalize_commit | pct),
+      prepare_heavy: (.prepare_heavy | pct), process_heavy: (.process_heavy | pct),
+      prepare_light: (.prepare_light | pct), process_light: (.process_light | pct),
+      checktx_new_tx_per_s: .checktx_new.tx_per_s, checktx_recheck_tx_per_s: .checktx_recheck.tx_per_s,
+      end_memory, state_disk_mb};
+    {go: ($go[0] | side), rs: ($rs[0] | side)}' 2>/dev/null
+}
+
+# bench_execution_verdict SUMMARY: valid only when both apps replayed the
+# recording and matched every app hash.
+bench_execution_verdict() {
+  local v
+  v=$(jq -nr --slurpfile s "$1" '$s[0] as $x |
+    def ok: type == "object" and (.app_hash_compared | type == "number") and .app_hash_compared > 0 and .app_hash_mismatches == 0;
+    if ($x | type) != "object" or $x.campaign != "execution" or $x.role != "both" then "discard:missing_or_invalid_summary"
+    elif ($x.execution.rs | type) == "object" and ($x.execution.go | type) == "object" and
+      ([$x.execution.rs, $x.execution.go] | all(ok) | not) then
+      "discard:app_hash_mismatches:rs=\($x.execution.rs.app_hash_mismatches),go=\($x.execution.go.app_hash_mismatches)"
+    elif $x.outcome != "ok" then "discard:incomplete_run"
+    elif ([$x.execution.rs, $x.execution.go] | all(ok)) then "valid"
+    else "discard:incomplete_run" end' 2>/dev/null) || v=discard:missing_or_invalid_summary
+  echo "${v:-discard:missing_or_invalid_summary}"
+  [[ $v == valid ]]
+}
+
+# bench_recovery_verdict RUST_SUMMARY GO_SUMMARY: one verdict for each phase
+# of the recovery campaign, "sync=... at_tip=... downtime=... catchup=...".
+# sync: both started within 10 s, verified their tip and restored the same
+# snapshot. at_tip: both reached the tip below H and committed exactly H.
+# downtime: both halted before the common restart time. catchup: both
+# restarted within 10 s, not before that time, verified their tip and the
+# app hash at the common check height. Later phases need valid earlier ones
+# (except sync). Fails unless every phase is valid.
+bench_recovery_verdict() {
+  local summary role=rs verdict
+  for summary in "$1" "$2"; do
+    if ! jq -se --arg role "$role" 'length == 1 and (.[0] | .role == $role and .campaign == "recovery" and (.recovery | type == "object"))' \
+      "$summary" >/dev/null 2>&1; then
+      echo discard:missing_or_invalid_summary; return 1
+    fi
+    role=go
+  done
+  verdict=$(jq -nr --slurpfile rs "$1" --slurpfile go "$2" '
+    def num: type == "number";
+    def skew(a; b): (a - b) | fabs | floor;
+    def tip: (.tip_s | num) and (.tip_h | num) and .verify.match == true and .verify.chain_id == "celestia";
+    $rs[0].recovery as $r | $go[0].recovery as $g | $r.schedule as $s |
+    def each(f; msg): if ($r | f | not) then "\(msg):rs" elif ($g | f | not) then "\(msg):go" else null end;
+    if $s != $g.schedule or ($s | type) != "object" then [range(4) | "discard:different_schedule"] else
+    (if ($r.sync.start_epoch | num | not) or ($g.sync.start_epoch | num | not) then "discard:missing"
+     elif skew($r.sync.start_epoch; $g.sync.start_epoch) > 10 then "discard:start_skew:\(skew($r.sync.start_epoch; $g.sync.start_epoch))s"
+     else (each(.sync | tip; "discard:unverified_tip") //
+       (if ($r.sync.snapshot | num) and $r.sync.snapshot == $g.sync.snapshot then "valid" else "discard:different_snapshots" end)) end) as $sync |
+    (each(.sync.tip_h | num and . < $s.halt_height; "discard:not_at_tip_before_halt") //
+     (if [$r.at_tip.final_app_height, $g.at_tip.final_app_height] == [$s.halt_height, $s.halt_height] then "valid"
+      else "discard:wrong_halt_height:rs=\($r.at_tip.final_app_height),go=\($g.at_tip.final_app_height)" end)) as $at |
+    (if $at != "valid" then "discard:previous_phase"
+     else each(.at_tip.halted_epoch | num and . < $s.restart_at; "discard:halted_late") // "valid" end) as $down |
+    (if $down != "valid" then "discard:previous_phase"
+     elif ($r.catchup.start_epoch | num | not) or ($g.catchup.start_epoch | num | not) then "discard:missing"
+     elif skew($r.catchup.start_epoch; $g.catchup.start_epoch) > 10 then "discard:start_skew:\(skew($r.catchup.start_epoch; $g.catchup.start_epoch))s"
+     else (each(.catchup.start_epoch >= $s.restart_at; "discard:early_restart") // each(.catchup | tip; "discard:unverified_tip") //
+       each(.catchup.check | .match == true and .height == $s.check_height; "discard:app_hash_check") // "valid") end) as $catch |
+    [$sync, $at, $down, $catch] end
+    | "sync=\(.[0]) at_tip=\(.[1]) downtime=\(.[2]) catchup=\(.[3])"') || { echo discard:missing_or_invalid_summary; return 1; }
+  echo "$verdict"
+  [[ $verdict == "sync=valid at_tip=valid downtime=valid catchup=valid" ]]
 }
 
 # bench_chunk FILE PREFIX [SIZE] [MAX]: gzip and base64 FILE into PREFIX.0,

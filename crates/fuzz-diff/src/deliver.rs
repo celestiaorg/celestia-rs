@@ -5975,6 +5975,10 @@ pub fn run(
     let mut recent_updates: [Vec<abci::ValidatorUpdate>; 2] = Default::default();
     let mut last_pp: Option<abci::RequestPrepareProposal> = None;
     let (mut cons_conn, mut mem_conn) = (0u32, 0u32);
+    // A replayed `FinalizeBlock` whose `Commit` the recording lacks: the
+    // recorded binary halted after it (`upgrade`: v10 at the v11 upgrade
+    // block), while the switched binary finalized it.
+    let mut uncommitted = false;
     for r in records.iter().filter(|r| r.dir == Direction::Request) {
         let mut req = Request::decode(r.bytes.as_slice())?;
         if matches!(req.value, Some(request::Value::Flush(_))) {
@@ -6079,8 +6083,10 @@ pub fn run(
                     }
                 }
                 last_fb = Some(fb.clone());
+                uncommitted = true;
             }
             (Some(request::Value::Commit(_)), _) => {
+                uncommitted = false;
                 rust.commit().map_err(|e| anyhow::anyhow!("{e}"))?;
                 if let Some((from, to)) = switch_to.take() {
                     upgrade::switch_go(&mut go, from, to)?;
@@ -6130,6 +6136,24 @@ pub fn run(
                 }
             }
             _ => {}
+        }
+    }
+    if uncommitted {
+        let commit_req = Request {
+            value: Some(request::Value::Commit(abci::RequestCommit {})),
+        };
+        let go_commit = go_value(go.call_or_exception(cons_conn, &commit_req)?)?;
+        anyhow::ensure!(
+            matches!(go_commit, response::Value::Commit(_)),
+            "{scenario} replay: committing the last replayed block: unexpected Go response {go_commit:?}"
+        );
+        rust.commit().map_err(|e| anyhow::anyhow!("{e}"))?;
+        stats.upgrade.push(format!(
+            "replay h={}: committed the recording's last block",
+            last_fb.as_ref().map_or(0, |f| f.height)
+        ));
+        if let Some((from, to)) = switch_to.take() {
+            upgrade::switch_go(&mut go, from, to)?;
         }
     }
     let Some(template) = last_fb else {

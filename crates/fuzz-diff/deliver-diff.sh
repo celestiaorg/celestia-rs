@@ -182,6 +182,11 @@
 # sends them from driver block n (generated blocks excluding isolated setup;
 # see crates/fuzz-diff/src/deliver/upgrade.rs);
 # without it the recorded upgrade of v9-upgrade is replayed (switch included).
+# The v10 -> v11 upgrade (nightly scenario `v11-upgrade`): GO_APPD = v10.6.0,
+# GO_APPD_NEXT = v11.0.0 ($DEVNET_BIN/v11) on scenario `upgrade` without
+# DELIVER_REPLAY_STOP; Go switches after the signalled commit, the Rust app
+# activates its bundled v11 release in the same process (as `start` does) and
+# every generated block runs at app version 11.
 set -euo pipefail
 SCENARIO=${1:?scenario}
 BLOCKS=${2:-200}

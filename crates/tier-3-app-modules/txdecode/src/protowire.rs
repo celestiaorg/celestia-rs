@@ -5,27 +5,40 @@
 //! Go does (`errCodeTruncated` = -1, … `errCodeRecursionDepth` = -6).
 
 /// `protowire.Type`.
-pub(crate) type WireType = u8;
+pub type WireType = u8;
 
-pub(crate) const VARINT: WireType = 0;
-pub(crate) const FIXED64: WireType = 1;
-pub(crate) const BYTES: WireType = 2;
-pub(crate) const START_GROUP: WireType = 3;
-pub(crate) const END_GROUP: WireType = 4;
-pub(crate) const FIXED32: WireType = 5;
+/// `protowire.VarintType`.
+pub const VARINT: WireType = 0;
+/// `protowire.Fixed64Type`.
+pub const FIXED64: WireType = 1;
+/// `protowire.BytesType`.
+pub const BYTES: WireType = 2;
+/// `protowire.StartGroupType`.
+pub const START_GROUP: WireType = 3;
+/// `protowire.EndGroupType`.
+pub const END_GROUP: WireType = 4;
+/// `protowire.Fixed32Type`.
+pub const FIXED32: WireType = 5;
 
-pub(crate) const ERR_TRUNCATED: isize = -1;
-pub(crate) const ERR_FIELD_NUMBER: isize = -2;
-pub(crate) const ERR_OVERFLOW: isize = -3;
-pub(crate) const ERR_RESERVED: isize = -4;
-pub(crate) const ERR_END_GROUP: isize = -5;
-pub(crate) const ERR_RECURSION_DEPTH: isize = -6;
+/// `errCodeTruncated`.
+pub const ERR_TRUNCATED: isize = -1;
+/// `errCodeFieldNumber`.
+pub const ERR_FIELD_NUMBER: isize = -2;
+/// `errCodeOverflow`.
+pub const ERR_OVERFLOW: isize = -3;
+/// `errCodeReserved`.
+pub const ERR_RESERVED: isize = -4;
+/// `errCodeEndGroup`.
+pub const ERR_END_GROUP: isize = -5;
+/// `errCodeRecursionDepth`.
+pub const ERR_RECURSION_DEPTH: isize = -6;
 
 /// `protowire.DefaultRecursionLimit`.
-pub(crate) const DEFAULT_RECURSION_LIMIT: i32 = 10_000;
+pub const DEFAULT_RECURSION_LIMIT: i32 = 10_000;
 
-/// `protowire.ParseError` messages (for logs only).
-pub(crate) fn parse_error(n: isize) -> &'static str {
+/// `protowire.ParseError` messages.
+#[must_use]
+pub fn parse_error(n: isize) -> &'static str {
     match n {
         // `io.ErrUnexpectedEOF`; the others are protobuf-go's
         // `internal/errors.New` values, prefixed `proto: `.
@@ -40,7 +53,8 @@ pub(crate) fn parse_error(n: isize) -> &'static str {
 }
 
 /// `ConsumeVarint`: at most 10 bytes, the 10th must be `< 2`.
-pub(crate) fn consume_varint(b: &[u8]) -> (u64, isize) {
+#[must_use]
+pub fn consume_varint(b: &[u8]) -> (u64, isize) {
     let mut v: u64 = 0;
     for i in 0..10 {
         let Some(&byte) = b.get(i) else {
@@ -62,7 +76,8 @@ pub(crate) fn consume_varint(b: &[u8]) -> (u64, isize) {
 }
 
 /// `DecodeTag`: field number `-1` if it overflows int32.
-pub(crate) fn decode_tag(x: u64) -> (i64, WireType) {
+#[must_use]
+pub fn decode_tag(x: u64) -> (i64, WireType) {
     if x >> 3 > i32::MAX as u64 {
         return (-1, 0);
     }
@@ -70,7 +85,8 @@ pub(crate) fn decode_tag(x: u64) -> (i64, WireType) {
 }
 
 /// `ConsumeTag`.
-pub(crate) fn consume_tag(b: &[u8]) -> (i64, WireType, isize) {
+#[must_use]
+pub fn consume_tag(b: &[u8]) -> (i64, WireType, isize) {
     let (v, n) = consume_varint(b);
     if n < 0 {
         return (0, 0, n);
@@ -83,7 +99,8 @@ pub(crate) fn consume_tag(b: &[u8]) -> (i64, WireType, isize) {
 }
 
 /// `ConsumeBytes`: the total length of a length-prefixed value.
-pub(crate) fn consume_bytes(b: &[u8]) -> (&[u8], isize) {
+#[must_use]
+pub fn consume_bytes(b: &[u8]) -> (&[u8], isize) {
     let (m, n) = consume_varint(b);
     if n < 0 {
         return (&[], n);
@@ -97,7 +114,8 @@ pub(crate) fn consume_bytes(b: &[u8]) -> (&[u8], isize) {
 }
 
 /// `ConsumeFieldValue`.
-pub(crate) fn consume_field_value(num: i64, typ: WireType, b: &[u8]) -> isize {
+#[must_use]
+pub fn consume_field_value(num: i64, typ: WireType, b: &[u8]) -> isize {
     consume_field_value_d(num, typ, b, DEFAULT_RECURSION_LIMIT)
 }
 
@@ -149,7 +167,8 @@ fn consume_field_value_d(num: i64, typ: WireType, mut b: &[u8], depth: i32) -> i
 }
 
 /// `ConsumeField`: tag plus value.
-pub(crate) fn consume_field(b: &[u8]) -> (i64, WireType, isize) {
+#[must_use]
+pub fn consume_field(b: &[u8]) -> (i64, WireType, isize) {
     let (num, typ, n) = consume_tag(b);
     if n < 0 {
         return (0, 0, n);
@@ -162,13 +181,14 @@ pub(crate) fn consume_field(b: &[u8]) -> (i64, WireType, isize) {
 }
 
 /// `SizeVarint`.
-pub(crate) fn size_varint(v: u64) -> usize {
+#[must_use]
+pub fn size_varint(v: u64) -> usize {
     let bits = 64 - (v | 1).leading_zeros() as usize;
     bits.div_ceil(7)
 }
 
 /// `AppendVarint`.
-pub(crate) fn append_varint(out: &mut Vec<u8>, mut v: u64) {
+pub fn append_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push((v as u8) | 0x80);
         v >>= 7;
@@ -177,12 +197,12 @@ pub(crate) fn append_varint(out: &mut Vec<u8>, mut v: u64) {
 }
 
 /// Appends a tag.
-pub(crate) fn append_tag(out: &mut Vec<u8>, num: u32, typ: WireType) {
+pub fn append_tag(out: &mut Vec<u8>, num: u32, typ: WireType) {
     append_varint(out, (u64::from(num) << 3) | u64::from(typ));
 }
 
 /// Appends a length-delimited field.
-pub(crate) fn append_bytes_field(out: &mut Vec<u8>, num: u32, v: &[u8]) {
+pub fn append_bytes_field(out: &mut Vec<u8>, num: u32, v: &[u8]) {
     append_tag(out, num, BYTES);
     append_varint(out, v.len() as u64);
     out.extend_from_slice(v);

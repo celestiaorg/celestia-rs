@@ -676,7 +676,8 @@ fn run(op: &str, m: &BTreeMap<u64, Vec<Vec<u8>>>, c: &mut Res) {
         }
         "c_ics23" => {
             use x_ibc::commitment as cm;
-            let mp = match cm::decode_proof(first(m, 1).unwrap_or_default()) {
+            let raw = first(m, 1).unwrap_or_default();
+            let mp = match cm::decode_proof(raw) {
                 Ok(v) => v,
                 Err(e) => return c.put("unmarshal", &format!("err:{e}")),
             };
@@ -696,7 +697,7 @@ fn run(op: &str, m: &BTreeMap<u64, Vec<Vec<u8>>>, c: &mut Res) {
                 Some(v) => c.run("verify", cm::verify_membership(&mp, &specs, root, &path, v)),
                 None => c.run(
                     "verify_absence",
-                    cm::verify_non_membership(&mp, &specs, root, &path),
+                    cm::verify_non_membership(&mp, &specs, root, &path, raw),
                 ),
             };
         }
