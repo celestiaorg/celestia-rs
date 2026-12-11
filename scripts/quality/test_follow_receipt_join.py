@@ -77,6 +77,32 @@ class FollowerReceiptJoin(unittest.TestCase):
         self.assertEqual(result["ledgers"][0]["terminal"], None)
         self.assertEqual(result["covered_ranges"], [[1, 2]])
 
+    def test_unverified_tail_is_covered_by_the_resumed_anchor(self):
+        # The interrupted run executed height 3 but stopped before header 4
+        # authenticated it; the resumed run verified it as its anchor.
+        interrupted = ledger(1)
+        interrupted[-1]["data"].update(status="interrupted", executed_blocks=3,
+                                       last_executed_height=3, executed_transactions=3)
+        resumed = ledger(4)
+        resumed[1]["data"]["anchor_block_hash"] = "03"*32
+        result = self.run_join([interrupted, resumed], last=5)
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["covered_ranges"], [[1, 5]])
+        self.assertEqual(result["resume_verified_heights"], [3])
+        self.assertEqual(result["joins"][0]["height"], 3)
+        resumed[1]["data"]["anchor_block_hash"] = "ef"*32
+        with self.assertRaisesRegex(ValueError, "does not continue"):
+            self.run_join([interrupted, resumed], last=5)
+        # Without an unverified tail, a one-height gap stays a gap.
+        resumed[1]["data"]["anchor_block_hash"] = "03"*32
+        with self.assertRaisesRegex(ValueError, "not pinned"):
+            self.run_join([ledger(1), resumed], last=5)
+
+    def test_start_only_ledger_is_empty(self):
+        result = self.run_join([ledger(1)[:1], ledger(1)], last=2)
+        self.assertTrue(result["complete"])
+        self.assertEqual(sorted(item["covered_range"] is None for item in result["ledgers"]), [False, True])
+
     def test_failed_run_and_empty_ledger(self):
         rows = ledger(1)
         rows[-1]["data"]["status"] = "failed"
