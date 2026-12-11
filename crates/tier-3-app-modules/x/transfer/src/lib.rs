@@ -18,6 +18,7 @@ use prost::Message;
 use sdk::{Context, Result};
 use x_capability::ScopedKeeper;
 
+mod go_upper;
 pub mod relay;
 
 /// Module name.
@@ -108,7 +109,7 @@ pub fn denom_metadata(t: &DenomTrace) -> Metadata {
         base: ibc_denom(t),
         display: full.clone(),
         name: format!("{full} IBC token"),
-        symbol: t.base_denom.to_uppercase(),
+        symbol: go_upper::to_upper(&t.base_denom),
         uri: String::new(),
         uri_hash: String::new(),
     }
@@ -444,6 +445,28 @@ mod tests {
             .is_err()
         );
         Ok(())
+    }
+
+    /// `setDenomMetadata`'s `Symbol: strings.ToUpper(BaseDenom)` maps each
+    /// rune with Go's simple case mapping (Go 1.24 output): no `ß` → `SS`,
+    /// `ᾀ` → `ᾈ` (not `ἈΙ`), a char new after Unicode 15.0 is kept, an
+    /// invalid byte becomes U+FFFD.
+    #[test]
+    fn denom_metadata_symbol_uses_go_simple_upper_case() {
+        let symbol = |base: &str| {
+            denom_metadata(&DenomTrace {
+                path: "transfer/channel-0".into(),
+                base_denom: base.into(),
+            })
+            .symbol
+        };
+        assert_eq!(symbol("uatom"), "UATOM");
+        assert_eq!(symbol("ßtok"), "ßTOK");
+        assert_eq!(symbol("ﬁx"), "ﬁX");
+        assert_eq!(symbol("ŉa"), "ŉA");
+        assert_eq!(symbol("ᾀa"), "ᾈA");
+        assert_eq!(symbol("\u{10D70}a"), "\u{10D70}A");
+        assert_eq!(symbol(&gostr::from_go_bytes(b"\xffa")), "\u{FFFD}A");
     }
 
     #[test]

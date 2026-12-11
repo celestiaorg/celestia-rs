@@ -26,8 +26,6 @@ fn store() -> MultiStore {
 }
 
 fn open_channel(ctx: &mut Context<'_>, channel: &str) {
-    use x_ibc::connection::LOCALHOST_CONNECTION_ID;
-
     x_ibc::client::set_params(
         ctx,
         &celestia_proto::ibc::core::client::v1::Params {
@@ -37,6 +35,12 @@ fn open_channel(ctx: &mut Context<'_>, channel: &str) {
     .unwrap();
     x_ibc::client::create_localhost_client(ctx).unwrap();
     x_ibc::connection::create_sentinel_localhost_connection(ctx).unwrap();
+    open_channel_end(ctx, channel);
+}
+
+fn open_channel_end(ctx: &mut Context<'_>, channel: &str) {
+    use x_ibc::connection::LOCALHOST_CONNECTION_ID;
+
     let path = x_ibc::host::channel_capability_path("transfer", channel);
     let cap = x_ibc::port::SCOPED_KEEPER
         .new_capability(ctx, &path)
@@ -180,4 +184,44 @@ fn forwarded_and_retried_transfers_keep_the_original_memo_bytes() {
     assert_eq!(PacketData::decode(&retry.data).unwrap().memo, next);
     assert_eq!(retry.timeout_timestamp, 1000);
     assert_eq!(pending(&mut ctx, &retry).retries_remaining, 0);
+}
+
+/// The next hop acks `{"result":null}`: Go's `WriteAcknowledgementForForwardedPacket`
+/// writes `ack.Acknowledgement()` (`{"result":null}`, a nil `Result`) for the
+/// inbound packet, not `{"result":""}`.
+#[test]
+fn nil_result_acknowledgement_is_written_back_as_null() {
+    let mut store = store();
+    let mut ctx = Context::new(
+        &mut store,
+        Header {
+            height: 1,
+            ..Default::default()
+        },
+        ExecMode::Finalize,
+    );
+    open_channel(&mut ctx, "channel-0");
+    open_channel_end(&mut ctx, "channel-7");
+    let middleware = PacketForwardMiddleware {
+        app: TransferModule,
+        retries_on_timeout: 1,
+        forward_timeout: 500,
+    };
+    let memo = r#"{"forward":{"receiver":"next","port":"transfer","channel":"channel-0"}}"#;
+    receive(&mut ctx, &middleware, memo);
+    let sent = last_sent(&ctx);
+    middleware
+        .on_acknowledgement_packet(&mut ctx, &sent, br#"{"result":null}"#, &[])
+        .unwrap();
+    let written = ctx
+        .get(
+            x_ibc::STORE_KEY,
+            &x_ibc::host::packet_acknowledgement_key("transfer", "channel-7", 1),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        written,
+        x_ibc::channel::commit_acknowledgement(br#"{"result":null}"#)
+    );
 }
