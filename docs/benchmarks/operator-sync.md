@@ -32,17 +32,19 @@ For cloud trials, preprice both machines, disks, IPs and network charges togethe
 
 ## Running the campaigns
 
-[`operator-benchmark.yml`](../../.github/workflows/operator-benchmark.yml) runs these comparisons without SSH. Dispatch it from `main`. `provision` creates every pair in one call: two identical `n2-standard-8` VMs with an empty 200 GB `pd-balanced` data disk each, in `us-central1-a`. Each VM deletes itself at its maximum run duration. Each VM runs [`scripts/bench/vm.sh`](../../scripts/bench/vm.sh) from its startup script. It builds its executable outside the timed interval: celestia-rs from `rust_commit` with `--features da-light`, or celestia-app `v11.0.0` with `make build` (multiplexer). Then it starts one node as a transient systemd service in `benchnode.slice` and polls it. Both sides get the same genesis, seeds, peers, trust inputs, pruning (`custom`, 100 versions, interval 10, 3000 retained blocks), snapshots off and no transaction index. The VMs use Standard Tier networking and cap egress at 4 Mbit/s.
+[`operator-benchmark.yml`](../../.github/workflows/operator-benchmark.yml) runs these comparisons without SSH. Dispatch it from `main`. `provision` creates every pair in one call: two identical `n2-standard-8` VMs with an empty 200 GB `pd-balanced` data disk each, in `us-central1-a` (the execution and recovery campaigns below use `n2-highcpu-32` with local NVMe SSDs). Each VM deletes itself at its maximum run duration. Each VM runs [`scripts/bench/vm.sh`](../../scripts/bench/vm.sh) from its startup script. It builds its executable outside the timed interval: celestia-rs from `rust_commit` with `--features da-light`, or celestia-app `v11.0.0` with `make build` (multiplexer). Then it starts one node as a transient systemd service in `benchnode.slice` and polls it. Both sides get the same genesis, seeds, peers, trust inputs, pruning (`custom`, 100 versions, interval 10, 3000 retained blocks), snapshots off and no transaction index. The VMs use Standard Tier networking and cap egress at 4 Mbit/s.
 
 | Campaign | Dispatch inputs | VM lifetime | Worst-case price |
 | --- | --- | --- | --- |
 | Genesis prefix | `action=provision campaign=genesis-prefix height=10` and, if needed, archive `peers` | 3 h | $3.51 |
 | State sync | `action=provision campaign=state-sync pairs=1` (up to 3 concurrent cold pairs) | 4 h | $4.68 per pair |
 | DA bridge | `action=provision campaign=bridge pairs=1` | 3 h | $3.51 per pair |
+| Block execution | `action=provision campaign=execution` | 4 h | $5.92 (one `n2-highcpu-32`, 4 local SSDs) |
+| Recovery | `action=provision campaign=recovery pairs=1` | 5 h | $14.80 per pair (`n2-highcpu-32`, 4 local SSDs) |
 
 | Block range | `bash scripts/bench/cloud.sh provision` (local dispatcher, below) | 4 h | $11.84 per pair (`n2-highcpu-32`, 4 local SSDs) |
 
-`rust_commit` defaults to the dispatching commit. Extend `height` only after a successful run. The workflow's header comment has the price arithmetic. The job summary prints the run ID and the deletion time.
+`rust_commit` defaults to the dispatching commit. Extend `height` only after a successful run. The workflow's header comment has the price arithmetic. Every dispatch prints the upper-bound price (every VM at list price for its whole lifetime) in the job summary, and `preflight` and `provision` refuse when it exceeds `max_usd` (default 25). The job summary prints the run ID and the deletion time.
 
 Genesis prefix polls every second until the local height reaches H. It waits for H+1, then compares the local header H+1 app hash with the reference RPC and runs `packaging/check-apphash.sh`. CometBFT serves RPC only after its ABCI handshake, so `rpc_up_s` includes InitChain on Go. `first_height_s` and `target_s` bound block execution at poll resolution. State sync polls every five seconds until the tip rule above holds. It then checks the chain ID and block ID at the local height and stays at tip for 30 minutes. A stopped service, no height change (30 minutes for genesis prefix, 60 for state sync) or the deadline ends the run with the last height and a reason.
 
@@ -69,5 +71,40 @@ Both implementations exit at a halt height. The runner therefore verifies a chec
 `--arms` selects the configurations of each pair, with one VM for each node: `custom` (the pruning above), `default` (each implementation's own `pruning` and `min-retain-blocks`; snapshots stay off) and `nofastnode` (Go only: `custom` with `iavl-disable-fastnode = true`). `collect` prints one verdict for each checkpoint, for example `pair p1 custom: a=valid b=valid c=discard:different_heights:rs=…,go=…`. A checkpoint is valid when both nodes started within 10 s of each other (for a node whose state sync was retried, the start of the attempt that reached checkpoint a; `attempt_starts` lists every attempt), both verified it and both stopped at the same height. The nodes must also have restored the same snapshot, unless both block stores were already pruned past both snapshots. [`scripts/bench/disk_report.py`](../../scripts/bench/disk_report.py) turns one or more `collect` directories into tables by component with medians.
 
 [`scripts/bench/cloud.sh`](../../scripts/bench/cloud.sh) creates the same VMs with local `gcloud` credentials: `provision` (prints an upper-bound price and refuses above `--max-usd`, default $40), `status`, `collect` and `delete`, each with `--dry-run`. It defaults to `n2-highcpu-32` (Ice Lake or newer) with 4 local NVMe SSDs striped as RAID 0; `--data-disk-gb` and `--data-disk-type` select a persistent disk instead. Resources carry `owner=claude-blog-bench` and `bench-run=<run-id>` labels, and `status` and `delete` match only both. [`scripts/bench/report.py`](../../scripts/bench/report.py) turns a `collect` directory into a table of time to tip, range peak memory and node home size per valid pair, with medians.
+
+### Block execution campaign
+
+`campaign=execution` runs the [B1](replay-and-node-benchmarks.md) app-only replay (phase A) unattended on one idle `n2-highcpu-32` VM (Ice Lake or newer) with four local NVMe SSDs striped as RAID 0. No mainnet node runs. The VM builds the Go tooling of the 2026-11-25 B1 run at v11.0.0 (`APP_VERSION=v11.0.0 CORE_VERSION=v0.42.8 GOTOOLCHAIN=go1.26.10 conformance/devnet/build-bins.sh`) and, from `rust_commit`, `abci-recorder`, `bench_load`, `abci_bench` and `celestia-rs` with default features. It then runs `gen-chain.sh` with its defaults and `BENCH_PHASES=A run.sh` on the data disk, so both apps replay the same recording one after the other. The VM is named `bench-execution-<run>-p1-both`; `pairs` sets the number of such VMs.
+
+The summary's `execution` object holds both apps' FinalizeBlock+Commit, PrepareProposal and ProcessProposal (max-size squares and light blocks) p50 and p99, execution blocks/s and tx/s, CheckTx tx/s, app RSS at the end (and peak), app state on disk and app-hash mismatches against the recording. It also holds the recorded chain's `meta.json`, both Go build recipes (module, source commit, compiler), the SHA-256 of each executable, the time of each step and `run.sh`'s `results.md`. `host` records the CPU model, the full CPU flag list, vCPUs, RAM and the data disk layout. The status is `done-ok` only when both apps compared every app hash with 0 mismatches. `collect` prints `pair p1: valid` (or, for example, `discard:app_hash_mismatches:rs=0,go=2`) and adds `results.md` to the job summary. Results are collectable about 1.5 hours after provisioning.
+
+### Recovery campaign
+
+`campaign=recovery` compares a cold state sync and a catch-up after downtime on pairs of identical `n2-highcpu-32` VMs with four local NVMe SSDs, one running the Go multiplexer build of the other campaigns and one celestia-rs. Both get the configuration above. Provisioning fixes, for every VM, a trust height 50 blocks below the tip (as the disk campaign, so that only the newest snapshots are usable) and a schedule from the time the last 100 blocks took (`bench_recovery_schedule` in [`lib.sh`](../../scripts/bench/lib.sh)):
+
+| Phase | What happens | Recorded |
+| --- | --- | --- |
+| 1. Cold state sync | Both nodes start in the same second, 45 minutes after provisioning. | Time to the first verified tip (tip rule and block ID check above), snapshot height, discovery (start to "Offering snapshot") and restore ("Offering snapshot" to "Snapshot restored"), peak cgroup memory and CPU time of the unit, peak process RSS. |
+| 2. At tip | Both follow the chain to H, the height expected two hours after provisioning, with `halt-height` H+1: each commits H and refuses H+1. A node not at tip before H fails (`not_at_tip_before_halt`). | Last committed height (from `/abci_info`, or one below the logged halt height when the process exited) and the halt time. |
+| 3. Downtime | Both stay stopped until the restart time, one hour after the expected time of H (about 1,200 blocks at 3 s). A node that halts after it fails (`halted_after_restart_time`). | |
+| 4. Catch-up | Both restart in the same second on the same home, with state sync and the halt height off. | Time to the first verified tip, blocks per second from H to that tip, peak cgroup memory, peak RSS and CPU time of the new unit, and the block ID and next-header app hash at the check height (halfway through the downtime) against the reference RPC. |
+
+The VM publishes each phase as it completes (guest attribute `recovery`). `collect` prints one verdict for each phase, for example `pair p1: sync=valid at_tip=valid downtime=valid catchup=valid`. A phase is `discard:<reason>` when the start times differ by more than 10 s (`start_skew`), a tip or the app hash check is not verified, the snapshots differ (sync only), a node did not commit exactly H, or a node halted late or restarted early. `at_tip` and the later phases count only after a valid earlier phase. A different snapshot does not invalidate the catch-up. [`scripts/bench/recovery_report.py`](../../scripts/bench/recovery_report.py) turns a `collect` directory into a table for each phase, one row per valid pair and the medians; `collect` adds it to the job summary. Results are collectable about 3.5 hours after provisioning. The VMs delete themselves after 5 hours.
+
+### Dispatch, collect and delete
+
+```bash
+# preflight (permissions and price), then provision; note the run ID of the provision dispatch
+gh workflow run operator-benchmark.yml --ref main -f action=preflight -f campaign=recovery -f pairs=1
+gh workflow run operator-benchmark.yml --ref main -f action=provision -f campaign=execution
+gh workflow run operator-benchmark.yml --ref main -f action=provision -f campaign=recovery -f pairs=1
+# after the results are collectable, and before the VMs delete themselves
+gh workflow run operator-benchmark.yml --ref main -f action=collect -f campaign=recovery -f pairs=1 -f run_id=<run>
+gh workflow run operator-benchmark.yml --ref main -f action=delete -f campaign=recovery -f pairs=1 -f run_id=<run>
+```
+
+With the default `max_usd` of 25, one execution run and one recovery pair cost at most $20.72, and the same again for one retry of each stays below $50. Two or three recovery pairs need a higher `max_usd`.
+
+### Results
 
 Each VM stops its node, preserving the cgroup peak first, and publishes guest attributes under `bench/`: `status`, `summary` (JSON) and `raw-0`… (compressed polls, logs, configuration and `du` per data directory). Dispatch `action=collect` with the same `campaign`, `pairs` and `run_id` before the deletion time. Its job summary shows each VM's status; if one does not read `done-…` yet, dispatch it again later. The artifact `operator-bench-<campaign>-<run_id>` keeps the results for 90 days and lists pair validity. A pair that restored different snapshots is `discard:different_snapshots`. Then dispatch `action=delete` to stop charges early. Record each run, including failures, in a dated `docs/benchmarks/operator-sync-<date>.md` with its run ID and artifact. Do not add it to this protocol.
