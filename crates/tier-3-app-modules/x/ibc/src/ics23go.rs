@@ -436,10 +436,18 @@ fn go_decoded_cap(len: usize) -> usize {
     }
 }
 
-/// `s[from:to]` of a decoded `[]byte`: Go checks against the capacity, not
-/// the length, and the bytes past the length are zero.
-fn go_slice(s: &[u8], from: i64, to: i64) -> R<Vec<u8>> {
-    let cap = i64::try_from(go_decoded_cap(s.len())).unwrap_or(i64::MAX);
+/// The backing array (length = capacity) Go gives a `[]byte` gogoproto
+/// decoded fresh: `bytes` then zeros.
+fn fresh_backing(bytes: &[u8]) -> Vec<u8> {
+    let mut b = bytes.to_vec();
+    b.resize(go_decoded_cap(bytes.len()), 0);
+    b
+}
+
+/// `s[from:to]` of a slice with backing array `backing`: Go checks against
+/// the capacity, not the length.
+fn go_slice(backing: &[u8], from: i64, to: i64) -> R<Vec<u8>> {
+    let cap = ilen(backing);
     if from < 0 || to < from || to > cap {
         return Err(Fail::Panic(format!(
             "runtime error: slice bounds out of range [{from}:{to}] with capacity {cap}"
@@ -449,16 +457,45 @@ fn go_slice(s: &[u8], from: i64, to: i64) -> R<Vec<u8>> {
         usize::try_from(from).unwrap_or_default(),
         usize::try_from(to).unwrap_or_default(),
     );
-    let mut out = s
-        .get(from.min(s.len())..to.min(s.len()))
-        .unwrap_or_default()
-        .to_vec();
-    out.resize(to - from, 0);
-    Ok(out)
+    Ok(backing.get(from..to).unwrap_or_default().to_vec())
+}
+
+/// An `InnerOp` of a nonexistence path with the backing arrays of its
+/// `Prefix` and `Suffix`.
+struct Step<'a> {
+    op: &'a InnerOp,
+    prefix: Vec<u8>,
+    suffix: Vec<u8>,
+}
+
+/// `path` with the backing arrays `raw` gives (see [`nonexist_backing`]),
+/// or fresh ones where it does not match.
+fn steps<'a>(path: &'a [InnerOp], raw: &[OpBacking]) -> Vec<Step<'a>> {
+    let fits = |op: &InnerOp, b: &OpBacking| {
+        b.prefix.get(..op.prefix.len()) == Some(op.prefix.as_slice())
+            && b.suffix.get(..op.suffix.len()) == Some(op.suffix.as_slice())
+    };
+    let ok = raw.len() == path.len() && path.iter().zip(raw).all(|(o, b)| fits(o, b));
+    path.iter()
+        .enumerate()
+        .map(|(i, op)| match raw.get(i).filter(|_| ok) {
+            Some(b) => Step {
+                op,
+                prefix: b.prefix.clone(),
+                suffix: b.suffix.clone(),
+            },
+            None => Step {
+                op,
+                prefix: fresh_backing(&op.prefix),
+                suffix: fresh_backing(&op.suffix),
+            },
+        })
+        .collect()
 }
 
 /// `leftBranchesAreEmpty`.
-fn left_branches_are_empty(spec: &InnerSpec, op: &InnerOp) -> R<bool> {
+fn left_branches_are_empty(spec: &InnerSpec, step: &Step<'_>) -> R<bool> {
+    let op = step.op;
     let Some(idx) = order_from_padding(spec, op)? else {
         return Ok(false);
     };
@@ -474,7 +511,7 @@ fn left_branches_are_empty(spec: &InnerSpec, op: &InnerOp) -> R<bool> {
     for i in 0..left {
         let pos = get_position(&spec.child_order, go_i32(i))?;
         let from = actual.wrapping_add(pos.wrapping_mul(cs));
-        if spec.empty_child != go_slice(&op.prefix, from, from.wrapping_add(cs))? {
+        if spec.empty_child != go_slice(&step.prefix, from, from.wrapping_add(cs))? {
             return Ok(false);
         }
     }
@@ -482,7 +519,8 @@ fn left_branches_are_empty(spec: &InnerSpec, op: &InnerOp) -> R<bool> {
 }
 
 /// `rightBranchesAreEmpty`.
-fn right_branches_are_empty(spec: &InnerSpec, op: &InnerOp) -> R<bool> {
+fn right_branches_are_empty(spec: &InnerSpec, step: &Step<'_>) -> R<bool> {
+    let op = step.op;
     let Some(idx) = order_from_padding(spec, op)? else {
         return Ok(false);
     };
@@ -497,7 +535,7 @@ fn right_branches_are_empty(spec: &InnerSpec, op: &InnerOp) -> R<bool> {
     for i in 0..right {
         let pos = get_position(&spec.child_order, go_i32(i))?;
         let from = pos.wrapping_mul(cs);
-        if spec.empty_child != go_slice(&op.suffix, from, from.wrapping_add(cs))? {
+        if spec.empty_child != go_slice(&step.suffix, from, from.wrapping_add(cs))? {
             return Ok(false);
         }
     }
@@ -505,10 +543,10 @@ fn right_branches_are_empty(spec: &InnerSpec, op: &InnerOp) -> R<bool> {
 }
 
 /// `IsLeftMost`.
-fn is_left_most(spec: &InnerSpec, path: &[InnerOp]) -> R<bool> {
+fn is_left_most(spec: &InnerSpec, path: &[Step<'_>]) -> R<bool> {
     let (minp, maxp, suffix) = get_padding(spec, 0)?;
     for step in path {
-        if !has_padding(step, minp, maxp, suffix) && !left_branches_are_empty(spec, step)? {
+        if !has_padding(step.op, minp, maxp, suffix) && !left_branches_are_empty(spec, step)? {
             return Ok(false);
         }
     }
@@ -516,11 +554,11 @@ fn is_left_most(spec: &InnerSpec, path: &[InnerOp]) -> R<bool> {
 }
 
 /// `IsRightMost`.
-fn is_right_most(spec: &InnerSpec, path: &[InnerOp]) -> R<bool> {
+fn is_right_most(spec: &InnerSpec, path: &[Step<'_>]) -> R<bool> {
     let last = go_i32(ilen(&spec.child_order) - 1);
     let (minp, maxp, suffix) = get_padding(spec, last)?;
     for step in path {
-        if !has_padding(step, minp, maxp, suffix) && !right_branches_are_empty(spec, step)? {
+        if !has_padding(step.op, minp, maxp, suffix) && !right_branches_are_empty(spec, step)? {
             return Ok(false);
         }
     }
@@ -528,7 +566,7 @@ fn is_right_most(spec: &InnerSpec, path: &[InnerOp]) -> R<bool> {
 }
 
 /// `left[:len(left)-1], left[len(left)-1]`.
-fn pop(path: &[InnerOp]) -> R<(&[InnerOp], &InnerOp)> {
+fn pop<'s, 'a>(path: &'s [Step<'a>]) -> R<(&'s [Step<'a>], &'s Step<'a>)> {
     match path.split_last() {
         Some((top, rest)) => Ok((rest, top)),
         None => Err(Fail::Panic(
@@ -546,21 +584,27 @@ fn is_left_step(spec: &InnerSpec, left: &InnerOp, right: &InnerOp) -> R<bool> {
 }
 
 /// `IsLeftNeighbor`.
-fn is_left_neighbor(spec: &InnerSpec, left: &[InnerOp], right: &[InnerOp]) -> R<bool> {
+fn is_left_neighbor(spec: &InnerSpec, left: &[Step<'_>], right: &[Step<'_>]) -> R<bool> {
     let (mut left, mut top_left) = pop(left)?;
     let (mut right, mut top_right) = pop(right)?;
-    while top_left.prefix == top_right.prefix && top_left.suffix == top_right.suffix {
+    while top_left.op.prefix == top_right.op.prefix && top_left.op.suffix == top_right.op.suffix {
         (left, top_left) = pop(left)?;
         (right, top_right) = pop(right)?;
     }
-    if !is_left_step(spec, top_left, top_right)? {
+    if !is_left_step(spec, top_left.op, top_right.op)? {
         return Ok(false);
     }
     Ok(is_right_most(spec, left)? && is_left_most(spec, right)?)
 }
 
 /// `NonExistenceProof.Verify`.
-fn non_existence_verify(p: &NonExistenceProof, spec: &ProofSpec, root: &[u8], key: &[u8]) -> R<()> {
+fn non_existence_verify(
+    p: &NonExistenceProof,
+    spec: &ProofSpec,
+    root: &[u8],
+    key: &[u8],
+    raw: &NonexistBacking,
+) -> R<()> {
     let fail = |s: &str| Err(Fail::Err(s.to_owned()));
     if let Some(l) = &p.left {
         existence_verify(l, spec, root, &l.key, &l.value)
@@ -590,17 +634,21 @@ fn non_existence_verify(p: &NonExistenceProof, spec: &ProofSpec, root: &[u8], ke
     };
     match (&p.left, &p.right) {
         (None, Some(r)) => {
-            if !is_left_most(inner, &r.path)? {
+            if !is_left_most(inner, &steps(&r.path, &raw.right))? {
                 return fail("left proof missing, right proof must be left-most");
             }
         }
         (Some(l), None) => {
-            if !is_right_most(inner, &l.path)? {
+            if !is_right_most(inner, &steps(&l.path, &raw.left))? {
                 return fail("right proof missing, left proof must be right-most");
             }
         }
         (Some(l), Some(r)) => {
-            if !is_left_neighbor(inner, &l.path, &r.path)? {
+            if !is_left_neighbor(
+                inner,
+                &steps(&l.path, &raw.left),
+                &steps(&r.path, &raw.right),
+            )? {
                 return fail("right proof missing, left proof must be right-most");
             }
         }
@@ -630,12 +678,13 @@ pub(crate) fn verify_membership(
 }
 
 /// `VerifyNonMembership`. `Err` only for a Go panic. merkle.go passes only
-/// nonexist proofs.
+/// nonexist proofs. `raw` holds the backing arrays of the path steps.
 pub(crate) fn verify_non_membership(
     spec: &ProofSpec,
     root: &[u8],
     proof: &CommitmentProof,
     key: &[u8],
+    raw: &NonexistBacking,
 ) -> R<bool> {
     let Some(Proof::Nonexist(np)) = &proof.proof else {
         return Ok(false);
@@ -651,9 +700,171 @@ pub(crate) fn verify_non_membership(
     {
         return Ok(false);
     }
-    match non_existence_verify(np, spec, root, key) {
+    match non_existence_verify(np, spec, root, key, raw) {
         Ok(()) => Ok(true),
         Err(Fail::Err(_)) => Ok(false),
         Err(p @ Fail::Panic(_)) => Err(p),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Backing arrays of decoded `[]byte` fields (`proofs.pb.go`)
+// ---------------------------------------------------------------------------
+
+/// The backing arrays (length = capacity) of an `InnerOp`'s `Prefix` and
+/// `Suffix` after gogoproto decoded it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct OpBacking {
+    prefix: Vec<u8>,
+    suffix: Vec<u8>,
+}
+
+/// The [`OpBacking`] of each step of `Proofs[0].Nonexist.Left.Path` and
+/// `.Right.Path`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct NonexistBacking {
+    left: Vec<OpBacking>,
+    right: Vec<OpBacking>,
+}
+
+/// Go `roundupsize` for a no-pointer allocation of `n` bytes.
+fn round_up_size(n: usize) -> usize {
+    go_decoded_cap(n)
+}
+
+/// Go 1.26 `nextslicecap`.
+fn next_slice_cap(new_len: usize, old_cap: usize) -> usize {
+    let double = old_cap.saturating_add(old_cap);
+    if new_len > double {
+        return new_len;
+    }
+    if old_cap < 256 {
+        return double;
+    }
+    let mut cap = old_cap;
+    while cap < new_len {
+        cap = cap.saturating_add((cap + 3 * 256) >> 2);
+    }
+    cap
+}
+
+/// `b = append(b[:0], data...)` on the backing array `b`.
+fn go_append_reset(b: &mut Vec<u8>, data: &[u8]) {
+    if data.len() <= b.len() {
+        b[..data.len()].copy_from_slice(data);
+    } else {
+        let mut n = data.to_vec();
+        n.resize(round_up_size(next_slice_cap(data.len(), b.len())), 0);
+        *b = n;
+    }
+}
+
+/// A field number and its length-delimited payload (`None` for other wire
+/// types).
+type Field<'a> = (u64, Option<&'a [u8]>);
+
+/// The fields of a protobuf message; `None` if the wire is malformed.
+fn fields(mut data: &[u8]) -> Option<Vec<Field<'_>>> {
+    let mut out = Vec::new();
+    while !data.is_empty() {
+        let key = prost::encoding::decode_varint(&mut data).ok()?;
+        let payload = match key & 7 {
+            0 => {
+                prost::encoding::decode_varint(&mut data).ok()?;
+                None
+            }
+            1 => {
+                data = data.get(8..)?;
+                None
+            }
+            2 => {
+                let n = usize::try_from(prost::encoding::decode_varint(&mut data).ok()?).ok()?;
+                let (p, rest) = (data.get(..n)?, data.get(n..)?);
+                data = rest;
+                Some(p)
+            }
+            5 => {
+                data = data.get(4..)?;
+                None
+            }
+            _ => return None,
+        };
+        out.push((key >> 3, payload));
+    }
+    Some(out)
+}
+
+/// `InnerOp.Unmarshal` into a fresh `InnerOp`.
+fn inner_op_backing(data: &[u8]) -> Option<OpBacking> {
+    let mut b = OpBacking::default();
+    for (n, p) in fields(data)? {
+        match (n, p) {
+            (2, Some(p)) => go_append_reset(&mut b.prefix, p),
+            (3, Some(p)) => go_append_reset(&mut b.suffix, p),
+            _ => {}
+        }
+    }
+    Some(b)
+}
+
+/// `ExistenceProof.Unmarshal` merging into the existing one: each `Path`
+/// entry is appended fresh.
+fn existence_backing(data: &[u8], path: &mut Vec<OpBacking>) -> Option<()> {
+    for (n, p) in fields(data)? {
+        if let (4, Some(p)) = (n, p) {
+            path.push(inner_op_backing(p)?);
+        }
+    }
+    Some(())
+}
+
+/// The [`NonexistBacking`] of an encoded `MerkleProof`: gogoproto decodes a
+/// repeated `bytes` field with `append(m.X[:0], …)`, so an earlier, longer
+/// value stays past the length; `Left` and `Right` merge when repeated.
+/// Default (fresh arrays) when `Proofs[0]` is not a nonexist proof or the
+/// wire does not parse.
+pub(crate) fn nonexist_backing(merkle_proof: &[u8]) -> NonexistBacking {
+    let run = || -> Option<NonexistBacking> {
+        let first = fields(merkle_proof)?
+            .into_iter()
+            .find_map(|(n, p)| (n == 1).then_some(p).flatten())?;
+        // The last oneof field wins, decoded fresh.
+        let mut nonexist = None;
+        for (n, p) in fields(first)? {
+            match n {
+                2 => nonexist = p,
+                1 | 3 | 4 => nonexist = None,
+                _ => {}
+            }
+        }
+        let mut out = NonexistBacking::default();
+        for (n, p) in fields(nonexist?)? {
+            match (n, p) {
+                (2, Some(p)) => existence_backing(p, &mut out.left)?,
+                (3, Some(p)) => existence_backing(p, &mut out.right)?,
+                _ => {}
+            }
+        }
+        Some(out)
+    };
+    run().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `append(b[:0], data...)`: a shorter value keeps the old tail; a longer
+    /// one grows the array (`nextslicecap`, `roundupsize`) with a zero tail.
+    #[test]
+    fn append_reset_follows_go() {
+        let mut b = Vec::new();
+        go_append_reset(&mut b, &[1, 9]);
+        assert_eq!(b, [1, 9, 0, 0, 0, 0, 0, 0]);
+        go_append_reset(&mut b, &[1]);
+        assert_eq!(b, [1, 9, 0, 0, 0, 0, 0, 0]);
+        go_append_reset(&mut b, &[2; 9]);
+        assert_eq!(b, [vec![2; 9], vec![0; 7]].concat());
+        assert_eq!(next_slice_cap(300, 256), 512);
     }
 }

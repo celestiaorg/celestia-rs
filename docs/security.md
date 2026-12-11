@@ -1428,6 +1428,7 @@ what was not covered. Each finding below failed its test on review base
 | B1 | `sdk::address::verify_address_format` | over-long address error left out `, got N` (gov stores the text) | app hash | `over_long_address_error_names_the_length` |
 | I1 | `x/ibc` `commitment.rs`, new `ics23go.rs` | the `ics23` crate differs from Go ics23 v0.11.0 (depth limits, integer widths, neighbour checks) and can panic on client-chosen proof specs | tx code, app hash, node crash | `membership_*`, `non_membership_*` in `commitment.rs` |
 | I2 | `x/ibc` `parse_chain_id` | revision overflow returned sdk/35; Go panics | tx code | `chain_id_revision_overflow_is_go_panic` |
+| I3 | `x/ibc` `ics23go.rs` | the I1 port read bytes past an `InnerOp` prefix or suffix as zeros; Go reads what a repeated field left in the backing array | tx code, app hash | `non_membership_reads_the_go_backing_array_of_a_repeated_prefix` |
 | A1 | `x/transfer` voucher metadata | `Symbol` used Rust full upper-case mapping, not Go `strings.ToUpper` | app hash | `denom_metadata_symbol_uses_go_simple_upper_case` |
 | A2 | `x/transfer` `on_acknowledgement_packet` | ack `{"result":null}` was rejected; Go accepts it | tx code, app hash | `nil_result_acknowledgement_is_a_success` |
 | A3 | `x/packetforward` `write_refund_ack` | `{"result":null}` from the next hop was written back as `{"result":""}` | app hash | `nil_result_acknowledgement_is_written_back_as_null` |

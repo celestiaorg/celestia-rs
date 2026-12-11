@@ -176,12 +176,14 @@ pub fn verify_membership(
     verify_chained_membership(root, specs, &proof.proofs, path, value.to_vec(), 0)
 }
 
-/// `MerkleProof.VerifyNonMembership`.
+/// `MerkleProof.VerifyNonMembership`. `raw` is the encoded proof `proof`
+/// was decoded from: Go reads the backing arrays of its `InnerOp`s.
 pub fn verify_non_membership(
     proof: &MerkleProof,
     specs: &[ics23::ProofSpec],
     root: &[u8],
     path: &MerklePath,
+    raw: &[u8],
 ) -> Result<()> {
     validate_args(proof, specs, root)?;
     if path.key_path.len() != specs.len() {
@@ -207,6 +209,7 @@ pub fn verify_non_membership(
                 &subroot,
                 &proof.proofs[0],
                 &gostr::to_go_bytes(key),
+                &ics23go::nonexist_backing(raw),
             )
             .map_err(go_panic)?
             {
@@ -369,12 +372,15 @@ mod tests {
     }
 
     fn non_membership(s: &ProofSpec, np: NonExistenceProof, root: &[u8]) -> Result<()> {
+        use prost::Message;
+        let proof = one(Proof::Nonexist(np));
         sdk::error::recover(|| {
             verify_non_membership(
-                &one(Proof::Nonexist(np)),
+                &proof,
                 std::slice::from_ref(s),
                 root,
                 &key_path("b"),
+                &proof.encode_to_vec(),
             )
         })
     }
@@ -471,6 +477,43 @@ mod tests {
             right: Some(exist("c", vec![inner(vec![1], vec![7])])),
         };
         non_membership(&s, np, &root).unwrap();
+    }
+
+    /// Go decodes a repeated `prefix` field with `append(m.Prefix[:0], …)`:
+    /// `[1, 9]` then `[1]` leaves `[1]` with `9` in the backing array, and
+    /// `leftBranchesAreEmpty` reads it, so the right proof is not left-most.
+    #[test]
+    fn non_membership_reads_the_go_backing_array_of_a_repeated_prefix() {
+        use prost::Message;
+        use prost::encoding::bytes::encode as field;
+        let mut s = spec(vec![1, 0], 1, 1, 1);
+        if let Some(i) = s.inner_spec.as_mut() {
+            i.empty_child = vec![0];
+        }
+        let r = leaf_hash("c");
+        let root = sha(&[&[1u8][..], &r, &[7]].concat());
+        let mut op = Vec::new();
+        field(2, &vec![1u8, 9], &mut op);
+        inner(vec![1], vec![7]).encode(&mut op).unwrap();
+        let mut ex = exist("c", vec![]).encode_to_vec();
+        field(4, &op, &mut ex);
+        let mut np = Vec::new();
+        field(1, &b"b".to_vec(), &mut np);
+        field(3, &ex, &mut np);
+        let mut cp = Vec::new();
+        field(2, &np, &mut cp);
+        let mut raw = Vec::new();
+        field(1, &cp, &mut raw);
+        let proof = decode_proof(&raw).unwrap();
+        let e = verify_non_membership(
+            &proof,
+            std::slice::from_ref(&s),
+            &root,
+            &key_path("b"),
+            &raw,
+        )
+        .unwrap_err();
+        assert!(e.log.contains("could not verify absence of key b"), "{e:?}");
     }
 
     /// Past the capacity Go panics (slice bounds out of range).
