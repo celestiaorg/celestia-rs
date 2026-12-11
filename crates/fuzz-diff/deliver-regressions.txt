@@ -273,3 +273,7 @@ fibre 300 8 95059 DELIVER_IBC=1 DELIVER_GOVPASS=1 DELIVER_GOV_REQUIRE=/ibc.appli
 # ibc-go v8.7.2; Go fails ibc/8, Rust ran the query (security.md 131).
 authz-feegrant 4 0 17390 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/ica-module-query-safe.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/ica-module-query-safe.expected.json
 v9-authz-feegrant 4 0 17390 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/ica-module-query-safe.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/ica-module-query-safe.expected.json
+# MsgCreateValidator with secp256r1 / multisig consensus keys fails with
+# staking/6 after Go reads the key's address and type (security.md S1).
+staking-lifecycle 7 0 17367 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/create-validator-pubkey-types.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/create-validator-pubkey-types.expected.json
+v9-staking 7 0 17367 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/create-validator-pubkey-types.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/create-validator-pubkey-types.expected.json
