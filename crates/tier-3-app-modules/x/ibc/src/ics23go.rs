@@ -1,0 +1,659 @@
+//! Go ics23 (`github.com/cosmos/ics23/go` v0.11.0) proof verification, as
+//! 23-commitment `merkle.go` reaches it (`VerifyMembership`,
+//! `VerifyNonMembership` with an exist / nonexist proof).
+//!
+//! The Rust `ics23` crate verifies differently (depth bounds, `i32` / `usize`
+//! arithmetic that panics on overflow, neighbor padding by branch value
+//! instead of `ChildOrder` position) and the proof specs come from client
+//! states anyone can create, so the verification is ported here. Go `int` is
+//! 64-bit: arithmetic is on `i64`. Where Go panics (recovered by baseapp as
+//! `ErrPanic`) this returns [`Fail::Panic`]; nothing here panics.
+
+use ics23::commitment_proof::Proof;
+use ics23::{
+    CommitmentProof, ExistenceProof, HostFunctionsManager, InnerOp, InnerSpec, LeafOp,
+    NonExistenceProof, ProofSpec,
+};
+
+/// How a Go call ended other than normally.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Fail {
+    /// A returned `error`.
+    Err(String),
+    /// A Go panic (unwinds to baseapp's `recover`).
+    Panic(String),
+}
+
+type R<T> = core::result::Result<T, Fail>;
+
+const NIL_DEREF: &str = "runtime error: invalid memory address or nil pointer dereference";
+
+fn nil_deref<T>() -> R<T> {
+    Err(Fail::Panic(NIL_DEREF.into()))
+}
+
+/// `len(x)` as a Go `int`.
+fn ilen<T>(x: &[T]) -> i64 {
+    i64::try_from(x.len()).unwrap_or(i64::MAX)
+}
+
+/// `int32(x)` (Go truncates).
+#[allow(clippy::cast_possible_truncation)]
+fn go_i32(x: i64) -> i32 {
+    x as i32
+}
+
+// ---------------------------------------------------------------------------
+// Hashing (`ops.go`)
+// ---------------------------------------------------------------------------
+
+/// `doHash`: no `NO_HASH`, `KECCAK256` or `BLAKE3`.
+pub(crate) fn do_hash(op: i32, pre: &[u8]) -> core::result::Result<Vec<u8>, String> {
+    use ics23::HostFunctionsProvider as H;
+    type M = HostFunctionsManager;
+    Ok(match op {
+        1 => M::sha2_256(pre).to_vec(),
+        2 => M::sha2_512(pre).to_vec(),
+        4 => M::ripemd160(pre).to_vec(),
+        5 => M::ripemd160(&M::sha2_256(pre)).to_vec(),
+        6 => M::sha2_512_truncated(pre).to_vec(),
+        7 => M::blake2b_512(pre).to_vec(),
+        8 => M::blake2s_256(pre).to_vec(),
+        _ => return Err(format!("unsupported hashop: {op}")),
+    })
+}
+
+/// `doHashOrNoop`.
+fn do_hash_or_noop(op: i32, pre: &[u8]) -> core::result::Result<Vec<u8>, String> {
+    if op == 0 {
+        Ok(pre.to_vec())
+    } else {
+        do_hash(op, pre)
+    }
+}
+
+/// `doLengthOp`.
+fn do_length_op(op: i32, data: Vec<u8>) -> core::result::Result<Vec<u8>, String> {
+    let n = data.len();
+    let prefixed = |p: Vec<u8>| {
+        let mut p = p;
+        p.extend_from_slice(&data);
+        p
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    Ok(match op {
+        7 if n != 32 => return Err(format!("data was {n} bytes, not 32")),
+        8 if n != 64 => return Err(format!("data was {n} bytes, not 64")),
+        0 | 7 | 8 => data,
+        1 => {
+            let mut v = Vec::new();
+            prost::encoding::encode_varint(n as u64, &mut v);
+            prefixed(v)
+        }
+        3 => prefixed((n as u32).to_be_bytes().to_vec()),
+        4 => prefixed((n as u32).to_le_bytes().to_vec()),
+        5 => prefixed((n as u64).to_be_bytes().to_vec()),
+        6 => prefixed((n as u64).to_le_bytes().to_vec()),
+        _ => return Err(format!("unsupported lengthop: {op}")),
+    })
+}
+
+/// `prepareLeafData`.
+fn prepare_leaf_data(hash: i32, length: i32, data: &[u8]) -> core::result::Result<Vec<u8>, String> {
+    do_length_op(length, do_hash_or_noop(hash, data)?)
+}
+
+/// `LeafOp.Apply`.
+fn leaf_apply(op: &LeafOp, key: &[u8], value: &[u8]) -> core::result::Result<Vec<u8>, String> {
+    if key.is_empty() {
+        return Err("leaf op needs key".into());
+    }
+    if value.is_empty() {
+        return Err("leaf op needs value".into());
+    }
+    let pkey = prepare_leaf_data(op.prehash_key, op.length, key)
+        .map_err(|e| format!("prehash key, {e}"))?;
+    let pvalue = prepare_leaf_data(op.prehash_value, op.length, value)
+        .map_err(|e| format!("prehash value, {e}"))?;
+    let mut data = op.prefix.clone();
+    data.extend_from_slice(&pkey);
+    data.extend_from_slice(&pvalue);
+    do_hash(op.hash, &data)
+}
+
+/// `InnerOp.Apply`.
+fn inner_apply(op: &InnerOp, child: &[u8]) -> core::result::Result<Vec<u8>, String> {
+    if child.is_empty() {
+        return Err("inner op needs child value".into());
+    }
+    let mut pre = op.prefix.clone();
+    pre.extend_from_slice(child);
+    pre.extend_from_slice(&op.suffix);
+    do_hash(op.hash, &pre)
+}
+
+/// `ExistenceProof.calculate(spec)` (`Calculate()` is `spec = None`).
+pub(crate) fn calculate_existence(
+    p: &ExistenceProof,
+    spec: Option<&ProofSpec>,
+) -> core::result::Result<Vec<u8>, String> {
+    let leaf = p
+        .leaf
+        .as_ref()
+        .ok_or("existence Proof needs defined LeafOp")?;
+    let mut res = leaf_apply(leaf, &p.key, &p.value).map_err(|e| format!("leaf, {e}"))?;
+    for step in &p.path {
+        res = inner_apply(step, &res).map_err(|e| format!("inner, {e}"))?;
+        // A non-empty path passed `CheckAgainstSpec`, so `InnerSpec` is set.
+        if let Some(inner) = spec.and_then(|s| s.inner_spec.as_ref()) {
+            let cs = i64::from(inner.child_size);
+            if ilen(&res) > cs && cs >= 32 {
+                // Go wraps the (nil) `err` of the step.
+                return Err("inner, %!w(<nil>)".into());
+            }
+        }
+    }
+    Ok(res)
+}
+
+// ---------------------------------------------------------------------------
+// Spec checks
+// ---------------------------------------------------------------------------
+
+/// `binary.ReadUvarint` on a byte reader.
+fn read_uvarint(r: &mut &[u8]) -> core::result::Result<u64, String> {
+    let mut x = 0u64;
+    let mut s = 0u32;
+    for i in 0..10 {
+        let Some((&b, rest)) = r.split_first() else {
+            return Err(if i > 0 { "unexpected EOF" } else { "EOF" }.into());
+        };
+        *r = rest;
+        if b < 0x80 {
+            if i == 9 && b > 1 {
+                return Err("binary: varint overflows a 64-bit integer".into());
+            }
+            return Ok(x | (u64::from(b) << s));
+        }
+        x |= u64::from(b & 0x7f) << s;
+        s += 7;
+    }
+    Err("binary: varint overflows a 64-bit integer".into())
+}
+
+/// `binary.ReadVarint` (zig-zag).
+fn read_varint(r: &mut &[u8]) -> core::result::Result<i64, String> {
+    let ux = read_uvarint(r)?;
+    let x = i64::try_from(ux >> 1).unwrap_or_default();
+    Ok(if ux & 1 == 0 { x } else { !x })
+}
+
+/// `validateIavlOps`.
+fn validate_iavl_ops(prefix: &[u8], hash: i32, b: i64) -> core::result::Result<(), String> {
+    let mut r = prefix;
+    let mut first = 0;
+    for i in 0..3 {
+        let v = read_varint(&mut r)?;
+        if i == 0 {
+            first = v;
+        }
+        if v < 0 {
+            return Err("wrong value in IAVL leaf op".into());
+        }
+    }
+    if first < b {
+        return Err("wrong value in IAVL leaf op".into());
+    }
+    let r2 = r.len();
+    if b == 0 {
+        if r2 != 0 {
+            return Err("invalid op".into());
+        }
+    } else {
+        // `r2^(0xff&0x01) == 0 || r2 == (0xde+int('v'))/10`.
+        if !(r2 == 1 || r2 == 34) {
+            return Err("invalid op".into());
+        }
+        if hash != 1 {
+            return Err("invalid op".into());
+        }
+    }
+    Ok(())
+}
+
+/// `validateSpec`: `spec.SpecEquals(IavlSpec)`.
+fn is_iavl_spec(spec: &ProofSpec) -> bool {
+    let Some(l) = &spec.leaf_spec else {
+        return false;
+    };
+    if !(l.hash == 1 && l.prehash_key == 0 && l.prehash_value == 1 && l.length == 1) {
+        return false;
+    }
+    let Some(i) = &spec.inner_spec else {
+        return false;
+    };
+    i.hash == 1
+        && i.min_prefix_length == 4
+        && i.max_prefix_length == 12
+        && i.child_size == 33
+        && i.child_order.len() == 2
+}
+
+/// `LeafOp.CheckAgainstSpec`.
+fn leaf_check(op: &LeafOp, spec: &ProofSpec) -> core::result::Result<(), String> {
+    let Some(lspec) = &spec.leaf_spec else {
+        return Err("spec.LeafSpec must be non-nil".into());
+    };
+    if is_iavl_spec(spec) {
+        validate_iavl_ops(&op.prefix, op.hash, 0)?;
+    }
+    if op.hash != lspec.hash {
+        return Err(format!("unexpected HashOp: {}", op.hash));
+    }
+    if op.prehash_key != lspec.prehash_key {
+        return Err(format!("unexpected PrehashKey: {}", op.prehash_key));
+    }
+    if op.prehash_value != lspec.prehash_value {
+        return Err(format!("unexpected PrehashValue: {}", op.prehash_value));
+    }
+    if op.length != lspec.length {
+        return Err(format!("unexpected LengthOp: {}", op.length));
+    }
+    if !op.prefix.starts_with(&lspec.prefix) {
+        return Err(format!(
+            "leaf Prefix doesn't start with {}",
+            hex::encode_upper(&lspec.prefix)
+        ));
+    }
+    Ok(())
+}
+
+/// `InnerOp.CheckAgainstSpec`.
+fn inner_check(op: &InnerOp, spec: &ProofSpec, b: i64) -> core::result::Result<(), String> {
+    let Some(ins) = &spec.inner_spec else {
+        return Err("spec.InnerSpec must be non-nil".into());
+    };
+    let Some(leaf) = &spec.leaf_spec else {
+        return Err("spec.LeafSpec must be non-nil".into());
+    };
+    if op.hash != ins.hash {
+        return Err(format!("unexpected HashOp: {}", op.hash));
+    }
+    if is_iavl_spec(spec) {
+        validate_iavl_ops(&op.prefix, op.hash, b)?;
+    }
+    if op.prefix.starts_with(&leaf.prefix) {
+        return Err(format!(
+            "inner Prefix starts with {}",
+            hex::encode_upper(&leaf.prefix)
+        ));
+    }
+    let plen = ilen(&op.prefix);
+    if plen < i64::from(ins.min_prefix_length) {
+        return Err(format!("innerOp prefix too short ({plen})"));
+    }
+    let cs = i64::from(ins.child_size);
+    let max_left_child_bytes = (ilen(&ins.child_order) - 1).wrapping_mul(cs);
+    if plen > i64::from(ins.max_prefix_length).wrapping_add(max_left_child_bytes) {
+        return Err(format!("innerOp prefix too long ({plen})"));
+    }
+    if cs <= 0 {
+        return Err("spec.InnerSpec.ChildSize must be >= 1".into());
+    }
+    if ilen(&op.suffix) % cs != 0 {
+        return Err("InnerOp suffix malformed".into());
+    }
+    Ok(())
+}
+
+/// `ExistenceProof.CheckAgainstSpec`.
+fn existence_check(p: &ExistenceProof, spec: &ProofSpec) -> core::result::Result<(), String> {
+    let leaf = p
+        .leaf
+        .as_ref()
+        .ok_or("existence Proof needs defined LeafOp")?;
+    leaf_check(leaf, spec).map_err(|e| format!("leaf, {e}"))?;
+    let depth = ilen(&p.path);
+    if spec.min_depth > 0 && depth < i64::from(spec.min_depth) {
+        return Err(format!("innerOps depth too short: {depth}"));
+    }
+    let max_depth = if spec.max_depth == 0 {
+        128
+    } else {
+        spec.max_depth
+    };
+    if depth > i64::from(max_depth) {
+        return Err(format!("innerOps depth too long: {depth}"));
+    }
+    for (layer, inner) in (1i64..).zip(&p.path) {
+        inner_check(inner, spec, layer).map_err(|e| format!("inner, {e}"))?;
+    }
+    Ok(())
+}
+
+/// `ExistenceProof.Verify`.
+fn existence_verify(
+    p: &ExistenceProof,
+    spec: &ProofSpec,
+    root: &[u8],
+    key: &[u8],
+    value: &[u8],
+) -> core::result::Result<(), String> {
+    existence_check(p, spec)?;
+    if key != p.key.as_slice() {
+        return Err("provided key doesn't match proof".into());
+    }
+    if value != p.value.as_slice() {
+        return Err("provided value doesn't match proof".into());
+    }
+    let calc =
+        calculate_existence(p, Some(spec)).map_err(|e| format!("error calculating root, {e}"))?;
+    if root != calc.as_slice() {
+        return Err("calculated root doesn't match provided root".into());
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Non-existence (`proof.go`)
+// ---------------------------------------------------------------------------
+
+/// `keyForComparison` (a hashing error gives a nil key, as in Go).
+fn key_for_comparison(spec: &ProofSpec, key: &[u8]) -> R<Vec<u8>> {
+    if !spec.prehash_key_before_comparison {
+        return Ok(key.to_vec());
+    }
+    let Some(leaf) = &spec.leaf_spec else {
+        return nil_deref();
+    };
+    Ok(do_hash_or_noop(leaf.prehash_key, key).unwrap_or_default())
+}
+
+/// `getPosition`.
+fn get_position(order: &[i32], branch: i32) -> R<i64> {
+    if branch < 0 || i64::from(branch) >= ilen(order) {
+        return Err(Fail::Panic(format!("invalid branch: {branch}")));
+    }
+    match order.iter().position(|&b| b == branch) {
+        Some(i) => Ok(i64::try_from(i).unwrap_or(i64::MAX)),
+        None => Err(Fail::Panic(format!(
+            "branch {branch} not found in order [{}]",
+            order
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" ")
+        ))),
+    }
+}
+
+/// `getPadding`: `(minPrefix, maxPrefix, suffix)`.
+fn get_padding(spec: &InnerSpec, branch: i32) -> R<(i64, i64, i64)> {
+    let idx = get_position(&spec.child_order, branch)?;
+    let cs = i64::from(spec.child_size);
+    let prefix = idx.wrapping_mul(cs);
+    let min_prefix = prefix.wrapping_add(i64::from(spec.min_prefix_length));
+    let max_prefix = prefix.wrapping_add(i64::from(spec.max_prefix_length));
+    let suffix = (ilen(&spec.child_order) - 1 - idx).wrapping_mul(cs);
+    Ok((min_prefix, max_prefix, suffix))
+}
+
+/// `hasPadding`.
+fn has_padding(op: &InnerOp, min_prefix: i64, max_prefix: i64, suffix: i64) -> bool {
+    let plen = ilen(&op.prefix);
+    plen >= min_prefix && plen <= max_prefix && ilen(&op.suffix) == suffix
+}
+
+/// `orderFromPadding` (`None` is its error).
+fn order_from_padding(spec: &InnerSpec, op: &InnerOp) -> R<Option<i32>> {
+    let max_branch = go_i32(ilen(&spec.child_order));
+    for branch in 0..max_branch {
+        let (minp, maxp, suffix) = get_padding(spec, branch)?;
+        if has_padding(op, minp, maxp, suffix) {
+            return Ok(Some(branch));
+        }
+    }
+    Ok(None)
+}
+
+/// The capacity Go gives a `[]byte` that gogoproto decoded fresh
+/// (`append(nil[:0], data...)`: `growslice` rounds up to the allocator's
+/// size class, Go 1.26, and zeroes the tail).
+fn go_decoded_cap(len: usize) -> usize {
+    const CLASSES: [usize; 67] = [
+        8, 16, 24, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 256, 288, 320,
+        352, 384, 416, 448, 480, 512, 576, 640, 704, 768, 896, 1024, 1152, 1280, 1408, 1536, 1792,
+        2048, 2304, 2688, 3072, 3200, 3456, 4096, 4864, 5376, 6144, 6528, 6784, 6912, 8192, 9472,
+        9728, 10240, 10880, 12288, 13568, 14336, 16384, 18432, 19072, 20480, 21760, 24576, 27264,
+        28672, 32768,
+    ];
+    if len == 0 {
+        return 0;
+    }
+    match CLASSES.iter().find(|&&c| c >= len) {
+        Some(&c) => c,
+        None => len.div_ceil(8192).saturating_mul(8192),
+    }
+}
+
+/// `s[from:to]` of a decoded `[]byte`: Go checks against the capacity, not
+/// the length, and the bytes past the length are zero.
+fn go_slice(s: &[u8], from: i64, to: i64) -> R<Vec<u8>> {
+    let cap = i64::try_from(go_decoded_cap(s.len())).unwrap_or(i64::MAX);
+    if from < 0 || to < from || to > cap {
+        return Err(Fail::Panic(format!(
+            "runtime error: slice bounds out of range [{from}:{to}] with capacity {cap}"
+        )));
+    }
+    let (from, to) = (
+        usize::try_from(from).unwrap_or_default(),
+        usize::try_from(to).unwrap_or_default(),
+    );
+    let mut out = s
+        .get(from.min(s.len())..to.min(s.len()))
+        .unwrap_or_default()
+        .to_vec();
+    out.resize(to - from, 0);
+    Ok(out)
+}
+
+/// `leftBranchesAreEmpty`.
+fn left_branches_are_empty(spec: &InnerSpec, op: &InnerOp) -> R<bool> {
+    let Some(idx) = order_from_padding(spec, op)? else {
+        return Ok(false);
+    };
+    let left = i64::from(idx);
+    if left == 0 {
+        return Ok(false);
+    }
+    let cs = i64::from(spec.child_size);
+    let actual = ilen(&op.prefix).wrapping_sub(left.wrapping_mul(cs));
+    if actual < 0 {
+        return Ok(false);
+    }
+    for i in 0..left {
+        let pos = get_position(&spec.child_order, go_i32(i))?;
+        let from = actual.wrapping_add(pos.wrapping_mul(cs));
+        if spec.empty_child != go_slice(&op.prefix, from, from.wrapping_add(cs))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `rightBranchesAreEmpty`.
+fn right_branches_are_empty(spec: &InnerSpec, op: &InnerOp) -> R<bool> {
+    let Some(idx) = order_from_padding(spec, op)? else {
+        return Ok(false);
+    };
+    let right = ilen(&spec.child_order) - 1 - i64::from(idx);
+    if right == 0 {
+        return Ok(false);
+    }
+    let cs = i64::from(spec.child_size);
+    if ilen(&op.suffix) != right.wrapping_mul(cs) {
+        return Ok(false);
+    }
+    for i in 0..right {
+        let pos = get_position(&spec.child_order, go_i32(i))?;
+        let from = pos.wrapping_mul(cs);
+        if spec.empty_child != go_slice(&op.suffix, from, from.wrapping_add(cs))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `IsLeftMost`.
+fn is_left_most(spec: &InnerSpec, path: &[InnerOp]) -> R<bool> {
+    let (minp, maxp, suffix) = get_padding(spec, 0)?;
+    for step in path {
+        if !has_padding(step, minp, maxp, suffix) && !left_branches_are_empty(spec, step)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `IsRightMost`.
+fn is_right_most(spec: &InnerSpec, path: &[InnerOp]) -> R<bool> {
+    let last = go_i32(ilen(&spec.child_order) - 1);
+    let (minp, maxp, suffix) = get_padding(spec, last)?;
+    for step in path {
+        if !has_padding(step, minp, maxp, suffix) && !right_branches_are_empty(spec, step)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `left[:len(left)-1], left[len(left)-1]`.
+fn pop(path: &[InnerOp]) -> R<(&[InnerOp], &InnerOp)> {
+    match path.split_last() {
+        Some((top, rest)) => Ok((rest, top)),
+        None => Err(Fail::Panic(
+            "runtime error: slice bounds out of range [:-1]".into(),
+        )),
+    }
+}
+
+/// `isLeftStep`.
+fn is_left_step(spec: &InnerSpec, left: &InnerOp, right: &InnerOp) -> R<bool> {
+    let no_spacing = || Fail::Panic("cannot find any valid spacing for this node".into());
+    let l = order_from_padding(spec, left)?.ok_or_else(no_spacing)?;
+    let r = order_from_padding(spec, right)?.ok_or_else(no_spacing)?;
+    Ok(r == l.wrapping_add(1))
+}
+
+/// `IsLeftNeighbor`.
+fn is_left_neighbor(spec: &InnerSpec, left: &[InnerOp], right: &[InnerOp]) -> R<bool> {
+    let (mut left, mut top_left) = pop(left)?;
+    let (mut right, mut top_right) = pop(right)?;
+    while top_left.prefix == top_right.prefix && top_left.suffix == top_right.suffix {
+        (left, top_left) = pop(left)?;
+        (right, top_right) = pop(right)?;
+    }
+    if !is_left_step(spec, top_left, top_right)? {
+        return Ok(false);
+    }
+    Ok(is_right_most(spec, left)? && is_left_most(spec, right)?)
+}
+
+/// `NonExistenceProof.Verify`.
+fn non_existence_verify(p: &NonExistenceProof, spec: &ProofSpec, root: &[u8], key: &[u8]) -> R<()> {
+    let fail = |s: &str| Err(Fail::Err(s.to_owned()));
+    if let Some(l) = &p.left {
+        existence_verify(l, spec, root, &l.key, &l.value)
+            .map_err(|e| Fail::Err(format!("left proof, {e}")))?;
+    }
+    if let Some(r) = &p.right {
+        existence_verify(r, spec, root, &r.key, &r.value)
+            .map_err(|e| Fail::Err(format!("right proof, {e}")))?;
+    }
+    // A verified proof has a non-empty key, so `Key != nil` is `Some`.
+    if p.left.is_none() && p.right.is_none() {
+        return fail("both left and right proofs missing");
+    }
+    if let Some(r) = &p.right
+        && key_for_comparison(spec, key)? >= key_for_comparison(spec, &r.key)?
+    {
+        return fail("key is not left of right proof");
+    }
+    if let Some(l) = &p.left
+        && key_for_comparison(spec, key)? <= key_for_comparison(spec, &l.key)?
+    {
+        return fail("key is not right of left proof");
+    }
+    // `spec.InnerSpec` is dereferenced on every branch below.
+    let Some(inner) = &spec.inner_spec else {
+        return nil_deref();
+    };
+    match (&p.left, &p.right) {
+        (None, Some(r)) => {
+            if !is_left_most(inner, &r.path)? {
+                return fail("left proof missing, right proof must be left-most");
+            }
+        }
+        (Some(l), None) => {
+            if !is_right_most(inner, &l.path)? {
+                return fail("right proof missing, left proof must be right-most");
+            }
+        }
+        (Some(l), Some(r)) => {
+            if !is_left_neighbor(inner, &l.path, &r.path)? {
+                return fail("right proof missing, left proof must be right-most");
+            }
+        }
+        (None, None) => {}
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Entry points (`ics23.go`)
+// ---------------------------------------------------------------------------
+
+/// `VerifyMembership`. `Err` only for a Go panic. merkle.go passes only
+/// exist proofs (`Decompress` leaves them as they are).
+pub(crate) fn verify_membership(
+    spec: &ProofSpec,
+    root: &[u8],
+    proof: &CommitmentProof,
+    key: &[u8],
+    value: &[u8],
+) -> R<bool> {
+    let ep = match &proof.proof {
+        Some(Proof::Exist(ep)) if ep.key == key => ep,
+        _ => return Ok(false),
+    };
+    Ok(existence_verify(ep, spec, root, key, value).is_ok())
+}
+
+/// `VerifyNonMembership`. `Err` only for a Go panic. merkle.go passes only
+/// nonexist proofs.
+pub(crate) fn verify_non_membership(
+    spec: &ProofSpec,
+    root: &[u8],
+    proof: &CommitmentProof,
+    key: &[u8],
+) -> R<bool> {
+    let Some(Proof::Nonexist(np)) = &proof.proof else {
+        return Ok(false);
+    };
+    // `isLeft(spec, np.Left, key) && isRight(spec, np.Right, key)`.
+    if let Some(l) = &np.left
+        && key_for_comparison(spec, &l.key)? >= key_for_comparison(spec, key)?
+    {
+        return Ok(false);
+    }
+    if let Some(r) = &np.right
+        && key_for_comparison(spec, &r.key)? <= key_for_comparison(spec, key)?
+    {
+        return Ok(false);
+    }
+    match non_existence_verify(np, spec, root, key) {
+        Ok(()) => Ok(true),
+        Err(Fail::Err(_)) => Ok(false),
+        Err(p @ Fail::Panic(_)) => Err(p),
+    }
+}

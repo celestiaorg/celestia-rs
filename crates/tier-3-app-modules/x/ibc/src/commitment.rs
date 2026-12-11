@@ -2,11 +2,18 @@
 //! counterparty prefix and chained `MerkleProof` verification.
 
 use celestia_proto::ibc::core::commitment::v1::{MerklePath, MerklePrefix, MerkleProof};
-use ics23::HostFunctionsManager;
 use ics23::commitment_proof::Proof;
 use sdk::{Result, SdkError};
 
 use crate::errors::commitment as errs;
+use crate::ics23go::{self, Fail, calculate_existence};
+
+/// A Go panic raised inside ics23 (a returned error never reaches here).
+fn go_panic(f: Fail) -> SdkError {
+    match f {
+        Fail::Panic(log) | Fail::Err(log) => sdk::error::go_panic(log),
+    }
+}
 
 /// `GetSDKSpecs`: IAVL then Tendermint.
 #[must_use]
@@ -33,105 +40,17 @@ pub fn decode_proof(proof: &[u8]) -> Result<MerkleProof> {
     })
 }
 
-/// ics23 (Go v0.11.0) `doHash`: no `NO_HASH`, `KECCAK256` or `BLAKE3`.
-fn go_do_hash(op: i32, pre: &[u8]) -> core::result::Result<Vec<u8>, String> {
-    use ics23::HostFunctionsProvider as H;
-    type M = HostFunctionsManager;
-    Ok(match op {
-        1 => M::sha2_256(pre).to_vec(),
-        2 => M::sha2_512(pre).to_vec(),
-        4 => M::ripemd160(pre).to_vec(),
-        5 => M::ripemd160(&M::sha2_256(pre)).to_vec(),
-        6 => M::sha2_512_truncated(pre).to_vec(),
-        7 => M::blake2b_512(pre).to_vec(),
-        8 => M::blake2s_256(pre).to_vec(),
-        _ => return Err(format!("unsupported hashop: {op}")),
-    })
-}
-
-/// `doLengthOp`.
-fn go_length_op(op: i32, data: Vec<u8>) -> core::result::Result<Vec<u8>, String> {
-    let n = data.len();
-    let prefixed = |p: Vec<u8>| {
-        let mut p = p;
-        p.extend_from_slice(&data);
-        p
-    };
-    #[allow(clippy::cast_possible_truncation)]
-    Ok(match op {
-        7 if n != 32 => return Err(format!("data was {n} bytes, not 32")),
-        8 if n != 64 => return Err(format!("data was {n} bytes, not 64")),
-        0 | 7 | 8 => data,
-        1 => {
-            let mut v = Vec::new();
-            prost::encoding::encode_varint(n as u64, &mut v);
-            prefixed(v)
-        }
-        3 => prefixed((n as u32).to_be_bytes().to_vec()),
-        4 => prefixed((n as u32).to_le_bytes().to_vec()),
-        5 => prefixed((n as u64).to_be_bytes().to_vec()),
-        6 => prefixed((n as u64).to_le_bytes().to_vec()),
-        _ => return Err(format!("unsupported lengthop: {op}")),
-    })
-}
-
-/// `prepareLeafData`: `doHashOrNoop`, then the length op.
-fn go_prepare_leaf(hash: i32, length: i32, data: &[u8]) -> core::result::Result<Vec<u8>, String> {
-    let h = if hash == 0 {
-        data.to_vec()
-    } else {
-        go_do_hash(hash, data)?
-    };
-    go_length_op(length, h)
-}
-
-/// ics23 (Go) `ExistenceProof.Calculate()` with Go's errors (`leaf, ...`,
-/// `inner, ...`).
-fn go_calculate_existence(ex: &ics23::ExistenceProof) -> core::result::Result<Vec<u8>, String> {
-    let leaf = ex
-        .leaf
-        .as_ref()
-        .ok_or("existence Proof needs defined LeafOp")?;
-    let leaf_hash = (|| {
-        if ex.key.is_empty() {
-            return Err("leaf op needs key".to_owned());
-        }
-        if ex.value.is_empty() {
-            return Err("leaf op needs value".to_owned());
-        }
-        let pkey = go_prepare_leaf(leaf.prehash_key, leaf.length, &ex.key)
-            .map_err(|e| format!("prehash key, {e}"))?;
-        let pvalue = go_prepare_leaf(leaf.prehash_value, leaf.length, &ex.value)
-            .map_err(|e| format!("prehash value, {e}"))?;
-        let mut data = leaf.prefix.clone();
-        data.extend_from_slice(&pkey);
-        data.extend_from_slice(&pvalue);
-        go_do_hash(leaf.hash, &data)
-    })()
-    .map_err(|e| format!("leaf, {e}"))?;
-    let mut res = leaf_hash;
-    for step in &ex.path {
-        if res.is_empty() {
-            return Err("inner, inner op needs child value".into());
-        }
-        let mut pre = step.prefix.clone();
-        pre.extend_from_slice(&res);
-        pre.extend_from_slice(&step.suffix);
-        res = go_do_hash(step.hash, &pre).map_err(|e| format!("inner, {e}"))?;
-    }
-    Ok(res)
-}
-
+/// ics23 (Go) `CommitmentProof.Calculate()`.
 fn calculate(p: &ics23::CommitmentProof) -> core::result::Result<Vec<u8>, String> {
     match &p.proof {
-        Some(Proof::Exist(ex)) => go_calculate_existence(ex),
+        Some(Proof::Exist(ex)) => calculate_existence(ex, None),
         Some(Proof::Nonexist(non)) => {
             if let Some(l) = &non.left {
-                go_calculate_existence(l)
+                calculate_existence(l, None)
             } else if let Some(r) = &non.right {
-                go_calculate_existence(r)
+                calculate_existence(r, None)
             } else {
-                Err("Nonexistence proof has empty Left and Right proof".into())
+                Err("nonexistence proof has empty Left and Right proof".into())
             }
         }
         _ => Err("unrecognized proof type".into()),
@@ -194,13 +113,15 @@ fn verify_chained_membership(
                     .key_path
                     .get(keys.key_path.len().wrapping_sub(1 + i))
                     .ok_or_else(|| errs::invalid_proof("could not retrieve key bytes"))?;
-                if !ics23::verify_membership::<HostFunctionsManager>(
-                    &proofs[i],
+                if !ics23go::verify_membership(
                     &specs[i],
                     &subroot,
+                    &proofs[i],
                     &gostr::to_go_bytes(key),
                     &value,
-                ) {
+                )
+                .map_err(go_panic)?
+                {
                     return Err(errs::invalid_proof(format!(
                         "chained membership proof failed to verify membership of value: {} in subroot {} at index {i}. Please ensure the path and value are both correct.",
                         hex::encode_upper(&value),
@@ -281,12 +202,14 @@ pub fn verify_non_membership(
                 .key_path
                 .last()
                 .ok_or_else(|| errs::invalid_proof("could not retrieve key bytes"))?;
-            if !ics23::verify_non_membership::<HostFunctionsManager>(
-                &proof.proofs[0],
+            if !ics23go::verify_non_membership(
                 &specs[0],
                 &subroot,
+                &proof.proofs[0],
                 &gostr::to_go_bytes(key),
-            ) {
+            )
+            .map_err(go_panic)?
+            {
                 return Err(errs::invalid_proof(format!(
                     "could not verify absence of key {key}. Please ensure that the path is correct."
                 )));
@@ -308,4 +231,264 @@ pub fn verify_non_membership(
 #[must_use]
 pub fn unregistered(e: &SdkError) -> SdkError {
     crate::errors::unregistered(e.log.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ics23::{
+        CommitmentProof, ExistenceProof, HostFunctionsManager, HostFunctionsProvider, InnerOp,
+        InnerSpec, LeafOp, NonExistenceProof, ProofSpec,
+    };
+
+    fn sha(b: &[u8]) -> Vec<u8> {
+        HostFunctionsManager::sha2_256(b).to_vec()
+    }
+
+    fn leaf_op() -> LeafOp {
+        LeafOp {
+            hash: 1,
+            prehash_key: 0,
+            prehash_value: 0,
+            length: 0,
+            prefix: vec![0],
+        }
+    }
+
+    fn leaf_hash(key: &str) -> Vec<u8> {
+        sha(&[&[0u8][..], key.as_bytes(), b"v"].concat())
+    }
+
+    /// SHA-256 leaves (`0 || key || value`) and inner nodes.
+    fn spec(order: Vec<i32>, child_size: i32, min: i32, max: i32) -> ProofSpec {
+        ProofSpec {
+            leaf_spec: Some(leaf_op()),
+            inner_spec: Some(InnerSpec {
+                child_order: order,
+                child_size,
+                min_prefix_length: min,
+                max_prefix_length: max,
+                empty_child: vec![],
+                hash: 1,
+            }),
+            max_depth: 0,
+            min_depth: 0,
+            prehash_key_before_comparison: false,
+        }
+    }
+
+    fn inner(prefix: Vec<u8>, suffix: Vec<u8>) -> InnerOp {
+        InnerOp {
+            hash: 1,
+            prefix,
+            suffix,
+        }
+    }
+
+    fn exist(key: &str, path: Vec<InnerOp>) -> ExistenceProof {
+        ExistenceProof {
+            key: key.as_bytes().to_vec(),
+            value: b"v".to_vec(),
+            leaf: Some(leaf_op()),
+            path,
+        }
+    }
+
+    fn root_of(ex: &ExistenceProof) -> Vec<u8> {
+        ex.path.iter().fold(leaf_hash("k"), |child, op| {
+            sha(&[op.prefix.as_slice(), &child, &op.suffix].concat())
+        })
+    }
+
+    fn one(p: Proof) -> MerkleProof {
+        MerkleProof {
+            proofs: vec![CommitmentProof { proof: Some(p) }],
+        }
+    }
+
+    fn key_path(key: &str) -> MerklePath {
+        MerklePath {
+            key_path: vec![key.to_owned()],
+        }
+    }
+
+    /// Membership of `k` through `depth` inner nodes of a binary
+    /// `[0, 1]` tree with 32-byte children.
+    fn membership(s: &ProofSpec, depth: usize) -> Result<()> {
+        let path = (0..depth).map(|_| inner(vec![1], vec![0; 32])).collect();
+        let ex = exist("k", path);
+        let root = root_of(&ex);
+        verify_membership(
+            &one(Proof::Exist(ex)),
+            std::slice::from_ref(s),
+            &root,
+            &key_path("k"),
+            b"v",
+        )
+    }
+
+    /// Go: `MaxDepth == 0` means 128, checked even with `MinDepth == 0`.
+    #[test]
+    fn membership_max_depth_zero_means_128() {
+        let s = spec(vec![0, 1], 32, 1, 1);
+        assert!(membership(&s, 128).is_ok());
+        let e = membership(&s, 129).unwrap_err();
+        let want = errs::invalid_proof("");
+        assert_eq!((e.codespace, e.code), (want.codespace, want.code));
+    }
+
+    /// Go: `MinDepth = 1, MaxDepth = 0` allows up to 128 inner nodes.
+    #[test]
+    fn membership_min_depth_one_max_depth_zero_accepts() {
+        let mut s = spec(vec![0, 1], 32, 1, 1);
+        s.min_depth = 1;
+        membership(&s, 2).unwrap();
+        s.min_depth = -1;
+        membership(&s, 2).unwrap();
+        s.min_depth = 3;
+        assert!(membership(&s, 2).is_err());
+    }
+
+    /// Go adds `MaxPrefixLength` in 64-bit `int`: no overflow, accepted.
+    #[test]
+    fn membership_max_prefix_length_i32_max_accepts() {
+        membership(&spec(vec![0, 1], 32, 1, i32::MAX), 2).unwrap();
+    }
+
+    /// Go: an empty `ChildOrder` gives `maxLeftChildBytes = -ChildSize`, so
+    /// every inner node is "too long" (an error, not a panic).
+    #[test]
+    fn membership_empty_child_order_rejects() {
+        assert!(membership(&spec(vec![], 32, 1, 1), 2).is_err());
+    }
+
+    /// Go compares `len(prefix)` with a negative `MinPrefixLength` as `int`.
+    #[test]
+    fn membership_negative_min_prefix_length_accepts() {
+        membership(&spec(vec![0, 1], 32, -1, 1), 2).unwrap();
+    }
+
+    fn non_membership(s: &ProofSpec, np: NonExistenceProof, root: &[u8]) -> Result<()> {
+        sdk::error::recover(|| {
+            verify_non_membership(
+                &one(Proof::Nonexist(np)),
+                std::slice::from_ref(s),
+                root,
+                &key_path("b"),
+            )
+        })
+    }
+
+    /// Go places branch `b` at `ChildOrder` position `getPosition(b)`:
+    /// with `[1, 0]` branch 0 is the right-hand child.
+    #[test]
+    fn non_membership_child_order_1_0_neighbors_accept() {
+        let s = spec(vec![1, 0], 32, 1, 1);
+        let (l, r) = (leaf_hash("a"), leaf_hash("c"));
+        let root = sha(&[&[1u8][..], &r, &l].concat());
+        let np = NonExistenceProof {
+            key: b"b".to_vec(),
+            left: Some(exist("a", vec![inner([&[1u8][..], &r].concat(), vec![])])),
+            right: Some(exist("c", vec![inner(vec![1], l)])),
+        };
+        non_membership(&s, np, &root).unwrap();
+    }
+
+    /// Go `isLeftStep` panics when a node's padding fits no branch.
+    #[test]
+    fn non_membership_padding_mismatch_is_go_panic() {
+        let s = spec(vec![0, 1], 32, 1, 1);
+        let (l, r) = (leaf_hash("a"), leaf_hash("c"));
+        let root = sha(&[&[1u8][..], &l, &r, &[0u8; 32]].concat());
+        let np = NonExistenceProof {
+            key: b"b".to_vec(),
+            left: Some(exist(
+                "a",
+                vec![inner(vec![1], [r.as_slice(), &[0u8; 32]].concat())],
+            )),
+            right: Some(exist(
+                "c",
+                vec![inner([&[1u8][..], &l].concat(), vec![0; 32])],
+            )),
+        };
+        let e = non_membership(&s, np, &root).unwrap_err();
+        assert!(e.is_panic(), "{e:?}");
+    }
+
+    /// Go `getPosition` panics: branch 0 is not in `ChildOrder`.
+    #[test]
+    fn non_membership_branch_not_in_order_is_go_panic() {
+        let s = spec(vec![1, 2], 32, 1, 1);
+        let np = NonExistenceProof {
+            key: b"b".to_vec(),
+            left: None,
+            right: Some(exist("c", vec![])),
+        };
+        let e = non_membership(&s, np, &leaf_hash("c")).unwrap_err();
+        assert!(e.is_panic(), "{e:?}");
+    }
+
+    /// Go `IsRightMost` with an empty `ChildOrder`: `getPosition(-1)` panics.
+    #[test]
+    fn non_membership_empty_order_right_most_is_go_panic() {
+        let s = spec(vec![], 32, 1, 1);
+        let np = NonExistenceProof {
+            key: b"b".to_vec(),
+            left: Some(exist("a", vec![])),
+            right: None,
+        };
+        let e = non_membership(&s, np, &leaf_hash("a")).unwrap_err();
+        assert!(e.is_panic(), "{e:?}");
+    }
+
+    /// Go dereferences a nil `InnerSpec` in `IsLeftMost`.
+    #[test]
+    fn non_membership_nil_inner_spec_is_go_panic() {
+        let mut s = spec(vec![0, 1], 32, 1, 1);
+        s.inner_spec = None;
+        let np = NonExistenceProof {
+            key: b"b".to_vec(),
+            left: None,
+            right: Some(exist("c", vec![])),
+        };
+        let e = non_membership(&s, np, &leaf_hash("c")).unwrap_err();
+        assert!(e.is_panic(), "{e:?}");
+    }
+
+    /// Go `leftBranchesAreEmpty` slices `Prefix` up to its capacity: a
+    /// decoded 1-byte prefix has capacity 8 and zero bytes past its length.
+    #[test]
+    fn non_membership_left_branches_read_within_capacity() {
+        let mut s = spec(vec![1, 0], 1, 1, 1);
+        if let Some(i) = s.inner_spec.as_mut() {
+            i.empty_child = vec![0];
+        }
+        let r = leaf_hash("c");
+        let root = sha(&[&[1u8][..], &r, &[7]].concat());
+        let np = NonExistenceProof {
+            key: b"b".to_vec(),
+            left: None,
+            right: Some(exist("c", vec![inner(vec![1], vec![7])])),
+        };
+        non_membership(&s, np, &root).unwrap();
+    }
+
+    /// Past the capacity Go panics (slice bounds out of range).
+    #[test]
+    fn non_membership_left_branches_past_capacity_is_go_panic() {
+        let mut s = spec(vec![1, 0], 8, 8, 8);
+        if let Some(i) = s.inner_spec.as_mut() {
+            i.empty_child = vec![0; 8];
+        }
+        let r = leaf_hash("c");
+        let prefix = vec![1, 0, 0, 0, 0, 0, 0, 0];
+        let root = sha(&[prefix.as_slice(), &r, &[7; 8]].concat());
+        let np = NonExistenceProof {
+            key: b"b".to_vec(),
+            left: None,
+            right: Some(exist("c", vec![inner(prefix, vec![7; 8])])),
+        };
+        let e = non_membership(&s, np, &root).unwrap_err();
+        assert!(e.is_panic(), "{e:?}");
+    }
 }
