@@ -1,0 +1,19 @@
+[
+  {
+    "type_url": "/ibc.applications.interchain_accounts.host.v1.MsgModuleQuerySafe",
+    "codespace": "ibc",
+    "code": 8,
+    "log_contains": "not module query safe: /ibc.core.client.v1.Query/UpgradedConsensusState"
+  },
+  {
+    "type_url": "/ibc.applications.interchain_accounts.host.v1.MsgModuleQuerySafe",
+    "codespace": "ibc",
+    "code": 8,
+    "log_contains": "not module query safe: /ibc.core.client.v1.Query/UpgradedConsensusState"
+  },
+  {
+    "type_url": "/ibc.applications.interchain_accounts.host.v1.MsgModuleQuerySafe",
+    "codespace": "",
+    "code": 0
+  }
+]

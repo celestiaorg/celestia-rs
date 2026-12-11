@@ -1135,7 +1135,6 @@ pub const MODULE_QUERY_SAFE: &[&str] = &[
     "/cosmos.circuit.v1.Query/Account",
     "/cosmos.circuit.v1.Query/Accounts",
     "/cosmos.circuit.v1.Query/DisabledList",
-    "/ibc.core.client.v1.Query/UpgradedConsensusState",
     "/ibc.core.client.v1.Query/VerifyMembership",
 ];
 
@@ -1173,6 +1172,36 @@ pub fn module_query_safe(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use celestia_proto::ibc::applications::interchain_accounts::host::v1::QueryRequest;
+
+    /// ibc-go v8.7.2's compiled `ibc/core/client/v1/query.proto` marks only
+    /// `VerifyMembership` `module_query_safe`; `UpgradedConsensusState` has
+    /// no option, so `newModuleQuerySafeAllowList` leaves it out and Go fails
+    /// the message with `ibc/8` before routing the query. Rust ran the
+    /// query (`undefined/1` when no upgraded state is stored, success at an
+    /// upgrade height): a different tx result from one plain transaction.
+    #[test]
+    fn upgraded_consensus_state_is_not_module_query_safe() {
+        assert!(MODULE_QUERY_SAFE.contains(&"/ibc.core.client.v1.Query/VerifyMembership"));
+        let mut ms = sdk::MultiStore::new();
+        let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        let msg = MsgModuleQuerySafe {
+            signer: "celestia1signer".into(),
+            requests: vec![QueryRequest {
+                path: "/ibc.core.client.v1.Query/UpgradedConsensusState".into(),
+                data: Vec::new(),
+            }],
+        };
+        let mut routed = false;
+        let mut query = |_: &mut Context<'_>, _: &str, _: &[u8]| {
+            routed = true;
+            Some(Ok(Vec::new()))
+        };
+        let err = module_query_safe(&mut ctx, &msg, &mut query).unwrap_err();
+        assert_eq!((err.codespace, err.code), ("ibc", 8));
+        assert!(err.log.contains("not module query safe"), "{}", err.log);
+        assert!(!routed);
+    }
 
     /// A `MsgSend` whose coin denom has a 10-byte length prefix with high
     /// bits: gogoproto decodes it (the host has no unknown-field check),
