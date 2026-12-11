@@ -207,7 +207,7 @@ RUSTSEC-2026-0543 exception is removed from `deny.toml`.
 
 | Crates | Latest | Why not now |
 |---|---|---|
-| prost / prost-types / prost-build 0.13, prost-reflect 0.14, protox 0.7, pbjson / pbjson-build 0.7, tonic 0.12, cosmos-sdk-proto 0.26 | 0.14 / 0.16 / 0.10 / 0.9 / 0.14 / 0.27 | Protobuf encoding of every tx, block and query (consensus-critical); one coordinated migration with regenerated code, gated on the full parity suite. |
+| prost / prost-types / prost-build 0.13, prost-reflect 0.14, protox 0.7, pbjson / pbjson-build 0.7, tonic 0.12 | 0.14 / 0.16 / 0.10 / 0.9 / 0.14 | Protobuf encoding of every tx, block and query (consensus-critical); one coordinated migration with regenerated code, gated on the full parity suite. |
 | sha2, sha3, ripemd, digest, hmac, hkdf, pbkdf2 0.10 – 0.12; k256, p256 0.13; x25519-dalek 2; aes, aes-gcm, chacha20poly1305, argon2, bcrypt | digest-0.11 generation | One RustCrypto migration (the traits changed together): hashing, signatures, secret connection, keyring file encryption. No advisory against the current versions. |
 | rocksdb 0.24, redb 2 | 0.25, 4 | Storage engine of the node (on-disk format, compaction behavior); redb 4 needs rustc 1.90. |
 | bech32 0.9 | 0.12 | Address encoding; the API was rewritten (and Go's btcutil rules are ported in `encoding::bech32`). |
