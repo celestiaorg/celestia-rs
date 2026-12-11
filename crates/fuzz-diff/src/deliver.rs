@@ -5001,18 +5001,51 @@ fn executed_type_urls(app_version: u64, tx: &[u8]) -> Vec<String> {
 /// Go's runMsgs adds this prefix only when a message-service handler returns
 /// an error. Do not infer a handler from the transaction's first message or
 /// search user-controlled inner error text for another index.
+///
+/// authz `DispatchActions` wraps an inner handler's error in the same prefix
+/// with the index into `MsgExec.msgs`, so a failure inside `MsgExec` is
+/// attributed to the inner handler (`>` + its type URL). Only an index that
+/// follows the previous one directly and names a decoded nested message is
+/// followed; anything else stays with the enclosing message.
 fn failing_handler_type(app_version: u64, tx: &[u8], log: &str) -> Option<String> {
+    let (index, mut rest) = handler_error_index(log)?;
+    let tx = txdecode::decode_for(app_version, tx).ok()?;
+    let mut message = tx.body.messages.get(index)?.clone();
+    let mut nested = false;
+    for _ in 0..32 {
+        if message.type_url != "/cosmos.authz.v1beta1.MsgExec" {
+            break;
+        }
+        let Some((index, next)) = handler_error_index(rest) else {
+            break;
+        };
+        let Some(inner) =
+            celestia_proto::cosmos::authz::v1beta1::MsgExec::decode(message.value.as_slice())
+                .ok()
+                .and_then(|exec| exec.msgs.into_iter().nth(index))
+        else {
+            break;
+        };
+        message = inner;
+        rest = next;
+        nested = true;
+    }
+    Some(if nested {
+        format!(">{}", message.type_url)
+    } else {
+        message.type_url
+    })
+}
+
+/// The index of an SDK handler-error prefix at the start of `log`, and the
+/// wrapped error text after it.
+fn handler_error_index(log: &str) -> Option<(usize, &str)> {
     let rest = log.strip_prefix("failed to execute message; message index: ")?;
-    let (index, _) = rest.split_once(": ")?;
+    let (index, rest) = rest.split_once(": ")?;
     if index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let index = index.parse::<usize>().ok()?;
-    let tx = txdecode::decode_for(app_version, tx).ok()?;
-    tx.body
-        .messages
-        .get(index)
-        .map(|message| message.type_url.clone())
+    Some((index.parse::<usize>().ok()?, rest))
 }
 
 fn observe_handler_error(
@@ -15935,6 +15968,79 @@ mod tests {
                     + stats.unattributed_errors.values().sum::<u64>(),
                 10
             );
+        }
+    }
+
+    /// authz `DispatchActions` wraps an inner handler error in its own
+    /// message index, so the handler that failed inside `MsgExec` is known
+    /// (`>` marks a nested message). Authorization rejections carry no inner
+    /// index and stay with `MsgExec`.
+    #[test]
+    fn handler_errors_inside_msg_exec_are_attributed_to_the_inner_handler() {
+        let send = Any::pack(&celestia_proto::cosmos::bank::v1beta1::MsgSend::default());
+        let delegate = Any::pack(&celestia_proto::cosmos::staking::v1beta1::MsgDelegate::default());
+        let exec = |msgs: Vec<Any>| {
+            Any::pack(&celestia_proto::cosmos::authz::v1beta1::MsgExec {
+                msgs,
+                ..Default::default()
+            })
+        };
+        let nested = exec(vec![send.clone(), exec(vec![delegate.clone()])]);
+        let body = TxBody {
+            messages: vec![send.clone(), nested],
+            ..Default::default()
+        };
+        let tx = wire_tx(&body.encode_to_vec(), &[]);
+        let failure = |codespace: &str, code: u32, log: &str| abci::ExecTxResult {
+            code,
+            codespace: codespace.into(),
+            log: log.into(),
+            ..Default::default()
+        };
+        let prefix = "failed to execute message; message index: ";
+        for version in [9, 10] {
+            let mut stats = Stats::default();
+            for (result, key) in [
+                (
+                    failure(
+                        "sdk",
+                        5,
+                        &format!("{prefix}1: {prefix}0: insufficient funds"),
+                    ),
+                    format!(">{} sdk/5", send.type_url),
+                ),
+                (
+                    failure(
+                        "staking",
+                        3,
+                        &format!("{prefix}1: {prefix}1: {prefix}0: no validator"),
+                    ),
+                    format!(">{} staking/3", delegate.type_url),
+                ),
+                (
+                    failure("authz", 2, &format!("{prefix}1: authorization not found")),
+                    "/cosmos.authz.v1beta1.MsgExec authz/2".to_string(),
+                ),
+                // An inner index outside the nested message list is not guessed.
+                (
+                    failure(
+                        "sdk",
+                        5,
+                        &format!("{prefix}1: {prefix}7: insufficient funds"),
+                    ),
+                    "/cosmos.authz.v1beta1.MsgExec sdk/5".to_string(),
+                ),
+                // A top-level message that is not MsgExec keeps its own error.
+                (
+                    failure("sdk", 5, &format!("{prefix}0: {prefix}0: text")),
+                    format!("{} sdk/5", send.type_url),
+                ),
+            ] {
+                let before = stats.handler_errors.get(&key).copied().unwrap_or(0);
+                observe_handler_error(&mut stats, version, &tx, &result);
+                assert_eq!(stats.handler_errors.get(&key), Some(&(before + 1)), "{key}");
+            }
+            assert!(stats.unattributed_errors.is_empty());
         }
     }
 
