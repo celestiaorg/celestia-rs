@@ -191,8 +191,10 @@ struct Shared {
 impl Shared {
     fn stop_with(&self, mode: Quit, state: ConnState) {
         if self.running.swap(false, Ordering::SeqCst) {
-            self.quit.send_replace(mode);
+            // State first: the send routine wakes on `quit` and reads
+            // `state` to choose between a FIN and a reset.
             self.state.send_replace(state);
+            self.quit.send_replace(mode);
         }
     }
 
@@ -544,13 +546,14 @@ impl<W: ByteWrite> SendRoutine<W> {
                 break;
             }
         }
-        // Only a flushing stop has delivered everything it meant to send.
-        // Any other stop drops queued data, so reset the socket rather than
-        // queue a FIN behind data the peer may never read.
-        if *quit.borrow() == Quit::FlushStop {
-            let _ = self.writer.shutdown_bytes().await;
-        } else {
+        // A failed connection (pong timeout, write or read error) resets
+        // the socket: a FIN queued behind data the peer may never read pins
+        // kernel buffers. A requested stop closes with a FIN, as Go's
+        // `conn.Close` does, so Go peers see EOF and not a reset.
+        if matches!(*self.shared.state.borrow(), ConnState::Errored(_)) {
             let _ = self.writer.abort_bytes().await;
+        } else {
+            let _ = self.writer.shutdown_bytes().await;
         }
     }
 
@@ -1207,14 +1210,14 @@ mod tests {
         (conn, log, b)
     }
 
-    /// `Stop` drops unsent data, so it aborts the socket. A FIN queued
-    /// behind data the peer never reads pins kernel buffers (macOS keeps
-    /// such sockets in `LAST_ACK` / `FIN_WAIT_1` indefinitely).
+    /// A requested `Stop` closes with a FIN, as Go's `conn.Close` does. A
+    /// RST here makes a Go peer log "connection reset by peer" on every
+    /// ordinary disconnect (shutdown, duplicate peer, reactor removal).
     #[tokio::test]
-    async fn stop_aborts_writer() {
+    async fn stop_shuts_writer_down_gracefully() {
         let (conn, log, _peer) = start_logged(cfg());
         conn.stop();
-        assert_eq!(log.wait().await, vec!["abort"]);
+        assert_eq!(log.wait().await, vec!["shutdown"]);
     }
 
     #[tokio::test]
@@ -1222,6 +1225,19 @@ mod tests {
         let (conn, log, _peer) = start_logged(cfg());
         conn.flush_stop();
         assert_eq!(log.wait().await, vec!["shutdown"]);
+    }
+
+    /// A read-side failure resets the socket too. It reaches the send
+    /// routine only through `stop_with`, which must publish `Errored`
+    /// before it wakes that routine.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn read_error_aborts_writer() {
+        for _ in 0..500 {
+            let (conn, log, peer) = start_logged(cfg());
+            drop(peer);
+            assert!(matches!(conn.closed().await, ConnState::Errored(_)));
+            assert_eq!(log.wait().await, vec!["abort"]);
+        }
     }
 
     #[tokio::test(start_paused = true)]
