@@ -13,8 +13,8 @@ separately. [Milestones](MILESTONES.md) · [Scope](docs/adr/0008-mainnet-recomme
 
 | # | Owner action | Current state |
 |---|---|---|
-| 10 | Select the exact candidate and authorize a three-day mainnet deployment hold for its observation window. | The November 20 audit found gaps in reference samples and failed comparison attempts at 45 mainnet heights. All 49 attempts at those heights failed with HTTP 429 from the reference RPC; none was a mismatch. On November 25, three public RPCs matched the local app hash and block hash at all 45 heights; the local result commitments for them are not retained in git. [Collector audit](docs/validator-observation-audit-2026-11-20.md), [recheck](docs/validator-track-record-2026-11-25.md#the-45-excluded-mainnet-heights). |
-| 11 | File the upstream `gogoproto/jsonpb` oneof report. | The report is drafted and Rust's policy is recorded under F1.11. [Draft report](docs/upstream/gogoproto-jsonpb-oneof.md). |
+| 10 | Freeze the exact candidate once the code gaps close. Claude is authorized to deploy it for the 24-hour window ([ADR 0011](docs/adr/0011-one-day-acceptance.md)). | The November 20 audit found gaps in reference samples and failed comparison attempts at 45 mainnet heights. All 49 attempts at those heights failed with HTTP 429 from the reference RPC; none was a mismatch. On November 25, three public RPCs matched the local app hash and block hash at all 45 heights; the local result commitments for them are not retained in git. [Collector audit](docs/validator-observation-audit-2026-11-20.md), [recheck](docs/validator-track-record-2026-11-25.md#the-45-excluded-mainnet-heights). |
+| 11 | File the `gogoproto/jsonpb` oneof report privately through the [Cosmos Immunefi program](https://immunefi.com/bug-bounty/cosmos/information/), as the Cosmos disclosure policy requires. | The report is drafted and Rust's policy is recorded under F1.11. [Draft report](docs/upstream/gogoproto-jsonpb-oneof.md). |
 
 ## Recorded decisions and resolutions
 
