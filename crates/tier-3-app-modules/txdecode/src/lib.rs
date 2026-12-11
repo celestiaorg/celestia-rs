@@ -39,7 +39,7 @@ mod go_types;
 mod gogo;
 pub use gogo::count_cosmos_tx_entries;
 mod jsonpb;
-mod protowire;
+pub mod protowire;
 mod registry;
 pub use go_types::go_type_name;
 pub use registry::{absent_from_release, added_in_v10};

@@ -207,7 +207,7 @@ RUSTSEC-2026-0543 exception is removed from `deny.toml`.
 
 | Crates | Latest | Why not now |
 |---|---|---|
-| prost / prost-types / prost-build 0.13, prost-reflect 0.14, protox 0.7, pbjson / pbjson-build 0.7, tonic 0.12, cosmos-sdk-proto 0.26 | 0.14 / 0.16 / 0.10 / 0.9 / 0.14 / 0.27 | Protobuf encoding of every tx, block and query (consensus-critical); one coordinated migration with regenerated code, gated on the full parity suite. |
+| prost / prost-types / prost-build 0.13, prost-reflect 0.14, protox 0.7, pbjson / pbjson-build 0.7, tonic 0.12 | 0.14 / 0.16 / 0.10 / 0.9 / 0.14 | Protobuf encoding of every tx, block and query (consensus-critical); one coordinated migration with regenerated code, gated on the full parity suite. |
 | sha2, sha3, ripemd, digest, hmac, hkdf, pbkdf2 0.10 – 0.12; k256, p256 0.13; x25519-dalek 2; aes, aes-gcm, chacha20poly1305, argon2, bcrypt | digest-0.11 generation | One RustCrypto migration (the traits changed together): hashing, signatures, secret connection, keyring file encryption. No advisory against the current versions. |
 | rocksdb 0.24, redb 2 | 0.25, 4 | Storage engine of the node (on-disk format, compaction behavior); redb 4 needs rustc 1.90. |
 | bech32 0.9 | 0.12 | Address encoding; the API was rewritten (and Go's btcutil rules are ported in `encoding::bech32`). |
@@ -1312,6 +1312,7 @@ Fixed (each pinned by a test; consensus-relevant ones also by
 | 128 | `x_ibc::gojson::to_serde` (behind `first_value` and `sort_json`) | number literals went through serde_json's default float parser, which is not correctly rounded: `777739888888889000000` became 777739888888889081856; Go's `strconv.ParseFloat` gives the nearest float64, 777739888888888950784 | none on a consensus path today: `sort_json` has no caller outside tests and `first_value`'s callers read strings; the `fuzz-diff` JSON harness reads these values | float literals parsed with Rust's correctly rounded parser; `gojson::tests::go_compatible_output` (#910) |
 | 129 | `x_ibc::gojson::to_serde` object keys | string values were converted to gostr's Go form but object keys were not: a key with a char of the reserved set (U+10FF80 to U+10FFFF) was marshalled as `\ufffd` where Go writes the char's UTF-8 (the same class as findings 111 and 113) | as finding 128 | keys converted like values; the same test (#910) |
 | 130 | `nmt::Proof::verify_leaf_hashes` | an empty proof (`start == end == 0`, which `validate_basic` accepts for the "namespace outside the root's range" case) with no leaf hashes reached the root computation, where `split_point(0)` subtracts from zero: a panic in debug builds (`debug_assert`) and in release builds (`overflow-checks = true`). Go's `VerifyLeafHashes` returns `ErrInvalidRange` for `start >= end` | a panic in the public API of the `nmt` crate only: no crate of the node depends on it, and `verify_namespace` handles the empty proof before this call | `verify_leaf_hashes` refuses `start >= end` with `InvalidRange`, as Go does; `tests/regressions.rs`. Found by the `nmt` fuzz target in its first 1 500 executions |
+| 131 | ICA host `MsgModuleQuerySafe` allow list (`x_icahost::host::MODULE_QUERY_SAFE`; v6+) | Rust allowed `/ibc.core.client.v1.Query/UpgradedConsensusState`. ibc-go v8.7.2's compiled `ibc/core/client/v1/query.proto` descriptor marks only `VerifyMembership` `cosmos.query.v1.module_query_safe`, so `newModuleQuerySafeAllowList` leaves it out and Go fails the message with `ibc/8` (`not module query safe`) before routing the query. Rust ran the query: `undefined/1` when no upgraded consensus state is stored, success at an upgrade height. Any account can send the message as a plain transaction; it is also reachable through an ICA packet. The other 38 entries match every `module_query_safe` method in the gogo descriptors of the pinned Go modules (found by the F1.3 per-message outcome review, 2026-12-11) | a different tx result code from one plain transaction: `LastResultsHash` and app-hash split | entry removed; `x-icahost` test `upgraded_consensus_state_is_not_module_query_safe`; `fixtures/ica-module-query-safe.script` in `deliver-regressions.txt` and `coverage.sh` (Go v10.6.0 / v9.0.8: `ibc/8`; the old Rust gave 2 FinalizeBlock mismatches) |
 
 Open:
 
@@ -1410,6 +1411,32 @@ Open:
 - Go itself: `TxDecodeAmino` of a 2 MB `StdTx` with ~20 000 nested
   `MsgExec` grew the Go process past 10 GB (quadratic copying in
   go-amino); the oracle caps amino inputs at 256 KB.
+
+## Independent review (F1.12, 2026-12-11)
+
+Isolated agents that did not write the port compared the F1.12 scope with
+celestia-app v11.0.0 and its pinned dependencies (ADR 0011). The
+[ledger](reviews/2026-12-11-f1-12-review.md) lists the sources, the areas and
+what was not covered. Each finding below failed its test on review base
+`83016586` and is fixed.
+
+| ID | Code | Difference from Go | Effect | Test |
+|---|---|---|---|---|
+| D1 | `x/distribution` `Params::encode` | nil proposer rewards in `MsgUpdateParams` were left out; Go stores `"0"` | app hash | `nil_proposer_rewards_are_stored_as_zero_like_gogoproto` |
+| G1 | `x/gov` `legacy_content_title_description`, app `validate_legacy_ibc_content` | v1beta1 proposals skipped the content's own `ValidateBasic` | tx code, gas | `legacy_content_runs_its_own_validate_basic`, `legacy_ibc_content_runs_its_own_validate_basic` |
+| G2 | `x/gov` `validate_params` | voting periods compared without Go's `Duration.Seconds()` rounding | app hash | `expedited_period_comparison_uses_go_seconds` |
+| S1 | `x/staking` `handle_create_validator` | secp256r1 and multisig consensus keys failed early with sdk/29; Go fails later with staking/6 | tx code, gas | `registered_but_unsupported_pubkey_types_fail_like_go` |
+| B1 | `sdk::address::verify_address_format` | over-long address error left out `, got N` (gov stores the text) | app hash | `over_long_address_error_names_the_length` |
+| I1 | `x/ibc` `commitment.rs`, new `ics23go.rs` | the `ics23` crate differs from Go ics23 v0.11.0 (depth limits, integer widths, neighbour checks) and can panic on client-chosen proof specs | tx code, app hash, node crash | `membership_*`, `non_membership_*` in `commitment.rs` |
+| I2 | `x/ibc` `parse_chain_id` | revision overflow returned sdk/35; Go panics | tx code | `chain_id_revision_overflow_is_go_panic` |
+| I3 | `x/ibc` `ics23go.rs` | the I1 port read bytes past an `InnerOp` prefix or suffix as zeros; Go reads what a repeated field left in the backing array | tx code, app hash | `non_membership_reads_the_go_backing_array_of_a_repeated_prefix` |
+| A1 | `x/transfer` voucher metadata | `Symbol` used Rust full upper-case mapping, not Go `strings.ToUpper` | app hash | `denom_metadata_symbol_uses_go_simple_upper_case` |
+| A2 | `x/transfer` `on_acknowledgement_packet` | ack `{"result":null}` was rejected; Go accepts it | tx code, app hash | `nil_result_acknowledgement_is_a_success` |
+| A3 | `x/packetforward` `write_refund_ack` | `{"result":null}` from the next hop was written back as `{"result":""}` | app hash | `nil_result_acknowledgement_is_written_back_as_null` |
+| A4 | `x/transfer` `add_escrow` | escrow-total overflow was an error, not a Go panic (not reachable) | none | `escrow_total_overflow_is_a_go_panic` |
+
+The ledger also records differences that no valid state or input reaches at
+app version 11, and two rejected claims.
 
 ## Reviewed reports that are not vulnerabilities
 

@@ -21,8 +21,6 @@ None. This is a pure-primitive Tier-0 crate with no celestia-rs dependencies.
 - `merkle`
 - `crypto`
 - `encoding`
-- `tendermint-types`
-- `cosmos-types`
 - `nmt`
 - `shares`
 - `square`

@@ -35,6 +35,7 @@ pub mod export;
 pub mod gojson;
 pub mod height;
 pub mod host;
+mod ics23go;
 pub mod lightclients;
 pub mod msgs;
 pub mod port;

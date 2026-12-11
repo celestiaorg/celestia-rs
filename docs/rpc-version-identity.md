@@ -8,7 +8,7 @@ is tracked in [#181](https://github.com/celestiaorg/celestia-rs/issues/181).
 | Surface | Value and meaning |
 | --- | --- |
 | ABCI `Info.data` (`/abci_info`) | `celestia-rs`, the implementation identity |
-| ABCI `Info.version`, `/app/version` | `10.6.0`, the explicit celestia-app API compatibility target |
+| ABCI `Info.version`, `/app/version` | `11.0.0`, the explicit celestia-app API compatibility target ([ADR 0012](adr/0012-app-v11-0.md)) |
 | ABCI `Info.app_version`, node-info numeric `app` protocol | The application protocol from committed consensus parameters; independent of either software release |
 | `/status` and P2P `node_info.version` | `0.38.17-celestia-rs.<Rust package version>` |
 | DA libp2p identify `agentVersion` | `celestia-rs/<network>/<bridge\|light>/<Rust package version>` |

@@ -20,9 +20,6 @@ this crate so downstream crates use one workspace API.
 
 ## Consumed by
 
-- `tendermint-types`
-- `cosmos-types`
-- `abci-types`
 - Blobstream and bridge-related crates
 - transaction validation and runtime crates
 

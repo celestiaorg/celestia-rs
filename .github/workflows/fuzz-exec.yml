@@ -1,14 +1,16 @@
 name: fuzz-exec
 
-# Execution differentials against Go celestia-app v10.6.0 and v9.0.8
-# (MILESTONES.md C1.2 / F1.1): `json_*`, `c_*` (F1.7), `exec`, `pp` and `deliver`
-# (DELIVER_IBC / HL / WIRE / SWEEP / RECHECK / SIM, and DELIVER_UPGRADE on
-# v9-upgrade), sharded by crates/fuzz-diff/nightly.sh, which rotates
+# Execution differentials against Go celestia-app v11.0.0 (Mainnet's release,
+# ADR 0012) and the historical v10.6.0 and v9.0.8 (MILESTONES.md C1.2 /
+# F1.1 / F1.10): `json_*`, `c_*` (F1.7), `exec`, `pp` and `deliver`
+# (DELIVER_IBC / HL / WIRE / SWEEP / RECHECK / SIM, DELIVER_UPGRADE on
+# v9-upgrade, and the v10 -> v11 crossing `v11-upgrade` whose generated blocks
+# run at app version 11), sharded by crates/fuzz-diff/nightly.sh, which rotates
 # scenarios, modes and flags with the run number. A mismatch fails the job
 # and uploads the run's output, Go log and reproduction line.
 #
 # `workflow_dispatch` with `campaign: true` runs C1.4's fresh campaign
-# instead: every scenario at both app versions with every flag, and the
+# instead: every scenario at every app version with every flag, and the
 # v9 -> v10 upgrade over 12 seeds.
 
 on:
@@ -54,22 +56,23 @@ jobs:
         uses: actions/cache@v6
         with:
           path: target/devnet-bin
-          key: fuzz-exec-bin-app-v10.6.0-v9.0.8-${{ hashFiles('conformance/devnet/build-bins.sh') }}
+          key: fuzz-exec-bin-app-v11.0.0-v10.6.0-v9.0.8-${{ hashFiles('conformance/devnet/build-bins.sh') }}
       - if: steps.cache.outputs.cache-hit != 'true'
-        name: Build celestia-appd v10.6.0 and v9.0.8
+        name: Build celestia-appd v11.0.0, v10.6.0 and v9.0.8
         run: |
           APP_VERSION=v10.6.0 CORE_VERSION=v0.42.8 conformance/devnet/build-bins.sh
+          APP_VERSION=v11.0.0 APPD_ONLY=1 DEVNET_BIN=target/devnet-bin/v11 conformance/devnet/build-bins.sh
           APP_VERSION=v9.0.8 APPD_ONLY=1 DEVNET_BIN=target/devnet-bin/v9 conformance/devnet/build-bins.sh
       - name: Build the Go oracles
         run: |
           mkdir -p target/fuzzoracle
-          for v in v9 v10; do
+          for v in v9 v10 v11; do
             (cd conformance/fuzzoracle/$v && go build -o "$GITHUB_WORKSPACE/target/fuzzoracle/fuzzoracle-$v" .)
           done
       - run: cargo build --release -p fuzz-diff
       - name: Check isolated oracle startup and cleanup
         run: |
-          for v in 9 10; do
+          for v in 9 10 11; do
             python3 conformance/fuzzoracle/check-startup.py --version "$v" \
               --binary "target/fuzzoracle/fuzzoracle-v$v" --driver target/release/fuzz-diff
           done
@@ -80,8 +83,10 @@ jobs:
           cp target/release/fuzz-diff bins/
           python3 scripts/quality/oracle_provenance.py \
             --out bins/oracle-provenance.json \
+            --binary v11=target/devnet-bin/v11/celestia-appd \
             --binary v10=target/devnet-bin/celestia-appd \
             --binary v9=target/devnet-bin/v9/celestia-appd \
+            --binary fuzzoracle-v11=target/fuzzoracle/fuzzoracle-v11 \
             --binary fuzzoracle-v10=target/fuzzoracle/fuzzoracle-v10 \
             --binary fuzzoracle-v9=target/fuzzoracle/fuzzoracle-v9
           cat bins/oracle-provenance.json >>"$GITHUB_STEP_SUMMARY"
@@ -117,7 +122,7 @@ jobs:
           mv bins/devnet-bin target/devnet-bin
           mv bins/fuzzoracle target/fuzzoracle
           mv bins/fuzz-diff target/release/fuzz-diff
-          chmod +x target/devnet-bin/* target/devnet-bin/v9/* target/fuzzoracle/* target/release/fuzz-diff
+          chmod +x target/devnet-bin/* target/devnet-bin/v9/* target/devnet-bin/v11/* target/fuzzoracle/* target/release/fuzz-diff
       - name: ${{ matrix.job }}
         env:
           DEVNET_BIN: ${{ github.workspace }}/target/devnet-bin

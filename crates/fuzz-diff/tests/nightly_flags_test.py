@@ -11,12 +11,31 @@ import unittest
 
 class NightlyFlagsTest(unittest.TestCase):
     ICA_HOST_PARAMS = "/ibc.applications.interchain_accounts.host.v1.MsgUpdateParams"
-    def test_json_rotation_compares_pfm_acknowledgement_bytes_at_both_versions(self):
+    @staticmethod
+    def scenario(flags, command):
+        """The nightly scenario: `v11-upgrade` drives the `upgrade` recording
+        through the v10.6.0 -> v11.0.0 binary switch (GO_APPD_NEXT)."""
+        if command[-4] == "upgrade" and "GO_APPD_NEXT" in flags:
+            return "v11-upgrade"
+        return command[-4]
+
+    def test_json_rotation_compares_pfm_acknowledgement_bytes_at_every_version(self):
         runs = self.dry_runs("json", 7)
-        self.assertEqual(len(runs), 2)
+        self.assertEqual(len(runs), 3)
         for _, command in runs:
             self.assertIn("json_pfm_ack", command[command.index("--ops") + 1].split(","))
-        self.assertEqual({command[command.index("--app-version") + 1] for _, command in runs}, {"9", "10"})
+        self.assertEqual({command[command.index("--app-version") + 1] for _, command in runs},
+                         {"9", "10", "11"})
+
+    def test_v11_upgrade_crosses_from_v10_to_v11_without_a_signal_stop(self):
+        runs = [(flags, command) for flags, command in self.dry_runs("deliver-0of1", 7)
+                if self.scenario(flags, command) == "v11-upgrade"]
+        self.assertTrue(runs)
+        for flags, _ in runs:
+            self.assertTrue(flags["GO_APPD"].endswith("/celestia-appd"))
+            self.assertNotIn("/v11/", flags["GO_APPD"])
+            self.assertTrue(flags["GO_APPD_NEXT"].endswith("/v11/celestia-appd"))
+            self.assertNotIn("DELIVER_REPLAY_STOP", flags)
 
     def test_each_ism_mode_runs_with_and_without_gas_sweeps(self):
         source = (Path(__file__).resolve().parents[1] / "nightly.sh").read_text()
@@ -102,7 +121,7 @@ class NightlyFlagsTest(unittest.TestCase):
     def test_signal_stop_upgrade_omits_only_the_impossible_governance_gate(self):
         runs = self.dry_runs("deliver-0of1", 7)
         governance = [
-            (flags, command[-4])
+            (flags, self.scenario(flags, command))
             for flags, command in runs
             if "DELIVER_GOVPASS" in flags
         ]
@@ -145,7 +164,7 @@ class NightlyFlagsTest(unittest.TestCase):
         upgrades = []
         abstain = set()
         for flags, command in runs:
-            scenario = command[-4]
+            scenario = self.scenario(flags, command)
             if ("DELIVER_GOVPASS" in flags and
                     "DELIVER_GOV_ABSTAIN_REQUIRE" not in flags and
                     scenario != "upgrade"):

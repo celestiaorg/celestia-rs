@@ -1120,7 +1120,13 @@ fn verify_path(
             Some(v) => {
                 commitment::verify_membership(&merkle_proof, &cs.proof_specs, &root, &path, v)
             }
-            None => commitment::verify_non_membership(&merkle_proof, &cs.proof_specs, &root, &path),
+            None => commitment::verify_non_membership(
+                &merkle_proof,
+                &cs.proof_specs,
+                &root,
+                &path,
+                proof,
+            ),
         }
         .map_err(|e| v6_key_text(e, &path))
     })();

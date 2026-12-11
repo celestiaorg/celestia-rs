@@ -149,13 +149,16 @@ Every item must pass on the commit the canary runs.
   retains a full 72-hour attempt on `46acbcb`: local health samples pass,
   but reference/sample gaps and failed comparison attempts at 45 mainnet
   heights prevent qualification. A separately authorized new interval is needed.
+  *2026-12-11 (ADR 0011):* the window is now **24 hours** at the tip on the
+  frozen candidate; the month-long record on earlier commits is supporting
+  evidence only.
 
 - [ ] **C1.2 Execution differentials nightly.** F1.1: nightly jobs run
   `json_*`, `exec`, `pp` and `deliver` (with `DELIVER_IBC`, `DELIVER_HL`,
   `DELIVER_WIRE`, and `DELIVER_UPGRADE` on `v9-upgrade`) against Go
   the current Go target (v10.6.0) and historical v9.0.8, rotating
-  scenarios with a new seed per night. A mismatch fails the job. Exit requires **3 consecutive clean nights**
-  on the qualifying release candidate.
+  scenarios with a new seed per night. A mismatch fails the job. Exit requires **one complete clean nightly run**
+  on the qualifying release candidate (ADR 0011; was three nights under ADR 0009).
   *Running since 2026-10-19:* `.github/workflows/fuzz-exec.yml` (01:17 UTC)
   drives `crates/fuzz-diff/nightly.sh` over 12 jobs: pinned `deliver`
   regressions (`deliver-regressions.txt`), `json_*` at both versions,
@@ -337,13 +340,13 @@ test), then start that harness's count again.
   generated upgrade shards. Exit: all four execution harnesses run every
   night on the qualifying candidate, both pinned Go versions and every
   applicable devnet scenario are covered by the rotation, and a mismatch
-  fails the job. C1.2 / F1.2 retain the separate three-night requirement.
+  fails the job. C1.2 / F1.2 retain the separate clean-night requirement (ADR 0011).
 
 - [ ] **F1.2 Saturate `deliver`.** Exit: after the last fix, at least
   **1 000 000 finalized txs** across every scenario at both
   app versions with no mismatch, **and** no new consensus finding from
-  any harness for **3 consecutive nightly runs** (owner, 2026-10-28;
-  ADR 0009). The finalized-tx requirement still applies separately.
+  any harness in **one complete clean nightly run** on the candidate
+  (owner, 2026-12-11; ADR 0011, replacing ADR 0009's three runs). The finalized-tx requirement still applies separately.
   *Evidence tooling (2026-10-21):* nightly artifacts now retain clean
   outputs, exit codes, source revision / worktree state and finalized-tx
   counts (`DELIVER_STATS`); `crates/fuzz-diff/saturation-report.py`
@@ -1304,8 +1307,8 @@ test), then start that harness's count again.
   future source revisions still require their own evidence.
 
 - [ ] **F1.10 Pin the exact mainnet binaries.** New parity work targets
-  v10.6.0 and historical v9.0.8. Mainnet may ship a later v10.x (and v9 patch
-  releases are possible). Exit: before M14 starts, and before every
+  v11.0.0 and historical v10.6.0 and v9.0.8 (ADR 0012). Mainnet may ship a
+  later v11.x (and v10 or v9 patch releases are possible). Exit: before M14 starts, and before every
   mainnet upgrade the Rust validator will run through, the fuzz oracles,
   devnet fixtures and parity target are re-pinned to the exact tagged
   versions mainnet runs, the Go diff between versions is ported, and
@@ -1355,6 +1358,18 @@ test), then start that harness's count again.
   rollout, reference executable hashes/build recipes, or completion of
   the remaining exact-candidate gates.
 
+  *Retargeted 2026-12-11:* read-only `abci_info` on two public Mainnet RPCs
+  reports celestia-app `11.0.0`, app version 11; `/status` reports
+  `0.38.17`, celestia-core v0.42.8's Comet version. [ADR
+  0012](docs/adr/0012-app-v11-0.md) makes v11.0.0 (`58be8ae9`, Go 1.26.10,
+  core v0.42.8, hyperlane-cosmos v1.3.3; the same module closure as v10.6.0)
+  the current oracle and keeps v10.6.0 and v9.0.8 as historical oracles. The
+  remaining Go diff (inclusion-proof querier and `TxStatusBatch` request
+  bounds) is ported. `fuzzoracle/v11`, the CI binaries and the nightly
+  rotation now cover app version 11, including the `v11-upgrade` deliver
+  scenario that crosses v10.6.0 to v11.0.0. The API identity is `11.0.0`.
+  F1.1 to F1.9 still need a rerun on the frozen candidate against v11.0.0.
+
 - [ ] **F1.11 Known Go nondeterminism decided.** *Policy recorded and
   mainnet reachability checked (`docs/security.md`, open Go items); the
   upstream report is drafted in `docs/upstream/gogoproto-jsonpb-oneof.md`
@@ -1366,12 +1381,20 @@ test), then start that harness's count again.
   follows whichever side 2/3 commits only if its own execution matches,
   else it halts).
 
-- [ ] **F1.12 Independent review.** Fuzzing cannot reach everything (valid
+- [x] **F1.12 Independent review.** Fuzzing cannot reach everything (valid
   zk proofs, rare state, code paths no harness constructs). Exit: a
   review, by someone who did not write the port, of the consensus-critical
   Rust code against the Go sources it ports (ante chain, square /
   proposal code, msg handlers of every module, IBC core, the upgrade
   handler), with findings fixed or recorded in `docs/security.md`.
+  *Closed (2026-12-11):* under ADR 0011, isolated agents reviewed all 12
+  areas of the scope against celestia-app v11.0.0 and its pinned
+  dependencies. The [F1.12 ledger](docs/reviews/2026-12-11-f1-12-review.md)
+  records the sources, areas and exclusions. The 11 confirmed findings
+  (distribution, gov, staking, address, IBC proof verification and chain IDs,
+  transfer and packet-forward acks) are fixed with tests and listed in
+  `docs/security.md`. Differences that cannot be reached are recorded.
+  Later consensus changes need their own review evidence.
   *Partial source review (2026-11-03):* the
   [bounded review ledger](docs/reviews/2026-11-03-source-review.md) records
   selected feegrant, staking and consensus/local-signing inspections by a

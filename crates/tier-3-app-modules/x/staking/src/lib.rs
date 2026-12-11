@@ -25,6 +25,7 @@ pub mod types;
 pub mod validator;
 
 pub use abci::{begin_block, end_block};
+pub use addr::set_other_pubkey_info;
 pub use genesis::init_genesis;
 pub use hooks::{MultiStakingHooks, StakingHooks, set_hooks};
 pub use msgs::{

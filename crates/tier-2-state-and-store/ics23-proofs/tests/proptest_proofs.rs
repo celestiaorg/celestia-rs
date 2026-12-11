@@ -391,7 +391,7 @@ proptest! {
 
         let ours = ProofOps { ops };
         let bytes = ours.encode_to_vec();
-        let theirs = tendermint_proto::crypto::ProofOps::decode(bytes.as_slice()).unwrap();
+        let theirs = celestia_core_proto::tendermint::crypto::ProofOps::decode(bytes.as_slice()).unwrap();
         prop_assert_eq!(theirs.ops.len(), ours.ops.len());
         for (a, b) in ours.ops.iter().zip(&theirs.ops) {
             prop_assert_eq!(&a.field_type, &b.r#type);

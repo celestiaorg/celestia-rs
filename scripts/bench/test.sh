@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests the pure helpers in scripts/bench/lib.sh and a dry run of vm.sh.
 # Needs bash, jq, gzip, base64 and awk; no cloud access. CI runs it (ci.yml).
-# shellcheck disable=SC2031 # fixtures source vm.sh in subshells; it sets the same values
+# shellcheck disable=SC2030,SC2031 # fixtures source vm.sh in subshells; it sets the same values
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=scripts/bench/lib.sh
@@ -589,6 +589,270 @@ check "disk crash reason" grep -q 'reason=service_exited' "$t/crash.out"
 check "disk crash keeps checkpoint a" jq -se '.[0].checkpoints | length == 1 and .[0].name == "a"' <(grep -v '^reason=' "$t/crash.out")
 disk_fixture fork >/dev/null 2>&1 || true
 check "disk fork is unverified" jq -e 'all(.checkpoints[]; .verified == false)' "$t/disk-fork/disk.json"
+
+# --- price ceiling: list-price VM-hours, refused above max_usd ------------------
+check  "usd ok"                bench_valid usd 25
+check  "usd cents"             bench_valid usd 12.50
+refute "usd negative"          bench_valid usd -1
+refute "usd injection"         bench_valid usd '25;id'
+refute "usd empty"             bench_valid usd ''
+# "VMs hours usd_per_vm_hour total": two n2-standard-8 with pd-balanced, or
+# one n2-highcpu-32 with four local SSDs, for the campaign's lifetime.
+eq "price state-sync"          "2 4 0.584828 4.68" "$(bench_price state-sync 1)"
+eq "price bridge two pairs"    "4 3 0.584828 7.02" "$(bench_price bridge 2)"
+eq "price genesis-prefix"      "2 3 0.584828 3.51" "$(bench_price genesis-prefix 1)"
+eq "price execution"           "1 4 1.480478 5.92" "$(bench_price execution 1)"
+eq "price recovery"            "2 5 1.480478 14.80" "$(bench_price recovery 1)"
+eq "price recovery three"      "6 5 1.480478 44.41" "$(bench_price recovery 3)"
+refute "price unknown campaign" bench_price disk 1
+refute "price bad pairs"       bench_price recovery 4
+check  "price under ceiling"   bench_price_ok 14.80 25
+check  "price at ceiling"      bench_price_ok 25.00 25
+refute "price over ceiling"    bench_price_ok 29.61 25
+refute "price malformed"       bench_price_ok x 25
+# Both new campaigns and one retry of each stay within $50.
+check  "budget with a retry"   bench_price_ok "$(awk -v e="$(bench_price execution 1 | cut -d' ' -f4)" -v r="$(bench_price recovery 1 | cut -d' ' -f4)" 'BEGIN { printf "%.2f", 2 * (e + r) }')" 50
+
+eq "names state-sync"          "bench-state-sync-9-p1-rs bench-state-sync-9-p1-go" "$(bench_vm_names state-sync 9 1)"
+eq "names execution"           "bench-execution-9-p1-both bench-execution-9-p2-both" "$(bench_vm_names execution 9 2)"
+eq "names recovery"            "bench-recovery-9-p1-rs bench-recovery-9-p1-go" "$(bench_vm_names recovery 9 1)"
+eq "name parts execution"      "both " "$(bench_name_parts bench-execution-9-p1-both)"
+check  "campaign execution"    bench_valid campaign execution
+check  "campaign recovery"     bench_valid campaign recovery
+
+# --- execution campaign: B1 phase A replay of one recorded chain, both apps ----
+mkdir -p "$t/b1"
+replay() { # replay MISMATCHES P50: an abci_bench result file
+  jq -n --argjson m "$1" --argjson p "$2" '{summary: {heights: 511, txs: 386980, heavy_blocks: 25, max_block_bytes: 29600000,
+    app_hash_compared: 511, app_hash_mismatches: $m, exec_blocks_per_s: 6.28, exec_txs_per_s: 4759.0,
+    finalize_commit: {n: 511, p50_ms: $p, p99_ms: 458.0, mean_ms: 1}, prepare_heavy: {n: 75, p50_ms: 100.1, p99_ms: 163.0},
+    process_heavy: {n: 75, p50_ms: 56.8, p99_ms: 96.5}, prepare_light: {n: 1458, p50_ms: 33.0, p99_ms: 37.3},
+    process_light: {n: 1458, p50_ms: 32.4, p99_ms: 38.1}, checktx_new: {txs: 1, secs: 1, tx_per_s: 13288.0},
+    checktx_recheck: {txs: 1, secs: 1, tx_per_s: 16755.0}, end_memory: {rss_mb: 1310, hwm_mb: 1634}, state_disk_mb: 307}, heights: []}'
+}
+replay 0 363.1 >"$t/b1/replay-go.json"
+replay 0 153.4 >"$t/b1/replay-rs.json"
+check "execution json" jq -e '.go.finalize_commit == {p50_ms: 363.1, p99_ms: 458.0} and .rs.finalize_commit.p50_ms == 153.4 and
+  .rs.exec_txs_per_s == 4759.0 and .rs.prepare_heavy.p99_ms == 163.0 and .rs.process_light.p50_ms == 32.4 and
+  .rs.checktx_new_tx_per_s == 13288.0 and .rs.checktx_recheck_tx_per_s == 16755.0 and .rs.end_memory.hwm_mb == 1634 and
+  .rs.state_disk_mb == 307 and .rs.app_hash_mismatches == 0 and .rs.app_hash_compared == 511 and .rs.heights == 511' \
+  <(bench_execution_json "$t/b1")
+refute "execution json without results" bench_execution_json "$t/absent"
+xs() { # xs OUTCOME RS_MISMATCHES GO_MISMATCHES: an execution summary
+  jq -n --arg o "$1" --argjson r "$2" --argjson g "$3" '{role: "both", campaign: "execution", outcome: $o,
+    execution: {rs: {app_hash_compared: 511, app_hash_mismatches: $r}, go: {app_hash_compared: 511, app_hash_mismatches: $g}}}' >"$t/xs.json"
+  bench_execution_verdict "$t/xs.json"
+}
+eq "execution valid"           valid "$(xs ok 0 0)"
+eq "execution mismatches"      "discard:app_hash_mismatches:rs=0,go=2" "$(xs failed 0 2 || true)"
+refute "execution mismatch exits nonzero" xs failed 0 2
+eq "execution failed run"      discard:incomplete_run "$(xs failed 0 0 || true)"
+eq "execution missing summary" discard:missing_or_invalid_summary "$(bench_execution_verdict "$t/absent" || true)"
+jq '.execution.go.app_hash_compared = 0' "$t/xs.json" >"$t/xs0.json"
+eq "execution nothing compared" "discard:app_hash_mismatches:rs=0,go=0" "$(bench_execution_verdict "$t/xs0.json" || true)"
+
+exec_dry() { # exec_dry DIR [ENV...]
+  local dir=$1; shift
+  env BENCH_DRY_RUN="$dir" BENCH_META_campaign=execution BENCH_META_role=both BENCH_META_height=10 \
+    BENCH_META_rust_commit=58be8ae90d00518800df5506b3a1e988f009c1c6 BENCH_META_deadline=4102444800 \
+    BENCH_META_disk=nvme BENCH_NVME_DIR="$t/nvme4" "$@" bash "$here/vm.sh"
+}
+out=$(exec_dry "$t/dry-exec" 2>&1) && rc=0 || rc=$?
+eq "dry run execution" 0 "$rc"
+[[ $rc == 0 ]] || printf '%s\n' "$out" | sed 's/^/     | /'
+xp() { grep -q -- "$1" "$t/dry-exec/plan"; }
+check "execution go tooling v11.0.0" xp 'APP_VERSION=v11.0.0 CORE_VERSION=v0.42.8 GOTOOLCHAIN=go1.26.10 .*conformance/devnet/build-bins.sh'
+check "execution abci-recorder"      xp 'cargo build -q --release --locked -p abci-server --bin abci-recorder'
+check "execution bench_load"         xp 'cargo build -q --release --locked -p celestia-rs --example bench_load'
+check "execution abci_bench"         xp 'cargo build -q --release --locked -p devnet-conformance --example abci_bench'
+check "execution default features"   grep -qE 'cargo build -q --release --locked -p celestia-rs$' "$t/dry-exec/plan"
+check "execution records the chain"  xp 'conformance/bench/gen-chain.sh'
+check "execution phase A only"       xp 'BENCH_PHASES=A .*conformance/bench/run.sh'
+check "execution chain on the data disk" xp "BENCH_DIR=$t/dry-exec/data/b1 "
+check "execution bounded by deadline" xp 'timeout --kill-after=60 [0-9]* .*gen-chain.sh'
+check "execution nvme raid"          xp 'mdadm --create /dev/md0 --level=0 --raid-devices=4'
+refute "execution starts no node"    xp 'systemd-run'
+check "execution summary" jq -e '.campaign == "execution" and .role == "both" and .outcome == "dry_run" and
+  (.execution | type == "object" and .app_version == "v11.0.0" and .core_version == "v0.42.8" and .phases == "A") and
+  .host.disk_layout == "nvme-raid0:4" and (.host | has("cpu_flags"))' "$t/dry-exec/attrs/summary"
+refute "execution needs role both"   exec_dry "$t/dry-exec-go" BENCH_META_role=go
+refute "role both only for execution" block_range_dry both "$t/dry-both"
+
+# --- recovery campaign: same-second state sync, common halt, downtime, catch-up ---
+# 3 s blocks: H two hours ahead, restart one hour after H, check height halfway through the downtime.
+eq "recovery schedule" "1795002700 16207400 1795010800 16208000" "$(bench_recovery_schedule 1795000000 16205000 300)"
+refute "recovery schedule no block time" bench_recovery_schedule 1795000000 16205000 0
+# The catch-up must fit before the 5 h VM publishes (40 min before deletion).
+check "recovery fits the lifetime" test "$(($(bench_recovery_schedule 1795000000 16205000 300 | cut -d' ' -f3) + 2700))" -le "$((1795000000 + 5 * 3600 - 2400))"
+
+rec() { # rec ROLE: a complete, valid recovery summary
+  jq -n --arg role "$1" '{role: $role, campaign: "recovery", outcome: "ok", recovery: {
+    schedule: {start_at: 1000, halt_height: 5000, restart_at: 9000, check_height: 5600},
+    sync: {start_epoch: 1000, tip_s: 300, tip_h: 4000, snapshot: 3500, verify: {match: true, chain_id: "celestia"}},
+    at_tip: {final_app_height: 5000, halted_epoch: 6000},
+    catchup: {start_epoch: 9000, tip_s: 200, tip_h: 6200, verify: {match: true, chain_id: "celestia"}, check: {height: 5600, match: true}}}}'
+}
+rec rs >"$rs"
+rec go | jq '.recovery.sync.start_epoch = 1001 | .recovery.catchup.start_epoch = 9001' >"$go"
+rv() { jq "$1" "$go" >"$t/rv.json"; bench_recovery_verdict "$rs" "$t/rv.json"; }
+eq "recovery valid" "sync=valid at_tip=valid downtime=valid catchup=valid" "$(bench_recovery_verdict "$rs" "$go")"
+eq "recovery snapshots" "sync=discard:different_snapshots at_tip=valid downtime=valid catchup=valid" "$(rv '.recovery.sync.snapshot = 3400' || true)"
+refute "recovery discard exits nonzero" rv '.recovery.sync.snapshot = 3400'
+eq "recovery start skew" "sync=discard:start_skew:20s at_tip=valid downtime=valid catchup=valid" "$(rv '.recovery.sync.start_epoch = 1020' || true)"
+eq "recovery unverified sync tip" "sync=discard:unverified_tip:go at_tip=valid downtime=valid catchup=valid" "$(rv '.recovery.sync.verify.match = false' || true)"
+eq "recovery late tip" "sync=valid at_tip=discard:not_at_tip_before_halt:go downtime=discard:previous_phase catchup=discard:previous_phase" \
+  "$(rv '.recovery.sync.tip_h = 5000' || true)"
+eq "recovery halt height" "sync=valid at_tip=discard:wrong_halt_height:rs=5000,go=5001 downtime=discard:previous_phase catchup=discard:previous_phase" \
+  "$(rv '.recovery.at_tip.final_app_height = 5001' || true)"
+eq "recovery halted late" "sync=valid at_tip=valid downtime=discard:halted_late:go catchup=discard:previous_phase" "$(rv '.recovery.at_tip.halted_epoch = 9001' || true)"
+eq "recovery restart skew" "sync=valid at_tip=valid downtime=valid catchup=discard:start_skew:30s" "$(rv '.recovery.catchup.start_epoch = 9030' || true)"
+eq "recovery early restart" "sync=valid at_tip=valid downtime=valid catchup=discard:early_restart:go" "$(rv '.recovery.catchup.start_epoch = 8999' || true)"
+eq "recovery unverified catch-up" "sync=valid at_tip=valid downtime=valid catchup=discard:unverified_tip:go" "$(rv '.recovery.catchup.verify.local_block_id = "x" | .recovery.catchup.verify.match = false' || true)"
+eq "recovery app hash check" "sync=valid at_tip=valid downtime=valid catchup=discard:app_hash_check:go" "$(rv '.recovery.catchup.check.match = false' || true)"
+eq "recovery missing catch-up" "sync=valid at_tip=valid downtime=valid catchup=discard:missing" "$(rv 'del(.recovery.catchup)' || true)"
+eq "recovery different schedule" "sync=discard:different_schedule at_tip=discard:different_schedule downtime=discard:different_schedule catchup=discard:different_schedule" \
+  "$(rv '.recovery.schedule.halt_height = 5001' || true)"
+eq "recovery missing summary" discard:missing_or_invalid_summary "$(bench_recovery_verdict "$rs" "$t/absent" || true)"
+eq "recovery wrong role" discard:missing_or_invalid_summary "$(bench_recovery_verdict "$rs" "$rs" || true)"
+
+recovery_dry() { # recovery_dry ROLE DIR [ENV...]
+  local role=$1 dir=$2; shift 2
+  env BENCH_DRY_RUN="$dir" BENCH_META_campaign=recovery BENCH_META_role="$role" BENCH_META_height=10 \
+    BENCH_META_rust_commit=58be8ae90d00518800df5506b3a1e988f009c1c6 \
+    BENCH_META_trust_height=16200000 BENCH_META_trust_hash="$(printf 'A%.0s' {1..64})" \
+    BENCH_META_start_at=4102400000 BENCH_META_halt_height=16207400 BENCH_META_restart_at=4102410000 BENCH_META_check_height=16208000 \
+    BENCH_META_peers="$peer" BENCH_META_deadline=4102444800 BENCH_META_disk=nvme BENCH_NVME_DIR="$t/nvme4" "$@" bash "$here/vm.sh"
+}
+for r in rs go; do
+  out=$(recovery_dry "$r" "$t/dry-recovery-$r" 2>&1) && rc=0 || rc=$?
+  eq "dry run recovery $r" 0 "$rc"
+  [[ $rc == 0 ]] || printf '%s\n' "$out" | sed 's/^/     | /'
+  # The node commits H and stops before executing H+1.
+  check "dry run recovery $r halt height" grep -qx 'halt-height = 16207401' "$t/dry-recovery-$r/data/home/config/app.toml"
+  check "dry run recovery $r summary" jq -e '.campaign == "recovery" and .outcome == "dry_run" and
+    .recovery.schedule == {start_at: 4102400000, halt_height: 16207400, restart_at: 4102410000, check_height: 16208000}' "$t/dry-recovery-$r/attrs/summary"
+  check "dry run recovery $r keeps unit after halt" grep -q -- '-p RemainAfterExit=yes' "$t/dry-recovery-$r/plan"
+  check "dry run recovery $r custom pruning" grep -qx 'min-retain-blocks = 3000' "$t/dry-recovery-$r/data/home/config/app.toml"
+done
+check "dry run recovery same config" cmp "$t/dry-recovery-rs/data/home/config/config.toml" "$t/dry-recovery-go/data/home/config/config.toml"
+check "dry run recovery same app config" cmp "$t/dry-recovery-rs/data/home/config/app.toml" "$t/dry-recovery-go/data/home/config/app.toml"
+check "dry run recovery rs flags" grep -q -- '--statesync-trust-height 16200000 .*--halt-height 16207401' "$t/dry-recovery-rs/plan"
+check "dry run recovery go multiplexer" grep -q "clone -q --depth 1 --branch $BENCH_GO_TAG .*celestia-app" "$t/dry-recovery-go/plan"
+refute "dry run recovery check before halt" recovery_dry go "$t/dry-recovery-bad1" BENCH_META_check_height=16207400
+refute "dry run recovery restart before start" recovery_dry go "$t/dry-recovery-bad2" BENCH_META_restart_at=4102399999
+refute "dry run recovery halt below trust" recovery_dry go "$t/dry-recovery-bad3" BENCH_META_halt_height=16199999
+
+# The four phases against a scripted chain: restore at 4900 (one block below
+# the reference), tip, halt before 5001, downtime, catch-up from 5000.
+recovery_fixture() (
+  # shellcheck source=scripts/bench/vm.sh
+  . "$here/vm.sh"
+  STATE=$t/recovery-$1
+  mkdir -p "$STATE"
+  local fault=$1
+  role=rs start_at=100 halt_h=5000 halt_height=5001 restart_at=2000 check_h=5300 deadline=4102444800 trust_height=4000
+  t0=0 units=() past_units=() HOMEDIR=$STATE/home DATA=$STATE
+  node_base=(node --statesync-trust-height 4000 --halt-height 5001) node_cmd=("${node_base[@]}") node_plain=(node)
+  mkdir -p "$HOMEDIR/config"
+  printf '[statesync]\nenable = true\n' >"$HOMEDIR/config/config.toml"
+  printf 'halt-height = 5001\n' >"$HOMEDIR/config/app.toml"
+  echo 0 >"$STATE/h"; echo 50 >"$STATE/clock"; : >"$STATE/halted"
+  [[ $fault != late ]] || echo 150 >"$STATE/clock"
+  [[ $fault != slowhalt ]] || restart_at=500
+  now() { cat "$STATE/clock"; }
+  sleep() { echo $(($(cat "$STATE/clock") + ${1%.*})) >"$STATE/clock"; }
+  mono() { cat "$STATE/clock"; }
+  status() { :; }
+  put() { cp "$2" "$STATE/attr-$1"; }
+  run() { printf '%s\n' "$*" >>"$STATE/plan"; }
+  alive() { return 0; }
+  disk_unit_running() { return 0; }
+  start_unit() { units+=("bench-$1"); shift; echo "start ${units[-1]} $*" >>"$STATE/plan"; now >"$STATE/started"; }
+  unit_usage() { echo "${#units[0]}000 2000000"; }
+  recovery_log_epoch() { case $1 in *Offering*) echo $(($(cat "$STATE/started") + 60)) ;; *restored*) echo $(($(cat "$STATE/started") + 90)) ;; esac; }
+  disk_snapshot_log_height() { echo 4900; }
+  disk_halt_log_height() { [[ -s $STATE/halted ]] && cat "$STATE/halted"; }
+  node_app_height() { [[ $fault == rsexit ]] && return 1; cat "$STATE/h"; }
+  poll() { # sync: 4900, +1 per poll to the halt; catch-up: +100 per poll to the reference
+    local h ref; read -r h <"$STATE/h"
+    ref=$(($(now) / 5 + 4880))
+    if [[ ${units[-1]} == bench-node-sync ]]; then
+      if ((h == 0)); then h=4900; [[ $fault != slow ]] || h=5000; elif ((h < halt_h)); then h=$((h + 1)); fi
+      [[ $fault != overshoot ]] || ((h < halt_h)) || h=$((halt_h + 1))
+      ((h < halt_h)) || [[ -s $STATE/halted ]] || echo "$halt_height" >"$STATE/halted"
+      ((h > halt_h)) || ref=$((h + ($(now) < 1000 ? 0 : 1)))
+    else
+      ref=$((ref + 1000)); h=$((h + 100 > ref ? ref : h + 100))
+    fi
+    echo "$h" >"$STATE/h"; height=$h
+    printf '%s %s %s false 1 %s 1 1 900 1\n' "$(now)" "$h" "$ref" "$((h % 7 + 10))" >>"$STATE/polls.tsv"
+  }
+  rpc() {
+    case $1 in
+      "$LOCAL"/status) printf '{"result":{"node_info":{"network":"celestia"},"sync_info":{"latest_block_height":"%s"}}}' "$(cat "$STATE/h")" ;;
+      "$LOCAL"/block?height=5301) [[ $fault == fork ]] && echo '{"result":{"block":{"header":{"app_hash":"BB","last_block_id":{"hash":"EE"}}}}}' ||
+        echo '{"result":{"block_id":{"hash":"EE"},"block":{"header":{"app_hash":"AA","last_block_id":{"hash":"EE"}}}}}' ;;
+      *) echo '{"result":{"block_id":{"hash":"EE"},"block":{"header":{"app_hash":"AA","last_block_id":{"hash":"EE"}}}}}' ;;
+    esac
+  }
+  run_recovery || { cat "$STATE/recovery.json" 2>/dev/null; echo "reason=$reason"; return 1; }
+  cat "$STATE/recovery.json"
+)
+recovery_fixture matched >"$t/rec.out" 2>&1 && rc=0 || rc=$?
+eq "recovery fixture runs" 0 "$rc"
+[[ $rc == 0 ]] || sed 's/^/     | /' "$t/rec.out"
+rj() { jq -e "$1" "$t/recovery-matched/recovery.json"; }
+check "recovery sync phase" rj '.sync.start_epoch == 100 and .sync.tip_h < 5000 and .sync.snapshot == 4900 and
+  .sync.discovery_s == 60 and .sync.restore_s == 30 and .sync.verify.match == true and .sync.mem_peak_B > 0 and .sync.cpu_usec == 2000000 and .sync.rss_peak_KiB == 11'
+check "recovery halts at H" rj '.at_tip.final_app_height == 5000 and .at_tip.halt_log_height == 5001 and .at_tip.halted_epoch < 2000'
+check "recovery restarts at the common time" rj '.catchup.start_epoch == 2000 and .catchup.from_height == 5000'
+check "recovery catch-up tip" rj '.catchup.verify.match == true and .catchup.tip_h > 5000 and .catchup.blocks == .catchup.tip_h - 5000 and
+  .catchup.blocks_per_s > 0 and .catchup.cpu_usec == 2000000'
+check "recovery app hash at the common height" rj '.catchup.check == {height: 5300, block_id: "EE", reference_block_id: "EE", app_hash_next: "AA", reference_app_hash_next: "AA", match: true}'
+check "recovery keeps the sync polls" test -s "$t/recovery-matched/polls-sync.tsv"
+check "recovery catch-up without state sync" grep -qx 'enable = false' "$t/recovery-matched/home/config/config.toml"
+check "recovery catch-up without halt" grep -qx 'halt-height = 0' "$t/recovery-matched/home/config/app.toml"
+check "recovery catch-up command" grep -qx 'start bench-node-catchup node' "$t/recovery-matched/plan"
+check "recovery stops the halted node" grep -q 'systemctl stop bench-node-sync' "$t/recovery-matched/plan"
+check "recovery publishes phases" jq -e '.catchup.check.match == true' "$t/recovery-matched/attr-recovery"
+recovery_fixture rsexit >/dev/null 2>&1 && rc=0 || rc=$?
+eq "recovery height of an exited node" 0 "$rc"
+check "recovery exited node at H" jq -e '.at_tip.final_app_height == 5000' "$t/recovery-rsexit/recovery.json"
+recovery_fixture late >"$t/rec-late.out" 2>&1 || true
+check "recovery rejects a late start" grep -q 'reason=missed_start_time' "$t/rec-late.out"
+recovery_fixture slow >"$t/rec-slow.out" 2>&1 || true
+check "recovery rejects a tip after H" grep -q 'reason=not_at_tip_before_halt' "$t/rec-slow.out"
+recovery_fixture overshoot >"$t/rec-over.out" 2>&1 || true
+check "recovery rejects a wrong halt" grep -q 'reason=wrong_halt_height' "$t/rec-over.out"
+recovery_fixture slowhalt >"$t/rec-slowhalt.out" 2>&1 || true
+check "recovery rejects a halt after the restart time" grep -q 'reason=halted_after_restart_time' "$t/rec-slowhalt.out"
+recovery_fixture fork >"$t/rec-fork.out" 2>&1 || true
+check "recovery reports an app hash mismatch" grep -q 'reason=app_hash_check_mismatch' "$t/rec-fork.out"
+check "recovery keeps the failed check" jq -e '.catchup.check.match == false' "$t/recovery-fork/recovery.json"
+
+# --- the workflow's input and price gate (bench job), run locally ---------------
+awk '/- name: Validate inputs/ {f = 1; next} f && /run: \|/ {r = 1; next} r && /^      - / {exit} r {sub(/^          /, ""); print}' \
+  "$here/../../.github/workflows/operator-benchmark.yml" >"$t/validate.sh"
+validate() { # validate ACTION CAMPAIGN PAIRS MAX_USD: the step with a fresh GITHUB_ENV and summary
+  : >"$t/gh-env"; : >"$t/gh-summary"
+  (cd "$here/../.." && env ACTION="$1" CAMPAIGN="$2" PAIRS="$3" MAX_USD="$4" HEIGHT=10 RUN_ID=77 EXTRA_PEERS='' \
+    RUST_COMMIT=58be8ae90d00518800df5506b3a1e988f009c1c6 GITHUB_ENV="$t/gh-env" GITHUB_STEP_SUMMARY="$t/gh-summary" bash "$t/validate.sh")
+}
+check  "workflow step extracted"        grep -q 'bench_price' "$t/validate.sh"
+check  "workflow recovery within budget" validate provision recovery 1 25
+check  "workflow recovery names"        grep -qx 'VM_NAMES=bench-recovery-77-p1-rs bench-recovery-77-p1-go' "$t/gh-env"
+check  "workflow recovery lifetime"     grep -qx 'VM_HOURS=5' "$t/gh-env"
+check  "workflow prints the price"      grep -qF "Upper-bound price: \$14.80 for 2 VM(s) x 5 h" "$t/gh-summary"
+refute "workflow refuses over budget"   validate provision recovery 2 25
+check  "workflow says why"              grep -qF "Refusing: \$29.61 exceeds max_usd \$25" "$t/gh-summary"
+refute "workflow preflight over budget" validate preflight recovery 2 25
+check  "workflow collect not priced"    validate collect recovery 2 25
+check  "workflow execution one VM"      validate provision execution 1 25
+check  "workflow execution names"       grep -qx 'VM_NAMES=bench-execution-77-p1-both' "$t/gh-env"
+check  "workflow existing campaign"     validate provision state-sync 3 25
+check  "workflow state-sync names"      grep -qx 'VM_NAMES=bench-state-sync-77-p1-rs bench-state-sync-77-p1-go bench-state-sync-77-p2-rs bench-state-sync-77-p2-go bench-state-sync-77-p3-rs bench-state-sync-77-p3-go' "$t/gh-env"
+refute "workflow bad max_usd"           validate provision recovery 1 '25;id'
+refute "workflow four pairs"            validate provision recovery 4 100
 
 # The local dispatcher and the report have their own tests.
 bash "$here/cloud-test.sh" || fails=$((fails + 1))

@@ -114,6 +114,9 @@ fn dispatch(env: &Env<'_>, path: &str, data: &[u8]) -> QResult<Vec<u8>> {
         }
         ("celestia.core.v1.tx.Tx", "TxStatus") => tx_status(decode(data)?)?.encode_to_vec(),
         ("celestia.core.v1.tx.Tx", "TxStatusBatch") => {
+            if env.with_app(|app| app.execution_version())? >= crate::upgrades::V11_APP_VERSION {
+                check_tx_status_batch_request(data)?;
+            }
             tx_status_batch(decode(data)?)?.encode_to_vec()
         }
         ("celestia.core.v1.gas_estimation.GasEstimator", "EstimateGasPrice") => {
@@ -952,12 +955,49 @@ fn tx_status(req: ctxpb::TxStatusRequest) -> QResult<ctxpb::TxStatusResponse> {
     tx_status_of(&r)
 }
 
-fn tx_status_batch(req: ctxpb::TxStatusBatchRequest) -> QResult<ctxpb::TxStatusBatchResponse> {
-    if req.tx_ids.len() > 20 {
-        return Err(QueryError::Status(
+/// `maxTxStatusBatchIDs`.
+const MAX_TX_STATUS_BATCH_IDS: usize = 20;
+
+fn too_many_tx_ids() -> QueryError {
+    QueryError::Status(
+        Code::InvalidArgument,
+        format!("maximum of {MAX_TX_STATUS_BATCH_IDS} tx ids allowed"),
+    )
+}
+
+/// `checkTxStatusBatchRequest` (celestia-app v11.0.0): scans the encoded
+/// request before it is decoded. Rejects bytes that are not valid protobuf
+/// and more than [`MAX_TX_STATUS_BATCH_IDS`] tx ids.
+fn check_tx_status_batch_request(mut b: &[u8]) -> QResult<()> {
+    use txdecode::protowire;
+    let invalid = |n: isize| {
+        QueryError::Status(
             Code::InvalidArgument,
-            "maximum of 20 tx ids allowed".into(),
-        ));
+            format!(
+                "invalid tx status batch request: {}",
+                protowire::parse_error(n)
+            ),
+        )
+    };
+    let mut count = 0;
+    while !b.is_empty() {
+        let (num, typ, n) = protowire::consume_tag(b);
+        b = &b[usize::try_from(n).map_err(|_| invalid(n))?..];
+        let n = protowire::consume_field_value(num, typ, b);
+        b = &b[usize::try_from(n).map_err(|_| invalid(n))?..];
+        if num == 1 {
+            count += 1;
+            if count > MAX_TX_STATUS_BATCH_IDS {
+                return Err(too_many_tx_ids());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn tx_status_batch(req: ctxpb::TxStatusBatchRequest) -> QResult<ctxpb::TxStatusBatchResponse> {
+    if req.tx_ids.len() > MAX_TX_STATUS_BATCH_IDS {
+        return Err(too_many_tx_ids());
     }
     if req.tx_ids.is_empty() {
         return Err(QueryError::Status(
@@ -1184,6 +1224,51 @@ fn estimate_gas_price_and_usage(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v11_tx_status_batch_bounds_the_request_while_decoding() {
+        let mut too_many = Vec::new();
+        for _ in 0..21 {
+            too_many.extend_from_slice(&[0x0a, 0x01, b'a']);
+        }
+        let mut too_many_then_truncated = too_many.clone();
+        too_many_then_truncated.push(0x0a);
+        let invalid = |m: &str| QueryError::Status(Code::InvalidArgument, m.into());
+        for version in [10, 11] {
+            let mut app = App::new();
+            app.execution_version = Some(version);
+            let app = AbciApp::new(app);
+            let env = Env {
+                app: &app,
+                height: 0,
+                latest: true,
+            };
+            let call = |data: &[u8]| {
+                dispatch(&env, "/celestia.core.v1.tx.Tx/TxStatusBatch", data).unwrap_err()
+            };
+            assert_eq!(call(&too_many), invalid("maximum of 20 tx ids allowed"));
+            if version >= 11 {
+                assert_eq!(
+                    call(&too_many_then_truncated),
+                    invalid("maximum of 20 tx ids allowed")
+                );
+                assert_eq!(
+                    call(&[0x0a]),
+                    invalid("invalid tx status batch request: unexpected EOF")
+                );
+                assert_eq!(
+                    call(&[0x00]),
+                    invalid("invalid tx status batch request: proto: invalid field number")
+                );
+            } else {
+                assert!(matches!(
+                    call(&too_many_then_truncated),
+                    QueryError::Decode(_)
+                ));
+                assert!(matches!(call(&[0x0a]), QueryError::Decode(_)));
+            }
+        }
+    }
 
     #[test]
     fn external_proof_routes_follow_the_executing_release() {
