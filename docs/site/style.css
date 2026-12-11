@@ -716,3 +716,36 @@ button.copy:hover {
     scroll-behavior: smooth;
   }
 }
+.releases {
+  margin-top: 1rem;
+  padding: 1.2rem 1.4rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.releases h3 {
+  margin: 0 0 0.6rem;
+}
+.releases dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 3rem;
+  margin: 0 0 0.6rem;
+}
+.releases dt {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.releases dd {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+.releases dd small {
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+.releases p {
+  margin: 0;
+  font-size: 0.9rem;
+}

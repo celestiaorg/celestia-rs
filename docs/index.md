@@ -65,7 +65,11 @@ binaries run on Apple silicon macOS and on x86-64 or ARM64 Linux with glibc
 2.35 or newer.
 
 Install the release that the `mainnet` channel recommends (use
-`--channel mocha` for Mocha):
+`--channel mocha` for Mocha). The
+[release-channels branch](https://github.com/celestiaorg/celestia-rs/tree/release-channels)
+shows the release each network's channel runs now; GitHub's
+[latest release](https://github.com/celestiaorg/celestia-rs/releases/latest)
+is always the Mainnet one:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/celestiaorg/celestia-rs/main/scripts/install.sh | sh -s -- --channel mainnet
