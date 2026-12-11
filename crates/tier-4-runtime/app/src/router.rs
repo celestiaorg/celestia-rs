@@ -210,6 +210,96 @@ impl sdk::router::MsgRouter for AppRouter {
         x_ante::gogotext::compact_text(&msg.type_url, &msg.value, sdk::version::app_version())
             .unwrap_or_else(|| msg.type_url.clone())
     }
+
+    fn validate_legacy_content(&self, content: &Any) -> Result<()> {
+        validate_legacy_ibc_content(content)
+    }
+}
+
+/// ibc-go v8.7.2 `ClientUpdateProposal.ValidateBasic` and
+/// `UpgradeProposal.ValidateBasic`, after `ValidateAbstract`.
+fn validate_legacy_ibc_content(content: &Any) -> Result<()> {
+    use celestia_proto::ibc::core::client::v1::{ClientUpdateProposal, UpgradeProposal};
+    use x_ibc::client::ClientState;
+    use x_ibc::errors::client as cerr;
+    use x_ibc::lightclients::tendermint as tm;
+
+    if content.type_url == ClientUpdateProposal::type_url() {
+        let c: ClientUpdateProposal = decode(content)?;
+        if c.subject_client_id == c.substitute_client_id {
+            return Err(cerr::invalid_substitute(
+                "subject and substitute client identifiers are equal",
+            ));
+        }
+        parse_client_identifier(&c.subject_client_id)?;
+        return parse_client_identifier(&c.substitute_client_id);
+    }
+    if content.type_url == UpgradeProposal::type_url() {
+        let c: UpgradeProposal = decode(content)?;
+        x_gov::msgs::validate_plan(&c.plan.unwrap_or_default())?;
+        let invalid =
+            |log: &str| sdk::SdkError::new("client", 28, "invalid upgrade proposal").wrap(log);
+        let Some(any) = c.upgraded_client_state.as_ref() else {
+            return Err(invalid("upgraded client state cannot be nil"));
+        };
+        let cs = ClientState::from_any(any)
+            .map_err(|e| e.wrap("failed to unpack upgraded client state"))?;
+        // `reflect.DeepEqual(clientState, clientState.ZeroCustomFields())`.
+        let zeroed = match &cs {
+            ClientState::Tendermint(c) => {
+                tm::normalize_client_state((**c).clone())
+                    == tm::normalize_client_state(tm::zero_custom_fields(c))
+            }
+            // 09-localhost returns the same client state.
+            ClientState::Localhost(_) => true,
+            ClientState::Solomachine(_) => {
+                return Err(sdk::error::go_panic(
+                    "ZeroCustomFields is not implemented as the solo machine implementation does not support upgrades",
+                ));
+            }
+        };
+        if !zeroed {
+            return Err(invalid("upgraded client state is not zeroed out"));
+        }
+    }
+    Ok(())
+}
+
+/// ibc-go v8.7.2 `ParseClientIdentifier`.
+fn parse_client_identifier(id: &str) -> Result<()> {
+    if id == "09-localhost" {
+        return Ok(());
+    }
+    // `IsClientIDFormat`: `^.*[^\n-]-[0-9]{1,20}$`.
+    let format = id.rsplit_once('-').is_some_and(|(head, n)| {
+        !n.is_empty()
+            && n.len() <= 20
+            && n.bytes().all(|b| b.is_ascii_digit())
+            && head.chars().last().is_some_and(|c| c != '\n' && c != '-')
+            && !head.contains('\n')
+    });
+    if !format {
+        return Err(x_ibc::errors::host::invalid_id(format!(
+            "invalid client identifier {id} is not in format: `{{client-type}}-{{N}}`"
+        )));
+    }
+    let (head, n) = id.rsplit_once('-').unwrap_or_default();
+    if head.trim().is_empty() {
+        return Err(x_ibc::errors::host::invalid_id(
+            "client identifier must be in format: `{client-type}-{N}` and client type cannot be blank",
+        ));
+    }
+    if n.parse::<u64>().is_err() {
+        // `errorsmod.Wrap` of a `strconv.NumError` (unregistered: undefined/1).
+        return Err(sdk::SdkError::new(
+            "undefined",
+            1,
+            format!(
+                "failed to parse client identifier sequence: strconv.ParseUint: parsing \"{n}\": value out of range"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// x/auth `UpdateParams` (cosmos-sdk v0.52.12 / v0.52.8
@@ -343,6 +433,91 @@ pub fn validate_basic(msg: &Any) -> Result<()> {
 mod tests {
     use super::*;
     use sdk::{ExecMode, Header, Kind, MultiStore};
+
+    /// ibc-go v8.7.2 `ClientUpdateProposal.ValidateBasic` /
+    /// `UpgradeProposal.ValidateBasic` after `ValidateAbstract`, which a
+    /// v1beta1 gov `MsgSubmitProposal` runs.
+    #[test]
+    fn legacy_ibc_content_runs_its_own_validate_basic() {
+        use celestia_proto::cosmos::upgrade::v1beta1::Plan;
+        use celestia_proto::ibc::core::client::v1::{ClientUpdateProposal, UpgradeProposal};
+        use sdk::router::MsgRouter;
+
+        let check = |any: Any| {
+            AppRouter
+                .validate_legacy_content(&any)
+                .map_err(|e| (e.codespace, e.code, e.log))
+        };
+        let cup = |subject: &str, substitute: &str| Any {
+            type_url: ClientUpdateProposal::type_url(),
+            value: ClientUpdateProposal {
+                title: "t".into(),
+                description: "d".into(),
+                subject_client_id: subject.into(),
+                substitute_client_id: substitute.into(),
+            }
+            .encode_to_vec(),
+        };
+        assert_eq!(
+            check(cup("07-tendermint-1", "07-tendermint-1")).map_err(|e| (e.0, e.1)),
+            Err(("client", 27))
+        );
+        assert_eq!(
+            check(cup("bad", "07-tendermint-1")).map_err(|e| (e.0, e.1)),
+            Err(("host", 2))
+        );
+        assert_eq!(
+            check(cup("07-tendermint-1", "07-tendermint-99999999999999999999")),
+            Err((
+                "undefined",
+                1,
+                "failed to parse client identifier sequence: strconv.ParseUint: parsing \"99999999999999999999\": value out of range".into()
+            ))
+        );
+        assert!(check(cup("07-tendermint-1", "09-localhost")).is_ok());
+
+        let tm = |trusting_secs| {
+            x_ibc::lightclients::tendermint::client_state_any(
+                &x_ibc::lightclients::tendermint::normalize_client_state(
+                    celestia_proto::ibc::lightclients::tendermint::v1::ClientState {
+                        chain_id: "c-1".into(),
+                        trusting_period: Some(protobuf_wkt::Duration {
+                            seconds: trusting_secs,
+                            nanos: 0,
+                        }),
+                        ..Default::default()
+                    },
+                ),
+            )
+        };
+        let up = |name: &str, cs: Option<Any>| Any {
+            type_url: UpgradeProposal::type_url(),
+            value: UpgradeProposal {
+                title: "t".into(),
+                description: "d".into(),
+                plan: Some(Plan {
+                    name: name.into(),
+                    height: 5,
+                    ..Default::default()
+                }),
+                upgraded_client_state: cs,
+            }
+            .encode_to_vec(),
+        };
+        assert_eq!(
+            check(up("", Some(tm(0)))).map_err(|e| (e.0, e.1)),
+            Err(("sdk", 18))
+        );
+        assert_eq!(
+            check(up("u", None)).map_err(|e| (e.0, e.1)),
+            Err(("client", 28))
+        );
+        assert_eq!(
+            check(up("u", Some(tm(9)))).map_err(|e| (e.0, e.1)),
+            Err(("client", 28))
+        );
+        assert!(check(up("u", Some(tm(0)))).is_ok());
+    }
 
     // Found by `fuzz-diff deliver` across the v9 -> v10 upgrade
     // (security.md 68): celestia-app v9.0.8 has no msg service for the
