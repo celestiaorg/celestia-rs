@@ -106,11 +106,14 @@ for scen in hyperlane v9-hyperlane; do
     DELIVER_HL_REGISTRY_REQUIRE=1 -- \
     crates/fuzz-diff/deliver-diff.sh "$scen" "$BLOCKS" 8 6
 done
-# The connection-confirm handshake leg (MsgConnectionOpenConfirm).
+# The connection-confirm handshake leg and a governance MsgRecoverClient.
 for scen in ibc v9-ibc; do
   case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
   run "ibc-connection-confirm-$scen" GO_APPD="$A" DELIVER_IBC=1 DELIVER_IBC_CONNECTION_CONFIRM=1 \
     DELIVER_TYPE_REQUIRE=/ibc.core.connection.v1.MsgConnectionOpenConfirm -- \
+    crates/fuzz-diff/deliver-diff.sh "$scen" 300 8 8083
+  run "ibc-recover-client-$scen" GO_APPD="$A" DELIVER_IBC=1 DELIVER_GOVPASS=1 \
+    DELIVER_GOV_REQUIRE=/ibc.core.client.v1.MsgRecoverClient -- \
     crates/fuzz-diff/deliver-diff.sh "$scen" 300 8 8083
 done
 # Signed-ISM rejections (missing / duplicate / reversed signatures and the
