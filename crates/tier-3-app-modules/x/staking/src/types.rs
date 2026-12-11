@@ -10,8 +10,8 @@ use celestia_proto::Any;
 use celestia_proto::celestia_core_proto::abci::ValidatorUpdate;
 use celestia_proto::cosmos::staking::v1beta1 as pb;
 use math::{Int, LegacyDec};
-use pbjson_types::{Duration, Timestamp};
 use prost::Message;
+use protobuf_wkt::{Duration, Timestamp};
 use sdk::error::sdk as errs;
 use sdk::{Result, SdkError};
 

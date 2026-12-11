@@ -18,8 +18,8 @@ use celestia_proto::cosmos::authz::v1beta1::{
     MsgExecResponse, MsgGrant, MsgGrantResponse, MsgPruneExpiredGrants,
     MsgPruneExpiredGrantsResponse, MsgRevoke, MsgRevokeResponse,
 };
-use pbjson_types::Timestamp;
 use prost::Message;
+use protobuf_wkt::Timestamp;
 use sdk::address::{acc_from_bech32, undefined};
 use sdk::codec::length_prefixed;
 use sdk::error::sdk as sdkerr;

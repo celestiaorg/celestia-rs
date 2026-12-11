@@ -7,7 +7,7 @@
 use celestia_proto::cosmos::base::v1beta1::Coin as PbCoin;
 use celestia_proto::cosmos::vesting::v1beta1 as pb;
 use math::LegacyDec;
-use pbjson_types::Timestamp;
+use protobuf_wkt::Timestamp;
 use sdk::coins::{Amount, Coin, Coins};
 use sdk::{Result, SdkError};
 

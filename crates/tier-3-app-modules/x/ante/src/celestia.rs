@@ -670,7 +670,7 @@ mod tests {
                 let staking = Any::pack(&staking::v1beta1::MsgUpdateParams {
                     params: Some(staking::v1beta1::Params {
                         bond_denom: "utia".into(),
-                        unbonding_time: Some(pbjson_types::Duration {
+                        unbonding_time: Some(protobuf_wkt::Duration {
                             seconds: duration,
                             nanos: 0,
                         }),
@@ -684,7 +684,7 @@ mod tests {
                         block: Some(BlockParams::default()),
                         evidence: Some(EvidenceParams {
                             max_age_num_blocks: age,
-                            max_age_duration: Some(pbjson_types::Duration {
+                            max_age_duration: Some(protobuf_wkt::Duration {
                                 seconds: duration,
                                 nanos: 0,
                             }),
@@ -731,7 +731,7 @@ mod tests {
             let staking = Any::pack(&staking::v1beta1::MsgUpdateParams {
                 params: Some(staking::v1beta1::Params {
                     bond_denom: "utia".into(),
-                    unbonding_time: Some(pbjson_types::Duration {
+                    unbonding_time: Some(protobuf_wkt::Duration {
                         seconds: duration,
                         nanos: 0,
                     }),
@@ -746,7 +746,7 @@ mod tests {
                 block: Some(BlockParams::default()),
                 evidence: Some(EvidenceParams {
                     max_age_num_blocks: 1,
-                    max_age_duration: Some(pbjson_types::Duration {
+                    max_age_duration: Some(protobuf_wkt::Duration {
                         seconds: 1,
                         nanos: 0,
                     }),

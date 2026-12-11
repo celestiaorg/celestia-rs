@@ -191,9 +191,9 @@ dependencies = [
  "math",
  "merkle",
  "multistore",
- "pbjson-types",
  "prost 0.13.5",
  "prost-types 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "serde_json",
  "shares",
@@ -1105,9 +1105,9 @@ version = "0.0.1"
 dependencies = [
  "gostr",
  "pbjson",
- "pbjson-types",
  "proptest",
  "prost-gostr-std",
+ "protobuf-wkt",
  "serde",
 ]
 
@@ -1207,9 +1207,9 @@ dependencies = [
  "gostr",
  "ics23",
  "pbjson",
- "pbjson-types",
  "proptest",
  "prost-gostr",
+ "protobuf-wkt",
  "serde",
  "serde_json",
 ]
@@ -1448,15 +1448,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chrono"
-version = "0.4.45"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
 name = "cid"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1585,10 +1576,10 @@ dependencies = [
  "mempool",
  "nodestore",
  "p2p",
- "pbjson-types",
  "privval",
  "propagation",
  "prost 0.13.5",
+ "protobuf-wkt",
  "rand 0.9.5",
  "serde",
  "serde_json",
@@ -1888,9 +1879,9 @@ dependencies = [
  "hash",
  "hex",
  "merkle",
- "pbjson-types",
  "proptest",
  "prost 0.13.5",
+ "protobuf-wkt",
  "serde",
  "serde_json",
  "zstd",
@@ -2082,8 +2073,8 @@ dependencies = [
  "mempool",
  "multistore",
  "nodestore",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "rpc",
  "sdk",
  "serde",
@@ -2466,8 +2457,8 @@ dependencies = [
  "hyper",
  "hyper-util",
  "k256",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "redb",
  "rsema1d",
  "rustix",
@@ -2727,10 +2718,10 @@ dependencies = [
  "multistore",
  "nodestore",
  "p256",
- "pbjson-types",
  "propagation",
  "prost 0.13.5",
  "prost-reflect 0.14.7",
+ "protobuf-wkt",
  "sdk",
  "serde",
  "serde_json",
@@ -2925,8 +2916,8 @@ dependencies = [
  "flate2",
  "kvstore",
  "math",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "txdecode",
  "x-auth",
@@ -5070,8 +5061,8 @@ dependencies = [
  "hex",
  "kvdb",
  "mempool",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "serde",
  "serde_json",
  "tempfile",
@@ -5319,21 +5310,6 @@ dependencies = [
  "itertools 0.13.0",
  "prost 0.13.5",
  "prost-types 0.13.5",
-]
-
-[[package]]
-name = "pbjson-types"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e54e5e7bfb1652f95bc361d76f3c780d8e526b134b85417e774166ee941f0887"
-dependencies = [
- "bytes",
- "chrono",
- "pbjson",
- "pbjson-build",
- "prost 0.13.5",
- "prost-build 0.13.5",
- "serde",
 ]
 
 [[package]]
@@ -5641,8 +5617,8 @@ dependencies = [
  "hash",
  "hex",
  "p2p",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "rustix",
  "serde_json",
  "tempfile",
@@ -5842,8 +5818,8 @@ dependencies = [
 name = "prost-gostr-std"
 version = "0.0.1"
 dependencies = [
- "pbjson-types",
  "prost-gostr",
+ "protobuf-wkt",
 ]
 
 [[package]]
@@ -5887,6 +5863,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f29a7c4c7a84cef41a53d338a2d10d4f1b043ea5c3dde26db22ee2c9c1b1c75b"
 dependencies = [
  "prost 0.14.6",
+]
+
+[[package]]
+name = "protobuf-wkt"
+version = "0.0.1"
+dependencies = [
+ "bytes",
+ "pbjson",
+ "prost 0.13.5",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -6396,9 +6383,9 @@ dependencies = [
  "kvdb",
  "mempool",
  "nodestore",
- "pbjson-types",
  "proptest",
  "prost 0.13.5",
+ "protobuf-wkt",
  "rustls",
  "rustls-pki-types",
  "sdk",
@@ -6646,8 +6633,8 @@ dependencies = [
  "kvstore",
  "math",
  "multistore",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -8958,9 +8945,9 @@ dependencies = [
  "kvstore",
  "math",
  "p256",
- "pbjson-types",
  "prost 0.13.5",
  "prost-reflect 0.14.7",
+ "protobuf-wkt",
  "protox 0.7.2",
  "sdk",
  "serde",
@@ -8985,8 +8972,8 @@ dependencies = [
  "encoding",
  "hash",
  "math",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "serde_json",
  "x-params",
@@ -9000,8 +8987,8 @@ dependencies = [
  "encoding",
  "gostr",
  "math",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "serde",
  "serde_json",
@@ -9067,8 +9054,8 @@ name = "x-consensus"
 version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "x-ante",
 ]
@@ -9081,8 +9068,8 @@ dependencies = [
  "gostr",
  "hash",
  "math",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "serde_json",
  "x-auth",
@@ -9098,8 +9085,8 @@ dependencies = [
  "celestia-proto 0.0.1",
  "gostr",
  "hash",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "serde_json",
  "x-slashing",
@@ -9112,8 +9099,8 @@ version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
  "gostr",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "serde_json",
  "txdecode",
@@ -9132,8 +9119,8 @@ dependencies = [
  "gostr",
  "hash",
  "hex",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "serde",
  "serde_json",
@@ -9167,8 +9154,8 @@ dependencies = [
  "gojson",
  "gostr",
  "math",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "serde_json",
  "txdecode",
@@ -9210,8 +9197,8 @@ dependencies = [
  "hex",
  "ics23",
  "merkle",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "serde_json",
  "txdecode",
@@ -9259,8 +9246,8 @@ version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
  "math",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "serde",
  "serde_json",
@@ -9304,8 +9291,8 @@ dependencies = [
  "flate2",
  "hex",
  "math",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "serde_json",
  "sha3",
@@ -9331,8 +9318,8 @@ dependencies = [
  "encoding",
  "hash",
  "math",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "serde_json",
  "x-auth",
@@ -9350,8 +9337,8 @@ dependencies = [
  "gostr",
  "hash",
  "math",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "serde_json",
  "tracing",
@@ -9396,8 +9383,8 @@ version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
  "gostr",
- "pbjson-types",
  "prost 0.13.5",
+ "protobuf-wkt",
  "sdk",
  "serde_json",
 ]

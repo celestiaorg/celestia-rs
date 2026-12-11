@@ -7,7 +7,7 @@
 //! u32be(blob_version) || u64be(height) || time.MarshalBinary(creation)`.
 
 use celestia_proto::celestia::fibre::v1::PaymentPromise;
-use pbjson_types::Timestamp;
+use protobuf_wkt::Timestamp;
 
 use crate::ts_or_zero;
 

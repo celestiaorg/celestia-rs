@@ -379,11 +379,11 @@ pub fn next_account_number(ctx: &mut Context<'_>) -> Result<u64> {
         // `gogotypes.UInt64Value`.
         let n = ctx
             .get(STORE_KEY, GLOBAL_ACCOUNT_NUMBER_V046)?
-            .map(|b| pbjson_types::UInt64Value::decode(b.as_slice()).map(|v| v.value))
+            .map(|b| protobuf_wkt::UInt64Value::decode(b.as_slice()).map(|v| v.value))
             .transpose()
             .map_err(|e| errs::logic(e.to_string()))?
             .unwrap_or(0);
-        let next = pbjson_types::UInt64Value {
+        let next = protobuf_wkt::UInt64Value {
             value: n
                 .checked_add(1)
                 .ok_or_else(|| errs::logic("account number overflow"))?,

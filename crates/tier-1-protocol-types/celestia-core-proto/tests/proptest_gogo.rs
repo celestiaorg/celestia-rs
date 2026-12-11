@@ -151,7 +151,7 @@ fn vote() -> impl Strategy<Value = Vote> {
                 height,
                 round,
                 block_id,
-                timestamp: time.map(|(seconds, nanos)| pbjson_types::Timestamp { seconds, nanos }),
+                timestamp: time.map(|(seconds, nanos)| protobuf_wkt::Timestamp { seconds, nanos }),
                 validator_address,
                 validator_index,
                 signature,
@@ -354,7 +354,7 @@ proptest! {
         let wire = [time(first), varint_field(2, signed(height)), time(second)].concat();
         let expected = Vote {
             height,
-            timestamp: Some(pbjson_types::Timestamp { seconds: second.0, nanos: second.1 }),
+            timestamp: Some(protobuf_wkt::Timestamp { seconds: second.0, nanos: second.1 }),
             ..Vote::default()
         };
         prop_assert_eq!(&gogo_decode::<Vote>(&wire).unwrap(), &expected);

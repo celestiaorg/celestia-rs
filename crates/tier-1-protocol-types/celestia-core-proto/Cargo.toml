@@ -13,7 +13,7 @@ publish = false
 # stdtime / stdduration semantics for every Timestamp and Duration field.
 prost = { package = "prost-gostr-std", path = "../../tier-0-primitives/prost-gostr-std" }
 pbjson = "0.7"
-pbjson-types = "0.7"
+protobuf-wkt = { path = "../../tier-0-primitives/protobuf-wkt" }
 serde = "1"
 
 [features]

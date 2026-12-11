@@ -13,8 +13,8 @@ use celestia_proto::celestia_core_proto::abci::Misbehavior;
 use celestia_proto::cosmos::evidence::v1beta1::{
     Equivocation, GenesisState, MsgSubmitEvidence, MsgSubmitEvidenceResponse,
 };
-use pbjson_types::Timestamp;
 use prost::{Message, Name};
+use protobuf_wkt::Timestamp;
 use sdk::address::{VALCONS_PREFIX, to_bech32};
 use sdk::error::sdk as sdkerr;
 use sdk::{Context, Result, SdkError};

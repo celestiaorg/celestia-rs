@@ -45,8 +45,8 @@ impl Time {
 
     /// The gogoproto `stdtime` encoding (`types.TimestampProto`).
     #[must_use]
-    pub fn to_proto(&self) -> pbjson_types::Timestamp {
-        pbjson_types::Timestamp {
+    pub fn to_proto(&self) -> protobuf_wkt::Timestamp {
+        protobuf_wkt::Timestamp {
             seconds: self.seconds,
             nanos: self.nanos,
         }
@@ -54,7 +54,7 @@ impl Time {
 
     /// Decodes a non-nullable `stdtime` field: absent means Go's zero time,
     /// out-of-range values are rejected like `types.TimestampFromProto`.
-    pub fn from_proto(ts: Option<&pbjson_types::Timestamp>) -> Result<Self> {
+    pub fn from_proto(ts: Option<&protobuf_wkt::Timestamp>) -> Result<Self> {
         let Some(ts) = ts else {
             return Ok(Self::ZERO);
         };
@@ -174,7 +174,7 @@ pub fn weighted_median(
 
 /// Decodes a gogoproto `stdduration` field into nanoseconds
 /// (`types.DurationFromProto`). Absent means zero.
-pub fn duration_from_proto(d: Option<&pbjson_types::Duration>) -> Result<i64> {
+pub fn duration_from_proto(d: Option<&protobuf_wkt::Duration>) -> Result<i64> {
     const MAX_SECONDS: i64 = 315_576_000_000;
     let Some(d) = d else { return Ok(0) };
     let repr = format!(
@@ -213,10 +213,10 @@ pub fn duration_from_proto(d: Option<&pbjson_types::Duration>) -> Result<i64> {
 
 /// Encodes nanoseconds as a gogoproto `stdduration` (`types.DurationProto`).
 #[must_use]
-pub fn duration_to_proto(ns: i64) -> pbjson_types::Duration {
+pub fn duration_to_proto(ns: i64) -> protobuf_wkt::Duration {
     let secs = ns / 1_000_000_000;
     let nanos = ns - secs * 1_000_000_000;
-    pbjson_types::Duration {
+    protobuf_wkt::Duration {
         seconds: secs,
         nanos: i32::try_from(nanos).unwrap_or(0),
     }

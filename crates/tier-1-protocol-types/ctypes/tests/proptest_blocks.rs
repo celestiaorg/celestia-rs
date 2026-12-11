@@ -481,7 +481,7 @@ proptest! {
         prop_assert_eq!(time.unix_nanos(), i128::from(proto.seconds) * 1_000_000_000 + i128::from(proto.nanos));
         prop_assert_eq!(time.is_zero(), proto.seconds == GO_ZERO_UNIX_SECONDS && proto.nanos == 0);
 
-        let bad = pbjson_types::Timestamp { seconds: outside.0, nanos: outside.1 };
+        let bad = protobuf_wkt::Timestamp { seconds: outside.0, nanos: outside.1 };
         prop_assert!(Time::from_proto(Some(&bad)).is_err());
         prop_assert_eq!(Time::from_proto(None).unwrap(), Time::ZERO);
     }

@@ -9,8 +9,8 @@ use celestia_proto::Any;
 use celestia_proto::cosmos::crypto::{ed25519, secp256k1};
 use celestia_proto::cosmos::slashing::v1beta1 as pb;
 use math::LegacyDec;
-use pbjson_types::{Duration, Timestamp};
 use prost::Message;
+use protobuf_wkt::{Duration, Timestamp};
 use sdk::error::sdk as errs;
 use sdk::event::event;
 use sdk::{Context, Result, SdkError};
@@ -511,7 +511,7 @@ pub fn v046_missed_block_key(cons: &[u8], index: i64) -> Vec<u8> {
 fn v046_missed_block(ctx: &mut Context<'_>, cons: &[u8], index: i64) -> Result<bool> {
     Ok(ctx
         .get(STORE_KEY, &v046_missed_block_key(cons, index))?
-        .map(|b| decode::<pbjson_types::BoolValue>(&b))
+        .map(|b| decode::<protobuf_wkt::BoolValue>(&b))
         .transpose()?
         .is_some_and(|v| v.value))
 }
@@ -524,7 +524,7 @@ fn v046_set_missed_block(
     index: i64,
     missed: bool,
 ) -> Result<()> {
-    let v = pbjson_types::BoolValue { value: missed }.encode_to_vec();
+    let v = protobuf_wkt::BoolValue { value: missed }.encode_to_vec();
     ctx.set(STORE_KEY, v046_missed_block_key(cons, index), v)
 }
 

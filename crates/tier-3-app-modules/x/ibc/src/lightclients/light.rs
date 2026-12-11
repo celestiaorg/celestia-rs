@@ -48,7 +48,7 @@ pub type Nanos = i128;
 
 /// Nanoseconds of a protobuf timestamp (absent = Go zero time).
 #[must_use]
-pub fn ts_nanos(t: Option<&pbjson_types::Timestamp>) -> Nanos {
+pub fn ts_nanos(t: Option<&protobuf_wkt::Timestamp>) -> Nanos {
     t.map_or(i128::from(GO_ZERO_TIME_SECONDS) * 1_000_000_000, |t| {
         i128::from(t.seconds) * 1_000_000_000 + i128::from(t.nanos)
     })
@@ -427,7 +427,7 @@ fn cdc_bytes(b: &[u8]) -> Vec<u8> {
     if b.is_empty() {
         return Vec::new();
     }
-    pbjson_types::BytesValue::from(prost::bytes::Bytes::copy_from_slice(b)).encode_to_vec()
+    protobuf_wkt::BytesValue::from(prost::bytes::Bytes::copy_from_slice(b)).encode_to_vec()
 }
 
 /// `Header.Hash()` (`None` when `ValidatorsHash` is empty).
@@ -440,12 +440,12 @@ pub fn header_hash(h: &tm::Header) -> Option<Vec<u8>> {
     let chain_id = if h.chain_id.is_empty() {
         Vec::new()
     } else {
-        pbjson_types::StringValue::from(h.chain_id.clone()).encode_to_vec()
+        protobuf_wkt::StringValue::from(h.chain_id.clone()).encode_to_vec()
     };
     let height = if h.height == 0 {
         Vec::new()
     } else {
-        pbjson_types::Int64Value::from(h.height).encode_to_vec()
+        protobuf_wkt::Int64Value::from(h.height).encode_to_vec()
     };
     let time = h.time.unwrap_or_default().encode_to_vec();
     let mut bid = h.last_block_id.clone().unwrap_or_default();
@@ -545,7 +545,7 @@ pub fn vote_sign_bytes(chain_id: &str, c: &tm::Commit, idx: usize) -> Vec<u8> {
         height: c.height,
         round: i64::from(c.round),
         block_id: canonical_block_id,
-        timestamp: Some(sig.timestamp.unwrap_or(pbjson_types::Timestamp {
+        timestamp: Some(sig.timestamp.unwrap_or(protobuf_wkt::Timestamp {
             seconds: GO_ZERO_TIME_SECONDS,
             nanos: 0,
         })),
@@ -565,7 +565,7 @@ fn fingerprint(b: &[u8]) -> [u8; 6] {
 /// `CommitSig.String()`: `CommitSig{SIG6 by ADDR6 on FLAG @ TIME}`, the
 /// time in `CanonicalTime` form (RFC 3339, milliseconds, UTC).
 fn commit_sig_string(cs: &tm::CommitSig) -> String {
-    let t = cs.timestamp.unwrap_or(pbjson_types::Timestamp {
+    let t = cs.timestamp.unwrap_or(protobuf_wkt::Timestamp {
         seconds: GO_ZERO_TIME_SECONDS,
         nanos: 0,
     });

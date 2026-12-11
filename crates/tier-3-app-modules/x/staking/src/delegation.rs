@@ -1,7 +1,7 @@
 //! Delegation flows (`keeper/delegation.go`).
 
 use math::{Int, LegacyDec};
-use pbjson_types::Timestamp;
+use protobuf_wkt::Timestamp;
 use sdk::coins::{Coin, Coins};
 use sdk::error::sdk as errs;
 use sdk::{Context, Result};

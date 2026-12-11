@@ -1,7 +1,7 @@
 //! The `v10` handler (the v9 -> v10 upgrade).
 
 use celestia_proto::celestia_core_proto::tendermint::types::EvidenceParams;
-use pbjson_types::Duration;
+use protobuf_wkt::Duration;
 use sdk::{Context, Result};
 use x_upgrade::VersionMap;
 

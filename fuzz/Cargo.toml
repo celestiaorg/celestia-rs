@@ -31,7 +31,7 @@ x-ibc = { path = "../crates/tier-3-app-modules/x/ibc", optional = true }
 x-transfer = { path = "../crates/tier-3-app-modules/x/transfer", optional = true }
 x-icahost = { path = "../crates/tier-3-app-modules/x/icahost", optional = true }
 x-packetforward = { path = "../crates/tier-3-app-modules/x/packetforward", optional = true }
-pbjson-types = { version = "0.7", optional = true }
+protobuf-wkt = { path = "../crates/tier-0-primitives/protobuf-wkt", optional = true }
 # The version x-ibc verifies proofs with.
 ics23 = { version = "0.12", optional = true }
 x-fibre = { path = "../crates/tier-3-app-modules/x/fibre", optional = true }
@@ -88,7 +88,7 @@ abci = ["dep:abci-server", "dep:tokio", "dep:celestia-core-proto"]
 net = ["abci", "dep:p2p", "dep:consensus", "dep:propagation", "dep:statesync", "dep:blocksync"]
 # The consensus state machine of one validator and the remote signer
 # client (`sync` and the signer).
-validator = ["sync", "dep:privval", "dep:pbjson-types", "dep:p2p"]
+validator = ["sync", "dep:privval", "dep:protobuf-wkt", "dep:p2p"]
 rpc = ["dep:light", "dep:rpc"]
 # Block transfer and voting between in-memory nodes: block sync, block
 # propagation, vote sets.
@@ -103,12 +103,12 @@ evpool = ["sync", "dep:evidence"]
 store = ["dep:hash", "dep:kvdb", "dep:multistore", "dep:snapshots", "dep:flate2"]
 # The Fibre server's upload and download handlers, with the Go-generated
 # valid shard.
-fibre-upload = ["fibre", "dep:zstd", "dep:serde", "dep:serde_json", "dep:hex", "dep:tempfile", "dep:tokio", "dep:crypto", "dep:pbjson-types"]
+fibre-upload = ["fibre", "dep:zstd", "dep:serde", "dep:serde_json", "dep:hex", "dep:tempfile", "dep:tokio", "dep:crypto", "dep:protobuf-wkt"]
 # The stateless ABCI proof queries and the bridge's proofs (builds the app,
 # without RocksDB).
 queries = ["dep:app", "dep:merkle", "app/bridge"]
 # IBC modules (no app, no RocksDB).
-ibc = ["dep:multistore", "dep:gostr", "dep:x-ibc", "dep:ics23", "dep:x-transfer", "dep:x-icahost", "dep:x-packetforward", "dep:pbjson-types", "dep:crypto"]
+ibc = ["dep:multistore", "dep:gostr", "dep:x-ibc", "dep:ics23", "dep:x-transfer", "dep:x-icahost", "dep:x-packetforward", "dep:protobuf-wkt", "dep:crypto"]
 # Fibre server and client inputs.
 fibre = ["dep:fibre-server", "dep:x-fibre"]
 # The REST gateway and the module query handlers (builds the app, without

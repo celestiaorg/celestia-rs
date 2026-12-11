@@ -12,8 +12,8 @@ use celestia_proto::ibc::core::commitment::v1::{MerklePath, MerkleRoot};
 use celestia_proto::ibc::lightclients::tendermint::v1::{
     ClientState, ConsensusState, Fraction, Header, Misbehaviour,
 };
-use pbjson_types::{Duration, Timestamp};
 use prost::Message;
+use protobuf_wkt::{Duration, Timestamp};
 use sdk::{Context, Result, SdkError};
 
 use super::light::{self, Nanos, ts_nanos};

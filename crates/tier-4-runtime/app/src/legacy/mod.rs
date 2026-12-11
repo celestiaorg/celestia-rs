@@ -415,7 +415,7 @@ pub fn deliver_tx_result(o: TxOutcome) -> ExecTxResult {
 /// default `timeout_commit` flag), as the multiplexer passes them on
 /// (`timeoutInfoV1ToV2`: propose and commit only).
 pub(crate) fn timeouts(app_version: u64) -> TimeoutInfo {
-    let d = |seconds, nanos| Some(pbjson_types::Duration { seconds, nanos });
+    let d = |seconds, nanos| Some(protobuf_wkt::Duration { seconds, nanos });
     let (propose, commit) = if app_version <= 2 {
         (d(10, 0), d(11, 0))
     } else {

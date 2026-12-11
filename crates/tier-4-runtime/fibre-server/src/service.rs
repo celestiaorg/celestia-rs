@@ -104,8 +104,8 @@ struct Verified {
 }
 
 /// `google.protobuf.Timestamp` as `SystemTime` (absent: Go's zero time).
-pub(crate) fn timestamp(ts: Option<&pbjson_types::Timestamp>) -> SystemTime {
-    let ts = ts.copied().unwrap_or(pbjson_types::Timestamp {
+pub(crate) fn timestamp(ts: Option<&protobuf_wkt::Timestamp>) -> SystemTime {
+    let ts = ts.copied().unwrap_or(protobuf_wkt::Timestamp {
         seconds: -62_135_596_800,
         nanos: 0,
     });
@@ -153,10 +153,10 @@ pub(crate) fn budget_exceeded(prune_interval: Duration) -> Status {
     let details = RpcStatus {
         code: Code::ResourceExhausted as i32,
         message: message.into(),
-        details: vec![pbjson_types::Any {
+        details: vec![protobuf_wkt::Any {
             type_url: RETRY_INFO_TYPE_URL.into(),
             value: RetryInfo {
-                retry_delay: Some(pbjson_types::Duration {
+                retry_delay: Some(protobuf_wkt::Duration {
                     seconds: i64::try_from(delay.as_secs()).unwrap_or(i64::MAX),
                     nanos: i32::try_from(delay.subsec_nanos()).unwrap_or(0),
                 }),
@@ -678,7 +678,7 @@ mod tests {
     #[test]
     fn timestamps() {
         assert_eq!(
-            timestamp(Some(&pbjson_types::Timestamp {
+            timestamp(Some(&protobuf_wkt::Timestamp {
                 seconds: 10,
                 nanos: 5
             })),

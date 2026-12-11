@@ -87,7 +87,7 @@ impl SimApp {
 
 fn app_timeouts(v12: bool) -> abci::TimeoutInfo {
     let d = |s, n| {
-        Some(pbjson_types::Duration {
+        Some(protobuf_wkt::Duration {
             seconds: s,
             nanos: n,
         })

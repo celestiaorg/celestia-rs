@@ -3570,7 +3570,7 @@ impl Gen {
                     grant: Some(authz::Grant {
                         authorization: Some(auth),
                         expiration: if self.m.rng.one_in(3) {
-                            Some(pbjson_types::Timestamp {
+                            Some(protobuf_wkt::Timestamp {
                                 seconds: 1_700_000_000
                                     + self.height * 6
                                     + self.m.rng.below(100_000) as i64,
@@ -3600,7 +3600,7 @@ impl Gen {
                     0 => Any::pack(&basic),
                     1 => Any::pack(&feegrant::PeriodicAllowance {
                         basic: Some(basic),
-                        period: Some(pbjson_types::Duration {
+                        period: Some(protobuf_wkt::Duration {
                             seconds: 1 + self.m.rng.below(100) as i64,
                             nanos: 0,
                         }),
@@ -3755,7 +3755,7 @@ impl Gen {
         Any::pack(&staking::MsgUpdateParams {
             authority: GOV.into(),
             params: Some(staking::Params {
-                unbonding_time: Some(pbjson_types::Duration {
+                unbonding_time: Some(protobuf_wkt::Duration {
                     seconds: unbonding,
                     nanos: 0,
                 }),
@@ -5982,7 +5982,7 @@ pub fn run(
                     .and_then(|params| params.evidence.as_mut())
                     .context("DELIVER_EVIDENCE_REQUIRE=stale needs evidence consensus params")?;
                 evidence.max_age_num_blocks = 1;
-                evidence.max_age_duration = Some(pbjson_types::Duration {
+                evidence.max_age_duration = Some(protobuf_wkt::Duration {
                     seconds: 1,
                     nanos: 0,
                 });
@@ -6226,7 +6226,7 @@ pub fn run(
         apply_updates(&next, &recent_updates[1]),
     );
     valsets.insert(template.height + 1, next);
-    let mut times: BTreeMap<i64, pbjson_types::Timestamp> = BTreeMap::new();
+    let mut times: BTreeMap<i64, protobuf_wkt::Timestamp> = BTreeMap::new();
     // Gas sweep: successful single-signer txs re-sent with gas limits
     // spread below what Go used, so they run out of gas at many points of
     // the message handlers (store access order and iterator charges).
@@ -9585,7 +9585,7 @@ fn go_deterministic(msg: Any) -> Any {
     };
     match &p.max_deposit_period {
         Some(d) if sdk::time::duration_nanos(d) <= 0 => {
-            p.max_deposit_period = Some(pbjson_types::Duration {
+            p.max_deposit_period = Some(protobuf_wkt::Duration {
                 seconds: 1,
                 nanos: 0,
             });
@@ -10278,7 +10278,7 @@ struct EvidenceBranchState {
     pubkey_present: bool,
     signing_info_present: bool,
     tombstoned: Option<bool>,
-    jailed_until: Option<pbjson_types::Timestamp>,
+    jailed_until: Option<protobuf_wkt::Timestamp>,
     evidence_present: bool,
 }
 
@@ -10330,7 +10330,7 @@ fn evidence_branch_state(
 fn zero_slash_state(
     rust: &app::App,
     misbehavior: &abci::Misbehavior,
-    block_time: &pbjson_types::Timestamp,
+    block_time: &protobuf_wkt::Timestamp,
 ) -> anyhow::Result<ZeroSlashState> {
     let (_, consensus_address) = x_evidence::from_abci(misbehavior);
     let mut state = rust.create_query_context(0, false)?;
@@ -10510,7 +10510,7 @@ fn stake_lifecycle_state(
     rust: &app::App,
     plan: &StakeLifecyclePlan,
     misbehavior: &abci::Misbehavior,
-    block_time: &pbjson_types::Timestamp,
+    block_time: &protobuf_wkt::Timestamp,
 ) -> anyhow::Result<StakeLifecycleState> {
     let source = x_staking::addr::val_from_string(&plan.source)?;
     let destination = x_staking::addr::val_from_string(&plan.destination)?;
@@ -10773,7 +10773,7 @@ fn require_evidence_branch_precondition(
     rust: &app::App,
     misbehavior: &abci::Misbehavior,
     block_height: i64,
-    block_time: &pbjson_types::Timestamp,
+    block_time: &protobuf_wkt::Timestamp,
 ) -> anyhow::Result<EvidenceBranchState> {
     let state = evidence_branch_state(rust, misbehavior)?;
     anyhow::ensure!(
@@ -10860,7 +10860,7 @@ fn require_evidence_branch_unchanged(
 
 fn removed_validator_misbehavior(
     height: i64,
-    time: pbjson_types::Timestamp,
+    time: protobuf_wkt::Timestamp,
     total_voting_power: i64,
 ) -> abci::Misbehavior {
     abci::Misbehavior {
@@ -10880,7 +10880,7 @@ fn removed_validator_misbehavior(
 fn stale_misbehavior(
     height: i64,
     valsets: &BTreeMap<i64, ValSet>,
-    times: &BTreeMap<i64, pbjson_types::Timestamp>,
+    times: &BTreeMap<i64, protobuf_wkt::Timestamp>,
 ) -> anyhow::Result<abci::Misbehavior> {
     let evidence_height = height
         .checked_sub(2)
@@ -10910,7 +10910,7 @@ fn stale_misbehavior(
 fn active_double_sign_misbehavior(
     height: i64,
     valsets: &BTreeMap<i64, ValSet>,
-    times: &BTreeMap<i64, pbjson_types::Timestamp>,
+    times: &BTreeMap<i64, protobuf_wkt::Timestamp>,
 ) -> anyhow::Result<abci::Misbehavior> {
     let infraction_height = height
         .checked_sub(1)
@@ -10946,7 +10946,7 @@ fn stake_lifecycle_misbehavior(
     rust: &app::App,
     plan: &StakeLifecyclePlan,
     height: i64,
-    time: pbjson_types::Timestamp,
+    time: protobuf_wkt::Timestamp,
     valsets: &BTreeMap<i64, ValSet>,
 ) -> anyhow::Result<abci::Misbehavior> {
     let source = x_staking::addr::val_from_string(&plan.source)?;
@@ -12105,7 +12105,7 @@ struct ValidatorRemovalRewardsState {
     user_outstanding: Option<sdk::coins::Coins>,
     accounting: ValidatorRemovalAccounting,
     recovery_balance: u128,
-    unbonding_time: pbjson_types::Duration,
+    unbonding_time: protobuf_wkt::Duration,
 }
 
 struct ValidatorRemovalRewardsFixture {
@@ -12123,7 +12123,7 @@ struct ValidatorRemovalRewardsFixture {
     power_key: Option<Vec<u8>>,
     before_deposit: Option<ValidatorRemovalAccounting>,
     after_deposit: Option<ValidatorRemovalAccounting>,
-    removal_block_time: Option<pbjson_types::Timestamp>,
+    removal_block_time: Option<protobuf_wkt::Timestamp>,
     phase: usize,
     pending_tx: Option<Vec<u8>>,
 }
@@ -12258,7 +12258,7 @@ impl ValidatorRemovalRewardsFixture {
         tx: &[u8],
         finalized: &[Vec<u8>],
         results: &[abci::ExecTxResult],
-        block_time: &pbjson_types::Timestamp,
+        block_time: &protobuf_wkt::Timestamp,
         rust: &app::App,
     ) -> anyhow::Result<()> {
         let matches: Vec<_> = finalized
@@ -15760,7 +15760,7 @@ mod tests {
     #[test]
     fn zero_slash_misbehavior_uses_recorded_positive_power_validator() {
         let address = vec![7; 20];
-        let time = pbjson_types::Timestamp {
+        let time = protobuf_wkt::Timestamp {
             seconds: 123,
             nanos: 456,
         };
@@ -15841,7 +15841,7 @@ mod tests {
 
     #[test]
     fn controlled_stale_misbehavior_uses_recorded_validator_and_time() {
-        let time = pbjson_types::Timestamp {
+        let time = protobuf_wkt::Timestamp {
             seconds: 1_800_000_000,
             nanos: 123,
         };
@@ -15862,7 +15862,7 @@ mod tests {
 
     #[test]
     fn controlled_removed_validator_misbehavior_is_well_formed() {
-        let time = pbjson_types::Timestamp {
+        let time = protobuf_wkt::Timestamp {
             seconds: 1_800_000_000,
             nanos: 0,
         };

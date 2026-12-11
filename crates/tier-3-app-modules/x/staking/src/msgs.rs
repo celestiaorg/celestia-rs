@@ -56,7 +56,7 @@ pub fn parse_coin(c: Option<&PbCoin>) -> (Coin, bool) {
 /// as soon as it reaches it, after any earlier failing check.
 pub fn commission_rates(
     rates: &pb::CommissionRates,
-    update_time: pbjson_types::Timestamp,
+    update_time: protobuf_wkt::Timestamp,
 ) -> Result<Commission> {
     let nil_dec = |s: &str| -> Result<LegacyDec> {
         if s.is_empty() {

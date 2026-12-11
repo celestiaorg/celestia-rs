@@ -5,8 +5,8 @@ use celestia_proto::Any;
 use celestia_proto::cosmos::feegrant::v1beta1::{
     AllowedMsgAllowance, BasicAllowance, Grant, PeriodicAllowance,
 };
-use pbjson_types::Timestamp;
 use prost::{Message, Name};
+use protobuf_wkt::Timestamp;
 use sdk::coins::{Coin, Coins};
 use sdk::error::sdk as sdkerr;
 use sdk::{Context, Result};

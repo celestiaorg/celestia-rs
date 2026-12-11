@@ -278,7 +278,7 @@ pub fn consensus_params(p: &ConsensusParams) -> J {
     ])
 }
 
-fn duration_ns(d: Option<&pbjson_types::Duration>) -> i64 {
+fn duration_ns(d: Option<&protobuf_wkt::Duration>) -> i64 {
     d.map_or(0, |d| {
         d.seconds
             .saturating_mul(1_000_000_000)

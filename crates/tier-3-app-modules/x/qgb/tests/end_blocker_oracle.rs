@@ -84,14 +84,14 @@ fn oracle_states() -> Vec<BTreeMap<String, Kv>> {
 }
 
 /// Block times of heights 1 to 10.
-fn block_times() -> BTreeMap<i64, pbjson_types::Timestamp> {
+fn block_times() -> BTreeMap<i64, protobuf_wkt::Timestamp> {
     gz_lines(BLOCKS)
         .filter_map(|d| {
             let h = d["height"].as_i64().unwrap();
             (1..=10).contains(&h).then(|| {
                 let t = d["result"]["block"]["header"]["time"].as_str().unwrap();
                 let (seconds, nanos) = sdk::time::parse_rfc3339_nano(t.as_bytes()).unwrap();
-                (h, pbjson_types::Timestamp { seconds, nanos })
+                (h, protobuf_wkt::Timestamp { seconds, nanos })
             })
         })
         .collect()

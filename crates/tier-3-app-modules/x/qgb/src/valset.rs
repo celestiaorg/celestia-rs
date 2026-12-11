@@ -3,7 +3,7 @@
 //! valset construction.
 
 use math::{Int, LegacyDec};
-use pbjson_types::Timestamp;
+use protobuf_wkt::Timestamp;
 use sdk::Result;
 
 use crate::errors;

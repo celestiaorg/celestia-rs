@@ -1,6 +1,6 @@
 //! Store keys (`x/staking/types/keys.go`).
 
-use pbjson_types::Timestamp;
+use protobuf_wkt::Timestamp;
 use sdk::codec::length_prefixed as lp;
 
 /// Bonded validator powers (`0x11 || len || valAddr`).

@@ -649,7 +649,7 @@ impl fmt::Display for FilePv {
 fn votes_only_differ_by_timestamp(
     last: &[u8],
     new: &[u8],
-) -> Result<Option<pbjson_types::Timestamp>> {
+) -> Result<Option<protobuf_wkt::Timestamp>> {
     let mut a = pb::CanonicalVote::decode_length_delimited(last).map_err(|e| {
         Error::new(format!(
             "LastSignBytes cannot be unmarshalled into vote: {e}"
@@ -667,7 +667,7 @@ fn votes_only_differ_by_timestamp(
 fn proposals_only_differ_by_timestamp(
     last: &[u8],
     new: &[u8],
-) -> Result<Option<pbjson_types::Timestamp>> {
+) -> Result<Option<protobuf_wkt::Timestamp>> {
     let mut a = pb::CanonicalProposal::decode_length_delimited(last).map_err(|e| {
         Error::new(format!(
             "LastSignBytes cannot be unmarshalled into proposal: {e}"

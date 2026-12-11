@@ -99,7 +99,7 @@ fn validators(staking: &Kv) -> common::ValidatorSet {
     let mut set = Vec::new();
     for (k, v) in staking.range(vec![0x11]..vec![0x12]) {
         let op = x_staking::keys::address_from_key(k);
-        let power = <pbjson_types::Int64Value as prost::Message>::decode(v.as_slice())
+        let power = <protobuf_wkt::Int64Value as prost::Message>::decode(v.as_slice())
             .unwrap()
             .value;
         let val = x_staking::types::Validator::decode(&staking[&x_staking::keys::validator(&op)])
@@ -162,7 +162,7 @@ fn check_response(res: &ResponseFinalizeBlock, result: &serde_json::Value) -> Ve
         failures.push(format!("consensus params {got_cp}"));
     }
     let timeouts = res.timeout_info.unwrap_or_default();
-    let ns = |d: Option<pbjson_types::Duration>| {
+    let ns = |d: Option<protobuf_wkt::Duration>| {
         d.map(|d| d.seconds * 1_000_000_000 + i64::from(d.nanos))
     };
     let got_t = serde_json::json!({

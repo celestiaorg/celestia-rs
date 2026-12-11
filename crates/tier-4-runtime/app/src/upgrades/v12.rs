@@ -1,6 +1,6 @@
 //! The `v12` handler (upstream celestia-app v12).
 
-use pbjson_types::Duration;
+use protobuf_wkt::Duration;
 use sdk::{Context, Result};
 use x_upgrade::VersionMap;
 

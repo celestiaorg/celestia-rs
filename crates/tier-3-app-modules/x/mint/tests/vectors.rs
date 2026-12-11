@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use math::LegacyDec;
-use pbjson_types::Timestamp;
+use protobuf_wkt::Timestamp;
 use serde::Deserialize;
 use x_mint::{Minter, calculate_inflation_rate};
 

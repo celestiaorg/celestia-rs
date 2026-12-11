@@ -194,7 +194,7 @@ fn run_vector(base: &[Kv], v: &Vector) -> Result<(), String> {
     let header = Header {
         chain_id: v.chain_id.clone(),
         height: v.height,
-        time: pbjson_types::Timestamp {
+        time: protobuf_wkt::Timestamp {
             seconds: v.time_seconds,
             nanos: v.time_nanos,
         },

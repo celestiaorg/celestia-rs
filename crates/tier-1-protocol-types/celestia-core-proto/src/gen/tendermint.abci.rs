@@ -109,7 +109,7 @@ impl ::prost::Name for RequestInfo {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RequestInitChain {
     #[prost(message, optional, tag = "1")]
-    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(string, tag = "2")]
     pub chain_id: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "3")]
@@ -263,7 +263,7 @@ pub struct RequestPrepareProposal {
     #[prost(int64, tag = "5")]
     pub height: i64,
     #[prost(message, optional, tag = "6")]
-    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(bytes = "vec", tag = "7")]
     pub next_validators_hash: ::prost::alloc::vec::Vec<u8>,
     #[prost(bytes = "vec", tag = "8")]
@@ -292,7 +292,7 @@ pub struct RequestProcessProposal {
     #[prost(int64, tag = "5")]
     pub height: i64,
     #[prost(message, optional, tag = "6")]
-    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(bytes = "vec", tag = "7")]
     pub next_validators_hash: ::prost::alloc::vec::Vec<u8>,
     #[prost(bytes = "vec", tag = "8")]
@@ -321,7 +321,7 @@ pub struct RequestExtendVote {
     #[prost(int64, tag = "2")]
     pub height: i64,
     #[prost(message, optional, tag = "3")]
-    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(bytes = "vec", repeated, tag = "4")]
     pub txs: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
     #[prost(message, optional, tag = "5")]
@@ -377,7 +377,7 @@ pub struct RequestFinalizeBlock {
     #[prost(int64, tag = "5")]
     pub height: i64,
     #[prost(message, optional, tag = "6")]
-    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(bytes = "vec", tag = "7")]
     pub next_validators_hash: ::prost::alloc::vec::Vec<u8>,
     #[prost(bytes = "vec", tag = "8")]
@@ -1197,7 +1197,7 @@ pub struct Misbehavior {
     #[prost(int64, tag = "3")]
     pub height: i64,
     #[prost(message, optional, tag = "4")]
-    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(int64, tag = "5")]
     pub total_voting_power: i64,
 }
@@ -1237,23 +1237,23 @@ impl ::prost::Name for Snapshot {
 #[derive(Clone, Copy, PartialEq, ::prost::Message)]
 pub struct TimeoutInfo {
     #[prost(message, optional, tag = "1")]
-    pub timeout_propose: ::core::option::Option<::pbjson_types::Duration>,
+    pub timeout_propose: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(message, optional, tag = "2")]
-    pub timeout_propose_delta: ::core::option::Option<::pbjson_types::Duration>,
+    pub timeout_propose_delta: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(message, optional, tag = "3")]
-    pub timeout_prevote: ::core::option::Option<::pbjson_types::Duration>,
+    pub timeout_prevote: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(message, optional, tag = "4")]
-    pub timeout_prevote_delta: ::core::option::Option<::pbjson_types::Duration>,
+    pub timeout_prevote_delta: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(message, optional, tag = "5")]
-    pub timeout_precommit: ::core::option::Option<::pbjson_types::Duration>,
+    pub timeout_precommit: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(message, optional, tag = "6")]
-    pub timeout_precommit_delta: ::core::option::Option<::pbjson_types::Duration>,
+    pub timeout_precommit_delta: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(message, optional, tag = "7")]
-    pub timeout_commit: ::core::option::Option<::pbjson_types::Duration>,
+    pub timeout_commit: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(message, optional, tag = "8")]
-    pub delayed_precommit_timeout: ::core::option::Option<::pbjson_types::Duration>,
+    pub delayed_precommit_timeout: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(message, optional, tag = "9")]
-    pub dynamic_timeout_commit: ::core::option::Option<::pbjson_types::Duration>,
+    pub dynamic_timeout_commit: ::core::option::Option<::protobuf_wkt::Duration>,
 }
 impl ::prost::Name for TimeoutInfo {
     const NAME: &'static str = "TimeoutInfo";

@@ -26,8 +26,8 @@ use celestia_proto::celestia::fibre::v1::{
     Params, ProcessedPayment, Withdrawal,
 };
 use celestia_proto::cosmos::base::v1beta1::Coin as PbCoin;
-use pbjson_types::{Duration, Timestamp};
 use prost::Message;
+use protobuf_wkt::{Duration, Timestamp};
 use sdk::address::{acc_from_bech32, undefined};
 use sdk::coins::{Coin, Coins};
 use sdk::error::sdk as sdkerr;

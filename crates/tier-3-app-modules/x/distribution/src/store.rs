@@ -315,7 +315,7 @@ pub fn get_previous_proposer(ctx: &mut Context<'_>) -> Result<Vec<u8>> {
     let b = ctx
         .get(STORE_KEY, PROPOSER)?
         .ok_or_else(|| sdk::error::sdk::logic("previous proposer not set"))?;
-    Ok(decode::<pbjson_types::BytesValue>(&b)?.value.to_vec())
+    Ok(decode::<protobuf_wkt::BytesValue>(&b)?.value.to_vec())
 }
 
 /// `DelegatorStartingInfo`.

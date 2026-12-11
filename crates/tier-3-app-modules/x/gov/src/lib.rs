@@ -29,8 +29,8 @@ pub use keeper::MsgRouter;
 use celestia_proto::cosmos::gov::v1::{
     Deposit, GenesisState, Params, Proposal, ProposalStatus, Vote,
 };
-use pbjson_types::Timestamp;
 use prost::Message;
+use protobuf_wkt::Timestamp;
 use sdk::address::{acc_from_bech32, undefined};
 use sdk::codec::{length_prefixed, u64_key};
 use sdk::coins::Coins;
@@ -166,7 +166,7 @@ pub const fn is_sdk_v046(app_version: u64) -> bool {
 
 /// A proto duration as Go's `time.Duration` (gogoproto `stdduration`),
 /// which rejects values outside the `int64` nanosecond range.
-fn go_duration_nanos(d: &pbjson_types::Duration) -> Result<i64> {
+fn go_duration_nanos(d: &protobuf_wkt::Duration) -> Result<i64> {
     d.seconds
         .checked_mul(1_000_000_000)
         .and_then(|n| n.checked_add(i64::from(d.nanos)))
@@ -218,7 +218,7 @@ fn legacy_params_amino_json(
     t: &celestia_proto::cosmos::gov::v1::TallyParams,
 ) -> Result<[(&'static str, x_params::v046::Value); 3]> {
     use x_params::v046::{Object, Value, coin, int64, nonempty_string};
-    fn duration(d: Option<&pbjson_types::Duration>) -> Result<Option<String>> {
+    fn duration(d: Option<&protobuf_wkt::Duration>) -> Result<Option<String>> {
         d.map(|d| go_duration_nanos(d).map(int64)).transpose()
     }
 

@@ -352,7 +352,7 @@ fn check_response_v050(res: &ResponseFinalizeBlock, result: &serde_json::Value) 
         failures.push(format!("consensus params {got_cp}"));
     }
     let timeouts = res.timeout_info.unwrap_or_default();
-    let ns = |d: Option<pbjson_types::Duration>| {
+    let ns = |d: Option<protobuf_wkt::Duration>| {
         d.map(|d| d.seconds * 1_000_000_000 + i64::from(d.nanos))
     };
     let got_t = serde_json::json!({

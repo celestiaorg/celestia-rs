@@ -22,7 +22,7 @@ math = { path = "../../tier-0-primitives/math" }
 kvstore = { path = "../../tier-2-state-and-store/kvstore" }
 multistore = { path = "../../tier-2-state-and-store/multistore" }
 prost = "0.13"
-pbjson-types = "0.7"
+protobuf-wkt = { path = "../../tier-0-primitives/protobuf-wkt" }
 serde = "1"
 serde_json = "1"
 thiserror = "2"

@@ -45,4 +45,4 @@ x-zkism = { path = "../../tier-3-app-modules/x/zkism" }
 kvstore = { path = "../../tier-2-state-and-store/kvstore" }
 x-slashing = { path = "../../tier-3-app-modules/x/slashing" }
 x-staking = { path = "../../tier-3-app-modules/x/staking" }
-pbjson-types = "0.7"
+protobuf-wkt = { path = "../../tier-0-primitives/protobuf-wkt" }

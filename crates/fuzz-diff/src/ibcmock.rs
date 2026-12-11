@@ -68,22 +68,22 @@ pub struct Cp {
     pk: [u8; 32],
     addr: Vec<u8>,
     /// Committed heights: app hash and header time.
-    headers: BTreeMap<i64, (Vec<u8>, pbjson_types::Timestamp)>,
+    headers: BTreeMap<i64, (Vec<u8>, protobuf_wkt::Timestamp)>,
     /// Packet sequences sent on each (port, channel).
     pub next_send: BTreeMap<(String, String), u64>,
     /// Acknowledgements written: (destination channel, sequence) -> bytes.
     pub acks_written: BTreeMap<(String, u64), Vec<u8>>,
 }
 
-fn ts(secs: i64) -> pbjson_types::Timestamp {
-    pbjson_types::Timestamp {
+fn ts(secs: i64) -> protobuf_wkt::Timestamp {
+    protobuf_wkt::Timestamp {
         seconds: secs,
         nanos: 0,
     }
 }
 
-fn dur(secs: i64) -> pbjson_types::Duration {
-    pbjson_types::Duration {
+fn dur(secs: i64) -> protobuf_wkt::Duration {
+    protobuf_wkt::Duration {
         seconds: secs,
         nanos: 0,
     }
@@ -178,7 +178,7 @@ impl Cp {
     pub fn commit_at_nanos(&mut self, nanos: u64) -> i64 {
         let seconds = i64::try_from(nanos / 1_000_000_000).unwrap_or(i64::MAX);
         let subsec = i32::try_from(nanos % 1_000_000_000).unwrap_or_default();
-        let requested = pbjson_types::Timestamp {
+        let requested = protobuf_wkt::Timestamp {
             seconds,
             nanos: subsec,
         };
@@ -196,7 +196,7 @@ impl Cp {
         self.commit_at_time(time)
     }
 
-    fn commit_at_time(&mut self, time: pbjson_types::Timestamp) -> i64 {
+    fn commit_at_time(&mut self, time: protobuf_wkt::Timestamp) -> i64 {
         let id = self.store.commit().ok();
         let h = id.as_ref().map_or(0, |c| c.version);
         let hash = id.map(|c| c.hash.to_vec()).unwrap_or_default();
@@ -3531,11 +3531,11 @@ impl Driver {
             // stdtime / stdduration and customtype classes.
             use celestia_proto::cosmos::feegrant::v1beta1 as fg;
             if c.rng.one_in(2) {
-                let ts = |s: i64| pbjson_types::Timestamp {
+                let ts = |s: i64| protobuf_wkt::Timestamp {
                     seconds: s,
                     nanos: 5,
                 };
-                let du = |s: i64| pbjson_types::Duration {
+                let du = |s: i64| protobuf_wkt::Duration {
                     seconds: s,
                     nanos: 7,
                 };
@@ -4926,7 +4926,7 @@ mod tests {
             signed_header: Some(tm::SignedHeader {
                 header: Some(tm::Header {
                     height: 7,
-                    time: Some(pbjson_types::Timestamp {
+                    time: Some(protobuf_wkt::Timestamp {
                         seconds: 1,
                         nanos: 234_567_890,
                     }),
@@ -4998,7 +4998,7 @@ mod tests {
             signed_header: Some(tm::SignedHeader {
                 header: Some(tm::Header {
                     height: 7,
-                    time: Some(pbjson_types::Timestamp {
+                    time: Some(protobuf_wkt::Timestamp {
                         seconds: 1,
                         nanos: 234_567_890,
                     }),

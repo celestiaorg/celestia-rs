@@ -108,7 +108,7 @@ fn verify_update(cs: &tmpb::ClientState, cons: &tmpb::ConsensusState, h: &tmpb::
         next_validators_hash: cons.next_validators_hash.clone(),
     };
     let level = cs.trust_level.unwrap_or_default();
-    let seconds = |d: Option<&pbjson_types::Duration>| {
+    let seconds = |d: Option<&protobuf_wkt::Duration>| {
         d.map_or(0, |d| {
             i128::from(d.seconds) * 1_000_000_000 + i128::from(d.nanos)
         })

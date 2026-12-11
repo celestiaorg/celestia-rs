@@ -512,7 +512,7 @@ impl App {
     fn proposal_header(
         &self,
         height: i64,
-        time: Option<pbjson_types::Timestamp>,
+        time: Option<protobuf_wkt::Timestamp>,
         proposer: &[u8],
         next_validators_hash: &[u8],
     ) -> Header {

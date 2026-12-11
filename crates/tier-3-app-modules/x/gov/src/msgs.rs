@@ -371,7 +371,7 @@ pub fn validate_params(p: &v1::Params) -> Result<()> {
         return Err(undefined(format!("veto threshold too large: {veto}")));
     }
     // `%s` of a `*time.Duration` is its `String()`.
-    let positive = |d: &Option<pbjson_types::Duration>, what: &str| -> Result<i128> {
+    let positive = |d: &Option<protobuf_wkt::Duration>, what: &str| -> Result<i128> {
         let d = d
             .as_ref()
             .ok_or_else(|| undefined(format!("{what} must not be nil: 0")))?;
@@ -640,7 +640,7 @@ mod tests {
     fn validate_params_errors_are_go_s() {
         use celestia_proto::cosmos::base::v1beta1::Coin;
         use celestia_proto::cosmos::gov::v1::Params;
-        use pbjson_types::Duration;
+        use protobuf_wkt::Duration;
         let secs = |s: i64| {
             Some(Duration {
                 seconds: s,

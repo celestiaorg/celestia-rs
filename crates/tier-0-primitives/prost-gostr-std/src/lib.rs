@@ -368,17 +368,17 @@ pub mod encoding {
             let len = super::gogo_len(buf)?;
             let mut sub = buf.take(len);
             let any = msg as &mut dyn Any;
-            if let Some(ts) = any.downcast_mut::<pbjson_types::Timestamp>() {
+            if let Some(ts) = any.downcast_mut::<protobuf_wkt::Timestamp>() {
                 let (s, n) = seconds_nanos(&mut sub)?;
-                *ts = pbjson_types::Timestamp {
+                *ts = protobuf_wkt::Timestamp {
                     seconds: s,
                     nanos: n,
                 };
                 return validate_timestamp(ts);
             }
-            if let Some(d) = any.downcast_mut::<pbjson_types::Duration>() {
+            if let Some(d) = any.downcast_mut::<protobuf_wkt::Duration>() {
                 let (s, n) = seconds_nanos(&mut sub)?;
-                *d = pbjson_types::Duration {
+                *d = protobuf_wkt::Duration {
                     seconds: s,
                     nanos: n,
                 };
@@ -449,7 +449,7 @@ pub mod encoding {
             Ok((s, n))
         }
         /// gogoproto `types.TimestampFromProto` (`StdTimeUnmarshal`).
-        fn validate_timestamp(ts: &pbjson_types::Timestamp) -> Result<(), DecodeError> {
+        fn validate_timestamp(ts: &protobuf_wkt::Timestamp) -> Result<(), DecodeError> {
             const MIN: i64 = -62_135_596_800;
             const MAX: i64 = 253_402_300_800;
             if ts.seconds < MIN {
@@ -466,7 +466,7 @@ pub mod encoding {
 
         /// gogoproto `types.DurationFromProto` (`StdDurationUnmarshal`):
         /// the protobuf range, then a `time.Duration` (int64 nanoseconds).
-        fn validate_duration(d: &pbjson_types::Duration) -> Result<(), DecodeError> {
+        fn validate_duration(d: &protobuf_wkt::Duration) -> Result<(), DecodeError> {
             const MAX: i64 = 315_576_000_000;
             if !(-MAX..=MAX).contains(&d.seconds) {
                 return Err(DecodeError::new("duration: seconds out of range"));

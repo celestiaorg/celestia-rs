@@ -931,7 +931,7 @@ mod tests {
                     type_url: "/cosmos.authz.v1beta1.GenericAuthorization".into(),
                     value: vec![0x0a, 0x01, b'x'],
                 }),
-                expiration: Some(pbjson_types::Timestamp {
+                expiration: Some(protobuf_wkt::Timestamp {
                     seconds: 9,
                     nanos: 5,
                 }),

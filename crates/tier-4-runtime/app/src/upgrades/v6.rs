@@ -51,7 +51,7 @@ fn min_commission_rate() -> LegacyDec {
 /// interchain accounts module).
 pub(super) fn handler(ctx: &mut Context<'_>, from: VersionMap) -> Result<VersionMap> {
     let mut params = x_staking::store::get_params(ctx)?;
-    params.unbonding_time = pbjson_types::Duration {
+    params.unbonding_time = protobuf_wkt::Duration {
         seconds: UNBONDING_TIME_SECONDS,
         nanos: 0,
     };
@@ -63,7 +63,7 @@ pub(super) fn handler(ctx: &mut Context<'_>, from: VersionMap) -> Result<Version
         )
     })?;
     let ev = cp.evidence.get_or_insert_with(EvidenceParams::default);
-    ev.max_age_duration = Some(pbjson_types::Duration {
+    ev.max_age_duration = Some(protobuf_wkt::Duration {
         seconds: MAX_AGE_DURATION_SECONDS,
         nanos: 0,
     });

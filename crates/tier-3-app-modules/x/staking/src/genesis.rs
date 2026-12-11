@@ -48,7 +48,7 @@ pub fn export_genesis(ctx: &mut Context<'_>) -> Result<pb::GenesisState> {
     let last_total_power = store::get_last_total_power(ctx)?.to_string().into_bytes();
     let mut last_validator_powers = Vec::new();
     for (k, v) in store::collect_prefix(ctx, &[crate::keys::LAST_VALIDATOR_POWER])? {
-        let power = <pbjson_types::Int64Value as prost::Message>::decode(v.as_slice())
+        let power = <protobuf_wkt::Int64Value as prost::Message>::decode(v.as_slice())
             .map_err(|e| errs::json_unmarshal(e.to_string()))?
             .value;
         last_validator_powers.push(pb::LastValidatorPower {

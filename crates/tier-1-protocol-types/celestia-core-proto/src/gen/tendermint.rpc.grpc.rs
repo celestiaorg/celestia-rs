@@ -224,7 +224,7 @@ pub struct SubscribeNewHeightsResponse {
     #[prost(bytes = "vec", tag = "2")]
     pub hash: ::prost::alloc::vec::Vec<u8>,
     #[prost(message, optional, tag = "3")]
-    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(bool, tag = "4")]
     pub catching_up: bool,
 }
@@ -266,7 +266,7 @@ pub struct SyncInfo {
     #[prost(int64, tag = "3")]
     pub latest_block_height: i64,
     #[prost(message, optional, tag = "4")]
-    pub latest_block_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub latest_block_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(bytes = "vec", tag = "5")]
     pub earliest_block_hash: ::prost::alloc::vec::Vec<u8>,
     #[prost(bytes = "vec", tag = "6")]
@@ -274,7 +274,7 @@ pub struct SyncInfo {
     #[prost(int64, tag = "7")]
     pub earliest_block_height: i64,
     #[prost(message, optional, tag = "8")]
-    pub earliest_block_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub earliest_block_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(bool, tag = "9")]
     pub catching_up: bool,
 }

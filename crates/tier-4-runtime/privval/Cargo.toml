@@ -20,7 +20,7 @@ getrandom = "0.2"
 gojson = { path = "../../tier-0-primitives/gojson" }
 hex = "0.4"
 p2p = { path = "../p2p" }
-pbjson-types = "0.7"
+protobuf-wkt = { path = "../../tier-0-primitives/protobuf-wkt" }
 prost = "0.13"
 serde_json = "1"
 tempfile = "3"

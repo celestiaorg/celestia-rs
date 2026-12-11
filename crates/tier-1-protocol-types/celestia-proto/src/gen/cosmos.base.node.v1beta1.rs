@@ -51,7 +51,7 @@ pub struct StatusResponse {
     #[prost(uint64, tag = "2")]
     pub height: u64,
     #[prost(message, optional, tag = "3")]
-    pub timestamp: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub timestamp: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(bytes = "vec", tag = "4")]
     pub app_hash: ::prost::alloc::vec::Vec<u8>,
     #[prost(bytes = "vec", tag = "5")]

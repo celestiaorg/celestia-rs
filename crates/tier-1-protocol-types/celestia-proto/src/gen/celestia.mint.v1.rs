@@ -21,7 +21,7 @@ pub struct Minter {
     #[prost(string, tag = "2")]
     pub annual_provisions: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "4")]
-    pub previous_block_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub previous_block_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(string, tag = "5")]
     pub bond_denom: ::prost::alloc::string::String,
 }
@@ -38,7 +38,7 @@ impl ::prost::Name for Minter {
 #[derive(Clone, Copy, PartialEq, ::prost::Message)]
 pub struct GenesisTime {
     #[prost(message, optional, tag = "1")]
-    pub genesis_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub genesis_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
 }
 impl ::prost::Name for GenesisTime {
     const NAME: &'static str = "GenesisTime";
@@ -119,7 +119,7 @@ impl ::prost::Name for QueryGenesisTimeRequest {
 #[derive(Clone, Copy, PartialEq, ::prost::Message)]
 pub struct QueryGenesisTimeResponse {
     #[prost(message, optional, tag = "1")]
-    pub genesis_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub genesis_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
 }
 impl ::prost::Name for QueryGenesisTimeResponse {
     const NAME: &'static str = "QueryGenesisTimeResponse";

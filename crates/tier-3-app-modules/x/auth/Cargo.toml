@@ -17,7 +17,7 @@ celestia-proto = { path = "../../../tier-1-protocol-types/celestia-proto" }
 encoding = { path = "../../../tier-0-primitives/encoding" }
 hash = { path = "../../../tier-0-primitives/hash" }
 math = { path = "../../../tier-0-primitives/math" }
-pbjson-types = "0.7"
+protobuf-wkt = { path = "../../../tier-0-primitives/protobuf-wkt" }
 prost = "0.13"
 sdk = { path = "../../sdk" }
 x-params = { path = "../params" }

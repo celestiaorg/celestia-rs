@@ -2,13 +2,13 @@
 #[derive(Clone, Copy, PartialEq, ::prost::Message)]
 pub struct Params {
     #[prost(message, optional, tag = "1")]
-    pub withdrawal_delay: ::core::option::Option<::pbjson_types::Duration>,
+    pub withdrawal_delay: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(message, optional, tag = "2")]
-    pub payment_promise_timeout: ::core::option::Option<::pbjson_types::Duration>,
+    pub payment_promise_timeout: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(uint64, tag = "3")]
     pub payment_promise_height_window: u64,
     #[prost(message, optional, tag = "4")]
-    pub shard_retention: ::core::option::Option<::pbjson_types::Duration>,
+    pub shard_retention: ::core::option::Option<::protobuf_wkt::Duration>,
     #[prost(uint64, tag = "5")]
     pub full_stake_storage_budget: u64,
 }
@@ -46,9 +46,9 @@ pub struct EventWithdrawFromEscrowRequest {
     #[prost(message, optional, tag = "2")]
     pub amount: ::core::option::Option<super::super::super::cosmos::base::v1beta1::Coin>,
     #[prost(message, optional, tag = "3")]
-    pub requested_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub requested_at: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(message, optional, tag = "4")]
-    pub available_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub available_at: ::core::option::Option<::protobuf_wkt::Timestamp>,
 }
 impl ::prost::Name for EventWithdrawFromEscrowRequest {
     const NAME: &'static str = "EventWithdrawFromEscrowRequest";
@@ -139,7 +139,7 @@ pub struct EventProcessedPaymentPruned {
     #[prost(bytes = "vec", tag = "1")]
     pub payment_promise_hash: ::prost::alloc::vec::Vec<u8>,
     #[prost(message, optional, tag = "2")]
-    pub processed_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub processed_at: ::core::option::Option<::protobuf_wkt::Timestamp>,
 }
 impl ::prost::Name for EventProcessedPaymentPruned {
     const NAME: &'static str = "EventProcessedPaymentPruned";
@@ -189,7 +189,7 @@ pub struct PaymentPromise {
     #[prost(bytes = "vec", tag = "6")]
     pub commitment: ::prost::alloc::vec::Vec<u8>,
     #[prost(message, optional, tag = "7")]
-    pub creation_timestamp: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub creation_timestamp: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(message, optional, tag = "8")]
     pub signer_public_key: ::core::option::Option<
         super::super::super::cosmos::crypto::secp256k1::PubKey,
@@ -214,9 +214,9 @@ pub struct Withdrawal {
     #[prost(message, optional, tag = "2")]
     pub amount: ::core::option::Option<super::super::super::cosmos::base::v1beta1::Coin>,
     #[prost(message, optional, tag = "3")]
-    pub requested_timestamp: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub requested_timestamp: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(message, optional, tag = "4")]
-    pub available_timestamp: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub available_timestamp: ::core::option::Option<::protobuf_wkt::Timestamp>,
 }
 impl ::prost::Name for Withdrawal {
     const NAME: &'static str = "Withdrawal";
@@ -239,7 +239,7 @@ pub struct GenesisState {
     #[prost(message, repeated, tag = "4")]
     pub processed_payments: ::prost::alloc::vec::Vec<ProcessedPayment>,
     #[prost(message, optional, tag = "5")]
-    pub promise_freshness_floor: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub promise_freshness_floor: ::core::option::Option<::protobuf_wkt::Timestamp>,
 }
 impl ::prost::Name for GenesisState {
     const NAME: &'static str = "GenesisState";
@@ -256,9 +256,9 @@ pub struct ProcessedPayment {
     #[prost(bytes = "vec", tag = "1")]
     pub payment_promise_hash: ::prost::alloc::vec::Vec<u8>,
     #[prost(message, optional, tag = "2")]
-    pub processed_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub processed_at: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(message, optional, tag = "3")]
-    pub creation_timestamp: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub creation_timestamp: ::core::option::Option<::protobuf_wkt::Timestamp>,
 }
 impl ::prost::Name for ProcessedPayment {
     const NAME: &'static str = "ProcessedPayment";
@@ -372,7 +372,7 @@ pub struct QueryIsPaymentProcessedRequest {
     #[prost(bytes = "vec", tag = "1")]
     pub promise_hash: ::prost::alloc::vec::Vec<u8>,
     #[prost(message, optional, tag = "2")]
-    pub creation_timestamp: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub creation_timestamp: ::core::option::Option<::protobuf_wkt::Timestamp>,
 }
 impl ::prost::Name for QueryIsPaymentProcessedRequest {
     const NAME: &'static str = "QueryIsPaymentProcessedRequest";
@@ -387,7 +387,7 @@ impl ::prost::Name for QueryIsPaymentProcessedRequest {
 #[derive(Clone, Copy, PartialEq, ::prost::Message)]
 pub struct QueryIsPaymentProcessedResponse {
     #[prost(message, optional, tag = "1")]
-    pub processed_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub processed_at: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(bool, tag = "2")]
     pub found: bool,
 }
@@ -421,9 +421,9 @@ pub struct QueryValidatePaymentPromiseResponse {
     #[prost(bool, tag = "1")]
     pub is_valid: bool,
     #[prost(message, optional, tag = "2")]
-    pub expiration_time: ::core::option::Option<::pbjson_types::Timestamp>,
+    pub expiration_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
     #[prost(message, optional, tag = "3")]
-    pub shard_retention: ::core::option::Option<::pbjson_types::Duration>,
+    pub shard_retention: ::core::option::Option<::protobuf_wkt::Duration>,
 }
 impl ::prost::Name for QueryValidatePaymentPromiseResponse {
     const NAME: &'static str = "QueryValidatePaymentPromiseResponse";

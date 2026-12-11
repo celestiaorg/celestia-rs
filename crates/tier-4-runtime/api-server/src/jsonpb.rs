@@ -81,7 +81,7 @@ fn convert_custom(v: &mut Value, field: &services::Field, info: &wire_table::Fie
     }
 }
 
-/// Go formats UTC timestamps with `Z` (pbjson-types uses `+00:00`).
+/// Go formats UTC timestamps with `Z` (protobuf-wkt, like pbjson-types before it, uses `+00:00`).
 fn go_timestamps(v: &mut Value) {
     match v {
         Value::String(s) => {
