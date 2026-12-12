@@ -32,29 +32,37 @@ echo "follow snapshot=${snap:-none} trust=${a[trust-hash]:-none} stop=${a[stop-a
 r=${a[receipts]}; stop=${a[stop-at-height]}
 [[ ! -e $r ]] || { echo "receipts file exists" >&2; exit 2; }
 if [[ -e $FAKE_DIR/transient ]]; then
-  rm "$FAKE_DIR/transient"; echo '{"event":"run_start"}' >"$r"
+  rm "$FAKE_DIR/transient"; echo '{"data":{},"event":"run_start"}' >"$r"
   echo "no independent RPC witness retains snapshot height" >&2; exit 1
 fi
 if [[ -s $home/data/height ]]; then h=$(cat "$home/data/height"); elif [[ -n $snap ]]; then h=${a[snapshot-height]}; else h=0; fi
 mkdir -p "$home/data"
-{ echo '{"event":"run_start"}'; echo "{\"event\":\"baseline\",\"data\":{\"anchor_height\":$h}}"; } >"$r"
-((h == 0)) || echo "{\"event\":\"anchor_verified\",\"data\":{\"height\":$h}}" >>"$r"
+{ echo '{"data":{},"event":"run_start"}'; echo "{\"data\":{\"anchor_height\":$h},\"event\":\"baseline\"}"; } >"$r"
+((h == 0)) || echo "{\"data\":{\"height\":$h},\"event\":\"anchor_verified\"}" >>"$r"
 first=$((h + 1))
 while ((h < stop)); do
   h=$((h + 1))
-  if [[ -n ${FAKE_FAIL_AT:-} && $h == "$FAKE_FAIL_AT" ]]; then
-    echo "{\"event\":\"run_end\",\"data\":{\"status\":\"failed\",\"last_verified_height\":$((h - 1))}}" >>"$r"
-    echo "$h" >"$home/data/height"; exit 1
+  if [[ -n ${FAKE_FAIL_AT:-} && $h == "$FAKE_FAIL_AT" ]] || [[ -n ${FAKE_RPC_FAIL_AT:-} && $h == "$FAKE_RPC_FAIL_AT" ]]; then
+    echo "{\"data\":{\"execution_error\":true,\"last_verified_height\":$((h - 1)),\"status\":\"failed\"},\"event\":\"run_end\"}" >>"$r"
+    echo "$((h - 1))" >"$home/data/height"
+    if [[ -n ${FAKE_FAIL_AT:-} ]]; then
+      echo "ERROR MISMATCH field=app_hash" >&2
+      echo "Error: state after block $((h - 1)) diverges from the network (app_hash)" >&2
+    else
+      echo "Error: fetch block $h: all RPC servers failed" >&2
+      rm -f "$FAKE_DIR/rpc_once" 2>/dev/null
+    fi
+    exit 1
   fi
-  echo "{\"event\":\"height\",\"data\":{\"executed_height\":$h}}" >>"$r"
+  echo "{\"data\":{\"executed_height\":$h},\"event\":\"height\"}" >>"$r"
 done
 echo "$h" >"$home/data/height"
-echo "{\"event\":\"run_end\",\"data\":{\"status\":\"complete\",\"first_execution_height\":$first,\"last_verified_height\":$h}}" >>"$r"
+echo "{\"data\":{\"first_execution_height\":$first,\"last_verified_height\":$h,\"status\":\"complete\"},\"event\":\"run_end\"}" >>"$r"
 FAKE
 cat >"$t/bin/vmx-gcs" <<'FAKE'
 #!/usr/bin/env bash
 case $1 in
-  put) mkdir -p "$(dirname "$FAKE_GCS/$3")"; cp "$2" "$FAKE_GCS/$3" ;;
+  put) [[ ! -e $FAKE_DIR/gcs_down ]] || exit 1; mkdir -p "$(dirname "$FAKE_GCS/$3")"; cp "$2" "$FAKE_GCS/$3" ;;
   get) [[ -e $FAKE_GCS/$2 ]] && cp "$FAKE_GCS/$2" "$3" ;;
   *) exit 2 ;;
 esac
@@ -120,10 +128,40 @@ rm -rf "$t/data/celestia-1000"; : >"$FAKE_LOG"
 seg FAKE_FAIL_AT=1150 TRUST_HASH=AB12 celestia 1000 1250 >"$t/fail.out" 2>&1 && rc=0 || rc=$?
 eq     "mismatch exits 0 (no restart)" 0 "$rc"
 eq     "status failed"               failed "$(jq -r .state "$t/gcs/f18/test/celestia-1000/status.json")"
+check  "mismatch marks FAILED"       grep -Eq 'MISMATCH|diverges' "$t/data/celestia-1000/FAILED"
 check  "failed ledger uploaded"      test -s "$t/gcs/f18/test/celestia-1000/0002-to-1200.jsonl.gz"
 : >"$FAKE_LOG"
 seg TRUST_HASH=AB12 celestia 1000 1250 >/dev/null 2>&1 && rc=0 || rc=$?
 eq     "failed segment stays stopped" 0 "$(nfollow)"
+
+
+# --- an RPC failure also ends "failed", but is retried, not a permanent stop -----------
+rm -rf "$t/data/celestia-1000" "$t/gcs/f18/test/celestia-1000"; : >"$FAKE_LOG"
+seg FAKE_RPC_FAIL_AT=1150 TRUST_HASH=AB12 celestia 1000 1250 >/dev/null 2>&1 && rc=0 || rc=$?
+check  "rpc failure exits 1 (restart)" test "$rc" -eq 1
+refute "rpc failure is not FAILED"   test -e "$t/data/celestia-1000/FAILED"
+eq     "status stopped"              stopped "$(jq -r .state "$t/gcs/f18/test/celestia-1000/status.json")"
+seg TRUST_HASH=AB12 celestia 1000 1250 >/dev/null 2>&1 && rc=0 || rc=$?
+eq     "rpc failure then resumes"    0 "$rc"
+eq     "resumed to complete"         complete "$(jq -r .state "$t/gcs/f18/test/celestia-1000/status.json")"
+
+# --- an execution error that makes no progress stops after five attempts ---------------
+rm -rf "$t/data/celestia-1000"; : >"$FAKE_LOG"
+for _ in 1 2 3 4 5; do seg FAKE_RPC_FAIL_AT=1001 TRUST_HASH=AB12 celestia 1000 1250 >/dev/null 2>&1 || true; done
+check  "stuck segment marked FAILED" grep -q 'no progress' "$t/data/celestia-1000/FAILED"
+eq     "stuck status failed"         failed "$(jq -r .state "$t/gcs/f18/test/celestia-1000/status.json")"
+
+# --- a failed upload is retried, and completion waits for every upload -----------------
+rm -rf "$t/data/celestia-1000" "$t/gcs/f18/test/celestia-1000"; : >"$FAKE_LOG"; touch "$t/gcs_down"
+seg TRUST_HASH=AB12 celestia 1000 1250 >/dev/null 2>&1 && rc=0 || rc=$?
+check  "upload outage exits 1"       test "$rc" -eq 1
+refute "nothing claims complete"     test -e "$t/gcs/f18/test/celestia-1000/status.json"
+rm "$t/gcs_down"
+seg TRUST_HASH=AB12 celestia 1000 1250 >/dev/null 2>&1 && rc=0 || rc=$?
+eq     "after outage completes"      0 "$rc"
+check  "first ledger uploaded later" test -s "$t/gcs/f18/test/celestia-1000/0001-to-1100.jsonl.gz"
+check  "last ledger uploaded"        test -s "$t/gcs/f18/test/celestia-1000/0003-to-1250.jsonl.gz"
+eq     "status complete after outage" complete "$(jq -r .state "$t/gcs/f18/test/celestia-1000/status.json")"
 
 # --- Mocha from genesis -----------------------------------------------------------------
 : >"$FAKE_LOG"
