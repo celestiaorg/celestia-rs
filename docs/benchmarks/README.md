@@ -6,6 +6,8 @@ These runs compare celestia-rs with Go celestia-app v11 on paired cloud VMs. The
 
 | Report | What it measures |
 | --- | --- |
+| [Block execution and proposal latency, December 11](operator-execution-2026-12-11.md) | FinalizeBlock and Commit, PrepareProposal and ProcessProposal on the same recorded chain, on one 32-vCPU VM. |
+| [State sync and catch-up after downtime, December 11](operator-recovery-2026-12-11.md) | Time to a verified tip from an empty home, then catch-up speed after 60 minutes offline, both with a same-second start. |
 | [Disk usage by component, December 2](operator-disk-2026-12-02.md) | Node-home disk use at three common heights, by component, with identical and with default pruning, plus executable sizes. |
 | [State sync and DA bridge, November 26](operator-sync-2026-11-26.md) | Time to a verified tip, plus memory, CPU, and disk with both bridges serving the same reads. |
 | [1,000-block consensus runs, November 26](operator-block-range-2026-11-26.md) | Snapshot discovery and restore, peak memory, and final node-home size on 32-vCPU VMs. |
