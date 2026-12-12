@@ -110,6 +110,49 @@ impl Default for Sha256Hasher {
     }
 }
 
+/// An incremental SHA-512 hasher.
+///
+/// Produces byte-identical output to [`sha512`] for the same bytes
+/// regardless of chunking.
+///
+/// # Examples
+/// ```
+/// let mut h = hash::Sha512Hasher::new();
+/// h.update(b"hel");
+/// h.update(b"lo");
+/// assert_eq!(h.finalize(), hash::sha512(b"hello"));
+/// ```
+pub struct Sha512Hasher {
+    inner: Sha512,
+}
+
+impl Sha512Hasher {
+    /// Create a new [`Sha512Hasher`] with an empty state.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            inner: Sha512::new(),
+        }
+    }
+
+    /// Feed a chunk of bytes into the hasher.
+    pub fn update(&mut self, chunk: &[u8]) {
+        Update::update(&mut self.inner, chunk);
+    }
+
+    /// Consume the hasher and return the final digest.
+    #[must_use]
+    pub fn finalize(self) -> Sha512Digest {
+        self.inner.finalize().into()
+    }
+}
+
+impl Default for Sha512Hasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Compute Tendermint's length-prefixed SHA-256 hash of `input`.
 ///
 /// This is `sha256(uvarint(len(input)) || input)`, where `uvarint` is

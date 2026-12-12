@@ -15,8 +15,10 @@ Blobstream-related verification:
 
 - `hash`
 
-Commodity provider crates (`ed25519-consensus`, `k256`, and `blst`) stay behind
-this crate so downstream crates use one workspace API.
+Provider crates (`curve25519-dalek`, `secp256k1`, `blst` and `ml-dsa`) stay
+behind this crate so downstream crates use one workspace API. Ed25519
+signing and ZIP-215 verification are implemented here on `curve25519-dalek`'s
+point and scalar arithmetic.
 
 ## Consumed by
 
