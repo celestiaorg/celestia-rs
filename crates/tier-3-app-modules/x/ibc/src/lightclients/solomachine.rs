@@ -10,7 +10,7 @@ use celestia_proto::cosmos::tx::signing::v1beta1::signature_descriptor::{Data, d
 use celestia_proto::ibc::core::client::v1::Height;
 use celestia_proto::ibc::core::commitment::v1::MerklePath;
 use celestia_proto::ibc::lightclients::solomachine::v3 as sm;
-use prost::Message;
+use prost::{Message, Name};
 use sdk::{Result, SdkError};
 use x_ante::pubkey::PubKey;
 use x_ante::txview::SigData;
@@ -147,6 +147,37 @@ pub struct Header {
     pub new_pk_raw: Option<Vec<u8>>,
 }
 
+impl Header {
+    /// gogoproto `Marshal`: the new key `Any` (field 3) with its unknown
+    /// fields, between `signature` (2) and `new_diversifier` (4).
+    #[must_use]
+    pub fn marshal(&self) -> Vec<u8> {
+        let raw = self
+            .new_public_key
+            .as_ref()
+            .zip(self.new_pk_raw.as_deref())
+            .and_then(|(pk, raw)| matching_raw(pk, &[raw]));
+        let Some(raw) = raw else {
+            return self.header.encode_to_vec();
+        };
+        let mut out = sm::Header {
+            timestamp: self.timestamp,
+            signature: self.signature.clone(),
+            ..sm::Header::default()
+        }
+        .encode_to_vec();
+        out.extend(length_delimited(3, raw));
+        out.extend(
+            sm::Header {
+                new_diversifier: self.new_diversifier.clone(),
+                ..sm::Header::default()
+            }
+            .encode_to_vec(),
+        );
+        out
+    }
+}
+
 impl std::ops::Deref for Header {
     type Target = sm::Header;
     fn deref(&self) -> &sm::Header {
@@ -177,7 +208,10 @@ impl ClientMessage {
     #[must_use]
     pub fn to_any(&self) -> Any {
         match self {
-            Self::Header(h) => Any::pack(&h.header),
+            Self::Header(h) => Any {
+                type_url: sm::Header::type_url(),
+                value: h.marshal(),
+            },
             Self::Misbehaviour(m) => Any::pack(m.as_ref()),
         }
     }
@@ -631,5 +665,8 @@ mod tests {
         }
         .encode_to_vec();
         assert_ne!(prost_form, want);
+        // The `update_client` event's header (`MarshalClientMessage`) keeps
+        // the key's unknown field too.
+        assert_eq!(ClientMessage::Header(h).to_any(), any);
     }
 }
