@@ -10,21 +10,196 @@ use celestia_proto::cosmos::tx::signing::v1beta1::signature_descriptor::{Data, d
 use celestia_proto::ibc::core::client::v1::Height;
 use celestia_proto::ibc::core::commitment::v1::MerklePath;
 use celestia_proto::ibc::lightclients::solomachine::v3 as sm;
-use prost::Message;
+use prost::{Message, Name};
 use sdk::{Result, SdkError};
 use x_ante::pubkey::PubKey;
 use x_ante::txview::SigData;
 
 use crate::errors::{client as cerr, host as herr, solomachine as serr};
 
+/// The bytes of the length-delimited field `num` of the gogoproto-marshaled
+/// message `b` (`Marshal` writes a field once).
+#[must_use]
+pub fn raw_field(b: &[u8], num: u32) -> Option<&[u8]> {
+    use prost::encoding::{WireType, decode_key, decode_varint};
+    let mut rest = b;
+    while !rest.is_empty() {
+        let (tag, wire) = decode_key(&mut rest).ok()?;
+        match wire {
+            WireType::Varint => {
+                decode_varint(&mut rest).ok()?;
+            }
+            WireType::SixtyFourBit => rest = rest.get(8..)?,
+            WireType::ThirtyTwoBit => rest = rest.get(4..)?,
+            WireType::LengthDelimited => {
+                let len = usize::try_from(decode_varint(&mut rest).ok()?).ok()?;
+                let (field, tail) = (rest.get(..len)?, rest.get(len..)?);
+                if tag == num {
+                    return Some(field);
+                }
+                rest = tail;
+            }
+            WireType::StartGroup | WireType::EndGroup => return None,
+        }
+    }
+    None
+}
+
+/// The gogoproto `Marshal` of the public key `Any` of the solo machine
+/// client state `cs` (its `XXX_unrecognized` kept).
+#[must_use]
+pub fn client_state_pk_raw(cs: &Any) -> Option<Vec<u8>> {
+    let raw = txdecode::gogo_repack(cs).value;
+    raw_field(raw_field(&raw, 3)?, 1).map(<[u8]>::to_vec)
+}
+
+/// `field` as a length-delimited protobuf field.
+fn length_delimited(field: u32, b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(b.len() + 6);
+    prost::encoding::encode_key(field, prost::encoding::WireType::LengthDelimited, &mut out);
+    prost::encoding::encode_varint(b.len() as u64, &mut out);
+    out.extend_from_slice(b);
+    out
+}
+
+/// The first of `candidates` (gogoproto-marshaled key `Any`s) that is `pk`
+/// once prost drops its unknown fields.
+fn matching_raw<'a>(pk: &Any, candidates: &[&'a [u8]]) -> Option<&'a [u8]> {
+    candidates
+        .iter()
+        .copied()
+        .find(|raw| Any::decode(*raw).is_ok_and(|a| &a == pk))
+}
+
+/// gogoproto `Marshal` of the client state `cs`, writing its public key
+/// `Any` as the first matching candidate: Go keeps the decoded `Any`'s
+/// `XXX_unrecognized` on every re-marshal (#1011). Without a match it is
+/// prost's encoding (no unknown fields).
+#[must_use]
+pub fn encode_client_state(cs: &sm::ClientState, candidates: &[&[u8]]) -> Vec<u8> {
+    let Some(c) = &cs.consensus_state else {
+        return cs.encode_to_vec();
+    };
+    let Some(raw) = c
+        .public_key
+        .as_ref()
+        .and_then(|pk| matching_raw(pk, candidates))
+    else {
+        return cs.encode_to_vec();
+    };
+    // Field order: `public_key` (1) is the consensus state's first field,
+    // `consensus_state` (3) the client state's last.
+    let mut cons = length_delimited(1, raw);
+    cons.extend(
+        sm::ConsensusState {
+            public_key: None,
+            ..c.clone()
+        }
+        .encode_to_vec(),
+    );
+    let mut out = sm::ClientState {
+        consensus_state: None,
+        ..cs.clone()
+    }
+    .encode_to_vec();
+    out.extend(length_delimited(3, &cons));
+    out
+}
+
+/// `HeaderData` as Go marshals it for the header's sign bytes: the new key
+/// `Any` with its unknown fields.
+fn header_data_bytes(h: &Header) -> Vec<u8> {
+    let raw = h
+        .new_public_key
+        .as_ref()
+        .zip(h.new_pk_raw.as_deref())
+        .and_then(|(pk, raw)| matching_raw(pk, &[raw]));
+    let Some(raw) = raw else {
+        return sm::HeaderData {
+            new_pub_key: h.new_public_key.clone(),
+            new_diversifier: h.new_diversifier.clone(),
+        }
+        .encode_to_vec();
+    };
+    let mut out = length_delimited(1, raw);
+    out.extend(
+        sm::HeaderData {
+            new_pub_key: None,
+            new_diversifier: h.new_diversifier.clone(),
+        }
+        .encode_to_vec(),
+    );
+    out
+}
+
 /// `SentinelHeaderPath`.
 pub const SENTINEL_HEADER_PATH: &str = "solomachine:header";
+
+/// A solo machine `Header` and the gogoproto `Marshal` of its
+/// `new_public_key` `Any`: the tx decoder keeps that `Any`'s unknown fields
+/// (`XXX_unrecognized`), which Go signs over (`HeaderData`) and stores in
+/// the new consensus state; prost drops them (#1011).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Header {
+    /// The decoded header.
+    pub header: sm::Header,
+    /// The key `Any` as gogoproto marshals it (`None` when absent).
+    pub new_pk_raw: Option<Vec<u8>>,
+}
+
+impl Header {
+    /// gogoproto `Marshal`: the new key `Any` (field 3) with its unknown
+    /// fields, between `signature` (2) and `new_diversifier` (4).
+    #[must_use]
+    pub fn marshal(&self) -> Vec<u8> {
+        let raw = self
+            .new_public_key
+            .as_ref()
+            .zip(self.new_pk_raw.as_deref())
+            .and_then(|(pk, raw)| matching_raw(pk, &[raw]));
+        let Some(raw) = raw else {
+            return self.header.encode_to_vec();
+        };
+        let mut out = sm::Header {
+            timestamp: self.timestamp,
+            signature: self.signature.clone(),
+            ..sm::Header::default()
+        }
+        .encode_to_vec();
+        out.extend(length_delimited(3, raw));
+        out.extend(
+            sm::Header {
+                new_diversifier: self.new_diversifier.clone(),
+                ..sm::Header::default()
+            }
+            .encode_to_vec(),
+        );
+        out
+    }
+}
+
+impl From<sm::Header> for Header {
+    /// A header without its raw key (prost's form, no unknown fields).
+    fn from(header: sm::Header) -> Self {
+        Self {
+            header,
+            new_pk_raw: None,
+        }
+    }
+}
+
+impl std::ops::Deref for Header {
+    type Target = sm::Header;
+    fn deref(&self) -> &sm::Header {
+        &self.header
+    }
+}
 
 /// A decoded 06-solomachine client message.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientMessage {
     /// `Header`.
-    Header(Box<sm::Header>),
+    Header(Box<Header>),
     /// `Misbehaviour`.
     Misbehaviour(Box<sm::Misbehaviour>),
 }
@@ -43,7 +218,10 @@ impl ClientMessage {
     #[must_use]
     pub fn to_any(&self) -> Any {
         match self {
-            Self::Header(h) => Any::pack(h.as_ref()),
+            Self::Header(h) => Any {
+                type_url: sm::Header::type_url(),
+                value: h.marshal(),
+            },
             Self::Misbehaviour(m) => Any::pack(m.as_ref()),
         }
     }
@@ -54,7 +232,14 @@ impl ClientMessage {
 pub fn unpack_client_message(any: &Any) -> Option<Result<ClientMessage>> {
     let dec = |e: prost::DecodeError| crate::errors::ibc::unpack_any(e.to_string());
     if let Some(r) = any.unpack::<sm::Header>() {
-        return Some(r.map(|h| ClientMessage::Header(Box::new(h))).map_err(dec));
+        return Some(
+            r.map(|header| {
+                let raw = txdecode::gogo_repack(any).value;
+                let new_pk_raw = raw_field(&raw, 3).map(<[u8]>::to_vec);
+                ClientMessage::Header(Box::new(Header { header, new_pk_raw }))
+            })
+            .map_err(dec),
+        );
     }
     if let Some(r) = any.unpack::<sm::Misbehaviour>() {
         return Some(
@@ -310,7 +495,7 @@ pub fn verify_client_message(cs: &sm::ClientState, msg: &ClientMessage) -> Resul
     }
 }
 
-fn verify_header(cs: &sm::ClientState, h: &sm::Header) -> Result<()> {
+fn verify_header(cs: &sm::ClientState, h: &Header) -> Result<()> {
     let cons = consensus(cs)?;
     if h.timestamp < cons.timestamp {
         return Err(cerr::invalid_header(format!(
@@ -318,11 +503,7 @@ fn verify_header(cs: &sm::ClientState, h: &sm::Header) -> Result<()> {
             h.timestamp, cons.timestamp
         )));
     }
-    let data = sm::HeaderData {
-        new_pub_key: h.new_public_key.clone(),
-        new_diversifier: h.new_diversifier.clone(),
-    }
-    .encode_to_vec();
+    let data = header_data_bytes(h);
     let sign_bytes = sm::SignBytes {
         sequence: cs.sequence,
         timestamp: h.timestamp,
@@ -457,4 +638,45 @@ pub fn check_substitute_and_update_state(
     cs.consensus_state.clone_from(&sub.consensus_state);
     cs.is_frozen = false;
     Ok(cs)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// Go signs and stores the header's new key `Any` with the unknown
+    /// fields the tx decoder kept (`HeaderData` marshals the decoded
+    /// `Any`); prost dropped them (#1011).
+    #[test]
+    fn header_data_keeps_new_key_unknown_fields() {
+        let mut pk = Any {
+            type_url: "/cosmos.crypto.secp256k1.PubKey".into(),
+            value: vec![0x0a, 0x01, 2],
+        }
+        .encode_to_vec();
+        pk.extend([0x80, 0x40, 0xff, 0x01]);
+        let mut header = length_delimited(3, &pk);
+        header.extend(length_delimited(4, b"d"));
+        let any = Any {
+            type_url: "/ibc.lightclients.solomachine.v3.Header".into(),
+            value: header,
+        };
+        let Some(Ok(ClientMessage::Header(h))) = unpack_client_message(&any) else {
+            panic!("a solo machine header");
+        };
+        let mut want = length_delimited(1, &pk);
+        want.extend(length_delimited(2, b"d"));
+        assert_eq!(header_data_bytes(&h), want);
+        // Without the raw key it would be prost's form, without the field.
+        let prost_form = sm::HeaderData {
+            new_pub_key: h.new_public_key.clone(),
+            new_diversifier: "d".into(),
+        }
+        .encode_to_vec();
+        assert_ne!(prost_form, want);
+        // The `update_client` event's header (`MarshalClientMessage`) keeps
+        // the key's unknown field too.
+        assert_eq!(ClientMessage::Header(h).to_any(), any);
+    }
 }
