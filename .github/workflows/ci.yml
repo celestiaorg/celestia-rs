@@ -113,6 +113,10 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      # The cargo-fuzz crate is outside the workspace; without this, an API
+      # change breaks its build and only the nightly cargo-fuzz job notices.
+      - name: Check the fuzz targets build
+        run: cargo check --manifest-path fuzz/Cargo.toml --bins --all-features --target-dir target
 
   test:
     needs: [changes, rust-tests, doctests]
