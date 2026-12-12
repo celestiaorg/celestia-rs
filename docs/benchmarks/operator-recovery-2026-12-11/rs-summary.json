@@ -1,0 +1,132 @@
+{
+  "campaign": "recovery",
+  "role": "rs",
+  "name": "bench-recovery-48881550517-p1-rs",
+  "outcome": "ok",
+  "reason": "",
+  "last_height": "16722007",
+  "target": "10",
+  "tip_t": "28.9",
+  "tip_h": "16722006",
+  "snapshot": "16719000",
+  "rust_commit": "eca8e8783e46edf9cf9b3ce4de97937c94b85ab1",
+  "go_commit": "474efba06c1b08899ed8b7153ca4e302c17b0ad5",
+  "node_commit": "",
+  "bin_sha": "4d25b76968b41e71ecbb4c8e5b41c528e5c6415699642a9556f93e687afe208e",
+  "bin_size_B": "106147480",
+  "bin_stripped_B": "78741840",
+  "node_sha": "",
+  "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "trust_height": "16718135",
+  "trust_hash": "3EC75602A05E30E4C3DDE590D0013ECD6DB9D5B1209D706370BB32E97CCEEE36",
+  "egress": "4mbit",
+  "sync_peak_B": "",
+  "sync_tip_rss_KiB": "",
+  "slice_peak": "8195887104",
+  "unit_peaks": {
+    "bench-node-catchup": "2029514752"
+  },
+  "cpu_usec": "478693254",
+  "rss_peak": "1092204",
+  "mem_max": "3225694208",
+  "disk_hwm": "2531713024",
+  "end": "34.5 16722007 16722008 false 3214114816 1080644 2443751424 478006999 16719007 8195887104",
+  "du": "2410246144\t/data/home",
+  "window": "",
+  "window_start_s": "",
+  "bridge": null,
+  "workload": "",
+  "node_tag": "v0.36.0",
+  "machine": "n2-highcpu-32",
+  "kernel": "7.0.0-1021-gcp",
+  "cpus": "32",
+  "mem": "32849936",
+  "verify": [
+    {
+      "height": "16722008",
+      "chain_id": "celestia",
+      "local_block_id": "8E5906375FC2D6E2B4FC6580EA8498FDF01B204CC9FB0952BDD50A84661CDEAA",
+      "reference_block_id": "8E5906375FC2D6E2B4FC6580EA8498FDF01B204CC9FB0952BDD50A84661CDEAA",
+      "match": true
+    }
+  ],
+  "poll_columns": "elapsed_s local_h ref_h catching_up mem_current_B rss_KiB disk_used_B cpu_usec earliest_h mem_peak_B",
+  "poll_interval_s": "5",
+  "timings": "rpc_up_s=12.5 target_s=12.5 target_seen=16721169 first_height_s=12.5 first_height=16721169 first_advance_s=18.0 ",
+  "range": null,
+  "host": {
+    "cpu_model": "Intel(R) Xeon(R) CPU @ 2.60GHz",
+    "vcpus": "32",
+    "mem_KiB": "32849936",
+    "machine_type": "n2-highcpu-32",
+    "disk_layout": "nvme-raid0:4",
+    "cpu_flags": "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology nonstop_tsc cpuid tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch ssbd ibrs ibpb stibp ibrs_enhanced fsgsbase tsc_adjust bmi1 hle avx2 smep bmi2 erms invpcid rtm avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves arat avx512vbmi umip avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq rdpid fsrm md_clear arch_capabilities",
+    "data_fs_B": "1583647821824",
+    "gfni": true,
+    "sha_ni": true,
+    "avx512f": true,
+    "vaes": true
+  },
+  "disk": null,
+  "arm": "",
+  "execution": null,
+  "recovery": {
+    "schedule": {
+      "start_at": 1797027939,
+      "halt_height": 16720720,
+      "restart_at": 1797036039,
+      "check_height": 16721353
+    },
+    "sync": {
+      "start_epoch": 1797027939,
+      "tip_s": 1665.4,
+      "tip_h": 16719726,
+      "mem_peak_B": 8195825664,
+      "rss_peak_KiB": 3681816,
+      "cpu_usec": 164241999,
+      "verify": {
+        "height": "16719728",
+        "chain_id": "celestia",
+        "local_block_id": "ECEF349726BA463C29D07E4E5B113DE8D3A8FA66F23D5BE5978B7AB9A86DB328",
+        "reference_block_id": "ECEF349726BA463C29D07E4E5B113DE8D3A8FA66F23D5BE5978B7AB9A86DB328",
+        "match": true
+      },
+      "snapshot": 16719000,
+      "discovery_s": 1524.6542310714722,
+      "restore_s": 103.4827139377594
+    },
+    "at_tip": {
+      "final_app_height": 16720720,
+      "halt_log_height": 16720721,
+      "halted_epoch": 1797032428
+    },
+    "catchup": {
+      "start_epoch": 1797036039,
+      "tip_s": 28.9,
+      "tip_h": 16722006,
+      "mem_peak_B": 2029514752,
+      "rss_peak_KiB": 1092204,
+      "cpu_usec": 47673513,
+      "verify": {
+        "height": "16722008",
+        "chain_id": "celestia",
+        "local_block_id": "8E5906375FC2D6E2B4FC6580EA8498FDF01B204CC9FB0952BDD50A84661CDEAA",
+        "reference_block_id": "8E5906375FC2D6E2B4FC6580EA8498FDF01B204CC9FB0952BDD50A84661CDEAA",
+        "match": true
+      },
+      "from_height": 16720720,
+      "blocks": 1286,
+      "blocks_per_s": 44.5,
+      "check": {
+        "height": 16721353,
+        "block_id": "B1A511B40007D862FFC9B969050CE3532A30A84F953F15C37170E4FC47AE8709",
+        "reference_block_id": "B1A511B40007D862FFC9B969050CE3532A30A84F953F15C37170E4FC47AE8709",
+        "app_hash_next": "815733635F812F01FD5AF82534A9626D6A782E32C68B50791874CACD1DB12A5A",
+        "reference_app_hash_next": "815733635F812F01FD5AF82534A9626D6A782E32C68B50791874CACD1DB12A5A",
+        "match": true
+      }
+    }
+  },
+  "mem_peak_polled": "8195887104"
+}
+
