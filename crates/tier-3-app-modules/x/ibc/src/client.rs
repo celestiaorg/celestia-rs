@@ -156,6 +156,45 @@ pub fn get_client_state(ctx: &mut Context<'_>, client_id: &str) -> Result<Option
 
 /// `SetClientState` (stores the client state packed as `Any`).
 pub fn set_client_state(ctx: &mut Context<'_>, client_id: &str, cs: &Any) -> Result<()> {
+    set_client_state_with_key(ctx, client_id, cs, None)
+}
+
+/// The stored solo machine client's public key `Any` as gogoproto marshals
+/// it. Go holds the decoded struct and never reads the store for it, so the
+/// read is not gas-metered.
+fn stored_solomachine_key(ctx: &mut Context<'_>, client_id: &str) -> Result<Option<Vec<u8>>> {
+    let bz = ctx
+        .multistore()
+        .get(crate::STORE_KEY, &host::full_client_state_key(client_id))?;
+    Ok(bz
+        .and_then(|bz| Any::decode(bz.as_slice()).ok())
+        .filter(|a| a.type_url == sm::ClientState::type_url())
+        .and_then(|a| smc::client_state_pk_raw(&a)))
+}
+
+/// `setClientState`, writing a solo machine client's public key `Any` as Go
+/// re-marshals it (#1011). Go keeps the decoded `Any` and its unknown
+/// fields: `new_key` (a header's new key, a recovery substitute's key),
+/// else the stored client's key, else the key as `cs` carries it (a new
+/// client).
+pub fn set_client_state_with_key(
+    ctx: &mut Context<'_>,
+    client_id: &str,
+    cs: &Any,
+    new_key: Option<&[u8]>,
+) -> Result<()> {
+    let mut cs = cs.clone();
+    if cs.type_url == sm::ClientState::type_url()
+        && let Ok(next) = sm::ClientState::decode(cs.value.as_slice())
+    {
+        let stored = stored_solomachine_key(ctx, client_id)?;
+        let given = smc::client_state_pk_raw(&cs);
+        let candidates: Vec<&[u8]> = [new_key, stored.as_deref(), given.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        cs.value = smc::encode_client_state(&next, &candidates);
+    }
     ctx.set(
         crate::STORE_KEY,
         host::full_client_state_key(client_id),
@@ -858,7 +897,12 @@ pub fn update_client(ctx: &mut Context<'_>, client_id: &str, msg: &ClientMessage
                 }
                 smc::ClientMessage::Header(h) => {
                     let (next, heights) = smc::update_state(c, h);
-                    set_client_state(ctx, client_id, &Any::pack(&next))?;
+                    set_client_state_with_key(
+                        ctx,
+                        client_id,
+                        &Any::pack(&next),
+                        h.new_pk_raw.as_deref(),
+                    )?;
                     emit_update_client(ctx, client_id, SOLOMACHINE, &heights, msg);
                 }
             }
@@ -1025,8 +1069,16 @@ pub fn recover_client(ctx: &mut Context<'_>, subject_id: &str, substitute_id: &s
                 ClientState::Tendermint(_) => (None, "*tendermint.ClientState"),
                 ClientState::Localhost(_) => (None, "*localhost.ClientState"),
             };
-            smc::check_substitute_and_update_state(c, sub, ty)
-                .and_then(|next| set_client_state(ctx, subject_id, &Any::pack(&next)))
+            // Go copies the substitute's consensus state, key `Any` included.
+            let substitute_key = stored_solomachine_key(ctx, substitute_id)?;
+            smc::check_substitute_and_update_state(c, sub, ty).and_then(|next| {
+                set_client_state_with_key(
+                    ctx,
+                    subject_id,
+                    &Any::pack(&next),
+                    substitute_key.as_deref(),
+                )
+            })
         }
         ClientState::Localhost(_) => Err(cerr::update_client_failed(
             "cannot update localhost client with a proposal",
@@ -1393,6 +1445,48 @@ mod tests {
              7374696e67180a",
         );
         assert_eq!(get_client_state(&mut ctx, &id).unwrap(), Some(stored));
+    }
+
+    /// Go re-marshals the stored client state on every later write (a
+    /// proof verification's sequence bump, a header update, a freeze, a
+    /// recovery), keeping the key `Any`'s `XXX_unrecognized`; Rust decoded
+    /// it with prost and dropped it (#1011).
+    #[test]
+    fn solomachine_later_writes_keep_public_key_unknown_fields() {
+        let mut ms = localhost_ctx_ms();
+        let mut ctx = sm_create_ctx(&mut ms);
+        let client = sm_any::<sm::ClientState>(SM_CLIENT_WITH_UNKNOWN);
+        let raw = hex::decode(SM_CLIENT_WITH_UNKNOWN).unwrap();
+        let consensus = Any {
+            type_url: sm::ConsensusState::type_url(),
+            value: raw[4..].to_vec(),
+        };
+        let id = create_client(&mut ctx, &client, &consensus).expect("the states are equal");
+        let Some(ClientState::Solomachine(mut cs)) = client_state(&mut ctx, &id).unwrap() else {
+            panic!("a solo machine client");
+        };
+        cs.sequence += 1;
+        let before = ctx.gas.consumed();
+        set_client_state(&mut ctx, &id, &Any::pack(cs.as_ref())).unwrap();
+        let used = ctx.gas.consumed() - before;
+        let stored = sm_any::<sm::ClientState>(
+            "08021a570a4a0a1f2f636f736d6f732e63727970746f2e736563703235366b312e5075624b657912230a\
+             2102a49b55e52b0bf35862bf9bac86c462531fa1d9340228c5f27839c47d937963b58040ff0112077465\
+             7374696e67180a",
+        );
+        assert_eq!(
+            get_client_state(&mut ctx, &id).unwrap(),
+            Some(stored.clone())
+        );
+        // Gas is Go's: the write alone, no read for the stored key.
+        let before = ctx.gas.consumed();
+        ctx.set(
+            crate::STORE_KEY,
+            host::full_client_state_key(&id),
+            stored.encode_to_vec(),
+        )
+        .unwrap();
+        assert_eq!(ctx.gas.consumed() - before, used);
     }
 
     #[test]
