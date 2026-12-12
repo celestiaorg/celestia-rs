@@ -178,6 +178,16 @@ impl Header {
     }
 }
 
+impl From<sm::Header> for Header {
+    /// A header without its raw key (prost's form, no unknown fields).
+    fn from(header: sm::Header) -> Self {
+        Self {
+            header,
+            new_pk_raw: None,
+        }
+    }
+}
+
 impl std::ops::Deref for Header {
     type Target = sm::Header;
     fn deref(&self) -> &sm::Header {

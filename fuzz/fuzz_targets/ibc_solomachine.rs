@@ -80,7 +80,7 @@ fn check_header_accepted(cs: &sm::ClientState, h: &sm::Header) {
     // this code.)
     assert_eq!(next.is_frozen, cs.is_frozen);
     if single_key(cs) && single_key(&next) {
-        let again = ClientMessage::Header(Box::new(h.clone()));
+        let again = ClientMessage::Header(Box::new(h.clone().into()));
         assert!(
             solo::verify_client_message(&next, &again).is_err(),
             "a header verified two times"
@@ -316,7 +316,7 @@ fn generated_mode(data: &[u8]) {
         }
         .encode_to_vec(),
     });
-    let as_message = |h: &sm::Header| ClientMessage::Header(Box::new(h.clone()));
+    let as_message = |h: &sm::Header| ClientMessage::Header(Box::new(h.clone().into()));
     solo::validate_client_message(&as_message(&header)).expect("valid header");
     solo::verify_client_message(&cs, &as_message(&header)).expect("signed header verifies");
     check_header_accepted(&cs, &header);
