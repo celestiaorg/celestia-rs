@@ -177,6 +177,21 @@ or Ristretto points. The exception covers only Snow 0.10.0 and
 `x25519-dalek` 2.0.1. Revisit it when either dependency upgrades or by
 2027-01-15. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0620.html)
 
+### Ed25519 on curve25519-dalek 5 (2026-12-12)
+
+`crypto::ed25519` used `ed25519-consensus` 2.1 and `curve25519-dalek-ng`
+4.1, a fork of curve25519-dalek 4 that no longer follows upstream fixes. Key derivation, signing, ZIP-215
+single and batch verification and Go's `crypto/ed25519.Verify` (x/fibre
+before app v12) are now written in `crypto::ed25519` on curve25519-dalek 5.
+Before the change, `conformance/fixtures/crypto/ed25519-zip215.json` pinned
+the old code to celestia-core and Go's stdlib, and fuzz-diff gained batch
+and stdlib ops. The new code passes those vectors, a differential proptest
+against `ed25519-consensus` and `ed25519-dalek` 3
+(`crates/tier-0-primitives/crypto/tests/ed25519_reference.rs`, three
+million cases), and 15 million fuzz-diff inputs against the v9, v10 and v11
+oracles with no mismatch. Both old crates stay in the lockfile through
+Lumina's `tendermint` 0.41 (the fibre client), not through consensus code.
+
 ### Chrono maintenance advisory (2026-11-17, resolved 2026-12-11)
 
 RustSec lists every Chrono version as unmaintained. The workspace resolved

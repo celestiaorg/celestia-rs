@@ -14,12 +14,10 @@ workspace = true
 
 [dependencies]
 blst = "=0.3.14"
-curve25519-dalek-ng = "4.1"
-# `std`: batch verification (`ed25519::verify_all`).
-ed25519-consensus = { version = "2.1", default-features = false, features = ["std"] }
+# Ed25519 arithmetic (`ed25519`): ZIP-215 and RFC 8032 checks are built on it.
+curve25519-dalek = "5.1"
 hash = { path = "../hash" }
-# Random factors of the Ed25519 batch equation (`rand_core` 0.6 traits, as
-# `ed25519-consensus` takes them).
+# Random factors of the Ed25519 batch equation.
 rand = "0.8"
 # Shared worker pool for parallel signature checks (`parallel`).
 rayon = "1.12"
@@ -30,6 +28,12 @@ thiserror = "2"
 ml-dsa = { version = "0.1.2", default-features = false }
 
 [dev-dependencies]
+# Differential references for `ed25519` (tests/ed25519_reference.rs): the
+# verifier and signer it replaced. Both are already in the lockfile.
+curve25519-dalek = "5.1"
+ed25519-consensus = { version = "2.1", default-features = false, features = ["std"] }
+ed25519-dalek = "3"
+rand_core_06 = { package = "rand_core", version = "0.6", features = ["getrandom"] }
 hex = "0.4"
 # Differential reference for the libsecp256k1 verifier (tests/secp256k1_go.rs).
 proptest = "1"

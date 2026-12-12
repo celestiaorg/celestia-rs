@@ -1,8 +1,19 @@
 //! `CometBFT` Ed25519 consensus signature helpers.
+//!
+//! Key derivation and signing follow RFC 8032. Verification follows
+//! ZIP-215, as celestia-core does (`curve25519-voi` with
+//! `VerifyOptionsZIP_215`): `A` and `R` may use non-canonical encodings and
+//! small-order points, `s` must be below the group order, and the check is
+//! the cofactored `[8]R = [8]([s]B - [k]A)`. Single and batch verification
+//! agree on every input. The arithmetic is `curve25519-dalek`.
+//! `conformance/fixtures/crypto/ed25519-zip215.json` pins all of it to Go.
 
-use curve25519_dalek_ng::edwards::CompressedEdwardsY;
-use ed25519_consensus::{Signature, SigningKey, VerificationKey, VerificationKeyBytes};
-use hash::sha256;
+use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
+use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
+use curve25519_dalek::scalar::Scalar;
+use curve25519_dalek::traits::{IsIdentity, VartimeMultiscalarMul};
+use hash::{Sha512Hasher, sha256, sha512};
+use rand::Rng;
 
 /// Size in bytes of a `CometBFT` Ed25519 private-key seed.
 pub const SEED_LENGTH: usize = 32;
@@ -60,11 +71,77 @@ pub enum Error {
     NonPrimeOrderAuthorityKey,
 }
 
+/// An RFC 8032 key expanded from its seed: the clamped secret scalar `a`,
+/// the nonce prefix and the encoded public key `A = [a]B`.
+struct ExpandedKey {
+    scalar: Scalar,
+    prefix: [u8; 32],
+    public_key: PublicKeyBytes,
+}
+
+impl ExpandedKey {
+    /// RFC 8032 §5.1.5: `h = SHA-512(seed)`; `a` is the low half, clamped;
+    /// the prefix is the high half.
+    fn from_seed(seed: &SeedBytes) -> Self {
+        let h = sha512(seed);
+        let mut low = [0u8; 32];
+        low.copy_from_slice(&h[..32]);
+        let mut prefix = [0u8; 32];
+        prefix.copy_from_slice(&h[32..]);
+        let public_key = EdwardsPoint::mul_base_clamped(low).compress().to_bytes();
+        // Reducing the clamped integer modulo the group order leaves `[a]B`
+        // and every `a` mod `l` the signing equation uses unchanged.
+        let scalar = Scalar::from_bytes_mod_order(curve25519_dalek::scalar::clamp_integer(low));
+        Self {
+            scalar,
+            prefix,
+            public_key,
+        }
+    }
+
+    /// RFC 8032 §5.1.6: `r = SHA-512(prefix || M)`, `R = [r]B`,
+    /// `k = SHA-512(R || A || M)`, `s = r + k·a`.
+    fn sign(&self, msg: &[u8]) -> SignatureBytes {
+        let mut h = Sha512Hasher::new();
+        h.update(&self.prefix);
+        h.update(msg);
+        let r = Scalar::from_bytes_mod_order_wide(&h.finalize());
+        let big_r = EdwardsPoint::mul_base(&r).compress().to_bytes();
+        let k = challenge(&big_r, &self.public_key, msg);
+        let s = r + k * self.scalar;
+        let mut signature = [0u8; SIGNATURE_LENGTH];
+        signature[..32].copy_from_slice(&big_r);
+        signature[32..].copy_from_slice(s.as_bytes());
+        signature
+    }
+}
+
+/// `k = SHA-512(R || A || M)` reduced modulo the group order, over the
+/// encodings exactly as given (not re-encoded).
+fn challenge(r: &[u8], public_key: &[u8], msg: &[u8]) -> Scalar {
+    let mut h = Sha512Hasher::new();
+    h.update(r);
+    h.update(public_key);
+    h.update(msg);
+    Scalar::from_bytes_mod_order_wide(&h.finalize())
+}
+
+/// `R` and `s` of a signature: `R` any point encoding (ZIP-215), `s`
+/// below the group order.
+fn split_signature(signature: &SignatureBytes) -> Option<(EdwardsPoint, Scalar)> {
+    let mut r = [0u8; 32];
+    r.copy_from_slice(&signature[..32]);
+    let mut s = [0u8; 32];
+    s.copy_from_slice(&signature[32..]);
+    let s = Option::<Scalar>::from(Scalar::from_canonical_bytes(s))?;
+    let r = CompressedEdwardsY(r).decompress()?;
+    Some((r, s))
+}
+
 /// Derive the `CometBFT` Ed25519 private key from a 32-byte seed.
 #[must_use]
 pub fn private_key_from_seed(seed: &SeedBytes) -> PrivateKeyBytes {
-    let signing_key = SigningKey::from(*seed);
-    let public_key = signing_key.verification_key().to_bytes();
+    let public_key = ExpandedKey::from_seed(seed).public_key;
     let mut private_key = [0u8; PRIVATE_KEY_LENGTH];
     private_key[..SEED_LENGTH].copy_from_slice(seed);
     private_key[SEED_LENGTH..].copy_from_slice(&public_key);
@@ -95,17 +172,22 @@ pub fn sign(private_key: &PrivateKeyBytes, msg: &[u8]) -> Result<SignatureBytes,
     public_key_from_private_key(private_key)?;
     let mut seed = [0u8; SEED_LENGTH];
     seed.copy_from_slice(&private_key[..SEED_LENGTH]);
-    Ok(SigningKey::from(seed).sign(msg).to_bytes())
+    Ok(ExpandedKey::from_seed(&seed).sign(msg))
 }
 
 /// Verify `signature` using `CometBFT` ZIP-215 Ed25519 semantics.
 #[must_use]
 pub fn verify(public_key: &PublicKeyBytes, msg: &[u8], signature: &SignatureBytes) -> bool {
-    let Ok(verification_key) = VerificationKey::try_from(*public_key) else {
+    let Some(a) = CompressedEdwardsY(*public_key).decompress() else {
         return false;
     };
-    let signature = Signature::from(*signature);
-    verification_key.verify(&signature, msg).is_ok()
+    let Some((r, s)) = split_signature(signature) else {
+        return false;
+    };
+    let k = challenge(&signature[..32], public_key, msg);
+    // [8]R = [8]([s]B - [k]A)  <=>  [8](R - R') = 0 with R' = [s]B - [k]A.
+    let r_prime = EdwardsPoint::vartime_double_scalar_mul_basepoint(&k, &-a, &s);
+    (r - r_prime).mul_by_cofactor().is_identity()
 }
 
 /// Whether every `(public_key, msg, signature)` item verifies, checked as
@@ -118,20 +200,67 @@ pub fn verify(public_key: &PublicKeyBytes, msg: &[u8], signature: &SignatureByte
 /// commits with the same kind of batch (`ed25519.BatchVerifier`). The
 /// batch equation uses fresh 128-bit random factors, so a batch with an
 /// invalid item passes with probability at most 2^-125. A `false` does not
-/// say which item is bad: check the items one by one with [`verify`].
+/// say which item is bad: check the items one by one with [`verify`]. An
+/// empty batch is `true`.
 #[must_use]
 pub fn verify_all<'a>(
     items: impl IntoIterator<Item = (&'a PublicKeyBytes, &'a [u8], &'a SignatureBytes)>,
 ) -> bool {
-    let mut batch = ed25519_consensus::batch::Verifier::new();
+    // [8]([-Σ z_i s_i]B + Σ [z_i]R_i + Σ [z_i k_i]A_i) = 0, z_i random.
+    let mut rng = rand::thread_rng();
+    let mut b_coeff = Scalar::ZERO;
+    let mut scalars = Vec::new();
+    let mut points = Vec::new();
     for (public_key, msg, signature) in items {
-        batch.queue((
-            VerificationKeyBytes::from(*public_key),
-            Signature::from(*signature),
-            msg,
-        ));
+        let Some(key) = CompressedEdwardsY(*public_key).decompress() else {
+            return false;
+        };
+        let Some((nonce, s)) = split_signature(signature) else {
+            return false;
+        };
+        let k = challenge(&signature[..32], public_key, msg);
+        let factor = Scalar::from(rng.r#gen::<u128>());
+        b_coeff -= factor * s;
+        scalars.push(factor);
+        points.push(nonce);
+        scalars.push(factor * k);
+        points.push(key);
     }
-    batch.verify(rand::thread_rng()).is_ok()
+    let check = EdwardsPoint::vartime_multiscalar_mul(
+        std::iter::once(&b_coeff).chain(scalars.iter()),
+        std::iter::once(&ED25519_BASEPOINT_POINT).chain(points.iter()),
+    );
+    check.mul_by_cofactor().is_identity()
+}
+
+/// Go standard library `crypto/ed25519.Verify`: RFC 8032's cofactorless
+/// check `R == [s]B - [k]A` on the encoding of `R`, with canonical `s`.
+/// celestia-app's x/fibre checks validator signatures this way before
+/// app v12. It differs from [`verify`] on small-order and mixed-order
+/// points and on non-canonical `R` encodings.
+#[must_use]
+pub fn verify_go_std(public_key: &[u8], msg: &[u8], signature: &[u8]) -> bool {
+    let (Ok(public_key), Ok(signature)) = (
+        <&PublicKeyBytes>::try_from(public_key),
+        <&SignatureBytes>::try_from(signature),
+    ) else {
+        return false;
+    };
+    // Go rejects any of the top three bits of `s` before parsing it.
+    if signature[63] & 0b1110_0000 != 0 {
+        return false;
+    }
+    let Some(a) = CompressedEdwardsY(*public_key).decompress() else {
+        return false;
+    };
+    let mut s = [0u8; 32];
+    s.copy_from_slice(&signature[32..]);
+    let Some(s) = Option::<Scalar>::from(Scalar::from_canonical_bytes(s)) else {
+        return false;
+    };
+    let k = challenge(&signature[..32], public_key, msg);
+    let r = EdwardsPoint::vartime_double_scalar_mul_basepoint(&k, &-a, &s);
+    r.compress().as_bytes()[..] == signature[..32]
 }
 
 /// Validate an Ed25519 key before granting it authority over a new identity.
@@ -284,7 +413,7 @@ mod tests {
     /// check, alone and next to ordinary signatures.
     #[test]
     fn verify_all_agrees_with_verify_on_small_order_points() {
-        let torsion: Vec<[u8; 32]> = curve25519_dalek_ng::constants::EIGHT_TORSION
+        let torsion: Vec<[u8; 32]> = curve25519_dalek::constants::EIGHT_TORSION
             .iter()
             .map(|p| p.compress().to_bytes())
             .collect();
