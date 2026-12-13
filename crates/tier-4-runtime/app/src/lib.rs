@@ -1714,16 +1714,16 @@ impl AbciApp {
             return Err("no prior committed state".into());
         }
         let key = utia_balance_key(address);
-        let response =
-            self.inner
-                .lock()
-                .map_err(|_| "poisoned app lock")?
-                .query(&abci::RequestQuery {
-                    path: "/store/bank/key".into(),
-                    data: key.clone(),
-                    height,
-                    prove: true,
-                });
+        let response = query::query(
+            &self.inner,
+            &abci::RequestQuery {
+                path: "/store/bank/key".into(),
+                data: key.clone(),
+                height,
+                prove: true,
+            },
+        )
+        .map_err(|_| "poisoned app lock")?;
         verify_bank_balance_response(&key, height, app_hash, response)
     }
 }
@@ -1796,8 +1796,9 @@ impl Application for AbciApp {
         if let Some(resp) = node_services::abci_query(self, &req) {
             return Some(response::Value::Query(resp));
         }
-        match self.inner.lock() {
-            Ok(mut app) => app.query_response(&req).map(response::Value::Query),
+        // The lock is held only to prepare the query (see `query`).
+        match query::query_response(&self.inner, &req) {
+            Ok(response) => response.map(response::Value::Query),
             Err(_) => Some(response::Value::Exception(ResponseException {
                 error: "poisoned".into(),
             })),
@@ -1811,6 +1812,15 @@ impl Application for AbciApp {
             && let Some(resp) = node_services::abci_query(self, r)
         {
             return response::Value::Query(resp);
+        }
+        // Any other query holds the lock only while it is prepared.
+        if let request::Value::Query(r) = &request {
+            return match query::query(&self.inner, r) {
+                Ok(response) => response::Value::Query(response),
+                Err(_) => response::Value::Exception(ResponseException {
+                    error: "poisoned".into(),
+                }),
+            };
         }
         let Ok(mut app) = self.inner.lock() else {
             return response::Value::Exception(ResponseException {

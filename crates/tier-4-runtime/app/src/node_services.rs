@@ -532,7 +532,9 @@ fn abci_query_service(
         height: req.height,
         prove: req.prove,
     };
-    let res = env.with_app(|app| {
+    // The lock is held only to prepare the query; its handler runs
+    // without it.
+    let prepared = env.with_app(|app| {
         // The v11.x wrapper restricts the SDK service. CometBFT still
         // queries the underlying custom routes when serving proofs.
         if proof_query && app.execution_version() >= crate::upgrades::V11_APP_VERSION {
@@ -544,8 +546,9 @@ fn abci_query_service(
                 ),
             ));
         }
-        Ok(app.query(&q))
+        Ok(app.prepare_query(&q))
     })??;
+    let res = crate::query::present(prepared.finish(&q.data));
     Ok(cmt::AbciQueryResponse {
         code: res.code,
         log: res.log,
