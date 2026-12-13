@@ -47,6 +47,13 @@ pub(crate) const GO_RETRY: Retry = Retry {
     reconnect_wait: Duration::from_secs(3),
 };
 
+/// One try per request, and no wait for a disconnected signer.
+pub(crate) const NO_RETRY: Retry = Retry {
+    attempts: 1,
+    pause: Duration::ZERO,
+    reconnect_wait: Duration::ZERO,
+};
+
 /// Raw-bytes requests ([`RemoteRawBytesSigner`]) queued or in flight at
 /// once; callers beyond it fail at once with a "busy" error.
 pub const RAW_QUEUE_CAP: usize = 2;
@@ -324,6 +331,19 @@ impl RemotePv {
         signers: Vec<[u8; 32]>,
     ) -> Result<Self> {
         Self::listen_with(address, chain_id, node_key, signers, GO_RETRY)
+    }
+
+    /// [`Self::listen`] without celestia-core's retries: one try per
+    /// request and no wait for a disconnected signer. For tests and fuzz
+    /// targets, where [`GO_RETRY`] turns every closed connection into
+    /// seconds of waiting; a node uses [`Self::listen`].
+    #[doc(hidden)]
+    pub fn listen_without_retries(
+        address: &str,
+        chain_id: &str,
+        node_key: NodeKey,
+    ) -> Result<Self> {
+        Self::listen_with(address, chain_id, node_key, Vec::new(), NO_RETRY)
     }
 
     pub(crate) fn listen_with(
