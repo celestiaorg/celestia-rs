@@ -1,6 +1,16 @@
 //! ABCI `Query` (`baseapp.BaseApp.Query`): gRPC routes over committed
 //! heights, `/store/<name>/{key,subspace}` with ICS-23 proofs, `/app/...`,
 //! `/p2p/...` and `/custom/...`, with Go's height semantics and errors.
+//!
+//! A query has two phases. The first runs under the app lock and is short:
+//! it routes the request, checks the height and takes a read-only view of
+//! the committed version together with a pin that keeps pruning away from
+//! it ([`App::prepare_query`], [`App::prepare_grpc_query`]). The second
+//! runs the handler on that view without the lock, so a long query never
+//! delays block execution or CheckTx (Go serves queries concurrently on
+//! versioned cache multistores as well). Only handlers that need the app
+//! itself stay under the lock: `Simulate` (it branches the check state,
+//! which has no committed version) and the node service's `Config`.
 
 use celestia_proto::celestia_core_proto::abci::{RequestQuery, ResponseQuery};
 use celestia_proto::celestia_core_proto::tendermint::crypto::{ProofOp, ProofOps};
@@ -43,6 +53,25 @@ impl QueryState {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Called on this thread where a query starts its work (tests hold a
+    /// query there to observe the app lock).
+    static EXECUTION_HOOK: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Marks the point where a query starts the work that reads state.
+#[inline]
+fn at_execution() {
+    #[cfg(test)]
+    EXECUTION_HOOK.with(|hook| {
+        if let Some(f) = hook.borrow().as_ref() {
+            f();
+        }
+    });
+}
+
 /// Failure of a gRPC query (gRPC server path).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GrpcQueryError {
@@ -80,9 +109,308 @@ fn absent_at(app_version: u64, path: &str) -> bool {
 pub struct DetachedGrpcQuery {
     state: QueryState,
     version: u64,
-    handler: &'static grpc_query::Handler,
+    handler: DetachedHandler,
     /// Keeps the view's version from being pruned while it is read.
     _pin: multistore::VersionPin,
+}
+
+/// A handler that reads only its query context.
+#[derive(Clone, Copy)]
+enum DetachedHandler {
+    /// A module service of the gRPC query router.
+    Module(&'static grpc_query::Handler),
+    /// An app-level service that does not use the app.
+    State(crate::query_services::StateHandler),
+}
+
+impl DetachedHandler {
+    fn call(self, state: &mut QueryState, data: &[u8]) -> grpc_query::QResult<Vec<u8>> {
+        at_execution();
+        match self {
+            Self::Module(handler) => {
+                let mut ctx = state.context();
+                handler(&mut ctx, data)
+            }
+            Self::State(handler) => handler(state, data),
+        }
+    }
+}
+
+/// Where the handler of a gRPC route runs.
+enum GrpcRoute {
+    /// Under the app lock: the handler needs the app.
+    App(crate::query_services::AppHandler),
+    /// On a detached view.
+    Detached(DetachedHandler),
+}
+
+/// The handler of `path` at `app_version`, with the errors of Go's gRPC
+/// query router.
+fn grpc_route(app_version: u64, path: &str) -> Result<GrpcRoute, GrpcQueryError> {
+    use crate::query_services::AppRoute;
+    if absent_at(app_version, path) {
+        let svc = path
+            .trim_start_matches('/')
+            .split('/')
+            .next()
+            .unwrap_or_default();
+        return Err(GrpcQueryError::UnknownService(svc.to_owned()));
+    }
+    match crate::query_services::route(path) {
+        Some(AppRoute::App(handler)) => Ok(GrpcRoute::App(handler)),
+        Some(AppRoute::State(handler)) => Ok(GrpcRoute::Detached(DetachedHandler::State(handler))),
+        None => grpc_query::router()
+            .route(path)
+            .map(|handler| GrpcRoute::Detached(DetachedHandler::Module(handler)))
+            .ok_or_else(|| GrpcQueryError::Unimplemented(path.to_owned())),
+    }
+}
+
+/// A gRPC query after its phase under the app lock
+/// ([`App::prepare_grpc_query`]).
+#[derive(Debug)]
+pub enum PreparedGrpcQuery {
+    /// Answered under the lock.
+    Ready(Result<(Vec<u8>, i64), GrpcQueryError>),
+    /// The handler still has to run; it does not need the lock.
+    Detached(Box<DetachedGrpcQuery>),
+}
+
+impl PreparedGrpcQuery {
+    /// The response; runs the handler of a detached query on `data`.
+    pub fn finish(self, data: &[u8]) -> Result<(Vec<u8>, i64), GrpcQueryError> {
+        match self {
+            Self::Ready(result) => result,
+            Self::Detached(query) => query.run(data),
+        }
+    }
+}
+
+/// An ABCI `Query` after its phase under the app lock
+/// ([`App::prepare_query`]).
+#[derive(Debug)]
+pub enum PreparedQuery {
+    /// Answered under the lock (`None` is Go's nil response).
+    Ready(Option<ResponseQuery>),
+    /// The handler still has to run; it does not need the lock.
+    Detached(Box<DetachedQuery>),
+}
+
+impl PreparedQuery {
+    /// The response; runs the handler of a detached query on `data` (the
+    /// request's data).
+    #[must_use]
+    pub fn finish(self, data: &[u8]) -> Option<ResponseQuery> {
+        match self {
+            Self::Ready(response) => response,
+            Self::Detached(query) => Some(query.run(data)),
+        }
+    }
+}
+
+/// An ABCI `Query` prepared under the app lock by [`App::prepare_query`],
+/// run later without it.
+pub struct DetachedQuery {
+    version: u64,
+    /// The height of the response.
+    height: i64,
+    work: Work,
+    /// Keeps the version the query reads from being pruned meanwhile.
+    _pin: Option<multistore::VersionPin>,
+}
+
+/// What a detached ABCI query runs.
+enum Work {
+    /// A gRPC route (`handleQueryGRPC`).
+    Grpc {
+        state: Box<QueryState>,
+        handler: DetachedHandler,
+    },
+    /// `/store/<name>/{key,subspace}`.
+    Store(StoreQuery),
+    /// `/custom/<route>/<args...>`.
+    Custom { route: String, args: Vec<String> },
+}
+
+impl std::fmt::Debug for DetachedQuery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DetachedQuery")
+            .field("height", &self.height)
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DetachedQuery {
+    /// Runs the query on `data` (the request's data); sets the thread's
+    /// app version (the keepers read it) first.
+    #[must_use]
+    pub fn run(self, data: &[u8]) -> ResponseQuery {
+        sdk::version::set_app_version(self.version);
+        let height = self.height;
+        match self.work {
+            Work::Grpc { mut state, handler } => match handler.call(&mut state, data) {
+                Ok(value) => ResponseQuery {
+                    height,
+                    value,
+                    ..ResponseQuery::default()
+                },
+                // A recovered panic is reported by `BaseApp.Query`'s
+                // deferred handler, without a height.
+                Err(e) if e.is_panic() => query_result(&e.to_sdk()),
+                Err(e) => ResponseQuery {
+                    height,
+                    ..query_result(&e.to_sdk())
+                },
+            },
+            Work::Store(query) => {
+                at_execution();
+                match query.run(data) {
+                    Ok(mut resp) => {
+                        resp.height = height;
+                        resp
+                    }
+                    Err(e) => query_result(&e),
+                }
+            }
+            Work::Custom { route, args } => {
+                at_execution();
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                match crate::query_services::custom(self.version, &route, &args, data) {
+                    Ok(value) => ResponseQuery {
+                        height,
+                        value,
+                        ..ResponseQuery::default()
+                    },
+                    Err(e) => ResponseQuery {
+                        height,
+                        ..query_result(&e)
+                    },
+                }
+            }
+        }
+    }
+}
+
+/// `rootmulti.Store.Query` on one IAVL store, with the tree views it reads
+/// taken under the app lock.
+struct StoreQuery {
+    store_name: String,
+    subpath: String,
+    height: i64,
+    prove: bool,
+    /// The store's tree (`GetStoreByName`).
+    tree: Result<StoreTree, SdkError>,
+}
+
+/// The committed data a store query reads.
+enum StoreTree {
+    /// `/key`.
+    Key {
+        /// The tree at the query height; `None` when the store has no
+        /// such version.
+        view: Option<Result<iavl::ImmutableTree, SdkError>>,
+        /// The commit info of the query height (for the store proof).
+        info: Option<Result<multistore::CommitInfo, SdkError>>,
+    },
+    /// `/subspace`: the store's latest version.
+    Subspace(Result<iavl::ImmutableTree, SdkError>),
+    /// Any other subpath.
+    Other,
+}
+
+impl StoreQuery {
+    /// `rootmulti.Store.Query` after the store lookup.
+    fn run(&self, data: &[u8]) -> Result<ResponseQuery, SdkError> {
+        let res = self.iavl_query(data);
+        if !self.prove || self.subpath != "/key" {
+            return res;
+        }
+        // With a proof requested Go ignores the store's error and fails on
+        // the missing proof instead.
+        let mut res = res.unwrap_or_default();
+        let Some(ops) = res.proof_ops.as_mut().filter(|o| !o.ops.is_empty()) else {
+            return Err(store_errs::invalid_request(
+                "proof is unexpectedly empty; ensure height has not been pruned",
+            ));
+        };
+        let info = match &self.tree {
+            Ok(StoreTree::Key {
+                info: Some(info), ..
+            }) => info.as_ref().map_err(Clone::clone)?,
+            _ => return Err(store_errs::logic("no commit info")),
+        };
+        let op = info
+            .proof_op(&self.store_name)
+            .map_err(|e| store_errs::logic(e.to_string()))?;
+        ops.ops.push(ProofOp {
+            r#type: op.field_type,
+            key: op.key,
+            data: op.data,
+        });
+        Ok(res)
+    }
+
+    /// `iavl.Store.Query`.
+    fn iavl_query(&self, data: &[u8]) -> Result<ResponseQuery, SdkError> {
+        if data.is_empty() {
+            return Err(store_errs::tx_decode("query cannot be zero length"));
+        }
+        let logic = |e: &dyn std::fmt::Display| store_errs::logic(e.to_string());
+        let tree = self.tree.as_ref().map_err(Clone::clone)?;
+        let mut res = ResponseQuery {
+            height: self.height,
+            ..ResponseQuery::default()
+        };
+        match tree {
+            StoreTree::Key { view, .. } => {
+                res.key = data.to_vec();
+                let Some(view) = view else {
+                    res.log = "version does not exist".into();
+                    return Ok(res);
+                };
+                let view = view.as_ref().map_err(Clone::clone)?;
+                res.value = view.get(data).map_err(|e| logic(&e))?.unwrap_or_default();
+                if self.prove {
+                    let proof = view
+                        .get_with_proof(data)
+                        .map_err(|e| logic(&e))?
+                        .ok_or_else(|| store_errs::logic("no proof"))?;
+                    let ops = proof
+                        .ops()
+                        .iter()
+                        .map(|op| ProofOp {
+                            r#type: ics23_proofs::PROOF_OP_IAVL_COMMITMENT.into(),
+                            key: op.key().to_vec(),
+                            data: op.data().to_vec(),
+                        })
+                        .collect();
+                    res.proof_ops = Some(ProofOps { ops });
+                }
+            }
+            StoreTree::Subspace(committed) => {
+                res.key = data.to_vec();
+                let end = sdk::context::prefix_end(data);
+                let committed = committed.as_ref().map_err(Clone::clone)?;
+                let mut pairs = Vec::new();
+                for e in committed.iter(Some(data), end.as_deref()) {
+                    let e = e.map_err(|e| logic(&e))?;
+                    let mut pair = Vec::new();
+                    encode_bytes_field(&mut pair, 1, &e.key);
+                    encode_bytes_field(&mut pair, 2, &e.value);
+                    encode_bytes_field(&mut pairs, 1, &pair);
+                }
+                res.value = pairs;
+            }
+            StoreTree::Other => {
+                return Err(store_errs::unknown_request(format!(
+                    "unexpected query path: {}",
+                    self.subpath
+                )));
+            }
+        }
+        Ok(res)
+    }
 }
 
 impl std::fmt::Debug for DetachedGrpcQuery {
@@ -106,8 +434,8 @@ impl DetachedGrpcQuery {
     pub fn run(mut self, data: &[u8]) -> Result<(Vec<u8>, i64), GrpcQueryError> {
         sdk::version::set_app_version(self.version);
         let h = self.state.header.height;
-        let mut ctx = self.state.context();
-        (self.handler)(&mut ctx, data)
+        self.handler
+            .call(&mut self.state, data)
             .map(|v| (v, h))
             .map_err(|error| GrpcQueryError::handler_at_height(error, h))
     }
@@ -218,171 +546,215 @@ impl App {
 
     /// Runs the gRPC query `path` at `height` (0 = latest) and returns the
     /// response bytes and the height used (the gRPC server path, which
-    /// never proves).
+    /// never proves). Callers that share the app behind a lock use
+    /// [`Self::prepare_grpc_query`] and finish without the lock.
     pub fn grpc_query(
         &mut self,
         path: &str,
         data: &[u8],
         height: i64,
     ) -> Result<(Vec<u8>, i64), GrpcQueryError> {
-        let version = self.execution_version();
-        sdk::version::set_app_version(version);
-        if absent_at(version, path) {
-            let svc = path
-                .trim_start_matches('/')
-                .split('/')
-                .next()
-                .unwrap_or_default();
-            return Err(GrpcQueryError::UnknownService(svc.to_owned()));
-        }
-        if let Some(handler) = crate::query_services::route(path) {
-            let mut state = self
-                .create_query_context(height, false)
-                .map_err(GrpcQueryError::Context)?;
-            let h = state.header.height;
-            return handler(self, &mut state, data)
-                .map(|v| (v, h))
-                .map_err(|error| GrpcQueryError::handler_at_height(error, h));
-        }
-        let Some(handler) = grpc_query::router().route(path) else {
-            return Err(GrpcQueryError::Unimplemented(path.to_owned()));
-        };
-        let mut state = self
-            .create_query_context(height, false)
-            .map_err(GrpcQueryError::Context)?;
-        let h = state.header.height;
-        let mut ctx = state.context();
-        handler(&mut ctx, data)
-            .map(|v| (v, h))
-            .map_err(|error| GrpcQueryError::handler_at_height(error, h))
+        self.prepare_grpc_query(path, data, height).finish(data)
     }
 
-    /// Prepares the module gRPC query `path` at the latest height so it can
-    /// run without the app lock: the app-version check, the query context
-    /// and a pin on its version are taken here (under the lock), and
-    /// [`DetachedGrpcQuery::run`] executes the handler later on a detached
-    /// read-only view, so a long handler never delays block execution.
-    /// Errors and results are those of [`Self::grpc_query`]. Only handlers
-    /// of the module router are detachable; the ones that need the app
-    /// itself (`cosmos.tx.v1beta1.Service`, node services) report
-    /// [`GrpcQueryError::Unimplemented`].
-    pub fn detached_grpc_query(&self, path: &str) -> Result<DetachedGrpcQuery, GrpcQueryError> {
+    /// The part of [`Self::grpc_query`] that needs the app: the route, the
+    /// query context and a pin on its version. A handler that needs the
+    /// app itself runs here; any other is returned to run on its detached
+    /// view ([`PreparedGrpcQuery::finish`]).
+    pub fn prepare_grpc_query(
+        &mut self,
+        path: &str,
+        data: &[u8],
+        height: i64,
+    ) -> PreparedGrpcQuery {
         let version = self.execution_version();
-        if absent_at(version, path) {
-            let svc = path
-                .trim_start_matches('/')
-                .split('/')
-                .next()
-                .unwrap_or_default();
-            return Err(GrpcQueryError::UnknownService(svc.to_owned()));
+        sdk::version::set_app_version(version);
+        let route = match grpc_route(version, path) {
+            Ok(route) => route,
+            Err(e) => return PreparedGrpcQuery::Ready(Err(e)),
+        };
+        let mut state = match self.create_query_context(height, false) {
+            Ok(state) => state,
+            Err(e) => return PreparedGrpcQuery::Ready(Err(GrpcQueryError::Context(e))),
+        };
+        match route {
+            GrpcRoute::App(handler) => {
+                let h = state.header.height;
+                at_execution();
+                PreparedGrpcQuery::Ready(
+                    handler(self, &mut state, data)
+                        .map(|v| (v, h))
+                        .map_err(|error| GrpcQueryError::handler_at_height(error, h)),
+                )
+            }
+            GrpcRoute::Detached(handler) => {
+                PreparedGrpcQuery::Detached(Box::new(self.detach_grpc(state, version, handler)))
+            }
         }
-        let handler = match crate::query_services::route(path) {
-            Some(_) => None,
-            None => grpc_query::router().route(path),
-        }
-        .ok_or_else(|| GrpcQueryError::Unimplemented(path.to_owned()))?;
-        let state = self
-            .create_query_context(0, false)
-            .map_err(GrpcQueryError::Context)?;
+    }
+
+    fn detach_grpc(
+        &self,
+        state: QueryState,
+        version: u64,
+        handler: DetachedHandler,
+    ) -> DetachedGrpcQuery {
         let pin = self.ms.root().pin_version(state.header.height);
-        Ok(DetachedGrpcQuery {
+        DetachedGrpcQuery {
             state,
             version,
             handler,
             _pin: pin,
-        })
+        }
+    }
+
+    /// Prepares the gRPC query `path` at the latest height so it can
+    /// run without the app lock: the app-version check, the query context
+    /// and a pin on its version are taken here (under the lock), and
+    /// [`DetachedGrpcQuery::run`] executes the handler later on a detached
+    /// read-only view, so a long handler never delays block execution.
+    /// Errors and results are those of [`Self::grpc_query`]. The handlers
+    /// that need the app itself (`Simulate`, the node service's `Config`)
+    /// are not detachable and report [`GrpcQueryError::Unimplemented`].
+    pub fn detached_grpc_query(&self, path: &str) -> Result<DetachedGrpcQuery, GrpcQueryError> {
+        let version = self.execution_version();
+        let GrpcRoute::Detached(handler) = grpc_route(version, path)? else {
+            return Err(GrpcQueryError::Unimplemented(path.to_owned()));
+        };
+        let state = self
+            .create_query_context(0, false)
+            .map_err(GrpcQueryError::Context)?;
+        Ok(self.detach_grpc(state, version, handler))
     }
 
     /// A concrete query response for in-process consumers. An absent Go Query
     /// response is an explicit error here; transport adapters must use
     /// [`Self::query_response`] to preserve the empty envelope.
     pub fn query(&mut self, req: &RequestQuery) -> ResponseQuery {
-        self.query_response(req)
-            .unwrap_or_else(|| query_result(&errs::unknown_request("empty ABCI Query response")))
+        present(self.query_response(req))
     }
 
     /// `Query`, including Go's nil response for an unknown P2P filter type.
     /// This is distinct from a present, successful default `ResponseQuery`.
+    /// Callers that share the app behind a lock use [`query_response`],
+    /// which runs the handler without the lock.
     pub fn query_response(&mut self, req: &RequestQuery) -> Option<ResponseQuery> {
-        let path = split_path(&req.path);
-        if path.first() == Some(&"p2p") {
-            return handle_query_p2p(&path);
-        }
-        Some(self.query_present(req))
+        self.prepare_query(req).finish(&req.data)
     }
 
-    fn query_present(&mut self, req: &RequestQuery) -> ResponseQuery {
+    /// The part of `Query` that needs the app: routing, the height checks,
+    /// and the read-only view of the committed version the handler reads
+    /// (with a pin that keeps it from being pruned). A handler that needs
+    /// the app itself (`Simulate`, the node service's `Config`) runs here;
+    /// any other is returned to run without the lock
+    /// ([`PreparedQuery::finish`]).
+    pub fn prepare_query(&mut self, req: &RequestQuery) -> PreparedQuery {
+        let path = split_path(&req.path);
+        if path.first() == Some(&"p2p") {
+            return PreparedQuery::Ready(handle_query_p2p(&path));
+        }
+        match self.prepare_query_present(&path, req) {
+            Ok(query) => PreparedQuery::Detached(Box::new(query)),
+            Err(response) => PreparedQuery::Ready(Some(*response)),
+        }
+    }
+
+    /// A detached query, or the response when the query ends under the
+    /// lock.
+    fn prepare_query_present(
+        &mut self,
+        path: &[&str],
+        req: &RequestQuery,
+    ) -> Result<DetachedQuery, Box<ResponseQuery>> {
+        let done = |response: ResponseQuery| Box::new(response);
         if let Some(e) = self.v046_unsupported("queries") {
-            return query_result(&e);
+            return Err(done(query_result(&e)));
         }
         let version = self.execution_version();
         sdk::version::set_app_version(version);
-        let mut req = req.clone();
-        if req.height == 0 {
-            req.height = self.last_height;
-        }
+        let height = if req.height == 0 {
+            self.last_height
+        } else {
+            req.height
+        };
         if req.path == QUERY_PATH_BROADCAST_TX {
-            return query_result(&errs::invalid_request("can't route a broadcast tx message"));
+            return Err(done(query_result(&errs::invalid_request(
+                "can't route a broadcast tx message",
+            ))));
         }
-        let absent_v9 = absent_at(version, &req.path);
-        let app_route = crate::query_services::route(&req.path);
-        if !absent_v9 && (app_route.is_some() || grpc_query::router().route(&req.path).is_some()) {
-            return self.handle_query_grpc(&req);
+        if let Ok(route) = grpc_route(version, &req.path) {
+            return self.prepare_query_grpc(route, req, height, version);
         }
-        let path: Vec<&str> = split_path(&req.path);
         if path.is_empty() {
-            return query_result(&errs::unknown_request("no query path provided"));
+            return Err(done(query_result(&errs::unknown_request(
+                "no query path provided",
+            ))));
         }
         match path[0] {
-            "app" => self.handle_query_app(&path, &req),
-            "store" => self.handle_query_store(&path, &req, version),
-            "custom" => self.handle_query_custom(&path, &req),
-            _ => query_result(&errs::unknown_request("unknown query path")),
+            "app" => Err(done(self.handle_query_app(path, req, height))),
+            "store" => self.prepare_query_store(path, req, height, version),
+            "custom" => self.prepare_query_custom(path, req, height, version),
+            _ => Err(done(query_result(&errs::unknown_request(
+                "unknown query path",
+            )))),
         }
     }
 
-    fn handle_query_grpc(&mut self, req: &RequestQuery) -> ResponseQuery {
-        let result = if let Some(handler) = crate::query_services::route(&req.path) {
-            match self.create_query_context(req.height, req.prove) {
-                Err(e) => return query_result(&e),
-                Ok(mut state) => handler(self, &mut state, &req.data),
+    /// `handleQueryGRPC`.
+    fn prepare_query_grpc(
+        &mut self,
+        route: GrpcRoute,
+        req: &RequestQuery,
+        height: i64,
+        version: u64,
+    ) -> Result<DetachedQuery, Box<ResponseQuery>> {
+        let mut state = self
+            .create_query_context(height, req.prove)
+            .map_err(|e| Box::new(query_result(&e)))?;
+        match route {
+            GrpcRoute::App(handler) => {
+                at_execution();
+                Err(Box::new(match handler(self, &mut state, &req.data) {
+                    Ok(value) => ResponseQuery {
+                        height,
+                        value,
+                        ..ResponseQuery::default()
+                    },
+                    // A recovered panic is reported by `BaseApp.Query`'s
+                    // deferred handler, without a height.
+                    Err(e) if e.is_panic() => query_result(&e.to_sdk()),
+                    Err(e) => ResponseQuery {
+                        height,
+                        ..query_result(&e.to_sdk())
+                    },
+                }))
             }
-        } else {
-            let Some(handler) = grpc_query::router().route(&req.path) else {
-                return query_result(&errs::unknown_request("unknown query path"));
-            };
-            match self.create_query_context(req.height, req.prove) {
-                Err(e) => return query_result(&e),
-                Ok(mut state) => {
-                    let mut ctx = state.context();
-                    handler(&mut ctx, &req.data)
-                }
-            }
-        };
-        match result {
-            Ok(value) => ResponseQuery {
-                height: req.height,
-                value,
-                ..ResponseQuery::default()
-            },
-            // A recovered panic is reported by `BaseApp.Query`'s deferred
-            // handler, without a height.
-            Err(e) if e.is_panic() => query_result(&e.to_sdk()),
-            Err(e) => ResponseQuery {
-                height: req.height,
-                ..query_result(&e.to_sdk())
-            },
+            GrpcRoute::Detached(handler) => Ok(DetachedQuery {
+                version,
+                height,
+                _pin: Some(self.ms.root().pin_version(state.header.height)),
+                work: Work::Grpc {
+                    state: Box::new(state),
+                    handler,
+                },
+            }),
         }
     }
 
-    fn handle_query_app(&mut self, path: &[&str], req: &RequestQuery) -> ResponseQuery {
+    fn handle_query_app(
+        &mut self,
+        path: &[&str],
+        req: &RequestQuery,
+        height: i64,
+    ) -> ResponseQuery {
         if path.len() >= 2 {
             match path[1] {
                 "simulate" => {
+                    at_execution();
                     return match crate::query_services::simulate_json(self, &req.data) {
                         Ok(value) => ResponseQuery {
                             codespace: "sdk".into(),
-                            height: req.height,
+                            height,
                             value,
                             ..ResponseQuery::default()
                         },
@@ -392,7 +764,7 @@ impl App {
                 "version" => {
                     return ResponseQuery {
                         codespace: "sdk".into(),
-                        height: req.height,
+                        height,
                         value: crate::COMPATIBILITY_VERSION.as_bytes().to_vec(),
                         ..ResponseQuery::default()
                     };
@@ -410,39 +782,34 @@ impl App {
         ))
     }
 
-    fn handle_query_store(
-        &mut self,
+    /// `/store/...`: the checks and the store lookup of
+    /// `rootmulti.Store.Query`; the tree is read without the lock.
+    fn prepare_query_store(
+        &self,
         path: &[&str],
         req: &RequestQuery,
+        height: i64,
         version: u64,
-    ) -> ResponseQuery {
+    ) -> Result<DetachedQuery, Box<ResponseQuery>> {
+        let fail = |e: &SdkError| Box::new(query_result(e));
         let sub = format!("/{}", path[1..].join("/"));
-        if req.height <= 1 && req.prove {
-            return query_result(&errs::invalid_request(
+        if height <= 1 && req.prove {
+            return Err(fail(&errs::invalid_request(
                 "cannot query with proof when height <= 1; please provide a valid height",
-            ));
+            )));
         }
         if sdk::version::is_v12(version)
             && !self.node.enable_subspace_queries
             && sub.ends_with("/subspace")
         {
-            return query_result(&errs::unknown_request(
+            return Err(fail(&errs::unknown_request(
                 "subspace queries are disabled; set enable-subspace-queries in app.toml",
-            ));
+            )));
         }
-        match self.store_query(&sub, req) {
-            Ok(mut resp) => {
-                resp.height = req.height;
-                resp
-            }
-            Err(e) => query_result(&e),
-        }
-    }
-
-    /// `rootmulti.Store.Query`.
-    fn store_query(&self, path: &str, req: &RequestQuery) -> Result<ResponseQuery, SdkError> {
-        let Some(rest) = path.strip_prefix('/') else {
-            return Err(store_errs::unknown_request(format!("invalid path: {path}")));
+        let Some(rest) = sub.strip_prefix('/') else {
+            return Err(fail(&store_errs::unknown_request(format!(
+                "invalid path: {sub}"
+            ))));
         };
         let (store_name, subpath) = match rest.split_once('/') {
             Some((s, sub)) => (s, format!("/{sub}")),
@@ -450,152 +817,101 @@ impl App {
         };
         match self.ms.kind(store_name) {
             Err(_) => {
-                return Err(store_errs::unknown_request(format!(
+                return Err(fail(&store_errs::unknown_request(format!(
                     "no such store: {store_name}"
-                )));
+                ))));
             }
             Ok(sdk::Kind::Transient) => {
-                return Err(store_errs::unknown_request(format!(
+                return Err(fail(&store_errs::unknown_request(format!(
                     "store {store_name} (type *transient.Store) doesn't support queries"
-                )));
+                ))));
             }
             Ok(sdk::Kind::Memory) => {
-                return Err(store_errs::unknown_request(format!(
+                return Err(fail(&store_errs::unknown_request(format!(
                     "store {store_name} (type *mem.Store) doesn't support queries"
-                )));
+                ))));
             }
             Ok(sdk::Kind::Iavl) => {}
         }
-        let res = self.iavl_query(store_name, &subpath, req);
-        if !req.prove || subpath != "/key" {
-            return res;
-        }
-        // With a proof requested Go ignores the store's error and fails on
-        // the missing proof instead.
-        let mut res = res.unwrap_or_default();
-        let Some(ops) = res.proof_ops.as_mut().filter(|o| !o.ops.is_empty()) else {
-            return Err(store_errs::invalid_request(
-                "proof is unexpectedly empty; ensure height has not been pruned",
-            ));
-        };
-        let info = self
-            .ms
-            .root()
-            .get_commit_info(res.height)
-            .map_err(|e| store_errs::logic(e.to_string()))?;
-        let op = info
-            .proof_op(store_name)
-            .map_err(|e| store_errs::logic(e.to_string()))?;
-        ops.ops.push(ProofOp {
-            r#type: op.field_type,
-            key: op.key,
-            data: op.data,
-        });
-        Ok(res)
-    }
-
-    /// `iavl.Store.Query`.
-    fn iavl_query(
-        &self,
-        store_name: &str,
-        subpath: &str,
-        req: &RequestQuery,
-    ) -> Result<ResponseQuery, SdkError> {
-        if req.data.is_empty() {
-            return Err(store_errs::tx_decode("query cannot be zero length"));
-        }
         let logic = |e: &dyn std::fmt::Display| store_errs::logic(e.to_string());
-        let store = self
-            .ms
-            .root()
+        let root = self.ms.root();
+        let mut pinned = None;
+        let tree = root
             .get_store(store_name)
-            .map_err(|e| logic(&e))?;
-        let tree = store.tree();
-        let height = req.height;
-        let mut res = ResponseQuery {
+            .map_err(|e| logic(&e))
+            .map(|store| {
+                let tree = store.tree();
+                match subpath.as_str() {
+                    "/key" => {
+                        let exists = tree.version_exists(height);
+                        pinned = exists.then_some(height);
+                        StoreTree::Key {
+                            view: exists.then(|| tree.get_immutable(height).map_err(|e| logic(&e))),
+                            info: (exists && req.prove)
+                                .then(|| root.get_commit_info(height).map_err(|e| logic(&e))),
+                        }
+                    }
+                    "/subspace" => {
+                        pinned = Some(tree.version());
+                        StoreTree::Subspace(
+                            tree.get_immutable(tree.version()).map_err(|e| logic(&e)),
+                        )
+                    }
+                    _ => StoreTree::Other,
+                }
+            });
+        Ok(DetachedQuery {
+            version,
             height,
-            ..ResponseQuery::default()
-        };
-        match subpath {
-            "/key" => {
-                res.key.clone_from(&req.data);
-                if !tree.version_exists(height) {
-                    res.log = "version does not exist".into();
-                    return Ok(res);
-                }
-                let view = tree.get_immutable(height).map_err(|e| logic(&e))?;
-                res.value = view
-                    .get(&req.data)
-                    .map_err(|e| logic(&e))?
-                    .unwrap_or_default();
-                if req.prove {
-                    let proof = view
-                        .get_with_proof(&req.data)
-                        .map_err(|e| logic(&e))?
-                        .ok_or_else(|| store_errs::logic("no proof"))?;
-                    let ops = proof
-                        .ops()
-                        .iter()
-                        .map(|op| ProofOp {
-                            r#type: ics23_proofs::PROOF_OP_IAVL_COMMITMENT.into(),
-                            key: op.key().to_vec(),
-                            data: op.data().to_vec(),
-                        })
-                        .collect();
-                    res.proof_ops = Some(ProofOps { ops });
-                }
-            }
-            "/subspace" => {
-                res.key.clone_from(&req.data);
-                let end = sdk::context::prefix_end(&req.data);
-                let committed = tree.get_immutable(tree.version()).map_err(|e| logic(&e))?;
-                let mut pairs = Vec::new();
-                for e in committed.iter(Some(&req.data), end.as_deref()) {
-                    let e = e.map_err(|e| logic(&e))?;
-                    let mut pair = Vec::new();
-                    encode_bytes_field(&mut pair, 1, &e.key);
-                    encode_bytes_field(&mut pair, 2, &e.value);
-                    encode_bytes_field(&mut pairs, 1, &pair);
-                }
-                res.value = pairs;
-            }
-            other => {
-                return Err(store_errs::unknown_request(format!(
-                    "unexpected query path: {other}"
-                )));
-            }
-        }
-        Ok(res)
+            _pin: pinned.map(|v| root.pin_version(v)),
+            work: Work::Store(StoreQuery {
+                store_name: store_name.to_owned(),
+                subpath,
+                height,
+                prove: req.prove,
+                tree,
+            }),
+        })
     }
 
-    fn handle_query_custom(&mut self, path: &[&str], req: &RequestQuery) -> ResponseQuery {
+    /// `/custom/...`: the route and height checks; the proof is computed
+    /// from the request's data alone, without the lock.
+    fn prepare_query_custom(
+        &self,
+        path: &[&str],
+        req: &RequestQuery,
+        height: i64,
+        version: u64,
+    ) -> Result<DetachedQuery, Box<ResponseQuery>> {
+        let fail = |e: &SdkError| Box::new(query_result(e));
         if path.len() < 2 || path[1].is_empty() {
-            return query_result(&errs::unknown_request(
+            return Err(fail(&errs::unknown_request(
                 "no route for custom query specified",
-            ));
-        }
-        if !crate::query_services::has_custom_route(path[1]) {
-            return query_result(&errs::unknown_request(format!(
-                "no custom querier found for route {}",
-                path[1]
             )));
         }
-        let mut state = match self.create_query_context(req.height, req.prove) {
-            Ok(s) => s,
-            Err(e) => return query_result(&e),
-        };
-        match crate::query_services::custom(self, &mut state, path[1], &path[2..], req) {
-            Ok(value) => ResponseQuery {
-                height: req.height,
-                value,
-                ..ResponseQuery::default()
-            },
-            Err(e) => ResponseQuery {
-                height: req.height,
-                ..query_result(&e)
-            },
+        if !crate::query_services::has_custom_route(path[1]) {
+            return Err(fail(&errs::unknown_request(format!(
+                "no custom querier found for route {}",
+                path[1]
+            ))));
         }
+        self.create_query_context(height, req.prove)
+            .map_err(|e| fail(&e))?;
+        Ok(DetachedQuery {
+            version,
+            height,
+            _pin: None,
+            work: Work::Custom {
+                route: path[1].to_owned(),
+                args: path[2..].iter().map(|&a| a.to_owned()).collect(),
+            },
+        })
     }
+}
+
+/// An absent Go Query response as an explicit error.
+pub(crate) fn present(response: Option<ResponseQuery>) -> ResponseQuery {
+    response.unwrap_or_else(|| query_result(&errs::unknown_request("empty ABCI Query response")))
 }
 
 fn handle_query_p2p(path: &[&str]) -> Option<ResponseQuery> {
@@ -658,6 +974,30 @@ fn encode_bytes_field(out: &mut Vec<u8>, field: u32, bytes: &[u8]) {
     out.extend_from_slice(bytes);
 }
 
+/// The app lock was poisoned by a panic on another thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppLockPoisoned;
+
+/// ABCI `Query` on a shared app, including Go's nil response
+/// ([`App::query_response`]): the lock is held only to prepare the query;
+/// the handler runs without it.
+pub fn query_response(
+    app: &std::sync::Mutex<App>,
+    req: &RequestQuery,
+) -> Result<Option<ResponseQuery>, AppLockPoisoned> {
+    let prepared = app.lock().map_err(|_| AppLockPoisoned)?.prepare_query(req);
+    Ok(prepared.finish(&req.data))
+}
+
+/// ABCI `Query` on a shared app with a concrete response ([`App::query`]);
+/// locks like [`query_response`].
+pub fn query(
+    app: &std::sync::Mutex<App>,
+    req: &RequestQuery,
+) -> Result<ResponseQuery, AppLockPoisoned> {
+    query_response(app, req).map(present)
+}
+
 impl AbciApp {
     /// Runs `f` on the app under the ABCI lock (the gRPC and REST servers
     /// share the app with the ABCI connections). `None` if the lock is
@@ -667,7 +1007,8 @@ impl AbciApp {
     }
 
     /// A gRPC query (the gRPC server path): celestia-core-backed services
-    /// outside the lock, every other service under it.
+    /// outside the lock; every other service takes it to prepare the query
+    /// and runs its handler without it (see [`App::prepare_grpc_query`]).
     pub fn grpc_query(
         &self,
         path: &str,
@@ -686,13 +1027,13 @@ impl AbciApp {
         if let Some(r) = crate::node_services::grpc_query(self, path, data, height) {
             return r;
         }
-        self.with_app(|a| a.grpc_query(path, data, height))
-            .unwrap_or_else(|| {
-                Err(GrpcQueryError::Handler(grpc_query::QueryError::Status(
-                    grpc_query::Code::Internal,
-                    "app lock poisoned".into(),
-                )))
-            })
+        match self.with_app(|a| a.prepare_grpc_query(path, data, height)) {
+            Some(prepared) => prepared.finish(data),
+            None => Err(GrpcQueryError::Handler(grpc_query::QueryError::Status(
+                grpc_query::Code::Internal,
+                "app lock poisoned".into(),
+            ))),
+        }
     }
 }
 
@@ -777,6 +1118,134 @@ mod tests {
         }
     }
 
+    /// Holds a query where it starts its work and reports whether the app
+    /// lock is free there; a block is committed meanwhile when it is.
+    fn lock_free_during<R: Send + 'static>(
+        app: &std::sync::Arc<AbciApp>,
+        run: impl FnOnce(&AbciApp) -> R + Send + 'static,
+    ) -> (bool, R) {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+        let (entered_tx, entered_rx) = channel::<()>();
+        let (release_tx, release_rx) = channel::<()>();
+        let worker = {
+            let app = std::sync::Arc::clone(app);
+            std::thread::spawn(move || {
+                EXECUTION_HOOK.with(|hook| {
+                    *hook.borrow_mut() = Some(Box::new(move || {
+                        entered_tx.send(()).expect("test is waiting");
+                        let _ = release_rx.recv_timeout(Duration::from_secs(60));
+                    }));
+                });
+                run(&app)
+            })
+        };
+        entered_rx
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the query reaches its handler");
+        let shared = app.shared();
+        let free = match shared.try_lock() {
+            Ok(mut a) => {
+                // Block execution proceeds while the query is held.
+                commit_key(&mut a, b"later");
+                true
+            }
+            Err(_) => false,
+        };
+        release_tx.send(()).expect("query is held");
+        (free, worker.join().expect("query thread"))
+    }
+
+    fn commit_key(app: &mut App, key: &[u8]) {
+        app.ms
+            .set("bank", key.to_vec(), b"value".to_vec())
+            .expect("set key");
+        app.ms.flush().expect("flush");
+        app.last_height = app.ms.commit().expect("commit").version;
+    }
+
+    fn abci(app: &AbciApp, req: RequestQuery) -> ResponseQuery {
+        use abci_server::Application as _;
+        use celestia_proto::celestia_core_proto::abci::{request, response};
+        match app.handle(request::Value::Query(req)) {
+            response::Value::Query(r) => r,
+            other => panic!("unexpected response {other:?}"),
+        }
+    }
+
+    /// Read queries run their handler on a detached view: the app lock is
+    /// free while they execute, blocks commit meanwhile, and the answer is
+    /// the one of the height the query started at (also when that height
+    /// is pruned for everything else).
+    #[test]
+    fn queries_execute_without_the_app_lock() {
+        let mut app = App::new();
+        app.execution_version = Some(11);
+        app.set_pruning(multistore::PruningOptions::latest_only());
+        commit_key(&mut app, b"prefix1");
+        commit_key(&mut app, b"prefix2");
+        let app = std::sync::Arc::new(AbciApp::new(app));
+        let bank = "/cosmos.bank.v1beta1.Query/Params";
+        let query = |path: &str, data: &[u8], prove: bool| RequestQuery {
+            path: path.into(),
+            data: data.to_vec(),
+            height: 0,
+            prove,
+        };
+        let requests = [
+            query(bank, &[], false),
+            query("/store/bank/key", b"prefix1", true),
+            query("/store/bank/key", b"prefix1", false),
+            query("/store/bank/subspace", b"prefix", false),
+            query("/custom/txInclusionProof/0", b"not a block", false),
+            query("/cosmos.tx.v1beta1.Service/TxEncode", &[], false),
+            query("/cosmos.base.node.v1beta1.Service/Status", &[], false),
+        ];
+        for req in requests {
+            let path = req.path.clone();
+            let expected = abci(&app, req.clone());
+            let (free, held) = lock_free_during(&app, move |app| abci(app, req));
+            assert!(free, "ABCI query {path} ran under the app lock");
+            assert_eq!(held, expected, "{path}");
+            assert_ne!(
+                expected.height,
+                app.with_app(|a| a.last_block_height()).expect("lock"),
+                "a block was committed while {path} was held"
+            );
+        }
+        // The gRPC server path (app gRPC and REST).
+        for path in [bank, "/cosmos.tx.v1beta1.Service/TxEncode"] {
+            let expected = app.grpc_query(path, &[], 0).map_err(|e| e.grpc_status());
+            let (free, held) = lock_free_during(&app, move |app| {
+                app.grpc_query(path, &[], 0).map_err(|e| e.grpc_status())
+            });
+            assert!(free, "gRPC query {path} ran under the app lock");
+            assert_eq!(held, expected, "{path}");
+        }
+        // The shared-lock entry point of the node's RPC server.
+        let req = query(bank, &[], false);
+        let expected = abci(&app, req.clone());
+        let (free, held) = lock_free_during(&app, move |app| {
+            query_response(&app.shared(), &req).expect("lock")
+        });
+        assert!(free, "RPC abci_query ran under the app lock");
+        assert_eq!(held, Some(expected));
+    }
+
+    /// Simulate reads and branches the check state, which only exists on
+    /// the app: it keeps the lock.
+    #[test]
+    fn simulate_keeps_the_app_lock() {
+        let mut app = App::new();
+        app.execution_version = Some(11);
+        commit_key(&mut app, b"prefix1");
+        let app = std::sync::Arc::new(AbciApp::new(app));
+        let path = "/cosmos.tx.v1beta1.Service/Simulate";
+        let data = [0x12, 0x01, 0x00];
+        let (free, _) = lock_free_during(&app, move |app| app.grpc_query(path, &data, 0));
+        assert!(!free);
+    }
+
     #[test]
     fn detached_grpc_query_matches_the_locked_path() {
         let mut app = App::new();
@@ -810,7 +1279,7 @@ mod tests {
         // Handlers that need the app itself are not detachable.
         app.execution_version = Some(11);
         assert!(matches!(
-            app.detached_grpc_query("/cosmos.base.node.v1beta1.Service/Status"),
+            app.detached_grpc_query("/cosmos.tx.v1beta1.Service/Simulate"),
             Err(GrpcQueryError::Unimplemented(_))
         ));
     }

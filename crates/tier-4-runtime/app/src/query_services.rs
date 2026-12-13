@@ -3,7 +3,6 @@
 //! service, celestia's gas estimation, and the `/custom` proof routes.
 //! Registered on the same `GRPCQueryRouter` as the module services in Go.
 
-use celestia_proto::celestia_core_proto::abci::RequestQuery;
 use celestia_proto::cosmos::base::abci::v1beta1::{GasInfo, Result as SdkResult};
 use celestia_proto::cosmos::base::node::v1beta1::{
     ConfigRequest, ConfigResponse, StatusRequest, StatusResponse,
@@ -21,29 +20,55 @@ use sdk::{Context, ExecMode, SdkError};
 use crate::query::QueryState;
 use crate::{App, tx, txpipe};
 
-/// An app-level query handler.
+/// An app-level query handler that needs the app (it runs under the app
+/// lock).
 pub type AppHandler = fn(&mut App, &mut QueryState, &[u8]) -> QResult<Vec<u8>>;
 
+/// An app-level query handler that needs only its query context (it runs
+/// without the app lock).
+pub type StateHandler = fn(&mut QueryState, &[u8]) -> QResult<Vec<u8>>;
+
+/// The handler of an app-level route.
+#[derive(Debug, Clone, Copy)]
+pub enum AppRoute {
+    /// The handler uses the app.
+    App(AppHandler),
+    /// The handler uses only the query context.
+    State(StateHandler),
+}
+
 macro_rules! typed {
+    ($f:path, $req:ty) => {{
+        fn h(state: &mut QueryState, data: &[u8]) -> QResult<Vec<u8>> {
+            let req = <$req>::decode(data).map_err(|e| grpc_query::decode_error(&e))?;
+            Ok($f(state, req)?.encode_to_vec())
+        }
+        AppRoute::State(h)
+    }};
+}
+
+macro_rules! typed_app {
     ($f:path, $req:ty) => {{
         fn h(app: &mut App, state: &mut QueryState, data: &[u8]) -> QResult<Vec<u8>> {
             let req = <$req>::decode(data).map_err(|e| grpc_query::decode_error(&e))?;
             Ok($f(app, state, req)?.encode_to_vec())
         }
-        h as AppHandler
+        AppRoute::App(h)
     }};
 }
 
-/// The handler of an app-level route.
+/// The handler of an app-level route. `Simulate` runs on the check state
+/// and `Config` reads the node's settings, so both need the app; the
+/// codec services and `Status` do not.
 #[must_use]
-pub fn route(path: &str) -> Option<AppHandler> {
+pub fn route(path: &str) -> Option<AppRoute> {
     Some(match path {
-        "/cosmos.tx.v1beta1.Service/Simulate" => typed!(simulate_grpc, SimulateRequest),
+        "/cosmos.tx.v1beta1.Service/Simulate" => typed_app!(simulate_grpc, SimulateRequest),
         "/cosmos.tx.v1beta1.Service/TxDecode" => typed!(tx_decode, TxDecodeRequest),
         "/cosmos.tx.v1beta1.Service/TxEncode" => typed!(tx_encode, TxEncodeRequest),
-        "/cosmos.tx.v1beta1.Service/TxDecodeAmino" => tx_decode_amino,
-        "/cosmos.tx.v1beta1.Service/TxEncodeAmino" => tx_encode_amino,
-        "/cosmos.base.node.v1beta1.Service/Config" => typed!(node_config, ConfigRequest),
+        "/cosmos.tx.v1beta1.Service/TxDecodeAmino" => AppRoute::State(tx_decode_amino),
+        "/cosmos.tx.v1beta1.Service/TxEncodeAmino" => AppRoute::State(tx_encode_amino),
+        "/cosmos.base.node.v1beta1.Service/Config" => typed_app!(node_config, ConfigRequest),
         "/cosmos.base.node.v1beta1.Service/Status" => typed!(node_status, StatusRequest),
         _ => return None,
     })
@@ -157,7 +182,7 @@ fn simulate_grpc(
     }
 }
 
-fn tx_decode(_: &mut App, _: &mut QueryState, req: TxDecodeRequest) -> QResult<TxDecodeResponse> {
+fn tx_decode(_: &mut QueryState, req: TxDecodeRequest) -> QResult<TxDecodeResponse> {
     let decode = if sdk::version::release(0).v9_registry() {
         txdecode::default_tx_decode_v9
     } else {
@@ -206,7 +231,7 @@ fn has_field_1(mut data: &[u8]) -> bool {
 }
 
 /// `TxDecodeAmino`: the legacy amino codec of `StdTx` (`legacy-amino`).
-fn tx_decode_amino(_: &mut App, _: &mut QueryState, data: &[u8]) -> QResult<Vec<u8>> {
+fn tx_decode_amino(_: &mut QueryState, data: &[u8]) -> QResult<Vec<u8>> {
     let req = TxDecodeAminoRequest::decode(data).map_err(|e| grpc_query::decode_error(&e))?;
     if req.amino_binary.is_empty() && !has_field_1(data) {
         return Err(QueryError::Status(
@@ -220,7 +245,7 @@ fn tx_decode_amino(_: &mut App, _: &mut QueryState, data: &[u8]) -> QResult<Vec<
 }
 
 /// `TxEncodeAmino`.
-fn tx_encode_amino(_: &mut App, _: &mut QueryState, data: &[u8]) -> QResult<Vec<u8>> {
+fn tx_encode_amino(_: &mut QueryState, data: &[u8]) -> QResult<Vec<u8>> {
     let req = TxEncodeAminoRequest::decode(data).map_err(|e| grpc_query::decode_error(&e))?;
     if req.amino_json.is_empty() {
         return Err(QueryError::Status(
@@ -234,7 +259,7 @@ fn tx_encode_amino(_: &mut App, _: &mut QueryState, data: &[u8]) -> QResult<Vec<
     Ok(TxEncodeAminoResponse { amino_binary: bz }.encode_to_vec())
 }
 
-fn tx_encode(_: &mut App, _: &mut QueryState, req: TxEncodeRequest) -> QResult<TxEncodeResponse> {
+fn tx_encode(_: &mut QueryState, req: TxEncodeRequest) -> QResult<TxEncodeResponse> {
     let Some(tx) = req.tx else {
         return Err(QueryError::Status(
             Code::InvalidArgument,
@@ -265,7 +290,7 @@ fn node_config(app: &mut App, _: &mut QueryState, _: ConfigRequest) -> QResult<C
     })
 }
 
-fn node_status(_: &mut App, state: &mut QueryState, _: StatusRequest) -> QResult<StatusResponse> {
+fn node_status(state: &mut QueryState, _: StatusRequest) -> QResult<StatusResponse> {
     let h = &state.header;
     Ok(StatusResponse {
         earliest_store_height: 0,
@@ -283,28 +308,20 @@ pub fn has_custom_route(route: &str) -> bool {
         || route == crate::inclusion_proof::SHARE_INCLUSION_QUERY_PATH
 }
 
-/// Runs a `/custom/<route>/<args...>` query.
+/// Runs a `/custom/<route>/<args...>` query on the request's `data` at
+/// `app_version`. The routes read no state.
 pub fn custom(
-    app: &mut App,
-    _state: &mut QueryState,
+    app_version: u64,
     route: &str,
     args: &[&str],
-    req: &RequestQuery,
+    data: &[u8],
 ) -> Result<Vec<u8>, SdkError> {
     match route {
         crate::inclusion_proof::TX_INCLUSION_QUERY_PATH => {
-            crate::inclusion_proof::query_tx_inclusion_proof(
-                args,
-                &req.data,
-                app.execution_version(),
-            )
+            crate::inclusion_proof::query_tx_inclusion_proof(args, data, app_version)
         }
         crate::inclusion_proof::SHARE_INCLUSION_QUERY_PATH => {
-            crate::inclusion_proof::query_share_inclusion_proof(
-                args,
-                &req.data,
-                app.execution_version(),
-            )
+            crate::inclusion_proof::query_share_inclusion_proof(args, data, app_version)
         }
         _ => Err(errs::unknown_request(format!(
             "no custom querier found for route {route}"

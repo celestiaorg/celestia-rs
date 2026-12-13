@@ -811,22 +811,16 @@ impl AppQuery for AppQueries {
             .map_err(|_| "app lock poisoned".to_owned())?
             .info())
     }
+    // Queries hold the app lock only while they are prepared; the handler
+    // runs on a detached view, so it never delays block execution.
     fn query(&self, req: abci::RequestQuery) -> Result<abci::ResponseQuery, String> {
-        Ok(self
-            .0
-            .lock()
-            .map_err(|_| "app lock poisoned".to_owned())?
-            .query(&req))
+        app::query::query(&self.0, &req).map_err(|_| "app lock poisoned".to_owned())
     }
     fn query_response(
         &self,
         req: abci::RequestQuery,
     ) -> Result<Option<abci::ResponseQuery>, String> {
-        Ok(self
-            .0
-            .lock()
-            .map_err(|_| "app lock poisoned".to_owned())?
-            .query_response(&req))
+        app::query::query_response(&self.0, &req).map_err(|_| "app lock poisoned".to_owned())
     }
     fn check_tx(&self, tx: &[u8]) -> Result<abci::ResponseCheckTx, String> {
         self.0

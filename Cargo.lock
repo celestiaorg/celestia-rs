@@ -172,6 +172,7 @@ dependencies = [
  "grpc-query",
  "hash",
  "hex",
+ "iavl",
  "ics23-proofs",
  "kvstore",
  "legacy-amino",
