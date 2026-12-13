@@ -507,12 +507,23 @@ async fn a_name_in_the_listen_address_is_resolved_once_in_the_handshake() {
         NetAddress::with_id(key(3).id(), "192.0.2.7".parse().unwrap(), 26656)
     );
     assert_eq!(*lookups.lock().unwrap(), ["node.example"]);
+    // The debug form names the connection, not the address the peer reports.
+    let shown = format!("{accepted:?}");
+    assert!(shown.contains("outbound: false"), "{shown}");
+    assert!(!shown.contains("192.0.2.7"), "{shown}");
     server.cleanup(accepted.remote_addr);
 
     let bad = Transport::new(key(4), named(4, "missing.example"), config());
     let (_, accepted) = connect_on(&on_server, &bad, &server, 2).await;
-    match reason(accepted) {
-        RejectReason::NodeInfoInvalid(e) => assert!(e.contains("error looking up host"), "{e}"),
-        other => panic!("expected an invalid NodeInfo, got {other:?}"),
-    }
+    let refused = accepted.unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .starts_with("node info invalid: error looking up host: missing.example"),
+        "{refused}"
+    );
+    assert!(matches!(
+        refused,
+        TransportError::Rejected(RejectReason::NodeInfoInvalid(_))
+    ));
 }

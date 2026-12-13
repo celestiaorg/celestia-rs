@@ -110,7 +110,13 @@ impl NodeInfo {
     /// lookup, so it is safe on text from a peer. The handshake does the
     /// lookup apart, with a time limit ([`crate::netaddress::Resolver`]).
     pub fn validate(&self) -> Result<(), String> {
-        self.unresolved_address().map_err(|e| e.to_string())?;
+        self.validate_address().map(drop)
+    }
+
+    /// [`Self::validate`], returning the self-reported address (not looked
+    /// up) of a valid NodeInfo.
+    pub fn validate_address(&self) -> Result<UnresolvedAddress, String> {
+        let address = self.unresolved_address().map_err(|e| e.to_string())?;
         if !self.version.is_empty()
             && (!is_ascii_text(&self.version) || ascii_trim_empty(&self.version))
         {
@@ -152,7 +158,7 @@ impl NodeInfo {
                 "info.Other.RPCAddress={rpc} must be valid ASCII text without tabs"
             ));
         }
-        Ok(())
+        Ok(address)
     }
 
     /// `CompatibleWith`: same block version and network, and at least one

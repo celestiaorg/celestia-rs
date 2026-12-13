@@ -291,13 +291,10 @@ impl Transport {
             .map_err(|e| auth(format!("handshake failed: {e}")))?;
         let theirs = NodeInfo::from_proto(&theirs);
         let invalid = |e: String| TransportError::Rejected(RejectReason::NodeInfoInvalid(e));
-        theirs.validate().map_err(invalid)?;
+        let reported = theirs.validate_address().map_err(invalid)?;
         // Go's `Validate` also looks up a host name in the listen address.
         // The peer chooses that name, so the lookup runs off the runtime
         // workers and has a time limit.
-        let reported = theirs
-            .unresolved_address()
-            .map_err(|e| invalid(e.to_string()))?;
         let resolve = self.config.resolver.resolve(&reported, dialed.is_some());
         let net_address = tokio::time::timeout(timeout, resolve)
             .await
