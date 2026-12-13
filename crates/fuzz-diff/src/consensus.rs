@@ -229,6 +229,18 @@ fn validate_want_parts_v9(w: &propagation::types::WantParts) -> Result<(), Strin
     Ok(())
 }
 
+/// The oracles for app versions 10 and 11 are built with celestia-core
+/// v0.42.8, which has no check for a negative height or round
+/// (v0.42.10 added it, and the node has it).
+fn validate_want_parts_v0_42_8(w: &propagation::types::WantParts) -> Result<(), String> {
+    propagation::types::WantParts {
+        height: w.height.max(0),
+        round: w.round.max(0),
+        ..w.clone()
+    }
+    .validate_basic()
+}
+
 /// The Rust side of op `op`.
 #[must_use]
 pub fn rust_out(op: &str, input: &[u8]) -> Out {
@@ -744,7 +756,7 @@ fn run(op: &str, m: &BTreeMap<u64, Vec<Vec<u8>>>, c: &mut Res) {
                     Msg::CompactBlock(v) => v.validate_basic(),
                     Msg::HaveParts(v) => v.validate_basic(),
                     Msg::WantParts(v) if app_v9 => validate_want_parts_v9(v),
-                    Msg::WantParts(v) => v.validate_basic(),
+                    Msg::WantParts(v) => validate_want_parts_v0_42_8(v),
                     Msg::RecoveryPart(v) => v.validate_basic(),
                 },
             );

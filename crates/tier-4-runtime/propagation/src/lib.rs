@@ -35,6 +35,7 @@ use std::sync::Arc;
 
 use ctypes::{Part, PartSet, PartSetHeader, Proposal, PubKey};
 
+pub mod budget;
 pub mod erasure;
 mod gf8;
 pub mod peer_state;

@@ -373,6 +373,9 @@ impl WantParts {
         if self.parts.is_nil() {
             return Err("WantParts: Parts cannot be nil".into());
         }
+        if self.height < 0 || self.round < 0 {
+            return Err("WantParts: Height and Round cannot be negative".into());
+        }
         let max_bits = ctypes::part_set::MAX_BLOCK_PARTS_COUNT as usize * PARITY_RATIO as usize;
         if self.parts.size() > max_bits {
             return Err(format!(
@@ -866,5 +869,24 @@ mod tests {
             "WantParts: nil parts"
         );
         assert!(WantParts::from_proto(&w(66, vec![1])).is_err());
+    }
+
+    /// v0.42.10: wants for a negative height or round are invalid.
+    #[test]
+    fn want_parts_reject_negative_height_and_round() {
+        let w = |height: i64, round: i32| WantParts {
+            parts: BitArray::new(8),
+            height,
+            round,
+            prove: true,
+            missing_parts_count: 1,
+        };
+        w(0, 0).validate_basic().unwrap();
+        for (height, round) in [(-1, 0), (1, -1), (1, -2), (i64::MIN, i32::MIN)] {
+            assert_eq!(
+                w(height, round).validate_basic().unwrap_err(),
+                "WantParts: Height and Round cannot be negative"
+            );
+        }
     }
 }
