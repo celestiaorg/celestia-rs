@@ -1189,6 +1189,46 @@ fn configured_node(seed: u8, change: impl FnOnce(&mut SwitchConfig)) -> (Switch,
     (sw, echo)
 }
 
+/// A peer that reports a host name as its listen address: the handshake
+/// resolves the name one time, and the switch and the PEX reactor use that
+/// address. They do no lookup of their own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_listen_address_of_a_peer_is_resolved_one_time() {
+    let lookups = Arc::new(AtomicUsize::new(0));
+    let counted = lookups.clone();
+    let (server, _) = configured_node(1, |cfg| {
+        cfg.transport.resolver = p2p::Resolver::with_lookup(move |host| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(host, "localhost");
+            Ok(vec!["127.0.0.1".parse().unwrap()])
+        });
+    });
+    let book = Arc::new(AddrBook::new(None, false));
+    server.set_addr_book(book.clone());
+    server
+        .add_reactor(PexReactor::new(book.clone(), PexConfig::default()))
+        .unwrap();
+    server.start().await.unwrap();
+
+    let (client, _) = configured_node(2, |cfg| {
+        cfg.external_address = Some("localhost:26656".into());
+    });
+    client.start().await.unwrap();
+    client
+        .dial_peer_with_address(&server.net_address().unwrap())
+        .await
+        .unwrap();
+    wait_for(|| !server.peers().is_empty()).await;
+
+    let reported = p2p::NetAddress::with_id(client.node_id(), [127, 0, 0, 1].into(), 26656);
+    let peer = server.peers().remove(0);
+    assert_eq!(peer.net_address(), &reported);
+    wait_for(|| book.has_address(&reported)).await;
+    assert_eq!(lookups.load(Ordering::SeqCst), 1);
+    client.stop();
+    server.stop();
+}
+
 fn id_of(seed: u8) -> String {
     NodeKey::from_seed(&[seed; 32]).id().to_string()
 }
