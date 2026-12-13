@@ -1173,11 +1173,12 @@ async fn parity_parts_that_do_not_encode_the_block_give_no_block_data() {
         )
         .await;
     }
-    // The node has half of the parts now and tries to decode.
+    // The node has half of the parts now and tries to decode. The decode
+    // fails, and the node drops the parity parts.
     wait_for(|| {
         p.reactor
             .cached_parts(HEIGHT, ROUND)
-            .is_some_and(|b| b.count() == PARTS as usize)
+            .is_some_and(|b| b.true_indices() == vec![0])
     })
     .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1194,6 +1195,224 @@ async fn parity_parts_that_do_not_encode_the_block_give_no_block_data() {
         }
     }
     let (_, held) = p.reactor.get_proposal(HEIGHT, ROUND).unwrap();
+    assert!(held.is_complete());
+    assert_eq!(held.header(), original.header());
+    p.stop();
+}
+
+/// A compact block of `block()` at `height` whose parity parts are those
+/// of another block of the same shape, and those parity parts.
+fn compact_block_with_wrong_parity(height: i64) -> (CompactBlock, PartSet) {
+    let len = (PARTS as usize - 1) * BLOCK_PART_SIZE_BYTES as usize + 1000;
+    let other = PartSet::from_data(&vec![0x5a; len], BLOCK_PART_SIZE_BYTES).unwrap();
+    let (wrong_parity, _) = propagation::erasure::encode(&other, BLOCK_PART_SIZE_BYTES).unwrap();
+    let cb = compact_block(|cb| {
+        cb.proposal.height = height;
+        cb.bp_hash = wrong_parity.hash().to_vec();
+        for i in 0..PARTS as usize {
+            cb.parts_hashes[PARTS as usize + i] = wrong_parity.get_part(i).unwrap().proof.leaf_hash;
+        }
+    });
+    (cb, wrong_parity)
+}
+
+fn wrong_parity_part(height: i64, parity: &PartSet, i: u32) -> Message {
+    Message::RecoveryPart(RecoveryPart {
+        height,
+        round: ROUND,
+        index: PARTS + i,
+        data: parity.get_part(i as usize).unwrap().bytes,
+        proof: None,
+    })
+}
+
+/// The `WantParts` the peer got since the last call.
+fn take_wants(p: &Pair) -> Vec<WantParts> {
+    p.take_received()
+        .into_iter()
+        .filter_map(|(_, m)| match m {
+            Message::WantParts(w) => Some(w),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Waits up to `tries` times 25 ms for a `WantParts` that `pick` accepts.
+async fn wait_for_want(
+    p: &Pair,
+    tries: usize,
+    pick: impl Fn(&WantParts) -> bool,
+) -> Option<WantParts> {
+    for _ in 0..tries {
+        if let Some(w) = take_wants(p).into_iter().find(|w| pick(w)) {
+            return Some(w);
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    None
+}
+
+/// When the parity parts of a compact block do not encode its block, the
+/// decode fails once the node holds enough of them. The node must then
+/// drop the parity parts, take no more of them, and get the block from
+/// its original parts: it asks for the originals a peer announces and
+/// completes the block when they arrive (celestia-core v0.42.11
+/// `FallBackToOriginals`, `TakesPart`). Before, the node kept the parity
+/// parts, counted the block as needing no more parts and asked nobody.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_decode_falls_back_to_the_original_parts() {
+    let (original, _, _) = block();
+    let (cb, wrong_parity) = compact_block_with_wrong_parity(HEIGHT);
+    let p = pair().await;
+    p.send_block(&cb).await;
+    for i in 0..PARTS {
+        p.send(DATA_CHANNEL, &wrong_parity_part(HEIGHT, &wrong_parity, i))
+            .await;
+    }
+    // A peer that has the block announces every original part.
+    let haves = (0..PARTS)
+        .map(|index| PartMetaData {
+            index,
+            hash: cb.parts_hashes[index as usize].clone(),
+        })
+        .collect();
+    p.send(
+        DATA_CHANNEL,
+        &Message::HaveParts(HaveParts {
+            height: HEIGHT,
+            round: ROUND,
+            parts: haves,
+        }),
+    )
+    .await;
+    let w = wait_for_want(&p, 80, |_| true)
+        .await
+        .expect("no request for the original parts after the failed decode");
+    assert_eq!((w.height, w.round), (HEIGHT, ROUND));
+    assert_eq!(w.parts.true_indices(), vec![0, 1, 2, 3]);
+    assert_eq!(w.missing_parts_count, i32::try_from(PARTS).unwrap());
+    assert!(p.parts().is_empty(), "no block data from the parity parts");
+    assert!(
+        p.reactor
+            .cached_parts(HEIGHT, ROUND)
+            .unwrap()
+            .true_indices()
+            .is_empty(),
+        "the parity parts are dropped"
+    );
+
+    // A parity part and an announcement of one are not taken any more.
+    p.send(DATA_CHANNEL, &wrong_parity_part(HEIGHT, &wrong_parity, 0))
+        .await;
+    p.send(
+        DATA_CHANNEL,
+        &Message::HaveParts(HaveParts {
+            height: HEIGHT,
+            round: ROUND,
+            parts: vec![PartMetaData {
+                index: PARTS + 1,
+                hash: cb.parts_hashes[PARTS as usize + 1].clone(),
+            }],
+        }),
+    )
+    .await;
+    p.send(DATA_CHANNEL, &Message::RecoveryPart(recovery_part(0)))
+        .await;
+    wait_for(|| p.parts() == vec![0]).await;
+    assert_eq!(
+        p.reactor
+            .cached_parts(HEIGHT, ROUND)
+            .unwrap()
+            .true_indices(),
+        vec![0]
+    );
+    assert!(take_wants(&p).is_empty(), "a parity part was requested");
+
+    for index in 1..PARTS {
+        p.send(DATA_CHANNEL, &Message::RecoveryPart(recovery_part(index)))
+            .await;
+    }
+    wait_for(|| p.parts().len() == PARTS as usize).await;
+    for o in p.outputs() {
+        if let Output::Part { part, .. } = o {
+            assert_eq!(part, original.get_part(part.index as usize).unwrap());
+        }
+    }
+    let (_, held) = p.reactor.get_proposal(HEIGHT, ROUND).unwrap();
+    assert!(held.is_complete());
+    assert_eq!(held.header(), original.header());
+    assert!(!p.reactor.is_catching_up());
+    p.stop();
+}
+
+/// After a failed decode the catch-up retry asks for the missing original
+/// parts with proofs, also when no peer announces them, and the block
+/// completes when they arrive. A commitment for the same part-set header
+/// keeps the entry, as in celestia-core v0.42.11. Before, the retry
+/// counted the held parity parts as enough and asked for nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_catch_up_retry_after_a_failed_decode_asks_for_the_original_parts() {
+    // The stand-in for the consensus peer state says the peer is at
+    // height 1: the node asks it for parts up to height 2.
+    const AT: i64 = 2;
+    let (original, _, _) = block();
+    let (cb, wrong_parity) = compact_block_with_wrong_parity(AT);
+    let p = pair().await;
+    p.reactor
+        .set_consensus_state(AT, ROUND, &pub_key(&proposer()));
+    p.send_block(&cb).await;
+    p.send(
+        DATA_CHANNEL,
+        &Message::RecoveryPart(RecoveryPart {
+            height: AT,
+            ..recovery_part(0)
+        }),
+    )
+    .await;
+    for i in [0, 1, 3] {
+        p.send(DATA_CHANNEL, &wrong_parity_part(AT, &wrong_parity, i))
+            .await;
+    }
+    // The decode fails: only the original part is left.
+    wait_for(|| {
+        p.reactor
+            .cached_parts(AT, ROUND)
+            .is_some_and(|b| b.true_indices() == vec![0])
+    })
+    .await;
+    assert!(p.reactor.is_catching_up());
+
+    // The network commits the block. The entry and its part stay.
+    p.reactor.add_commitment(AT, ROUND, &original.header());
+    assert_eq!(
+        p.reactor.cached_parts(AT, ROUND).unwrap().true_indices(),
+        vec![0]
+    );
+
+    // The retry runs every 2.5 s.
+    let w = wait_for_want(&p, 240, |w| w.prove)
+        .await
+        .expect("no catch-up request for the original parts after the failed decode");
+    assert_eq!((w.height, w.round), (AT, ROUND));
+    assert_eq!(w.parts.true_indices(), vec![1, 2, 3]);
+    assert_eq!(w.missing_parts_count, 3);
+
+    for index in 1..PARTS {
+        let part = original.get_part(index as usize).unwrap();
+        p.send(
+            DATA_CHANNEL,
+            &Message::RecoveryPart(RecoveryPart {
+                height: AT,
+                round: ROUND,
+                index,
+                data: part.bytes,
+                proof: Some(part.proof),
+            }),
+        )
+        .await;
+    }
+    wait_for(|| p.parts().len() == PARTS as usize).await;
+    let (_, held) = p.reactor.get_proposal(AT, ROUND).unwrap();
     assert!(held.is_complete());
     assert_eq!(held.header(), original.header());
     p.stop();

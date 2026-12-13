@@ -9,7 +9,9 @@ use serde_json::Value;
 
 use crate::erasure;
 use crate::reactor::chunk_parts;
-use crate::types::{CompactBlock, Message, TxMetaData, UnmarshalledTx, txs_to_parts};
+use crate::types::{
+    CombinedPartSet, CompactBlock, Message, RecoveryPart, TxMetaData, UnmarshalledTx, txs_to_parts,
+};
 
 fn fixture() -> Value {
     let p = concat!(
@@ -239,4 +241,91 @@ fn request_timeout_is_go_s() {
         Some(REQUEST_TIMEOUT),
         (RETRY_TIME * 2).checked_sub(RETRY_TIME / 2)
     );
+}
+
+/// Parity parts that are not the erasure code of the original parts make
+/// the decode fail. After the fall back, the parity parts are gone, no
+/// parity part is taken, and every missing original part counts as
+/// missing (celestia-core v0.42.11 `FallBackToOriginals`, `TakesPart`).
+#[test]
+fn failed_decode_falls_back_to_originals() {
+    let n = 4usize;
+    let len = (n - 1) * BLOCK_PART_SIZE_BYTES as usize + 1000;
+    let original = PartSet::from_data(&data("block", len), BLOCK_PART_SIZE_BYTES).unwrap();
+    let other = PartSet::from_data(&data("other", len), BLOCK_PART_SIZE_BYTES).unwrap();
+    let (_, last_len) = erasure::encode(&original, BLOCK_PART_SIZE_BYTES).unwrap();
+    let (wrong_parity, _) = erasure::encode(&other, BLOCK_PART_SIZE_BYTES).unwrap();
+    let mut cb = CompactBlock {
+        bp_hash: wrong_parity.hash().to_vec(),
+        last_len: u32::try_from(last_len).unwrap(),
+        ..CompactBlock::default()
+    };
+    cb.proposal.block_id.part_set_header = original.header();
+
+    let mut set = CombinedPartSet::from_compact_block(&cb);
+    let add = |set: &mut CombinedPartSet, index: usize| {
+        let part = if index < n {
+            original.get_part(index).unwrap()
+        } else {
+            wrong_parity.get_part(index - n).unwrap()
+        };
+        let rp = RecoveryPart {
+            height: 0,
+            round: 0,
+            index: u32::try_from(index).unwrap(),
+            data: part.bytes,
+            proof: None,
+        };
+        set.add_part(&rp, part.proof)
+    };
+    for index in [0, 4, 5, 7] {
+        assert!(add(&mut set, index).unwrap());
+    }
+    assert!(set.can_decode());
+    assert!(set.decode().is_err());
+
+    set.fall_back_to_originals();
+    assert_eq!(set.bit_array().true_indices(), vec![0]);
+    assert_eq!(set.parity().count(), 0);
+    assert_eq!(set.parity().total(), 0);
+    assert_eq!(set.total(), 8);
+    assert_eq!(
+        crate::count_remaining_parts(set.total() as usize, set.bit_array().count()),
+        3
+    );
+    assert!(!set.can_decode());
+    assert!(set.takes_part(3));
+    assert!(!set.takes_part(4));
+
+    assert!(!add(&mut set, 6).unwrap(), "a parity part is not added");
+    for index in 1..n {
+        assert!(add(&mut set, index).unwrap());
+    }
+    assert!(set.is_complete());
+}
+
+/// A set without parity, like the one of a commitment, takes only
+/// original parts (celestia-core v0.42.11 `TakesPart`, `AddPart`).
+#[test]
+fn a_set_without_parity_takes_only_original_parts() {
+    let n = 4usize;
+    let len = (n - 1) * BLOCK_PART_SIZE_BYTES as usize + 1000;
+    let original = PartSet::from_data(&data("block", len), BLOCK_PART_SIZE_BYTES).unwrap();
+    let (parity, _) = erasure::encode(&original, BLOCK_PART_SIZE_BYTES).unwrap();
+    let mut set = CombinedPartSet::from_original(
+        PartSet::from_header(&original.header(), BLOCK_PART_SIZE_BYTES),
+        true,
+    );
+    assert!(set.takes_part(n - 1));
+    assert!(!set.takes_part(n));
+    let part = parity.get_part(0).unwrap();
+    let rp = RecoveryPart {
+        height: 0,
+        round: 0,
+        index: u32::try_from(n).unwrap(),
+        data: part.bytes,
+        proof: None,
+    };
+    assert_eq!(set.add_part(&rp, part.proof), Ok(false));
+    assert!(set.bit_array().true_indices().is_empty());
 }

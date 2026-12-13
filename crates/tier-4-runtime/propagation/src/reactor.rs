@@ -792,7 +792,15 @@ impl Reactor {
                 continue;
             }
             let idx = have.index as usize;
-            if pd.block.bit_array().get(idx) || pd.max_requests.get(idx) {
+            if pd.block.bit_array().get(idx) {
+                continue;
+            }
+            // Don't request a parity part that would be dropped on
+            // arrival.
+            if !pd.block.takes_part(idx) {
+                continue;
+            }
+            if pd.max_requests.get(idx) {
                 continue;
             }
             let reqs = st.count_requests(have.height, have.round, idx);
@@ -984,6 +992,11 @@ impl Reactor {
         if pd.block.has_part(part.index as usize) || pd.block.is_complete() {
             return;
         }
+        // A set without parity, like one that fell back to originals,
+        // takes no parity parts.
+        if !pd.block.takes_part(part.index as usize) {
+            return;
+        }
         let proof = match pd.compact_block.get_proof(part.index) {
             Some(p) => p,
             None => match &part.proof {
@@ -1039,7 +1052,30 @@ impl Reactor {
         }
         let had = pd.block.original().bit_array();
         if let Err(e) = pd.block.decode() {
-            tracing::error!(height, round, err = %e, "failed to decode parts");
+            tracing::error!(
+                height,
+                round,
+                err = %e,
+                "failed to decode parts, falling back to the original parts"
+            );
+            // The parity data or the last part length that the proposer
+            // signed is wrong, so the parity parts are useless. Without
+            // this, the parity parts keep counting as progress and the
+            // missing originals are never requested.
+            pd.block.fall_back_to_originals();
+            // A decode that fails on the parity root has already rebuilt
+            // the original parts, checked against the part-set header.
+            let rebuilt: Vec<Part> = (0..pd.block.original().total())
+                .filter(|i| !had.get(*i as usize).copied().unwrap_or(false))
+                .filter_map(|i| pd.block.get_part(i))
+                .collect();
+            for part in rebuilt {
+                self.emit(Output::Part {
+                    height,
+                    round,
+                    part,
+                });
+            }
             return;
         }
         let total = pd.block.total();
