@@ -68,9 +68,10 @@ pub enum StoreError {
     /// Underlying multistore error.
     #[error("multistore: {0}")]
     Multistore(String),
-    /// Empty key.
-    #[error("empty key")]
-    EmptyKey,
+    /// A key or value the store does not accept (Go: the panic value of
+    /// `AssertValidKey` / `AssertValidValue`).
+    #[error("{0}")]
+    Invalid(&'static str),
     /// Access to a store a query view does not have (Go: a nil store).
     #[error("runtime error: invalid memory address or nil pointer dereference")]
     NilStore,
@@ -86,6 +87,41 @@ impl From<kvstore::Error> for StoreError {
     fn from(e: kvstore::Error) -> Self {
         Self::Multistore(e.to_string())
     }
+}
+
+/// Longest key a store accepts (`storetypes.MaxKeyLength`, 128K - 1).
+pub const MAX_KEY_LENGTH: usize = (1 << 17) - 1;
+/// Longest value a store accepts (`storetypes.MaxValueLength`, 2G - 1).
+pub const MAX_VALUE_LENGTH: usize = (1 << 31) - 1;
+
+/// `storetypes.AssertValidKey`: the Go panic for an empty key or a key
+/// longer than [`MAX_KEY_LENGTH`], as [`StoreError::Invalid`].
+///
+/// cosmos-sdk v0.46.16 (inside a [`crate::version::SdkV046Scope`]) has no
+/// length limit and another panic value for the empty key.
+pub fn assert_valid_key(key: &[u8]) -> Result<(), StoreError> {
+    let v046 = crate::version::sdk_v046_active();
+    if key.is_empty() {
+        return Err(StoreError::Invalid(if v046 {
+            "key is nil"
+        } else {
+            "key is nil or empty"
+        }));
+    }
+    if !v046 && key.len() > MAX_KEY_LENGTH {
+        return Err(StoreError::Invalid("key is too large"));
+    }
+    Ok(())
+}
+
+/// `storetypes.AssertValidValue` for a value of `len` bytes: the Go panic
+/// for a value longer than [`MAX_VALUE_LENGTH`] (no limit in cosmos-sdk
+/// v0.46.16). A Rust value is never Go's `nil`.
+pub fn assert_valid_value_len(len: usize) -> Result<(), StoreError> {
+    if !crate::version::sdk_v046_active() && len > MAX_VALUE_LENGTH {
+        return Err(StoreError::Invalid("value is too large"));
+    }
+    Ok(())
 }
 
 type BaseIter = Box<dyn Iterator<Item = Result<(Vec<u8>, Vec<u8>), StoreError>> + Send>;
@@ -371,9 +407,11 @@ impl MultiStore {
         }
     }
 
-    /// Reads `key`, walking cache layers top-down.
+    /// Reads `key`, walking cache layers top-down. Like `cachekv.Store.Get`
+    /// it asserts the key first ([`assert_valid_key`]).
     pub fn get(&self, store: &str, key: &[u8]) -> Result<Option<Vec<u8>>, StoreError> {
         self.check_nil(store)?;
+        assert_valid_key(key)?;
         for layer in self.stacks[self.active].iter().rev() {
             if let Some(v) = layer.get(store).and_then(|w| w.get(key)) {
                 return Ok(v.clone());
@@ -382,12 +420,12 @@ impl MultiStore {
         self.committed_get(store, key)
     }
 
-    /// Writes `key` in the top layer.
+    /// Writes `key` in the top layer (`cachekv.Store.Set`: asserts the key
+    /// and the value).
     pub fn set(&mut self, store: &str, key: Vec<u8>, value: Vec<u8>) -> Result<(), StoreError> {
         self.check_nil(store)?;
-        if key.is_empty() {
-            return Err(StoreError::EmptyKey);
-        }
+        assert_valid_key(&key)?;
+        assert_valid_value_len(value.len())?;
         self.kind(store)?;
         self.top()
             .entry(store.to_owned())
@@ -396,12 +434,11 @@ impl MultiStore {
         Ok(())
     }
 
-    /// Deletes `key` in the top layer.
+    /// Deletes `key` in the top layer (`cachekv.Store.Delete`: asserts the
+    /// key).
     pub fn delete(&mut self, store: &str, key: &[u8]) -> Result<(), StoreError> {
         self.check_nil(store)?;
-        if key.is_empty() {
-            return Err(StoreError::EmptyKey);
-        }
+        assert_valid_key(key)?;
         self.kind(store)?;
         self.top()
             .entry(store.to_owned())

@@ -48,7 +48,7 @@ impl From<StoreError> for SdkError {
     fn from(e: StoreError) -> Self {
         match e {
             // A Go panic, recovered by the query / tx runner.
-            StoreError::NilStore => crate::error::go_panic(e.to_string()),
+            StoreError::NilStore | StoreError::Invalid(_) => crate::error::go_panic(e.to_string()),
             e => sdk::io(e.to_string()),
         }
     }
@@ -172,7 +172,9 @@ impl<'a> Context<'a> {
         self.consume(amount, desc)
     }
 
-    /// Gas-metered `Get` (`gaskv.Store.Get`).
+    /// Gas-metered `Get` (`gaskv.Store.Get`). The store under it asserts
+    /// the key after the flat charge ([`crate::store::assert_valid_key`]),
+    /// so an invalid key is a Go panic before the per-byte charges.
     pub fn get(&mut self, store: &str, key: &[u8]) -> Result<Option<Vec<u8>>> {
         let c = self.config(store)?;
         self.consume(c.read_cost_flat, "ReadFlat")?;
@@ -186,14 +188,15 @@ impl<'a> Context<'a> {
         Ok(v)
     }
 
-    /// Gas-metered `Has`.
+    /// Gas-metered `Has` (the key is asserted after the charge).
     pub fn has(&mut self, store: &str, key: &[u8]) -> Result<bool> {
         let c = self.config(store)?;
         self.consume(c.has_cost, "Has")?;
         Ok(self.ms.get(store, key)?.is_some())
     }
 
-    /// Gas-metered `Set`.
+    /// Gas-metered `Set`. `gaskv.Store.Set` asserts the key and the value
+    /// before it charges gas.
     pub fn set(
         &mut self,
         store: &str,
@@ -202,6 +205,8 @@ impl<'a> Context<'a> {
     ) -> Result<()> {
         let (key, value) = (key.into(), value.into());
         let c = self.config(store)?;
+        crate::store::assert_valid_key(&key)?;
+        crate::store::assert_valid_value_len(value.len())?;
         self.consume(c.write_cost_flat, "WriteFlat")?;
         self.consume_bytes(c.write_cost_per_byte, key.len(), "WritePerByte")?;
         self.consume_bytes(c.write_cost_per_byte, value.len(), "WritePerByte")?;
@@ -209,7 +214,7 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
-    /// Gas-metered `Delete`.
+    /// Gas-metered `Delete` (the key is asserted after the charge).
     pub fn delete(&mut self, store: &str, key: &[u8]) -> Result<()> {
         let c = self.config(store)?;
         self.consume(c.delete_cost, "Delete")?;
@@ -447,6 +452,137 @@ mod tests {
         ctx.gas = GasMeter::new(10);
         let err = ctx.set("s", b"k".to_vec(), b"v".to_vec()).unwrap_err();
         assert_eq!((err.codespace, err.code), ("sdk", 11));
+    }
+
+    /// A key of `len` bytes.
+    fn key(len: usize) -> Vec<u8> {
+        vec![b'k'; len]
+    }
+
+    /// Runs `f` on a fresh context inside a recover scope; returns the
+    /// result and the gas consumed.
+    fn recovered<T>(f: impl FnOnce(&mut Context<'_>) -> Result<T>) -> (Result<T>, u64) {
+        let mut ms = setup();
+        let mut ctx = Context::new(&mut ms, Header::default(), ExecMode::Finalize);
+        let r = crate::error::recover(|| f(&mut ctx));
+        (r, ctx.gas.consumed())
+    }
+
+    fn assert_go_panic<T: std::fmt::Debug>(r: Result<T>, log: &str) {
+        let e = r.unwrap_err();
+        assert!(e.is_panic(), "{e:?}");
+        assert_eq!((e.codespace, e.code), ("undefined", 111_222));
+        assert_eq!(e.log, log);
+    }
+
+    /// store v1.1.3-celestia.3: `gaskv.Store.Get`, `Has` and `Delete`
+    /// charge their flat cost, then `cachekv` panics in `AssertValidKey`;
+    /// `gaskv.Store.Set` asserts before it charges anything.
+    #[test]
+    fn key_over_max_length_is_a_go_panic() {
+        let long = crate::store::MAX_KEY_LENGTH + 1;
+        let (r, gas) = recovered(|ctx| ctx.get("s", &key(long)));
+        assert_go_panic(r, "key is too large");
+        assert_eq!(gas, 1000);
+        let (r, gas) = recovered(|ctx| ctx.has("s", &key(long)));
+        assert_go_panic(r, "key is too large");
+        assert_eq!(gas, 1000);
+        let (r, gas) = recovered(|ctx| ctx.delete("s", &key(long)));
+        assert_go_panic(r, "key is too large");
+        assert_eq!(gas, 1000);
+        let (r, gas) = recovered(|ctx| ctx.set("s", key(long), b"v".to_vec()));
+        assert_go_panic(r, "key is too large");
+        assert_eq!(gas, 0);
+        // The un-metered store asserts too (`cachekv` under every context).
+        let mut ms = setup();
+        assert!(ms.get("s", &key(long)).is_err());
+        assert!(ms.set("s", key(long), vec![1]).is_err());
+        assert!(ms.delete("s", &key(long)).is_err());
+        assert_eq!(ms.range("s", None, None, false).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn key_of_max_length_is_valid() {
+        let max = crate::store::MAX_KEY_LENGTH;
+        let (r, gas) = recovered(|ctx| {
+            ctx.set("s", key(max), b"v".to_vec())?;
+            assert!(ctx.has("s", &key(max))?);
+            assert_eq!(ctx.get("s", &key(max))?, Some(b"v".to_vec()));
+            ctx.delete("s", &key(max))?;
+            ctx.get("s", &key(max))
+        });
+        assert_eq!(r.unwrap(), None);
+        let n = max as u64;
+        assert_eq!(
+            gas,
+            (2000 + 30 * (n + 1)) + 1000 + (1000 + 3 * (n + 1)) + 1000 + (1000 + 3 * n)
+        );
+    }
+
+    #[test]
+    fn empty_key_is_a_go_panic() {
+        let (r, gas) = recovered(|ctx| ctx.get("s", b""));
+        assert_go_panic(r, "key is nil or empty");
+        assert_eq!(gas, 1000);
+        let (r, gas) = recovered(|ctx| ctx.has("s", b""));
+        assert_go_panic(r, "key is nil or empty");
+        assert_eq!(gas, 1000);
+        let (r, gas) = recovered(|ctx| ctx.delete("s", b""));
+        assert_go_panic(r, "key is nil or empty");
+        assert_eq!(gas, 1000);
+        let (r, gas) = recovered(|ctx| ctx.set("s", Vec::new(), b"v".to_vec()));
+        assert_go_panic(r, "key is nil or empty");
+        assert_eq!(gas, 0);
+    }
+
+    /// The flat charge comes first: with too little gas for it the result
+    /// is out of gas, not the panic.
+    #[test]
+    fn out_of_gas_on_the_flat_charge_comes_before_the_key_panic() {
+        let long = crate::store::MAX_KEY_LENGTH + 1;
+        let (r, _) = recovered(|ctx| {
+            ctx.gas = GasMeter::new(999);
+            ctx.get("s", &key(long))
+        });
+        let e = r.unwrap_err();
+        assert_eq!((e.codespace, e.code), ("sdk", 11));
+        let (r, _) = recovered(|ctx| {
+            ctx.gas = GasMeter::new(999);
+            ctx.set("s", key(long), b"v".to_vec())
+        });
+        assert_go_panic(r, "key is too large");
+    }
+
+    /// cosmos-sdk v0.46.16 (app versions 1 to 3) has no length limit, and
+    /// its empty key panic value is "key is nil".
+    #[test]
+    fn sdk_v046_has_no_key_length_limit() {
+        let _scope = crate::version::SdkV046Scope::enter(1);
+        let long = crate::store::MAX_KEY_LENGTH + 1;
+        let (r, gas) = recovered(|ctx| {
+            ctx.set("s", key(long), b"v".to_vec())?;
+            ctx.get("s", &key(long))
+        });
+        assert_eq!(r.unwrap(), Some(b"v".to_vec()));
+        let n = long as u64;
+        assert_eq!(gas, (2000 + 30 * (n + 1)) + (1000 + 3 * (n + 1)));
+        let (r, gas) = recovered(|ctx| ctx.get("s", b""));
+        assert_go_panic(r, "key is nil");
+        assert_eq!(gas, 1000);
+        let (r, gas) = recovered(|ctx| ctx.set("s", Vec::new(), b"v".to_vec()));
+        assert_go_panic(r, "key is nil");
+        assert_eq!(gas, 0);
+    }
+
+    #[test]
+    fn value_length_limit() {
+        use crate::store::{MAX_VALUE_LENGTH, assert_valid_value_len};
+        assert!(assert_valid_value_len(0).is_ok());
+        assert!(assert_valid_value_len(MAX_VALUE_LENGTH).is_ok());
+        let e = assert_valid_value_len(MAX_VALUE_LENGTH + 1).unwrap_err();
+        assert_eq!(e.to_string(), "value is too large");
+        let _scope = crate::version::SdkV046Scope::enter(1);
+        assert!(assert_valid_value_len(MAX_VALUE_LENGTH + 1).is_ok());
     }
 
     #[test]
