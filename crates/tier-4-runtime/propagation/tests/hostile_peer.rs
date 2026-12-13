@@ -13,6 +13,7 @@
     clippy::too_many_lines
 )]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -797,6 +798,30 @@ async fn invalid_messages_disconnect_the_sender() {
             want(&[0], 8, 9, false).encode(),
         ),
         (
+            "wants for a negative height",
+            WANT_CHANNEL,
+            Message::WantParts(WantParts {
+                parts: BitArray::new(8),
+                height: -1,
+                round: ROUND,
+                prove: true,
+                missing_parts_count: 1,
+            })
+            .encode(),
+        ),
+        (
+            "wants for a negative round",
+            WANT_CHANNEL,
+            Message::WantParts(WantParts {
+                parts: BitArray::new(8),
+                height: HEIGHT,
+                round: -2,
+                prove: true,
+                missing_parts_count: 1,
+            })
+            .encode(),
+        ),
+        (
             "a part without data",
             DATA_CHANNEL,
             wrap(pp::message::Sum::RecoveryPart(pp::RecoveryPart {
@@ -1420,7 +1445,11 @@ async fn the_catch_up_retry_after_a_failed_decode_asks_for_the_original_parts() 
 
 /// A block store with one committed block of several parts at `height`.
 fn store_with_block(height: i64) -> (BlockStore, PartSet) {
-    let store = BlockStore::new(Arc::new(MemBackend::new())).unwrap();
+    store_with_block_on(Arc::new(MemBackend::new()), height)
+}
+
+fn store_with_block_on(backend: Arc<dyn kvdb::KvBackend>, height: i64) -> (BlockStore, PartSet) {
+    let store = BlockStore::new(backend).unwrap();
     let data = ctypes::Data {
         txs: vec![ctypes::Tx(
             (0..150_000usize)
@@ -1608,4 +1637,209 @@ async fn a_dropped_request_is_asked_again_with_proofs() {
     }
     wait_for(|| p.parts().len() == PARTS as usize).await;
     p.stop();
+}
+
+/// A backend that counts the reads of block parts and of block metas.
+#[derive(Debug, Default)]
+struct CountingBackend {
+    inner: MemBackend,
+    part_reads: AtomicUsize,
+    meta_reads: Mutex<Vec<Vec<u8>>>,
+}
+
+impl kvdb::KvBackend for CountingBackend {
+    fn get(&self, key: &[u8]) -> kvdb::Result<Option<Vec<u8>>> {
+        if key.starts_with(b"P:") {
+            self.part_reads.fetch_add(1, Ordering::SeqCst);
+        }
+        if key.starts_with(b"H:") {
+            self.meta_reads.lock().unwrap().push(key.to_vec());
+        }
+        self.inner.get(key)
+    }
+    fn range(
+        &self,
+        start: Option<&[u8]>,
+        end: Option<&[u8]>,
+        reverse: bool,
+    ) -> kvdb::Result<kvdb::KvIter> {
+        self.inner.range(start, end, reverse)
+    }
+    fn write(&self, batch: kvdb::WriteBatch) -> kvdb::Result<()> {
+        self.inner.write(batch)
+    }
+    fn sync(&self) -> kvdb::Result<()> {
+        self.inner.sync()
+    }
+}
+
+/// A node with one committed block below its height, on a store that
+/// counts reads.
+struct Committed {
+    p: Pair,
+    backend: Arc<CountingBackend>,
+    /// Original parts of the committed block.
+    total: usize,
+}
+
+const COMMITTED: i64 = HEIGHT - 1;
+
+impl Committed {
+    async fn new(prepare: impl FnOnce(&Arc<Reactor>)) -> Self {
+        let backend = Arc::new(CountingBackend::default());
+        let (store, parts) = store_with_block_on(backend.clone(), COMMITTED);
+        let p = pair_on(store, Arc::new(EmptyMempool), prepare).await;
+        backend.part_reads.store(0, Ordering::SeqCst);
+        Self {
+            p,
+            backend,
+            total: parts.total() as usize,
+        }
+    }
+
+    /// A catch-up request for the committed block.
+    fn ask(&self, round: i32, indexes: &[usize], missing: usize) -> Message {
+        let mut bits = BitArray::new(2 * self.total);
+        for i in indexes {
+            bits.set(*i, true);
+        }
+        Message::WantParts(WantParts {
+            parts: bits,
+            height: COMMITTED,
+            round,
+            prove: true,
+            missing_parts_count: i32::try_from(missing).unwrap(),
+        })
+    }
+
+    fn part_reads(&self) -> usize {
+        self.backend.part_reads.load(Ordering::SeqCst)
+    }
+
+    /// Waits until the node has handled every request sent so far. The
+    /// node handles its messages in order, so a last request for a height
+    /// without a block marks the end: the node looks that height up.
+    async fn wait_handled(&self) {
+        const UNKNOWN: i64 = COMMITTED - 1;
+        let mut end = self.ask(0, &[0], 1);
+        if let Message::WantParts(w) = &mut end {
+            w.height = UNKNOWN;
+        }
+        self.backend.meta_reads.lock().unwrap().clear();
+        self.p.send(WANT_CHANNEL, &end).await;
+        let key = format!("H:{UNKNOWN}").into_bytes();
+        wait_for(|| self.backend.meta_reads.lock().unwrap().contains(&key)).await;
+    }
+}
+
+/// A request for parts of a committed block reads from the block store
+/// only the parts that it sends, not the whole block.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_request_for_a_committed_block_reads_only_the_parts_it_sends() {
+    let c = Committed::new(|_| {}).await;
+    assert!(c.total > 2);
+    for _ in 0..20 {
+        c.p.send(WANT_CHANNEL, &c.ask(0, &[1], 1)).await;
+    }
+    c.wait_handled().await;
+    assert_eq!(c.part_reads(), 20, "one read for each part sent");
+
+    // A request that misses two parts gets two parts, whatever it asks for.
+    let everything: Vec<usize> = (0..2 * c.total).collect();
+    c.p.send(WANT_CHANNEL, &c.ask(0, &everything, 2)).await;
+    c.wait_handled().await;
+    assert_eq!(c.part_reads(), 22);
+
+    // The block store has no parity parts.
+    let parity: Vec<usize> = (c.total..2 * c.total).collect();
+    c.p.send(WANT_CHANNEL, &c.ask(0, &parity, c.total)).await;
+    c.wait_handled().await;
+    assert_eq!(c.part_reads(), 22);
+
+    wait_for(|| c.p.hostile.got.lock().unwrap().len() == 22).await;
+    c.p.stop();
+}
+
+/// Requests for a committed block keep no state for the peer, whatever
+/// round they name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn requests_for_a_committed_block_keep_no_peer_state() {
+    let c = Committed::new(|_| {}).await;
+    let peer = c.p.peer_switch.node_id();
+    for round in 0..40 {
+        c.p.send(WANT_CHANNEL, &c.ask(round, &[0], 1)).await;
+    }
+    c.wait_handled().await;
+    assert_eq!(c.part_reads(), 40);
+    assert_eq!(c.p.reactor.tracked_rounds(&peer), Some(0));
+    c.p.stop();
+}
+
+/// One part of a proposal is sent to one peer at most
+/// `MAX_SERVES_PER_PART` times.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_part_of_a_proposal_is_sent_to_a_peer_a_limited_number_of_times() {
+    let (original, _, _) = block();
+    let mut proposal = compact_block(|_| {}).proposal;
+    proposal.signature = sign(&proposer(), &proposal.sign_bytes(CHAIN_ID).unwrap());
+    let p = pair_with(move |r| {
+        r.propose_block(&proposal, &original, Vec::new(), &Signer(proposer()))
+            .unwrap();
+    })
+    .await;
+    let full = 2 * PARTS as usize;
+    for _ in 0..6 {
+        p.send(WANT_CHANNEL, &want(&[1], full, 1, false)).await;
+    }
+    // The node handles requests in order: when part 2 is there, the
+    // requests for part 1 are done.
+    p.send(WANT_CHANNEL, &want(&[2], full, 1, false)).await;
+    let indexes = || -> Vec<u32> {
+        p.hostile
+            .got
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(_, m)| match m {
+                Message::RecoveryPart(r) => Some(r.index),
+                _ => None,
+            })
+            .collect()
+    };
+    wait_for(|| indexes().contains(&2)).await;
+    let served = indexes();
+    assert_eq!(
+        served.iter().filter(|i| **i == 1).count(),
+        propagation::peer_state::MAX_SERVES_PER_PART as usize
+    );
+    assert_eq!(served.iter().filter(|i| **i == 2).count(), 1);
+    assert_eq!(p.reactor.tracked_rounds(&p.peer_switch.node_id()), Some(1));
+    p.stop();
+}
+
+/// All peers share one budget for parts loaded from the block store. A
+/// request over the budget is cut short and the peer asks again later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parts_of_committed_blocks_are_loaded_within_a_budget() {
+    // Five parts and no refill.
+    let c = Committed::new(|r| r.set_stored_parts_budget(0.0, 5.0)).await;
+    let originals: Vec<usize> = (0..c.total).collect();
+    for _ in 0..10 {
+        c.p.send(WANT_CHANNEL, &c.ask(0, &originals, c.total)).await;
+    }
+    c.wait_handled().await;
+    assert_eq!(c.part_reads(), 5, "no read without budget");
+    wait_for(|| c.p.hostile.got.lock().unwrap().len() == 5).await;
+
+    // With budget again, the same request is served in full.
+    c.p.reactor
+        .set_stored_parts_budget(0.0, f64::from(u32::try_from(c.total).unwrap()));
+    c.p.send(WANT_CHANNEL, &c.ask(0, &originals, c.total)).await;
+    c.wait_handled().await;
+    assert_eq!(c.part_reads(), 5 + c.total);
+    assert_eq!(
+        c.p.reactor.tracked_rounds(&c.p.peer_switch.node_id()),
+        Some(0)
+    );
+    c.p.stop();
 }

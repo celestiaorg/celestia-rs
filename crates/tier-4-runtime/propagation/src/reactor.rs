@@ -22,6 +22,7 @@ use p2p::{ChannelDescriptor, Envelope, NodeId, Peer, WeakSwitch};
 use prost::Message as _;
 use rand::seq::SliceRandom as _;
 
+use crate::budget::TokenBucket;
 use crate::peer_state::{PeerState, Request};
 use crate::types::{
     CombinedPartSet, CompactBlock, HaveParts, Message, PartMetaData, RecoveryPart, UnmarshalledTx,
@@ -42,6 +43,9 @@ pub const RETRY_TIME: Duration = Duration::from_millis(2500);
 /// `RequestTimeout` (celestia-core v0.43): how long requests to a peer
 /// stay outstanding before a retry asks that peer again (3.75 s).
 pub const REQUEST_TIMEOUT: Duration = Duration::from_millis(2 * 2500 - 2500 / 2);
+/// `StoredPartsPerSecond`: how many block parts per second the node loads
+/// from the block store to serve catch-up wants, across all peers.
+pub const STORED_PARTS_PER_SECOND: f64 = 2000.0;
 
 /// `propagation.Config`.
 #[derive(Clone)]
@@ -97,14 +101,6 @@ struct State {
     retry_deadline: Instant,
 }
 
-/// Where the state of a height/round came from (`getAllState`).
-enum Found {
-    /// In the proposal cache.
-    Cached,
-    /// Rebuilt from the block store.
-    Stored(Box<CombinedPartSet>),
-}
-
 /// The propagation reactor (`Reactor`, p2p name `Recovery`).
 pub struct Reactor {
     self_id: NodeId,
@@ -118,6 +114,9 @@ pub struct Reactor {
     /// Peers to disconnect once the state lock is released (the switch
     /// calls back into `remove_peer`).
     deferred_stops: Mutex<Vec<(Arc<Peer>, String)>>,
+    /// `storedPartsBudget`: limits the block parts loaded from the block
+    /// store per second to serve catch-up wants, across all peers.
+    stored_parts_budget: Mutex<TokenBucket>,
     me: Weak<Self>,
 }
 
@@ -189,6 +188,21 @@ fn same_proposal_identity(existing: &ProposalData, cb: &CompactBlock) -> bool {
     true
 }
 
+/// `cachedLocked`: the cached proposal of a height and the round it is
+/// cached at. A round below -1 selects the latest cached round.
+fn cached_at(
+    proposals: &BTreeMap<i64, BTreeMap<i32, ProposalData>>,
+    height: i64,
+    round: i32,
+) -> Option<(&ProposalData, i32)> {
+    let props = proposals.get(&height)?;
+    let mut r = round;
+    if round < -1 {
+        r = props.keys().copied().max()?.max(0);
+    }
+    props.get(&r).map(|pd| (pd, r))
+}
+
 impl State {
     /// `relevant`.
     fn relevant(&self, height: i64, round: i32) -> bool {
@@ -203,38 +217,15 @@ impl State {
         self.proposals.get_mut(&height)?.get_mut(&round)
     }
 
-    /// `getAllState`: the cached entry (round `< -1` means the latest
-    /// round), else for past heights the block from the store.
-    fn get_all_state(
-        &self,
-        store: &BlockStore,
-        height: i64,
-        round: i32,
-        catchup: bool,
-    ) -> Option<(Found, i32)> {
+    /// `getCachedStateAndRound`: the round at which the proposal of a
+    /// height and round is cached (round `< -1` means the latest round).
+    /// It never reads the block store: wants for a committed block that
+    /// is not cached are served by `handle_stored_wants`.
+    fn cached_round(&self, height: i64, round: i32, catchup: bool) -> Option<i32> {
         if !catchup && !self.relevant(height, round) {
             return None;
         }
-        let props = self.proposals.get(&height);
-        let mut r = round;
-        let mut has_round = props.is_some_and(|p| p.contains_key(&round));
-        if round < -1
-            && let Some(p) = props.filter(|p| !p.is_empty())
-        {
-            r = p.keys().copied().max().unwrap_or(0).max(0);
-            has_round = p.contains_key(&r);
-        }
-        if has_round {
-            return Some((Found::Cached, r));
-        }
-        if height < self.height && store.load_block_meta(height).ok().flatten().is_some() {
-            let (parts, _) = store.load_part_set(height).ok().flatten()?;
-            return Some((
-                Found::Stored(Box::new(CombinedPartSet::from_original(parts, false))),
-                r,
-            ));
-        }
-        None
+        cached_at(&self.proposals, height, round).map(|(_, r)| r)
     }
 
     /// `AddProposal`.
@@ -363,6 +354,10 @@ impl Reactor {
             retry_notify: tokio::sync::Notify::new(),
             stopped: AtomicBool::new(false),
             deferred_stops: Mutex::new(Vec::new()),
+            stored_parts_budget: Mutex::new(TokenBucket::new(
+                STORED_PARTS_PER_SECOND,
+                f64::from(ctypes::part_set::MAX_BLOCK_PARTS_COUNT),
+            )),
             me: me.clone(),
         })
     }
@@ -691,11 +686,10 @@ impl Reactor {
         if !st.peers.contains_key(&peer) {
             return;
         }
-        let Some((Found::Cached, _)) = st.get_all_state(&self.config.store, height, round, false)
-        else {
+        if st.cached_round(height, round, false).is_none() {
             tracing::debug!(%peer, height, round, "received have part for unknown proposal");
             return;
-        };
+        }
         let Some(pd) = st.cached(height, round) else {
             return;
         };
@@ -713,7 +707,7 @@ impl Reactor {
         let Some(p) = st.peers.get_mut(&peer) else {
             return;
         };
-        p.initialize(height, round, total);
+        let _ = p.initialize(height, round, total);
         if let Some(bm) = p.haves_mut(height, round) {
             for pmd in &haves.parts {
                 bm.set(pmd.index as usize, true);
@@ -737,12 +731,12 @@ impl Reactor {
                 index: index as u32,
             });
         }
-        self.process_requests(&mut st, peer);
+        Self::process_requests(&mut st, peer);
     }
 
     /// The request routine (`requestFromPeer`, `CanRequest` case): turns
     /// queued haves into one `WantParts` within the concurrency limit.
-    fn process_requests(&self, st: &mut State, peer: NodeId) {
+    fn process_requests(st: &mut State, peer: NodeId) {
         let npeers = st.peers.len();
         let limit = concurrent_request_limit(npeers, st.current_proposal_parts_count as usize);
         let Some(ps) = st.peers.get(&peer) else {
@@ -834,42 +828,35 @@ impl Reactor {
             return;
         }
         wants.missing_parts_count = missing;
-        if let Err(e) = self.send_wants_then_broadcast_haves(st, peer, &wants) {
+        if let Err(e) = Self::send_wants_then_broadcast_haves(st, peer, &wants) {
             tracing::error!(err = %e, "error sending wants");
         }
     }
 
     /// `sendWantsThenBroadcastHaves`.
     fn send_wants_then_broadcast_haves(
-        &self,
         st: &mut State,
         peer: NodeId,
         wants: &WantParts,
     ) -> Result<(), String> {
-        let have = Self::convert_want_to_have(st, &self.config.store, wants)?;
+        let have = Self::convert_want_to_have(st, wants)?;
         Self::send_want(st, peer, wants);
         st.broadcast_haves(&have, peer, wants.parts.size());
         Ok(())
     }
 
     /// `convertWantToHave`.
-    fn convert_want_to_have(
-        st: &State,
-        store: &BlockStore,
-        want: &WantParts,
-    ) -> Result<HaveParts, String> {
-        let cb = match st.get_all_state(store, want.height, want.round, false) {
-            Some((Found::Cached, r)) => {
-                st.cached(want.height, r).map(|pd| pd.compact_block.clone())
-            }
-            _ => None,
-        }
-        .ok_or_else(|| {
-            format!(
-                "couldn't find proposal height {} round {}",
-                want.height, want.round
-            )
-        })?;
+    fn convert_want_to_have(st: &State, want: &WantParts) -> Result<HaveParts, String> {
+        let cb = st
+            .cached_round(want.height, want.round, false)
+            .and_then(|r| st.cached(want.height, r))
+            .map(|pd| pd.compact_block.clone())
+            .ok_or_else(|| {
+                format!(
+                    "couldn't find proposal height {} round {}",
+                    want.height, want.round
+                )
+            })?;
         let mut have = HaveParts {
             height: want.height,
             round: want.round,
@@ -904,28 +891,48 @@ impl Reactor {
         ps.concurrent_reqs += want.parts.count() as i64;
     }
 
-    /// `handleWants`.
+    /// `handleWants`: sends the peer the wanted parts that this node has
+    /// and keeps the other wants to serve them later.
     fn handle_wants(&self, peer: NodeId, wants: &WantParts) {
         if !self.is_started() {
             return;
         }
         let (height, round) = (wants.height, wants.round);
-        let mut st = lock(&self.state);
-        if !st.peers.contains_key(&peer) {
+        let mut guard = lock(&self.state);
+        let st = &mut *guard;
+        let committed = height < st.height;
+        // `prove` is a proxy for a catch-up want.
+        let relevant = wants.prove || st.relevant(height, round);
+        let Some(p) = st.peers.get_mut(&peer) else {
             return;
+        };
+        let mut cached = relevant
+            .then(|| cached_at(&st.proposals, height, round))
+            .flatten();
+        // At a committed height, only a complete copy of the committed
+        // block beats the store: a want parked on any other entry may
+        // never be answered.
+        if wants.prove
+            && committed
+            && let Some((pd, _)) = cached
+            && let Ok(Some(meta)) = self.config.store.load_block_meta(height)
+            && !(pd.block.is_complete()
+                && pd.block.original().header() == meta.block_id.part_set_header)
+        {
+            cached = None;
         }
-        let Some((found, r)) = st.get_all_state(&self.config.store, height, round, wants.prove)
-        else {
+        let Some((pd, cached_round)) = cached else {
+            if wants.prove && committed {
+                // The block store is read without the state lock.
+                let to = p.peer.clone();
+                drop(guard);
+                self.handle_stored_wants(&to, wants);
+                return;
+            }
             tracing::debug!(%peer, height, round, "received part state request for unknown proposal");
             return;
         };
-        let parts = match found {
-            Found::Cached => match st.cached(height, r) {
-                Some(pd) => pd.block.clone(),
-                None => return,
-            },
-            Found::Stored(p) => *p,
-        };
+        let parts = &pd.block;
         if wants.parts.size() != parts.total() as usize {
             tracing::error!(
                 %peer,
@@ -938,12 +945,28 @@ impl Reactor {
             return;
         }
         let can_send = parts.bit_array().and(&wants.parts);
-        let Some(p) = st.peers.get_mut(&peer) else {
-            return;
-        };
-        p.set_remaining_requests(height, round, i64::from(wants.missing_parts_count));
-        for idx in can_send.true_indices() {
-            if p.remaining_requests(height, round) <= 0 {
+        // Skip the parts this peer was already sent `MAX_SERVES_PER_PART`
+        // times.
+        let block_hash = parts.original().header().hash;
+        let to_send = p.unserved_parts(height, cached_round, &block_hash, &can_send);
+
+        // Only keep per-peer request state for a proposal cached at
+        // exactly this height and round, which pruning bounds. If the peer
+        // state caps refuse the counter, serve the want without it.
+        let mut untracked_remaining = i64::from(wants.missing_parts_count);
+        let tracked = st
+            .proposals
+            .get(&height)
+            .is_some_and(|rounds| rounds.contains_key(&round))
+            && p.set_remaining_requests(height, round, untracked_remaining);
+        let mut sent = Vec::new();
+        for idx in to_send.true_indices() {
+            let remaining = if tracked {
+                p.remaining_requests(height, round)
+            } else {
+                untracked_remaining
+            };
+            if remaining <= 0 {
                 break;
             }
             let Some(part) = parts.get_part(idx as u32) else {
@@ -953,21 +976,88 @@ impl Reactor {
                 height,
                 round,
                 index: idx as u32,
-                data: part.bytes.clone(),
-                proof: wants.prove.then(|| part.proof.clone()),
+                data: part.bytes,
+                proof: wants.prove.then_some(part.proof),
             };
+            // The peer's send queue is full, so stop.
             if !p
                 .peer
                 .try_send(DATA_CHANNEL, wrap(&Message::RecoveryPart(rp)))
             {
-                tracing::error!(%peer, height, round, part = idx, "failed to send part");
-                continue;
+                tracing::debug!(%peer, height, round, part = idx, "failed to send part");
+                break;
             }
-            p.decrease_remaining_requests(height, round, 1);
+            sent.push(idx);
+            if tracked {
+                p.decrease_remaining_requests(height, round, 1);
+            } else {
+                untracked_remaining -= 1;
+            }
         }
+        p.record_served_parts(height, cached_round, &block_hash, &sent);
         let still_missing = wants.parts.sub(&can_send);
-        if !still_missing.is_empty() {
+        if tracked && !still_missing.is_empty() {
             p.add_wants(height, round, &still_missing);
+        }
+    }
+
+    /// `handleStoredWants`: serves a catch-up want for a committed height
+    /// that is not cached. It loads from the block store only the parts it
+    /// sends, stops at the first failed send, and takes each part load
+    /// from a budget that all peers share. This bounds the work that small
+    /// want messages can cause. It keeps no state for the peer and runs
+    /// without the state lock.
+    fn handle_stored_wants(&self, peer: &Arc<Peer>, wants: &WantParts) {
+        let (height, round) = (wants.height, wants.round);
+        let store = &self.config.store;
+        let Ok(Some(meta)) = store.load_block_meta(height) else {
+            tracing::debug!(peer = %peer.id(), height, "received catchup want for unknown height");
+            return;
+        };
+        // The block store keeps only the original parts. A want covers the
+        // original and parity parts, so its size is twice the original
+        // total.
+        let total = meta.block_id.part_set_header.total as usize;
+        if wants.parts.size() != total * 2 {
+            tracing::error!(
+                peer = %peer.id(),
+                height,
+                round,
+                expected = total * 2,
+                received = wants.parts.size(),
+                "received want part with invalid parts size"
+            );
+            return;
+        }
+        // The peer chooses the round, so its remaining requests are
+        // counted here and not in its `PeerState`, which pruning would not
+        // bound.
+        let mut remaining = wants.missing_parts_count;
+        for idx in wants.parts.true_indices() {
+            // Indices are ascending, so the rest are parity parts.
+            if idx >= total || remaining <= 0 {
+                break;
+            }
+            if !lock(&self.stored_parts_budget).allow() {
+                tracing::debug!(peer = %peer.id(), height, "stored parts budget exhausted");
+                break;
+            }
+            let Ok(Some(part)) = store.load_block_part(height, idx) else {
+                tracing::error!(height, part = idx, "stored block part not found");
+                return;
+            };
+            let rp = RecoveryPart {
+                height,
+                round,
+                index: part.index,
+                data: part.bytes,
+                proof: Some(part.proof),
+            };
+            if !peer.try_send(DATA_CHANNEL, wrap(&Message::RecoveryPart(rp))) {
+                tracing::debug!(peer = %peer.id(), height, part = idx, "failed to send stored part");
+                break;
+            }
+            remaining -= 1;
         }
     }
 
@@ -981,11 +1071,10 @@ impl Reactor {
         if !st.peers.contains_key(&peer) && peer != self.self_id {
             return;
         }
-        let Some((Found::Cached, _)) = st.get_all_state(&self.config.store, height, round, false)
-        else {
+        if st.cached_round(height, round, false).is_none() {
             tracing::debug!(%peer, height, round, "received part for unknown proposal");
             return;
-        };
+        }
         let Some(pd) = st.cached_mut(height, round) else {
             return;
         };
@@ -1023,7 +1112,7 @@ impl Reactor {
             p.decrease_concurrent_reqs(1);
         }
         if !added {
-            self.process_requests(&mut st, peer);
+            Self::process_requests(&mut st, peer);
             return;
         }
         if part.index < original_total {
@@ -1039,7 +1128,7 @@ impl Reactor {
         }
         Self::clear_wants(&mut st, part, &proof);
         self.try_decode(&mut st, height, round, peer);
-        self.process_requests(&mut st, peer);
+        Self::process_requests(&mut st, peer);
     }
 
     /// The decode branch of `handleRecoveryPart`.
@@ -1412,15 +1501,13 @@ impl Reactor {
 impl Propagator for Reactor {
     fn get_proposal(&self, height: i64, round: i32) -> Option<(Proposal, PartSet)> {
         let st = lock(&self.state);
-        match st.get_all_state(&self.config.store, height, round, true)? {
-            (Found::Cached, r) => st.cached(height, r).map(|pd| {
-                (
-                    pd.compact_block.proposal.clone(),
-                    pd.block.original().clone(),
-                )
-            }),
-            (Found::Stored(_), _) => None,
-        }
+        let r = st.cached_round(height, round, true)?;
+        st.cached(height, r).map(|pd| {
+            (
+                pd.compact_block.proposal.clone(),
+                pd.block.original().clone(),
+            )
+        })
     }
 
     fn propose_block(
@@ -1513,7 +1600,7 @@ impl Propagator for Reactor {
                 tracing::error!(peer = %id, height = h, round = r, "failed to send have part");
                 continue;
             }
-            peer.initialize(h, r, total);
+            let _ = peer.initialize(h, r, total);
             for part in &have.parts {
                 if peer.set_have(h, r, part.index as usize).is_err() {
                     continue;
@@ -1578,7 +1665,7 @@ impl Propagator for Reactor {
         Self::reset_retry(&mut st, &self.retry_notify);
         let ids: Vec<NodeId> = st.peers.keys().copied().collect();
         for id in ids {
-            self.process_requests(&mut st, id);
+            Self::process_requests(&mut st, id);
         }
     }
 
@@ -1605,7 +1692,7 @@ impl Propagator for Reactor {
             st.reset_request_counts();
             let ids: Vec<NodeId> = st.peers.keys().copied().collect();
             for id in ids {
-                self.process_requests(&mut st, id);
+                Self::process_requests(&mut st, id);
             }
         }
         self.apply_cached_proposal_if_available();
@@ -1741,6 +1828,22 @@ impl Reactor {
         lock(&self.state)
             .cached(height, round)
             .map(|pd| pd.block.bit_array().clone())
+    }
+
+    /// Replaces the budget for block parts loaded from the block store
+    /// (`storedPartsBudget`): `burst` parts at once, refilled at `rate`
+    /// parts per second.
+    pub fn set_stored_parts_budget(&self, rate: f64, burst: f64) {
+        *lock(&self.stored_parts_budget) = TokenBucket::new(rate, burst);
+    }
+
+    /// How many (height, round) entries the reactor keeps for a peer.
+    #[must_use]
+    pub fn tracked_rounds(&self, peer: &NodeId) -> Option<usize> {
+        lock(&self.state)
+            .peers
+            .get(peer)
+            .map(PeerState::tracked_rounds)
     }
 
     /// Weak self (for spawned tasks).
