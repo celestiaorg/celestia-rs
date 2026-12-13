@@ -112,14 +112,6 @@ fn spawn_signer(socket: PathBuf, mode: Mode) -> (FilePvKey, Arc<Counters>) {
     (key, counters)
 }
 
-/// No retries: one try per request, and no wait for a disconnected
-/// signer. The tests of [`GO_RETRY`] use [`listen_retrying`].
-const NO_RETRY: Retry = Retry {
-    attempts: 1,
-    pause: Duration::ZERO,
-    reconnect_wait: Duration::ZERO,
-};
-
 fn listen(socket: &std::path::Path) -> RemotePv {
     listen_retrying(socket, NO_RETRY)
 }
