@@ -683,12 +683,45 @@ fn sync_from(
     secs: u64,
 ) -> Run {
     let home = Home::default();
-    sync_home(g, server, &home, app, peers, pipeline, tamper, secs, None).unwrap()
+    sync_home(
+        g,
+        server,
+        &home,
+        app,
+        peers,
+        pipeline,
+        tamper,
+        secs,
+        to_tip(server),
+        None,
+    )
+    .unwrap()
 }
 
 /// Something a test does to the client's reactor and network while the
 /// sync runs.
 type During<'a> = Option<&'a (dyn Fn(&Reactor, &Net) + Sync)>;
+
+/// How a test sync ends.
+#[derive(Debug, Clone, Copy)]
+enum End {
+    /// The reactor switches to consensus (`IsCaughtUp`). That happens once
+    /// the pool height reaches the highest peer height minus one, that is
+    /// as soon as the block before the last verifiable one is applied, and
+    /// it is checked once a second: the last block is applied or not
+    /// depending on where that check falls. Go's `IsCaughtUp` hands over at
+    /// the same point.
+    CaughtUp,
+    /// No switch to consensus: the sync stops once this height is applied
+    /// (or at the deadline), so the end height does not depend on timing.
+    At(i64),
+}
+
+/// The last height a node can sync from `server`: the next block's commit
+/// verifies it.
+fn to_tip(server: &Served) -> End {
+    End::At(server.bs.height() - 1)
+}
 
 /// As [`sync_from`] for a node on `home`; the error when block sync
 /// failed.
@@ -702,6 +735,7 @@ fn sync_home(
     pipeline: bool,
     tamper: Option<Box<dyn Fn(Vec<u8>) -> Vec<u8> + Send>>,
     secs: u64,
+    end: End,
     during: During<'_>,
 ) -> Result<Run, String> {
     // the same app as the chain's, taking a while to execute a block
@@ -747,9 +781,16 @@ fn sync_home(
             let (rc, net) = (&rc, &net);
             scope.spawn(move || during(rc, net));
         }
-        rc.run_sync(state, &mut client.exec, false, true, &mut |_| {
-            Instant::now() > deadline
-        })
+        let switch_to_consensus = matches!(end, End::CaughtUp);
+        rc.run_sync(
+            state,
+            &mut client.exec,
+            false,
+            switch_to_consensus,
+            &mut |s| {
+                Instant::now() > deadline || matches!(end, End::At(h) if s.last_block_height >= h)
+            },
+        )
     })?;
     assert!(rc.pipeline_is_idle(), "a stage holds work after the sync");
     let stopped = net.stopped.lock().unwrap().clone();
@@ -824,7 +865,7 @@ fn pipeline_stores_the_same_blocks_and_states_as_the_serial_path() {
     let (serial, piped) =
         both(|pipeline| sync_from(&g, &server, &app, &["s1", "s2"], pipeline, None, 60));
     for run in [&serial, &piped] {
-        assert_eq!(run.reason, SwitchToConsensus::CaughtUp);
+        assert_eq!(run.reason, SwitchToConsensus::Stopped);
         assert_eq!(run.synced.height, 39);
         assert_eq!(run.synced.app_height, 39);
         assert!(run.stopped.is_empty(), "{:?}", run.stopped);
@@ -921,7 +962,7 @@ fn tampered_in_transit(edit: BlockEdit, tampered_height: i64, expect: &str) {
         run
     });
     for run in [&serial, &piped] {
-        assert_eq!(run.reason, SwitchToConsensus::CaughtUp);
+        assert_eq!(run.reason, SwitchToConsensus::Stopped);
         assert_eq!(run.synced.height, 29);
         assert!(!run.stopped.is_empty());
         for (peer, reason) in &run.stopped {
@@ -964,7 +1005,7 @@ fn block_replaced_after_look_ahead_is_verified_again() {
         run
     });
     for run in [&serial, &piped] {
-        assert_eq!(run.reason, SwitchToConsensus::CaughtUp);
+        assert_eq!(run.reason, SwitchToConsensus::Stopped);
         assert_eq!(run.synced.height, 29);
         // one error for the tampered block 11, another for block 12
         assert_eq!(run.synced.stop_reasons.len(), 2, "{:?}", run.stopped);
@@ -1038,11 +1079,18 @@ fn commit_verified_ahead_is_not_used_for_a_replaced_successor() {
             pipeline,
             tamper,
             60,
+            End::CaughtUp,
             Some(&during),
         )
         .unwrap();
+        // This test keeps the switch to consensus (`End::CaughtUp`): it
+        // hands over after block 28 or block 29 (see `End::CaughtUp`).
         assert_eq!(run.reason, SwitchToConsensus::CaughtUp);
-        assert_eq!(run.synced.height, 29);
+        assert!(
+            (28..=29).contains(&run.synced.height),
+            "pipeline {pipeline}: synced to {}",
+            run.synced.height
+        );
         assert!(
             run.stopped
                 .iter()
@@ -1050,7 +1098,7 @@ fn commit_verified_ahead_is_not_used_for_a_replaced_successor() {
             "pipeline {pipeline}: {:?}",
             run.stopped
         );
-        for h in 1..=29 {
+        for h in 1..=run.synced.height {
             assert_eq!(
                 run.client.bs.load_block(h).unwrap(),
                 server.bs.load_block(h).unwrap(),
@@ -1123,6 +1171,7 @@ fn panic_in_finalize_block_ends_the_sync_and_its_threads() {
                 pipeline,
                 None,
                 60,
+                to_tip(&server),
                 None,
             )
             .map(|_| ())
@@ -1251,6 +1300,7 @@ fn restarts_after(fault: &AppCfg, expect_err: &str, left: (i64, i64, i64)) {
             pipeline,
             None,
             60,
+            to_tip(&server),
             None,
         )
         .err()
@@ -1277,10 +1327,11 @@ fn restarts_after(fault: &AppCfg, expect_err: &str, left: (i64, i64, i64)) {
             pipeline,
             None,
             60,
+            to_tip(&server),
             None,
         )
         .unwrap();
-        assert_eq!(run.reason, SwitchToConsensus::CaughtUp);
+        assert_eq!(run.reason, SwitchToConsensus::Stopped);
         assert!(run.stopped.is_empty(), "{:?}", run.stopped);
         assert_eq!(run.synced, clean.synced, "pipeline {pipeline}");
     }
@@ -1346,6 +1397,7 @@ fn panic_in_the_block_writer_is_the_error_of_the_block() {
             true,
             None,
             60,
+            to_tip(&server),
             None,
         )
         .map(|_| ())
