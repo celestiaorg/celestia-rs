@@ -24,6 +24,7 @@ pub struct Peer {
     outbound: bool,
     persistent: bool,
     socket_addr: NetAddress,
+    net_address: NetAddress,
     remote_addr: SocketAddr,
     mconn: MConnection,
     data: Mutex<HashMap<String, Arc<dyn Any + Send + Sync>>>,
@@ -62,6 +63,7 @@ impl Peer {
             outbound: conn.outbound,
             persistent,
             socket_addr: conn.socket_addr,
+            net_address: conn.net_address,
             remote_addr: conn.remote_addr,
             mconn,
             data: Mutex::new(HashMap::new()),
@@ -99,6 +101,13 @@ impl Peer {
     #[must_use]
     pub fn socket_addr(&self) -> &NetAddress {
         &self.socket_addr
+    }
+
+    /// The address the peer reports for itself (`ID@listen_addr`). The
+    /// handshake resolved it one time; reading it never does a lookup.
+    #[must_use]
+    pub fn net_address(&self) -> &NetAddress {
+        &self.net_address
     }
 
     /// Remote socket address.

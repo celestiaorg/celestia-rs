@@ -31,7 +31,7 @@ pub mod transport;
 
 pub use key::{NodeId, NodeKey};
 pub use mconnection::{ChannelDescriptor, MConnConfig, MConnection};
-pub use netaddress::NetAddress;
+pub use netaddress::{NetAddress, Resolver};
 pub use node_info::{NodeInfo, NodeInfoOther, ProtocolVersion};
 pub use peer::Peer;
 pub use reactor::{Envelope, Reactor};

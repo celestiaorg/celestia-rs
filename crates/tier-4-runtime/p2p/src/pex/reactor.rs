@@ -215,9 +215,9 @@ impl PexReactor {
         if !lock(&self.state).requests_sent.remove(&src.id()) {
             return Err("unsolicited pexAddrsMessage".into());
         }
-        let src_addr = src.node_info().net_address().map_err(|e| e.to_string())?;
+        let src_addr = src.net_address();
         for a in addrs {
-            Self::log_err_addr_book(self.book.add_address(a, &src_addr));
+            Self::log_err_addr_book(self.book.add_address(a, src_addr));
         }
         let from_seed = lock(&self.state)
             .seed_addrs
@@ -587,10 +587,8 @@ impl Reactor for PexReactor {
                 self.request_addrs(peer);
             }
         } else {
-            match peer.node_info().net_address() {
-                Ok(addr) => PexReactor::log_err_addr_book(self.book.add_address(&addr, &addr)),
-                Err(e) => tracing::error!(err = %e, peer = %peer, "Failed to get peer NetAddress"),
-            }
+            let addr = peer.net_address();
+            PexReactor::log_err_addr_book(self.book.add_address(addr, addr));
         }
     }
 

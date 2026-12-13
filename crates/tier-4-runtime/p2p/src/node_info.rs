@@ -5,7 +5,7 @@ use celestia_core_proto::tendermint::p2p as pb;
 use serde::{Deserialize, Serialize};
 
 use crate::key::NodeId;
-use crate::netaddress::{NetAddress, NetAddressError, remove_protocol};
+use crate::netaddress::{NetAddress, NetAddressError, UnresolvedAddress, remove_protocol};
 
 /// Maximum encoded size of a NodeInfo (10 KB).
 pub const MAX_NODE_INFO_SIZE: usize = 10240;
@@ -83,17 +83,40 @@ impl NodeInfo {
     }
 
     /// The self-reported address `ID@listen_addr` (`NetAddress`).
+    ///
+    /// A host name in `listen_addr` is looked up with the blocking system
+    /// resolver and no time limit. Use this only for our own NodeInfo. For
+    /// a connected peer use [`crate::Peer::net_address`], which the
+    /// handshake resolved.
     pub fn net_address(&self) -> Result<NetAddress, NetAddressError> {
-        NetAddress::parse(&format!(
-            "{}@{}",
-            self.id,
-            remove_protocol(&self.listen_addr)
-        ))
+        NetAddress::parse(&self.id_address_string())
+    }
+
+    /// The self-reported address checked for syntax only: a host name is
+    /// not looked up.
+    pub fn unresolved_address(&self) -> Result<UnresolvedAddress, NetAddressError> {
+        UnresolvedAddress::parse(&self.id_address_string())
+    }
+
+    /// Go's `IDAddressString(ID, ListenAddr)`.
+    fn id_address_string(&self) -> String {
+        format!("{}@{}", self.id, remove_protocol(&self.listen_addr))
     }
 
     /// `Validate`: checks the self-reported info is safe.
+    ///
+    /// Go also looks up a host name in the listen address here. This
+    /// function checks only the syntax of the address and never does a
+    /// lookup, so it is safe on text from a peer. The handshake does the
+    /// lookup apart, with a time limit ([`crate::netaddress::Resolver`]).
     pub fn validate(&self) -> Result<(), String> {
-        self.net_address().map_err(|e| e.to_string())?;
+        self.validate_address().map(drop)
+    }
+
+    /// [`Self::validate`], returning the self-reported address (not looked
+    /// up) of a valid NodeInfo.
+    pub fn validate_address(&self) -> Result<UnresolvedAddress, String> {
+        let address = self.unresolved_address().map_err(|e| e.to_string())?;
         if !self.version.is_empty()
             && (!is_ascii_text(&self.version) || ascii_trim_empty(&self.version))
         {
@@ -135,7 +158,7 @@ impl NodeInfo {
                 "info.Other.RPCAddress={rpc} must be valid ASCII text without tabs"
             ));
         }
-        Ok(())
+        Ok(address)
     }
 
     /// `CompatibleWith`: same block version and network, and at least one
@@ -209,5 +232,28 @@ impl NodeInfo {
                 rpc_address: other.rpc_address,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `validate` runs on text from a peer, so it must not look up a host
+    /// name: a name that can never resolve passes the syntax check.
+    #[test]
+    fn validate_does_not_look_up_the_listen_address() {
+        let ni = NodeInfo {
+            id: "aa".repeat(20),
+            listen_addr: "tcp://never-resolves.invalid:26656".into(),
+            moniker: "node".into(),
+            ..NodeInfo::default()
+        };
+        assert_eq!(ni.validate(), Ok(()));
+        let no_port = NodeInfo {
+            listen_addr: "never-resolves.invalid".into(),
+            ..ni
+        };
+        assert!(no_port.validate().is_err());
     }
 }
