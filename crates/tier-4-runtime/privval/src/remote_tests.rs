@@ -113,7 +113,12 @@ fn spawn_signer(socket: PathBuf, mode: Mode) -> (FilePvKey, Arc<Counters>) {
 }
 
 fn listen(socket: &std::path::Path) -> RemotePv {
-    listen_retrying(socket, NO_RETRY)
+    RemotePv::listen_without_retries(
+        &format!("unix://{}", socket.display()),
+        CHAIN,
+        NodeKey::from_seed(&[1; 32]),
+    )
+    .unwrap()
 }
 
 fn listen_retrying(socket: &std::path::Path, retry: Retry) -> RemotePv {
