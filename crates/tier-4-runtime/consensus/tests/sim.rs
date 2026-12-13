@@ -2004,6 +2004,29 @@ fn consensus_thread_survives_a_bad_majority_claim() {
     assert_eq!(committed, vec![1, 2]);
 }
 
+/// The round state the consensus thread publishes to the reactor shares
+/// the vote sets of the state machine: publishing does not copy them.
+#[test]
+fn the_reactor_snapshot_shares_the_vote_sets() {
+    let s = service(None);
+    let rs = s.cs.round_state();
+    let snapshot = consensus::service::snapshot_of(&s.cs);
+    assert_eq!(snapshot.rs.height, rs.height);
+    let rounds = rs.votes.rounds();
+    assert!(!rounds.is_empty());
+    assert_eq!(snapshot.rs.votes.rounds(), rounds);
+    for round in rounds {
+        assert!(std::ptr::eq(
+            rs.votes.prevotes(round).unwrap(),
+            snapshot.rs.votes.prevotes(round).unwrap()
+        ));
+        assert!(std::ptr::eq(
+            rs.votes.precommits(round).unwrap(),
+            snapshot.rs.votes.precommits(round).unwrap()
+        ));
+    }
+}
+
 /// A chain of three blocks made by the validator, and its state after
 /// block 1 and after block 3. The validator is stopped; `Sim` has its
 /// disks.

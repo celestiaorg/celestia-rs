@@ -68,7 +68,9 @@ pub enum Flow {
     Stop,
 }
 
-/// The reactor's view of the state machine.
+/// The reactor's view of the state machine. The vote sets of the height
+/// are shared with the state machine, not copied; the state machine
+/// copies one before it changes it, so the view stays consistent.
 #[must_use]
 pub fn snapshot_of(cs: &ConsensusState) -> Snapshot {
     Snapshot {
