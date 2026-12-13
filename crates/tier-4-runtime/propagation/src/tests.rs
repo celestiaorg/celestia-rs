@@ -9,7 +9,9 @@ use serde_json::Value;
 
 use crate::erasure;
 use crate::reactor::chunk_parts;
-use crate::types::{CompactBlock, Message, TxMetaData, UnmarshalledTx, txs_to_parts};
+use crate::types::{
+    CombinedPartSet, CompactBlock, Message, RecoveryPart, TxMetaData, UnmarshalledTx, txs_to_parts,
+};
 
 fn fixture() -> Value {
     let p = concat!(
@@ -239,4 +241,64 @@ fn request_timeout_is_go_s() {
         Some(REQUEST_TIMEOUT),
         (RETRY_TIME * 2).checked_sub(RETRY_TIME / 2)
     );
+}
+
+/// Parity parts that are not the erasure code of the original parts make
+/// the decode fail. After the fall back, the parity parts are gone, no
+/// parity part is taken, and every missing original part counts as
+/// missing (celestia-core v0.42.11 `FallBackToOriginals`, `TakesPart`).
+#[test]
+fn failed_decode_falls_back_to_originals() {
+    let n = 4usize;
+    let len = (n - 1) * BLOCK_PART_SIZE_BYTES as usize + 1000;
+    let original = PartSet::from_data(&data("block", len), BLOCK_PART_SIZE_BYTES).unwrap();
+    let other = PartSet::from_data(&data("other", len), BLOCK_PART_SIZE_BYTES).unwrap();
+    let (_, last_len) = erasure::encode(&original, BLOCK_PART_SIZE_BYTES).unwrap();
+    let (wrong_parity, _) = erasure::encode(&other, BLOCK_PART_SIZE_BYTES).unwrap();
+    let mut cb = CompactBlock {
+        bp_hash: wrong_parity.hash().to_vec(),
+        last_len: u32::try_from(last_len).unwrap(),
+        ..CompactBlock::default()
+    };
+    cb.proposal.block_id.part_set_header = original.header();
+
+    let mut set = CombinedPartSet::from_compact_block(&cb);
+    assert_eq!(set.remaining_parts(), 4);
+    let add = |set: &mut CombinedPartSet, index: usize| {
+        let part = if index < n {
+            original.get_part(index).unwrap()
+        } else {
+            wrong_parity.get_part(index - n).unwrap()
+        };
+        let rp = RecoveryPart {
+            height: 0,
+            round: 0,
+            index: u32::try_from(index).unwrap(),
+            data: part.bytes,
+            proof: None,
+        };
+        set.add_part(&rp, part.proof)
+    };
+    for index in [0, 4, 5, 7] {
+        assert!(add(&mut set, index).unwrap());
+    }
+    assert_eq!(set.remaining_parts(), 0);
+    assert!(set.can_decode());
+    assert!(set.decode().is_err());
+
+    set.fall_back_to_originals();
+    assert!(set.is_originals_only());
+    assert_eq!(set.bit_array().true_indices(), vec![0]);
+    assert_eq!(set.parity().count(), 0);
+    assert_eq!(set.total(), 8);
+    assert_eq!(set.remaining_parts(), 3);
+    assert!(!set.can_decode());
+    assert!(set.takes_part(3));
+    assert!(!set.takes_part(4));
+
+    for index in 1..n {
+        assert!(add(&mut set, index).unwrap());
+    }
+    assert!(set.is_complete());
+    assert_eq!(set.remaining_parts(), 0);
 }
