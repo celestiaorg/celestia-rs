@@ -21,7 +21,7 @@ use super::reactor::{
     DEFAULT_GOSSIP_DELAY, MAX_SEEN_TX_BROADCAST, MAX_SIGNER_LENGTH, MEMPOOL_DATA_CHANNEL,
     MEMPOOL_WANTS_CHANNEL, P2pReactor, Reactor, ReactorOptions,
 };
-use super::seen::{PendingTxInfo, SeenEntry};
+use super::seen::{PendingTxInfo, SEEN_ENTRY_TTL, SeenEntry};
 use super::sticky::{select_sticky_peers, sticky_score64};
 use super::test_util::{MockPeer, new_default_tx, setup_reactor, setup_reactor_with};
 use super::{MAX_RECEIVED_BUFFER_SIZE, MAX_REQUESTS_PER_PEER};
@@ -1295,4 +1295,134 @@ fn want_tx_for_unknown_tx_is_ignored() {
     let _: HashMap<u8, u8> = HashMap::new();
     recv(&r, &peer, MEMPOOL_WANTS_CHANNEL, &want(&[9; 32])).unwrap();
     assert!(peer.calls().is_empty());
+}
+
+/// Buffers `tx` for `signer` at `sequence` through the real receive path:
+/// the peer claims the sequence, the tx is requested, the peer delivers it.
+fn buffer_via_peer(r: &Reactor, peer: &Arc<MockPeer>, tx: Vec<u8>, signer: &[u8], sequence: u64) {
+    let key = tx_key(&tx);
+    let id = r.ids.get_id_for_peer(&peer.id);
+    assert!(
+        r.mempool
+            .seen_tracker
+            .add_pending_tx(key, id, signer, sequence)
+    );
+    request_from(r, peer, key);
+    recv(r, peer, MEMPOOL_DATA_CHANNEL, &txs(vec![tx])).unwrap();
+}
+
+#[test]
+fn buffered_txs_of_a_removed_peer_expire() {
+    let (r, pool, app) = setup_reactor();
+    let peer = MockPeer::random();
+    init(&r, &peer);
+    // Signers the application does not know: their sequence stays 0, so
+    // only expiry can release these entries.
+    let mut keys = Vec::new();
+    let mut bytes = 0i64;
+    for i in 0..MAX_REQUESTS_PER_PEER {
+        let signer = format!("unknown-signer-{i}");
+        let tx = new_default_tx(&format!("ahead-{i}"));
+        keys.push(tx_key(&tx));
+        bytes += tx.len() as i64;
+        buffer_via_peer(&r, &peer, tx, signer.as_bytes(), 1);
+    }
+    assert_eq!(r.received_buffer.size(), (MAX_REQUESTS_PER_PEER, bytes));
+    r.remove_peer(&peer.id);
+
+    // Young entries survive a height signal.
+    r.refresh_pending_seen_queues();
+    assert_eq!(r.received_buffer.size(), (MAX_REQUESTS_PER_PEER, bytes));
+
+    // Entries older than the seen-entry TTL do not.
+    r.received_buffer
+        .age_all(SEEN_ENTRY_TTL + Duration::from_secs(1));
+    r.refresh_pending_seen_queues();
+    assert_eq!(r.received_buffer.size(), (0, 0));
+    assert!(r.received_buffer.signer_keys().is_empty());
+    assert_eq!(r.received_buffer.count_for_peer(&peer.id), 0);
+    assert_eq!(r.received_buffer.bytes_for_peer(&peer.id), 0);
+    for key in &keys {
+        assert!(pool.seen_tracker.get(key).is_none());
+    }
+    assert_eq!(pool.size(), 0);
+    assert_eq!(app.check_tx_calls(), 0);
+}
+
+#[test]
+fn prune_expired_buffered_uses_the_seen_entry_ttl() {
+    let (r, pool, _) = setup_reactor();
+    let peer = MockPeer::random();
+    let id = init(&r, &peer);
+    let tx = new_default_tx("ahead");
+    let key = tx_key(&tx);
+    buffer_via_peer(&r, &peer, tx, b"unknown-signer", 1);
+    assert!(pool.seen_tracker.has(&key, id));
+    let added = r
+        .received_buffer
+        .get(b"unknown-signer", 1)
+        .unwrap()
+        .added_at;
+    r.prune_expired_buffered(added + SEEN_ENTRY_TTL);
+    assert_eq!(r.received_buffer.size().0, 1);
+    r.prune_expired_buffered(added + SEEN_ENTRY_TTL + Duration::from_nanos(1));
+    assert_eq!(r.received_buffer.size(), (0, 0));
+    // The tx is forgotten entirely, as for a stale sequence.
+    assert!(pool.seen_tracker.get(&key).is_none());
+}
+
+#[test]
+fn buffered_txs_below_the_app_sequence_are_dropped() {
+    let (r, pool, app) = setup_reactor();
+    let signer = b"sender-000-0";
+    app.set_sequence(signer, 1);
+    let peer = MockPeer::random();
+    let id = init(&r, &peer);
+    let tx = new_default_tx("overtaken");
+    let key = tx_key(&tx);
+    buffer_via_peer(&r, &peer, tx, signer, 3);
+    assert!(r.received_buffer.get(signer, 3).is_some());
+    assert!(pool.seen_tracker.has(&key, id));
+    // The signer's sequence moves past the buffered tx by another route;
+    // nothing is buffered at the new expected sequence.
+    app.set_sequence(signer, 5);
+    r.refresh_pending_seen_queues();
+    assert_eq!(r.received_buffer.size(), (0, 0));
+    assert_eq!(r.received_buffer.count_for_peer(&peer.id), 0);
+    assert!(!pool.has(&key));
+    assert!(pool.seen_tracker.get(&key).is_none());
+    assert_eq!(app.check_tx_calls(), 0);
+}
+
+#[test]
+fn received_buffer_bytes_are_capped_by_the_pool_byte_limit() {
+    // Room for 4 txs of the largest size in the pool, and so in the buffer.
+    let max_tx = 1024usize;
+    let app = Arc::new(super::test_util::TestApp::default());
+    let cfg = crate::MempoolConfig {
+        max_tx_bytes: max_tx,
+        max_txs_bytes: 4 * max_tx as i64,
+        ..crate::MempoolConfig::test()
+    };
+    let pool = Arc::new(super::pool::TxPool::new(cfg, app.clone(), 1));
+    let r = Reactor::new(pool.clone(), ReactorOptions::default()).unwrap();
+    // Each peer's budget is one max-size tx (more than a tenth of the cap).
+    let greedy = MockPeer::random();
+    init(&r, &greedy);
+    for i in 0..2u8 {
+        let mut tx = vec![0xCD; max_tx];
+        tx[0] = i;
+        buffer_via_peer(&r, &greedy, tx, format!("greedy-{i}").as_bytes(), 1);
+    }
+    assert_eq!(r.received_buffer.size(), (1, max_tx as i64));
+    for p in 0..8u8 {
+        let peer = MockPeer::random();
+        init(&r, &peer);
+        let mut tx = vec![0xAB; max_tx];
+        tx[0] = p;
+        buffer_via_peer(&r, &peer, tx, format!("signer-{p}").as_bytes(), 1);
+    }
+    assert_eq!(r.received_buffer.size(), (4, 4 * max_tx as i64));
+    assert_eq!(pool.size(), 0);
+    assert_eq!(app.check_tx_calls(), 0);
 }
