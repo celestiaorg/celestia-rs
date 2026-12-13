@@ -1345,13 +1345,13 @@ async fn a_failed_decode_falls_back_to_the_original_parts() {
     p.stop();
 }
 
-/// After a failed decode, a commit for the same part-set header makes the
-/// node ask for the original parts again at once, with proofs, and the
-/// block completes when they arrive. Before, `add_commitment` did nothing
-/// for a part-set header the node already had, and the catch-up retry
-/// counted the held parity parts as enough.
+/// After a failed decode the catch-up retry asks for the missing original
+/// parts with proofs, also when no peer announces them, and the block
+/// completes when they arrive. A commitment for the same part-set header
+/// keeps the entry, as in celestia-core v0.42.11. Before, the retry
+/// counted the held parity parts as enough and asked for nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_commit_after_a_failed_decode_asks_for_the_original_parts() {
+async fn the_catch_up_retry_after_a_failed_decode_asks_for_the_original_parts() {
     // The stand-in for the consensus peer state says the peer is at
     // height 1: the node asks it for parts up to height 2.
     const AT: i64 = 2;
@@ -1361,44 +1361,43 @@ async fn a_commit_after_a_failed_decode_asks_for_the_original_parts() {
     p.reactor
         .set_consensus_state(AT, ROUND, &pub_key(&proposer()));
     p.send_block(&cb).await;
-    for i in 0..PARTS {
-        p.send(DATA_CHANNEL, &wrong_parity_part(AT, &wrong_parity, i))
-            .await;
-    }
-    // The request without proofs that follows the announcement gets no
-    // answer.
-    let haves = (0..PARTS)
-        .map(|index| PartMetaData {
-            index,
-            hash: cb.parts_hashes[index as usize].clone(),
-        })
-        .collect();
     p.send(
         DATA_CHANNEL,
-        &Message::HaveParts(HaveParts {
+        &Message::RecoveryPart(RecoveryPart {
             height: AT,
-            round: ROUND,
-            parts: haves,
+            ..recovery_part(0)
         }),
     )
     .await;
-    let w = wait_for_want(&p, 80, |w| !w.prove)
-        .await
-        .expect("no request for the original parts after the failed decode");
-    assert_eq!(w.parts.true_indices(), vec![0, 1, 2, 3]);
+    for i in [0, 1, 3] {
+        p.send(DATA_CHANNEL, &wrong_parity_part(AT, &wrong_parity, i))
+            .await;
+    }
+    // The decode fails: only the original part is left.
+    wait_for(|| {
+        p.reactor
+            .cached_parts(AT, ROUND)
+            .is_some_and(|b| b.true_indices() == vec![0])
+    })
+    .await;
     assert!(p.reactor.is_catching_up());
 
-    // The network commits the block. The request above is younger than
-    // the request timeout, so only the commit can cause a new one now.
+    // The network commits the block. The entry and its part stay.
     p.reactor.add_commitment(AT, ROUND, &original.header());
-    let w = wait_for_want(&p, 40, |w| w.prove)
-        .await
-        .expect("no catch-up request for the original parts after the commit");
-    assert_eq!((w.height, w.round), (AT, ROUND));
-    assert_eq!(w.parts.true_indices(), vec![0, 1, 2, 3]);
-    assert_eq!(w.missing_parts_count, i32::try_from(PARTS).unwrap());
+    assert_eq!(
+        p.reactor.cached_parts(AT, ROUND).unwrap().true_indices(),
+        vec![0]
+    );
 
-    for index in 0..PARTS {
+    // The retry runs every 2.5 s.
+    let w = wait_for_want(&p, 240, |w| w.prove)
+        .await
+        .expect("no catch-up request for the original parts after the failed decode");
+    assert_eq!((w.height, w.round), (AT, ROUND));
+    assert_eq!(w.parts.true_indices(), vec![1, 2, 3]);
+    assert_eq!(w.missing_parts_count, 3);
+
+    for index in 1..PARTS {
         let part = original.get_part(index as usize).unwrap();
         p.send(
             DATA_CHANNEL,

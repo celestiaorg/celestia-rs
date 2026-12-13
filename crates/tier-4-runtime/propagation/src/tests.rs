@@ -263,7 +263,6 @@ fn failed_decode_falls_back_to_originals() {
     cb.proposal.block_id.part_set_header = original.header();
 
     let mut set = CombinedPartSet::from_compact_block(&cb);
-    assert_eq!(set.remaining_parts(), 4);
     let add = |set: &mut CombinedPartSet, index: usize| {
         let part = if index < n {
             original.get_part(index).unwrap()
@@ -282,23 +281,51 @@ fn failed_decode_falls_back_to_originals() {
     for index in [0, 4, 5, 7] {
         assert!(add(&mut set, index).unwrap());
     }
-    assert_eq!(set.remaining_parts(), 0);
     assert!(set.can_decode());
     assert!(set.decode().is_err());
 
     set.fall_back_to_originals();
-    assert!(set.is_originals_only());
     assert_eq!(set.bit_array().true_indices(), vec![0]);
     assert_eq!(set.parity().count(), 0);
+    assert_eq!(set.parity().total(), 0);
     assert_eq!(set.total(), 8);
-    assert_eq!(set.remaining_parts(), 3);
+    assert_eq!(
+        crate::count_remaining_parts(set.total() as usize, set.bit_array().count()),
+        3
+    );
     assert!(!set.can_decode());
     assert!(set.takes_part(3));
     assert!(!set.takes_part(4));
 
+    assert!(!add(&mut set, 6).unwrap(), "a parity part is not added");
     for index in 1..n {
         assert!(add(&mut set, index).unwrap());
     }
     assert!(set.is_complete());
-    assert_eq!(set.remaining_parts(), 0);
+}
+
+/// A set without parity, like the one of a commitment, takes only
+/// original parts (celestia-core v0.42.11 `TakesPart`, `AddPart`).
+#[test]
+fn a_set_without_parity_takes_only_original_parts() {
+    let n = 4usize;
+    let len = (n - 1) * BLOCK_PART_SIZE_BYTES as usize + 1000;
+    let original = PartSet::from_data(&data("block", len), BLOCK_PART_SIZE_BYTES).unwrap();
+    let (parity, _) = erasure::encode(&original, BLOCK_PART_SIZE_BYTES).unwrap();
+    let mut set = CombinedPartSet::from_original(
+        PartSet::from_header(&original.header(), BLOCK_PART_SIZE_BYTES),
+        true,
+    );
+    assert!(set.takes_part(n - 1));
+    assert!(!set.takes_part(n));
+    let part = parity.get_part(0).unwrap();
+    let rp = RecoveryPart {
+        height: 0,
+        round: 0,
+        index: u32::try_from(n).unwrap(),
+        data: part.bytes,
+        proof: None,
+    };
+    assert_eq!(set.add_part(&rp, part.proof), Ok(false));
+    assert!(set.bit_array().true_indices().is_empty());
 }

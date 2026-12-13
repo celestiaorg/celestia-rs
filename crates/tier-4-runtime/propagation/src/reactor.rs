@@ -29,8 +29,8 @@ use crate::types::{
 };
 use crate::{
     COMPACT_BLOCK_UID, DATA_CHANNEL, EditorHandle, Mempool, NoOpEditor, Output, OutputSink,
-    PEER_STATE_EDITOR_KEY, Propagator, TxMetaData, WANT_CHANNEL, concurrent_request_limit, erasure,
-    req_limit,
+    PEER_STATE_EDITOR_KEY, Propagator, TxMetaData, WANT_CHANNEL, concurrent_request_limit,
+    count_remaining_parts, erasure, req_limit,
 };
 
 /// `maxMsgSize`.
@@ -709,11 +709,6 @@ impl Reactor {
         let total = pd.block.total() as usize;
         let complete = pd.block.original().is_complete();
         let mut hc = haves.bit_array(total).sub(pd.block.bit_array());
-        for index in hc.true_indices() {
-            if !pd.block.takes_part(index) {
-                hc.set(index, false);
-            }
-        }
         let full_reqs = pd.max_requests.clone();
         let Some(p) = st.peers.get_mut(&peer) else {
             return;
@@ -793,14 +788,19 @@ impl Reactor {
                 break;
             };
             let total = pd.block.total() as usize;
-            if pd.block.remaining_parts() == 0 {
+            if count_remaining_parts(total, pd.block.bit_array().count()) == 0 {
                 continue;
             }
             let idx = have.index as usize;
+            if pd.block.bit_array().get(idx) {
+                continue;
+            }
+            // Don't request a parity part that would be dropped on
+            // arrival.
             if !pd.block.takes_part(idx) {
                 continue;
             }
-            if pd.block.bit_array().get(idx) || pd.max_requests.get(idx) {
+            if pd.max_requests.get(idx) {
                 continue;
             }
             let reqs = st.count_requests(have.height, have.round, idx);
@@ -828,7 +828,8 @@ impl Reactor {
         let Some(pd) = st.cached(wants.height, wants.round) else {
             return;
         };
-        let missing = pd.block.remaining_parts();
+        let missing =
+            count_remaining_parts(pd.block.total() as usize, pd.block.bit_array().count());
         if missing == 0 {
             return;
         }
@@ -991,16 +992,9 @@ impl Reactor {
         if pd.block.has_part(part.index as usize) || pd.block.is_complete() {
             return;
         }
+        // A set without parity, like one that fell back to originals,
+        // takes no parity parts.
         if !pd.block.takes_part(part.index as usize) {
-            // A parity part for a proposal that fell back to its original
-            // parts. A request for it may still be open: free its slot.
-            let relevant = st.relevant(height, round);
-            if let Some(p) = st.peers.get_mut(&peer)
-                && relevant
-            {
-                p.decrease_concurrent_reqs(1);
-            }
-            self.process_requests(&mut st, peer);
             return;
         }
         let proof = match pd.compact_block.get_proof(part.index) {
@@ -1064,15 +1058,11 @@ impl Reactor {
                 err = %e,
                 "failed to decode parts, falling back to the original parts"
             );
-            // The parity parts do not encode the block. Drop them, so the
-            // missing original parts count as missing and are requested.
+            // The parity data or the last part length that the proposer
+            // signed is wrong, so the parity parts are useless. Without
+            // this, the parity parts keep counting as progress and the
+            // missing originals are never requested.
             pd.block.fall_back_to_originals();
-            let original_total = pd.block.original().total() as usize;
-            for index in pd.max_requests.true_indices() {
-                if index >= original_total {
-                    pd.max_requests.set(index, false);
-                }
-            }
             // A decode that fails on the parity root has already rebuilt
             // the original parts, checked against the part-set header.
             let rebuilt: Vec<Part> = (0..pd.block.original().total())
@@ -1085,9 +1075,6 @@ impl Reactor {
                     round,
                     part,
                 });
-            }
-            for p in st.peers.values_mut() {
-                p.forget_requests(height, round, original_total);
             }
             return;
         }
@@ -1198,7 +1185,7 @@ impl Reactor {
                 continue;
             }
             let total = pd.block.total() as usize;
-            let missing_count = pd.block.remaining_parts();
+            let have_count = pd.block.bit_array().count();
             peer_ids.shuffle(&mut rand::rng());
             for id in &peer_ids {
                 let Some(peer) = st.peers.get_mut(id) else {
@@ -1221,6 +1208,7 @@ impl Reactor {
                 if mc.is_empty() {
                     continue;
                 }
+                let missing_count = count_remaining_parts(total, have_count);
                 if missing_count == 0 {
                     continue;
                 }
@@ -1541,24 +1529,8 @@ impl Propagator for Reactor {
         tracing::info!(height, round, psh = %psh, "adding commitment");
         {
             let mut st = lock(&self.state);
-            if let Some(existing) = st.cached_mut(height, round) {
+            if let Some(existing) = st.cached(height, round) {
                 if existing.block.original().header() == *psh {
-                    if !existing.block.is_originals_only() || existing.block.is_complete() {
-                        return;
-                    }
-                    // The decode of this proposal failed. Keep the
-                    // original parts it has and ask for the others again,
-                    // with proofs, as for a new commitment.
-                    existing.catchup = true;
-                    existing.max_requests = BitArray::new(existing.block.total() as usize);
-                    for p in st.peers.values_mut() {
-                        p.forget_requests(height, round, 0);
-                    }
-                    st.height = height;
-                    st.round = 0;
-                    Self::reset_retry(&mut st, &self.retry_notify);
-                    drop(st);
-                    self.retry_wants_async();
                     return;
                 }
                 tracing::error!(height, round, "replacing existing proposal with new one");

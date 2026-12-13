@@ -183,20 +183,6 @@ impl PeerState {
         }
     }
 
-    /// Forgets the requests made to the peer at `height`/`round` for the
-    /// parts at index `from` and above, so they no longer count against
-    /// the request limits.
-    pub fn forget_requests(&mut self, height: i64, round: i32, from: usize) {
-        let Some(s) = self.part_state_mut(height, round) else {
-            return;
-        };
-        for index in s.requests.true_indices() {
-            if index >= from {
-                s.requests.set(index, false);
-            }
-        }
-    }
-
     fn part_state_mut(&mut self, height: i64, round: i32) -> Option<&mut PartState> {
         self.state.get_mut(&height)?.get_mut(&round)
     }

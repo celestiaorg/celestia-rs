@@ -557,9 +557,6 @@ pub struct CombinedPartSet {
     catchup: bool,
     /// `IsDecoding`.
     pub is_decoding: bool,
-    /// Set by [`Self::fall_back_to_originals`]: the parity parts did not
-    /// decode to the block, so only original parts are taken.
-    originals_only: bool,
 }
 
 impl CombinedPartSet {
@@ -583,7 +580,6 @@ impl CombinedPartSet {
             last_len: cb.last_len,
             catchup: false,
             is_decoding: false,
-            originals_only: false,
         }
     }
 
@@ -603,7 +599,6 @@ impl CombinedPartSet {
             last_len: 0,
             catchup,
             is_decoding: false,
-            originals_only: false,
         }
     }
 
@@ -661,45 +656,31 @@ impl CombinedPartSet {
     /// `CanDecode`.
     #[must_use]
     pub fn can_decode(&self) -> bool {
-        self.original.count() + self.parity.count() >= self.original.total()
-            && !self.catchup
-            && !self.originals_only
+        self.original.count() + self.parity.count() >= self.original.total() && !self.catchup
     }
 
-    /// `FallBackToOriginals`: after a failed decode, drops the parity
-    /// parts and takes only original parts from then on. The parity
-    /// hashes of a compact block are signed by the proposer, but nothing
-    /// shows that they are the erasure code of the original parts.
+    /// `FallBackToOriginals`: drops the parity parts and disables
+    /// decoding. Call it after a failed decode, so the set only counts
+    /// and accepts original parts. The parity hashes of a compact block
+    /// are signed by the proposer, but nothing shows that they are the
+    /// erasure code of the original parts.
     pub fn fall_back_to_originals(&mut self) {
         let n = self.original.total() as usize;
-        self.parity = PartSet::from_header(&self.parity.header(), BLOCK_PART_SIZE_BYTES);
-        self.total_map = BitArray::from_fn(n * 2, |i| i < n && self.original.has_part(i));
-        self.originals_only = true;
+        // A failed decode can still have added rebuilt originals, so
+        // count them.
+        for index in 0..self.total_map.size() {
+            self.total_map
+                .set(index, index < n && self.original.has_part(index));
+        }
+        self.parity = PartSet::from_header(&PartSetHeader::default(), BLOCK_PART_SIZE_BYTES);
+        self.catchup = true;
     }
 
-    /// Whether [`Self::fall_back_to_originals`] was called.
-    #[must_use]
-    pub fn is_originals_only(&self) -> bool {
-        self.originals_only
-    }
-
-    /// `TakesPart`: whether the part at this combined index is of use.
-    /// After a fall back to the originals, parity parts are not.
+    /// `TakesPart`: whether the set can store the part at this combined
+    /// index. A set without parity only takes original parts.
     #[must_use]
     pub fn takes_part(&self, index: usize) -> bool {
-        !self.originals_only || index < self.original.total() as usize
-    }
-
-    /// How many more parts the block needs: any half of the combined
-    /// parts (`countRemainingParts`), or after a fall back to the
-    /// originals, the original parts that are missing.
-    #[must_use]
-    pub fn remaining_parts(&self) -> i32 {
-        if self.originals_only {
-            let missing = self.original.total().saturating_sub(self.original.count());
-            return i32::try_from(missing).unwrap_or(i32::MAX);
-        }
-        crate::count_remaining_parts(self.total_map.size(), self.total_map.count())
+        index < self.original.total() as usize || self.parity.total() > 0
     }
 
     /// `Decode`.
@@ -723,6 +704,11 @@ impl CombinedPartSet {
                 self.total_map.set(part.index as usize, true);
             }
             return Ok(added);
+        }
+        // A set without parity, like one that fell back to originals,
+        // takes no parity parts.
+        if self.parity.total() == 0 {
+            return Ok(false);
         }
         p.index -= total;
         let added = self.parity.add_part(&p).map_err(|e| e.to_string())?;
