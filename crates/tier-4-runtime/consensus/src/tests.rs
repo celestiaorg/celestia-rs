@@ -1084,6 +1084,110 @@ fn a_peer_cannot_claim_two_majorities_in_one_vote_set() {
     assert_eq!(set.all_votes().len(), 1);
 }
 
+/// A majority claim allocates no per-validator vote slots: they come with
+/// the first verified vote for the claimed block, and hold a pointer each
+/// (Go's `[]*Vote`).
+#[test]
+fn majority_claims_allocate_no_vote_slots() {
+    let n = 100usize;
+    let (vs, keys) = val_set(100, 1);
+    let word = std::mem::size_of::<usize>();
+    let mut set = VoteSet::new(CHAIN, 1, 0, PREVOTE_TYPE, vs.clone());
+    assert_eq!(set.vote_slot_bytes(), n * word);
+    for peer in 0..50u8 {
+        set.set_peer_maj23(&format!("peer{peer}"), block_id(&[peer + 1; 32]))
+            .unwrap();
+    }
+    assert_eq!(set.peer_maj23s().len(), 50);
+    assert_eq!(set.vote_slot_bytes(), n * word);
+    // Every claimed block still has its (empty) bit array.
+    for peer in 0..50u8 {
+        let bits = set
+            .bit_array_by_block_id(&block_id(&[peer + 1; 32]))
+            .unwrap();
+        assert_eq!(bits.0, vec![false; n]);
+    }
+    // The first vote for a claimed block allocates that block's slots only.
+    let a = [1u8; 32];
+    assert_eq!(
+        set.add_vote(&signed_vote(&vs, &keys, 3, PREVOTE_TYPE, 1, 0, &a)),
+        Ok(true)
+    );
+    assert_eq!(set.vote_slot_bytes(), 2 * n * word);
+    assert!(set.bit_array_by_block_id(&block_id(&a)).unwrap().get(3));
+    // A conflicting vote for another claimed block is kept for that block
+    // (the claim asks for it) and reported.
+    let b = [2u8; 32];
+    let conflicting = signed_vote(&vs, &keys, 3, PREVOTE_TYPE, 1, 0, &b);
+    assert!(matches!(
+        set.add_vote(&conflicting),
+        Err((true, VoteError::Conflicting { .. }))
+    ));
+    assert_eq!(set.vote_slot_bytes(), 3 * n * word);
+    assert!(set.bit_array_by_block_id(&block_id(&b)).unwrap().get(3));
+    assert_eq!(set.add_vote(&conflicting), Ok(false));
+    assert_eq!(set.all_votes().len(), 2);
+    assert_eq!(set.get_by_index(3).unwrap().block_id, block_id(&a));
+    assert_eq!(set.sum(), 1);
+}
+
+/// A copy of a height vote set shares the vote sets with the original.
+/// A change to the original leaves the copy as it was and unshares only
+/// the vote set that changed.
+#[test]
+fn a_copied_height_vote_set_shares_its_vote_sets() {
+    let (vs, keys) = val_set(4, 1);
+    let mut hvs = HeightVoteSet::new(CHAIN, 1, vs.clone(), false);
+    hvs.set_round(1);
+    let copy = hvs.clone();
+    for round in [0, 1] {
+        assert!(std::ptr::eq(
+            hvs.prevotes(round).unwrap(),
+            copy.prevotes(round).unwrap()
+        ));
+        assert!(std::ptr::eq(
+            hvs.precommits(round).unwrap(),
+            copy.precommits(round).unwrap()
+        ));
+    }
+    // One validator set for all vote sets of the height.
+    assert!(std::ptr::eq(
+        hvs.prevotes(0).unwrap().validators(),
+        hvs.precommits(1).unwrap().validators()
+    ));
+    let vote = signed_vote(&vs, &keys, 0, PREVOTE_TYPE, 1, 0, &[7; 32]);
+    assert_eq!(hvs.add_vote(&vote, "peer"), Ok(true));
+    hvs.set_peer_maj23(1, PRECOMMIT_TYPE, "peer", block_id(&[7; 32]))
+        .unwrap();
+    assert_eq!(hvs.prevotes(0).unwrap().list(), vec![vote]);
+    assert_eq!(hvs.precommits(1).unwrap().peer_maj23s().len(), 1);
+    assert!(copy.prevotes(0).unwrap().list().is_empty());
+    assert!(copy.precommits(1).unwrap().peer_maj23s().is_empty());
+    assert!(!std::ptr::eq(
+        hvs.prevotes(0).unwrap(),
+        copy.prevotes(0).unwrap()
+    ));
+    assert!(!std::ptr::eq(
+        hvs.precommits(1).unwrap(),
+        copy.precommits(1).unwrap()
+    ));
+    assert!(std::ptr::eq(
+        hvs.precommits(0).unwrap(),
+        copy.precommits(0).unwrap()
+    ));
+    assert!(std::ptr::eq(
+        hvs.prevotes(1).unwrap(),
+        copy.prevotes(1).unwrap()
+    ));
+    // A copy of a vote set shares the votes.
+    let set = hvs.prevotes(0).unwrap();
+    let set_copy = set.clone();
+    assert!(std::ptr::eq(
+        set.get_by_index(0).unwrap(),
+        set_copy.get_by_index(0).unwrap()
+    ));
+}
+
 /// A peer's round-step message must name a height the chain can have, with
 /// a last-commit round that fits it (`NewRoundStepMessage.ValidateHeight`).
 #[test]
