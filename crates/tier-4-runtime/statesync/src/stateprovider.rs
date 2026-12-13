@@ -190,8 +190,18 @@ fn entries_to_pairs(e: Vec<Entry>) -> Vec<(Arc<dyn Provider>, Arc<dyn ParamsSour
     e.into_iter().map(|e| (e.provider, e.params)).collect()
 }
 
-fn height_i64(h: u64) -> i64 {
-    i64::try_from(h).unwrap_or(i64::MAX)
+/// The snapshot height plus `offset` as a block height. Go converts with
+/// `int64(height + offset)`, which wraps to a height the light client
+/// refuses; here a height that does not fit is the error.
+fn block_height(snapshot_height: u64, offset: i64) -> light::Result<i64> {
+    i64::try_from(snapshot_height)
+        .ok()
+        .and_then(|h| h.checked_add(offset))
+        .ok_or_else(|| {
+            light::Error::msg(format!(
+                "snapshot height {snapshot_height} is out of range for block height +{offset}"
+            ))
+        })
 }
 
 impl StateProvider for LightClientStateProvider {
@@ -202,11 +212,11 @@ impl StateProvider for LightClientStateProvider {
     }
 
     fn app_hash(&self, height: u64) -> light::Result<Vec<u8>> {
+        let (current, next) = (block_height(height, 1)?, block_height(height, 2)?);
         let mut lc = self.lock();
-        let h = height_i64(height);
-        let header = lc.verify_light_block_at_height(h + 1, (self.now)())?;
+        let header = lc.verify_light_block_at_height(current, (self.now)())?;
         // also fetch H+2, needed when building the state (Go's "hack")
-        lc.verify_light_block_at_height(h + 2, (self.now)())?;
+        lc.verify_light_block_at_height(next, (self.now)())?;
         Ok(header
             .header()
             .map(|h| h.app_hash.clone())
@@ -214,8 +224,9 @@ impl StateProvider for LightClientStateProvider {
     }
 
     fn commit(&self, height: u64) -> light::Result<Commit> {
+        let h = block_height(height, 0)?;
         let mut lc = self.lock();
-        let lb = lc.verify_light_block_at_height(height_i64(height), (self.now)())?;
+        let lb = lc.verify_light_block_at_height(h, (self.now)())?;
         Ok(lb
             .signed_header
             .and_then(|sh| sh.commit)
@@ -223,8 +234,12 @@ impl StateProvider for LightClientStateProvider {
     }
 
     fn state(&self, height: u64) -> light::Result<State> {
+        let (h, h1, h2) = (
+            block_height(height, 0)?,
+            block_height(height, 1)?,
+            block_height(height, 2)?,
+        );
         let mut lc = self.lock();
-        let h = height_i64(height);
         let mut state = empty_state(
             lc.chain_id(),
             self.version,
@@ -235,8 +250,8 @@ impl StateProvider for LightClientStateProvider {
             },
         );
         let last = lc.verify_light_block_at_height(h, (self.now)())?;
-        let current = lc.verify_light_block_at_height(h + 1, (self.now)())?;
-        let next = lc.verify_light_block_at_height(h + 2, (self.now)())?;
+        let current = lc.verify_light_block_at_height(h1, (self.now)())?;
+        let next = lc.verify_light_block_at_height(h2, (self.now)())?;
         let (Some(lh), Some(ch), Some(nh)) = (last.header(), current.header(), next.header())
         else {
             return Err(light::Error::msg("missing header"));

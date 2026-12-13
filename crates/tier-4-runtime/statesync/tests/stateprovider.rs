@@ -8,15 +8,23 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use celestia_core_proto::tendermint::abci;
+use celestia_core_proto::tendermint::statesync as pbss;
 use ctypes::light::SignedHeader;
 use ctypes::{
     BLOCK_ID_FLAG_COMMIT, BlockId, Commit, CommitSig, ConsensusParams, Header, LightBlock,
     PartSetHeader, PubKey, Time, Validator, ValidatorSet, Vote,
 };
 use light::{MockProvider, Provider, TrustOptions};
-use statesync::{LightClientStateProvider, ParamsSource, StateProvider};
+use statesync::messages::{Msg, validate_msg};
+use statesync::snapshots::MAX_SNAPSHOT_HEIGHT;
+use statesync::syncer::{Config, SyncError, Syncer};
+use statesync::{
+    AppConn, LightClientStateProvider, ParamsSource, PeerHandle, PeerRef, Snapshot, StateProvider,
+};
 
 const CHAIN: &str = "sp-chain";
 const T0: i64 = 1_800_000_000;
@@ -484,4 +492,157 @@ fn the_trust_root_must_match_and_must_not_be_expired() {
         )
         .is_err()
     );
+}
+
+/// The heights above [`MAX_SNAPSHOT_HEIGHT`] that the tests use.
+const TOO_HIGH: [u64; 3] = [u64::MAX, i64::MAX as u64, i64::MAX as u64 - 1];
+
+/// A snapshot height whose successor heights do not fit a block height
+/// gives an error from every state provider call, as in Go, where the
+/// wrapped height fails in the light client.
+#[test]
+fn a_snapshot_height_without_valid_successors_is_an_error() {
+    let blocks = honest_chain();
+    for height in TOO_HIGH {
+        let sp =
+            state_provider(&provider(&blocks), &provider(&blocks), RpcAnswer::honest()).unwrap();
+        assert!(sp.app_hash(height).is_err(), "app_hash({height})");
+        assert!(sp.state(height).is_err(), "state({height})");
+    }
+    // A height that is not a block height at all has no commit either.
+    let sp = state_provider(&provider(&blocks), &provider(&blocks), RpcAnswer::honest()).unwrap();
+    for height in [u64::MAX, i64::MAX as u64 + 1] {
+        let err = sp.commit(height).unwrap_err();
+        assert!(err.to_string().contains("out of range"), "{err}");
+    }
+    // The provider still works for a real height afterwards.
+    assert_eq!(
+        sp.app_hash(SNAPSHOT).unwrap(),
+        header_of(&blocks, i64::try_from(SNAPSHOT).unwrap() + 1).app_hash
+    );
+}
+
+/// An app that fails every call that a rejected snapshot must not reach.
+struct NoApp;
+
+impl AppConn for NoApp {
+    fn list_snapshots(&self) -> Result<abci::ResponseListSnapshots, String> {
+        Ok(abci::ResponseListSnapshots::default())
+    }
+    fn load_snapshot_chunk(
+        &self,
+        _: abci::RequestLoadSnapshotChunk,
+    ) -> Result<abci::ResponseLoadSnapshotChunk, String> {
+        Ok(abci::ResponseLoadSnapshotChunk::default())
+    }
+    fn offer_snapshot(
+        &self,
+        _: abci::RequestOfferSnapshot,
+    ) -> Result<abci::ResponseOfferSnapshot, String> {
+        Err("not reached".into())
+    }
+    fn apply_snapshot_chunk(
+        &self,
+        _: abci::RequestApplySnapshotChunk,
+    ) -> Result<abci::ResponseApplySnapshotChunk, String> {
+        Err("not reached".into())
+    }
+    fn info(&self, _: abci::RequestInfo) -> Result<abci::ResponseInfo, String> {
+        Err("not reached".into())
+    }
+}
+
+struct OfferingPeer(Mutex<Vec<(u8, Vec<u8>)>>);
+
+impl PeerHandle for OfferingPeer {
+    fn id(&self) -> String {
+        "offering".into()
+    }
+    fn send(&self, ch: u8, msg: Vec<u8>) -> bool {
+        self.0.lock().unwrap().push((ch, msg));
+        true
+    }
+}
+
+/// A syncer over the real light-client state provider.
+fn syncer() -> Syncer {
+    let blocks = honest_chain();
+    let sp = state_provider(&provider(&blocks), &provider(&blocks), RpcAnswer::honest()).unwrap();
+    Syncer::new(
+        Config {
+            temp_dir: tempfile::tempdir().unwrap().keep(),
+            ..Config::default()
+        },
+        Arc::new(NoApp),
+        Arc::new(sp),
+    )
+}
+
+/// What the reactor does with a snapshot offer from a peer: decode,
+/// `validate_msg`, `Syncer::add_snapshot`. Returns whether the pool took
+/// the offer.
+fn deliver_offer(syncer: &Syncer, height: u64) -> bool {
+    let wire = Msg::SnapshotsResponse(pbss::SnapshotsResponse {
+        height,
+        format: 3,
+        chunks: 1,
+        hash: vec![0xee; 32],
+        metadata: Vec::new(),
+    })
+    .encode();
+    let msg = Msg::decode(&wire).unwrap();
+    // Go's `validateMsg` has no upper limit for the height, so the peer
+    // is not stopped for the message.
+    validate_msg(&msg, Config::default().max_snapshot_chunks).unwrap();
+    let Msg::SnapshotsResponse(m) = msg else {
+        panic!("not a snapshot offer")
+    };
+    let peer: PeerRef = Arc::new(OfferingPeer(Mutex::new(Vec::new())));
+    syncer.add_snapshot(
+        &peer,
+        Snapshot {
+            height: m.height,
+            format: m.format,
+            chunks: m.chunks,
+            hash: m.hash,
+            metadata: m.metadata,
+            ..Snapshot::default()
+        },
+    )
+}
+
+/// A peer's offer above the largest usable snapshot height does not
+/// enter the pool, and state sync goes on without it.
+#[test]
+fn an_offer_above_the_largest_snapshot_height_is_not_tried() {
+    for height in TOO_HIGH {
+        let s = syncer();
+        assert!(!deliver_offer(&s, height), "offer at {height}");
+        assert!(s.snapshots().best().is_none());
+        // An honest offer from the same sync is still the one to restore.
+        assert!(deliver_offer(&s, SNAPSHOT));
+        assert_eq!(s.snapshots().best().map(|b| b.height), Some(SNAPSHOT));
+        s.snapshots().reject(&s.snapshots().best().unwrap());
+        assert_eq!(
+            s.sync_any(Duration::ZERO, &|| {}).err(),
+            Some(SyncError::NoSnapshots)
+        );
+    }
+}
+
+/// The largest usable height is an ordinary offer: the light client
+/// cannot verify it, so the snapshot is rejected and sync continues.
+#[test]
+fn an_offer_at_the_largest_snapshot_height_is_rejected_by_verification() {
+    let s = syncer();
+    assert!(deliver_offer(&s, MAX_SNAPSHOT_HEIGHT));
+    assert_eq!(
+        s.snapshots().best().map(|b| b.height),
+        Some(MAX_SNAPSHOT_HEIGHT)
+    );
+    assert_eq!(
+        s.sync_any(Duration::ZERO, &|| {}).err(),
+        Some(SyncError::NoSnapshots)
+    );
+    assert!(s.snapshots().best().is_none());
 }
