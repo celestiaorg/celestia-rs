@@ -17,7 +17,7 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, RwLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use celestia_core_proto::tendermint::mempool::{Message, SeenTx, Txs, WantTx, message::Sum};
 use p2p::{ChannelDescriptor, Envelope, Peer, WeakSwitch};
@@ -28,7 +28,7 @@ use super::pool::TxPool;
 use super::received_buffer::ReceivedTxBuffer;
 use super::requests::{DEFAULT_GLOBAL_REQUEST_TIMEOUT, OnTimeout, RequestScheduler};
 use super::scan::{ERR_TOO_MANY_TXS, validate_mempool_bytes};
-use super::seen::SeenEntry;
+use super::seen::{SEEN_ENTRY_TTL, SeenEntry};
 use super::sticky::select_sticky_peers;
 use super::tx::WrappedTx;
 use super::{MAX_RECEIVED_BUFFER_SIZE, MAX_REQUESTS_PER_PEER};
@@ -147,13 +147,17 @@ impl Reactor {
     pub fn new(mempool: Arc<TxPool>, mut opts: ReactorOptions) -> Result<Arc<Self>, String> {
         opts.verify_and_complete()?;
         let (quit, _) = tokio::sync::watch::channel(false);
+        let received_buffer = ReceivedTxBuffer::new(
+            mempool.config().max_txs_bytes,
+            i64::try_from(mempool.config().max_tx_bytes).unwrap_or(i64::MAX),
+        );
         Ok(Arc::new_cyclic(|me| Self {
             requests: RequestScheduler::new(opts.max_gossip_delay, DEFAULT_GLOBAL_REQUEST_TIMEOUT),
             sticky_salt: RwLock::new(opts.sticky_peer_salt.clone()),
             opts,
             mempool,
             ids: MempoolIds::new(),
-            received_buffer: ReceivedTxBuffer::new(),
+            received_buffer,
             me: me.clone(),
             quit,
         }))
@@ -573,6 +577,12 @@ impl Reactor {
             return;
         }
         while let Some(expected) = self.query_sequence(signer) {
+            // Txs below the expected sequence can never be applied: their
+            // sequences were consumed some other way. Drop them even when
+            // nothing is buffered at the expected sequence.
+            for key in self.received_buffer.remove_below(signer, expected) {
+                self.mempool.seen_tracker.remove_key(&key);
+            }
             let Some(b) = self.received_buffer.get(signer, expected) else {
                 break;
             };
@@ -667,13 +677,28 @@ impl Reactor {
 
     /// `refreshPendingSeenQueues` (on every height signal).
     pub(crate) fn refresh_pending_seen_queues(&self) {
+        // Age out stale entries (peer disconnected, gap never filled)
+        // before scheduling more work.
         self.mempool.seen_tracker.prune_expired();
+        self.prune_expired_buffered(SystemTime::now());
         let mut signers: HashSet<Vec<u8>> = HashSet::new();
         signers.extend(self.mempool.seen_tracker.signers_with_pending_txs());
         signers.extend(self.received_buffer.signer_keys());
         for signer in signers {
             self.process_received_buffer(&signer);
             self.process_pending_seen_for_signer(&signer);
+        }
+    }
+
+    /// `pruneExpiredBuffered`: drops buffered txs whose gap was not filled
+    /// within [`SEEN_ENTRY_TTL`], the same lifetime the seen tracker gives
+    /// pending entries.
+    pub(crate) fn prune_expired_buffered(&self, now: SystemTime) {
+        let Some(cutoff) = now.checked_sub(SEEN_ENTRY_TTL) else {
+            return;
+        };
+        for key in self.received_buffer.prune_older_than(cutoff) {
+            self.mempool.seen_tracker.remove_key(&key);
         }
     }
 
