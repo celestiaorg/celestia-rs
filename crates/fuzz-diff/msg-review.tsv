@@ -128,6 +128,7 @@ type	outcome	class	reason
 /cosmos.authz.v1beta1.MsgExec	client/12	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	commitment/2	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	connection/11	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
+/cosmos.authz.v1beta1.MsgExec	connection/7	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	gov/12	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	gov/13	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	gov/3	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
@@ -344,7 +345,7 @@ type	outcome	class	reason
 /cosmos.gov.v1.MsgSubmitProposal	gov/11	validated-earlier	No messages (msg_server.go:45-47) is rejected first by the ante param filter with sdk/18 (app:app/ante/params.go:66-68).
 /cosmos.gov.v1.MsgSubmitProposal	gov/12	observed	-
 /cosmos.gov.v1.MsgSubmitProposal	gov/13	observed	-
-/cosmos.gov.v1.MsgSubmitProposal	gov/15	harness-gap	harness: metadata or title longer than 255 bytes (proposal.go:21-24,33-36; keeper.go:180-185).
+/cosmos.gov.v1.MsgSubmitProposal	gov/15	observed	metadata longer than 255 bytes (proposal.go:21-24; keeper.go:180-185); reached in the v10 -> v11 govpass campaign
 /cosmos.gov.v1.MsgSubmitProposal	gov/16	observed	-
 /cosmos.gov.v1.MsgSubmitProposal	gov/22	harness-gap	harness: summary longer than 10200 bytes (proposal.go:27-30; keeper.go:189-194).
 /cosmos.gov.v1.MsgSubmitProposal	gov/23	observed	-
