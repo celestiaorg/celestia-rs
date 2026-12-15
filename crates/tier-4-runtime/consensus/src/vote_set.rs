@@ -1,6 +1,7 @@
 //! `types.VoteSet` (`types/vote_set.go`) and `libs/bits.BitArray`.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use ctypes::{
     BLOCK_ID_FLAG_COMMIT, BlockId, Commit, ExtendedCommit, ExtendedCommitSig, ValidatorSet, Vote,
@@ -57,11 +58,18 @@ impl std::fmt::Display for VoteError {
 
 impl std::error::Error for VoteError {}
 
+/// A vote slot: a pointer, as Go's `[]*Vote`. A vote is shared between
+/// the slots that hold it and between copies of a vote set.
+type VoteSlot = Option<Arc<Vote>>;
+
 #[derive(Debug, Clone)]
 struct BlockVotes {
     peer_maj23: bool,
     bit_array: BitArray,
-    votes: Vec<Option<Vote>>,
+    /// One slot per validator, or empty until the first vote for the
+    /// block: a peer's +2/3 claim for a block nobody voted for holds no
+    /// slots.
+    votes: Vec<VoteSlot>,
     sum: i64,
 }
 
@@ -70,16 +78,19 @@ impl BlockVotes {
         Self {
             peer_maj23,
             bit_array: BitArray::new(n),
-            votes: vec![None; n],
+            votes: Vec::new(),
             sum: 0,
         }
     }
 
-    fn add_verified_vote(&mut self, vote: &Vote, power: i64) {
-        let idx = vote.validator_index as usize;
+    /// `vote` is of validator `idx`, one of the `n` validators.
+    fn add_verified_vote(&mut self, vote: &Arc<Vote>, idx: usize, n: usize, power: i64) {
+        if self.votes.is_empty() {
+            self.votes = vec![None; n];
+        }
         if self.votes[idx].is_none() {
             self.bit_array.set(idx, true);
-            self.votes[idx] = Some(vote.clone());
+            self.votes[idx] = Some(Arc::clone(vote));
             self.sum += power;
         }
     }
@@ -92,10 +103,10 @@ pub struct VoteSet {
     height: i64,
     round: i32,
     vote_type: i32,
-    val_set: ValidatorSet,
+    val_set: Arc<ValidatorSet>,
     extensions_enabled: bool,
     votes_bit_array: BitArray,
-    votes: Vec<Option<Vote>>,
+    votes: Vec<VoteSlot>,
     sum: i64,
     maj23: Option<BlockId>,
     votes_by_block: BTreeMap<Vec<u8>, BlockVotes>,
@@ -112,6 +123,19 @@ impl VoteSet {
         vote_type: i32,
         val_set: ValidatorSet,
     ) -> Self {
+        Self::with_validators(chain_id, height, round, vote_type, Arc::new(val_set), false)
+    }
+
+    /// A vote set over a validator set it shares with others (Go's vote
+    /// sets of one height point to one `ValidatorSet`).
+    pub(crate) fn with_validators(
+        chain_id: &str,
+        height: i64,
+        round: i32,
+        vote_type: i32,
+        val_set: Arc<ValidatorSet>,
+        extensions_enabled: bool,
+    ) -> Self {
         let n = val_set.size();
         Self {
             chain_id: chain_id.to_owned(),
@@ -119,7 +143,7 @@ impl VoteSet {
             round,
             vote_type,
             val_set,
-            extensions_enabled: false,
+            extensions_enabled,
             votes_bit_array: BitArray::new(n),
             votes: vec![None; n],
             sum: 0,
@@ -268,12 +292,14 @@ impl VoteSet {
                 ));
             }
         }
-        let (added, conflicting) = self.add_verified_vote(vote, block_key, val.voting_power);
+        let power = val.voting_power;
+        let (added, conflicting) =
+            self.add_verified_vote(&Arc::new(vote.clone()), block_key, power);
         if let Some(c) = conflicting {
             return Err((
                 added,
                 VoteError::Conflicting {
-                    vote_a: Box::new(c),
+                    vote_a: Box::new(Vote::clone(&c)),
                     vote_b: Box::new(vote.clone()),
                 },
             ));
@@ -291,25 +317,25 @@ impl VoteSet {
         self.votes_by_block
             .get(block_key)
             .and_then(|bv| bv.votes.get(idx))
-            .and_then(Option::as_ref)
+            .and_then(Option::as_deref)
     }
 
     fn add_verified_vote(
         &mut self,
-        vote: &Vote,
+        vote: &Arc<Vote>,
         block_key: Vec<u8>,
         power: i64,
-    ) -> (bool, Option<Vote>) {
+    ) -> (bool, Option<Arc<Vote>>) {
         let idx = vote.validator_index as usize;
         let mut conflicting = None;
         if let Some(existing) = &self.votes[idx] {
-            conflicting = Some(existing.clone());
+            conflicting = Some(Arc::clone(existing));
             if self.maj23.as_ref().is_some_and(|m| m.key() == block_key) {
-                self.votes[idx] = Some(vote.clone());
+                self.votes[idx] = Some(Arc::clone(vote));
                 self.votes_bit_array.set(idx, true);
             }
         } else {
-            self.votes[idx] = Some(vote.clone());
+            self.votes[idx] = Some(Arc::clone(vote));
             self.votes_bit_array.set(idx, true);
             self.sum += power;
         }
@@ -330,12 +356,12 @@ impl VoteSet {
             return (false, conflicting);
         };
         let orig_sum = bv.sum;
-        bv.add_verified_vote(vote, power);
+        bv.add_verified_vote(vote, idx, n, power);
         if orig_sum < quorum && quorum <= bv.sum && self.maj23.is_none() {
             self.maj23 = Some(vote.block_id.clone());
             for (i, v) in bv.votes.iter().enumerate() {
                 if let Some(v) = v {
-                    self.votes[i] = Some(v.clone());
+                    self.votes[i] = Some(Arc::clone(v));
                 }
             }
         }
@@ -388,7 +414,7 @@ impl VoteSet {
         usize::try_from(idx)
             .ok()
             .and_then(|i| self.votes.get(i))
-            .and_then(Option::as_ref)
+            .and_then(Option::as_deref)
     }
 
     /// `GetByAddress`.
@@ -401,7 +427,11 @@ impl VoteSet {
     /// `List`.
     #[must_use]
     pub fn list(&self) -> Vec<Vote> {
-        self.votes.iter().flatten().cloned().collect()
+        self.votes
+            .iter()
+            .flatten()
+            .map(|v| Vote::clone(v))
+            .collect()
     }
 
     /// All votes known, including conflicting ones tracked per block.
@@ -411,7 +441,7 @@ impl VoteSet {
         for bv in self.votes_by_block.values() {
             for v in bv.votes.iter().flatten() {
                 if !out.iter().any(|o| o.signature == v.signature) {
-                    out.push(v.clone());
+                    out.push(Vote::clone(v));
                 }
             }
         }
@@ -460,7 +490,7 @@ impl VoteSet {
     pub fn vote_strings(&self) -> Vec<String> {
         self.votes
             .iter()
-            .map(|v| ctypes::vote::vote_string(v.as_ref()))
+            .map(|v| ctypes::vote::vote_string(v.as_deref()))
             .collect()
     }
 
@@ -583,6 +613,19 @@ impl VoteSet {
             }
         }
         Ok(vs)
+    }
+
+    /// Bytes of the per-validator vote slot vectors of this set: the votes
+    /// by index and those tracked per block.
+    #[cfg(test)]
+    pub(crate) fn vote_slot_bytes(&self) -> usize {
+        let slots = self.votes.capacity()
+            + self
+                .votes_by_block
+                .values()
+                .map(|bv| bv.votes.capacity())
+                .sum::<usize>();
+        slots * std::mem::size_of::<VoteSlot>()
     }
 
     /// `StringShort`-like summary.

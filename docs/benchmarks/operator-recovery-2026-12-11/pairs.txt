@@ -1,0 +1,1 @@
+pair p1: sync=valid at_tip=valid downtime=valid catchup=valid

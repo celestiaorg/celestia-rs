@@ -156,6 +156,45 @@ pub fn get_client_state(ctx: &mut Context<'_>, client_id: &str) -> Result<Option
 
 /// `SetClientState` (stores the client state packed as `Any`).
 pub fn set_client_state(ctx: &mut Context<'_>, client_id: &str, cs: &Any) -> Result<()> {
+    set_client_state_with_key(ctx, client_id, cs, None)
+}
+
+/// The stored solo machine client's public key `Any` as gogoproto marshals
+/// it. Go holds the decoded struct and never reads the store for it, so the
+/// read is not gas-metered.
+fn stored_solomachine_key(ctx: &mut Context<'_>, client_id: &str) -> Result<Option<Vec<u8>>> {
+    let bz = ctx
+        .multistore()
+        .get(crate::STORE_KEY, &host::full_client_state_key(client_id))?;
+    Ok(bz
+        .and_then(|bz| Any::decode(bz.as_slice()).ok())
+        .filter(|a| a.type_url == sm::ClientState::type_url())
+        .and_then(|a| smc::client_state_pk_raw(&a)))
+}
+
+/// `setClientState`, writing a solo machine client's public key `Any` as Go
+/// re-marshals it (#1011). Go keeps the decoded `Any` and its unknown
+/// fields: `new_key` (a header's new key, a recovery substitute's key),
+/// else the stored client's key, else the key as `cs` carries it (a new
+/// client).
+pub fn set_client_state_with_key(
+    ctx: &mut Context<'_>,
+    client_id: &str,
+    cs: &Any,
+    new_key: Option<&[u8]>,
+) -> Result<()> {
+    let mut cs = cs.clone();
+    if cs.type_url == sm::ClientState::type_url()
+        && let Ok(next) = sm::ClientState::decode(cs.value.as_slice())
+    {
+        let stored = stored_solomachine_key(ctx, client_id)?;
+        let given = smc::client_state_pk_raw(&cs);
+        let candidates: Vec<&[u8]> = [new_key, stored.as_deref(), given.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        cs.value = smc::encode_client_state(&next, &candidates);
+    }
     ctx.set(
         crate::STORE_KEY,
         host::full_client_state_key(client_id),
@@ -692,20 +731,40 @@ fn client_events(
     ]
 }
 
-/// `%s` of a solo machine `*ConsensusState` (gogoproto
-/// `CompactTextString`; `<nil>` for a nil pointer).
-fn solomachine_consensus_text(c: Option<&sm::ConsensusState>) -> String {
+/// `%s` of a solo machine `*ConsensusState` given as its gogoproto
+/// `Marshal` (`CompactTextString`; `<nil>` for a nil pointer).
+fn solomachine_consensus_text(c: Option<&[u8]>) -> String {
     c.map_or_else(
         || "<nil>".to_owned(),
         |c| {
             x_ante::gogotext::compact_text(
                 &format!("/{}", sm::ConsensusState::full_name()),
-                &c.encode_to_vec(),
+                c,
                 sdk::version::app_version(),
             )
             .unwrap_or_default()
         },
     )
+}
+
+/// The gogoproto `Marshal` of the consensus state (field 3) of the solo
+/// machine client state `client` (`None` for a nil pointer). Unlike prost,
+/// it keeps the public key `Any`'s unknown fields (`XXX_unrecognized`).
+fn solomachine_client_consensus(client: &Any) -> Option<Vec<u8>> {
+    use txdecode::protowire::{BYTES, consume_bytes, consume_field_value, consume_tag};
+    let raw = txdecode::gogo_repack(client).value;
+    let mut b = raw.as_slice();
+    while !b.is_empty() {
+        let (num, typ, n) = consume_tag(b);
+        let n = usize::try_from(n).ok()?;
+        b = &b[n..];
+        if num == 3 && typ == BYTES {
+            // gogoproto `Marshal` writes a non-nil field once.
+            return Some(consume_bytes(b).0.to_vec());
+        }
+        b = &b[usize::try_from(consume_field_value(num, typ, b)).ok()?..];
+    }
+    None
 }
 
 /// Keeper `CreateClient`.
@@ -730,17 +789,27 @@ pub fn create_client(
     match &cs {
         ClientState::Tendermint(c) => tmc::initialize(ctx, &client_id, c, consensus_state)?,
         ClientState::Solomachine(c) => {
+            // `reflect.DeepEqual` of the decoded structs, which includes
+            // the public key `Any`'s unknown fields: compare the gogoproto
+            // `Marshal` of both (prost drops those fields).
+            let in_client = c
+                .consensus_state
+                .is_some()
+                .then(|| solomachine_client_consensus(client_state))
+                .flatten();
             let cons = consensus_state
                 .unpack::<sm::ConsensusState>()
-                .and_then(core::result::Result::ok);
-            if c.consensus_state != cons {
+                .and_then(core::result::Result::ok)
+                .map(|_| txdecode::gogo_repack(consensus_state).value);
+            if in_client != cons {
                 return Err(cerr::invalid_consensus(format!(
                     "consensus state in initial client does not equal initial consensus state. expected: {}, got: {}",
-                    solomachine_consensus_text(c.consensus_state.as_ref()),
-                    solomachine_consensus_text(cons.as_ref())
+                    solomachine_consensus_text(in_client.as_deref()),
+                    solomachine_consensus_text(cons.as_deref())
                 )));
             }
-            set_client_state(ctx, &client_id, &cs.to_any())?;
+            // `setClientState`: gogoproto `Marshal`, unknown fields kept.
+            set_client_state(ctx, &client_id, &txdecode::gogo_repack(client_state))?;
         }
         ClientState::Localhost(_) => {
             return Err(cerr::invalid_client_type(
@@ -828,7 +897,12 @@ pub fn update_client(ctx: &mut Context<'_>, client_id: &str, msg: &ClientMessage
                 }
                 smc::ClientMessage::Header(h) => {
                     let (next, heights) = smc::update_state(c, h);
-                    set_client_state(ctx, client_id, &Any::pack(&next))?;
+                    set_client_state_with_key(
+                        ctx,
+                        client_id,
+                        &Any::pack(&next),
+                        h.new_pk_raw.as_deref(),
+                    )?;
                     emit_update_client(ctx, client_id, SOLOMACHINE, &heights, msg);
                 }
             }
@@ -995,8 +1069,16 @@ pub fn recover_client(ctx: &mut Context<'_>, subject_id: &str, substitute_id: &s
                 ClientState::Tendermint(_) => (None, "*tendermint.ClientState"),
                 ClientState::Localhost(_) => (None, "*localhost.ClientState"),
             };
-            smc::check_substitute_and_update_state(c, sub, ty)
-                .and_then(|next| set_client_state(ctx, subject_id, &Any::pack(&next)))
+            // Go copies the substitute's consensus state, key `Any` included.
+            let substitute_key = stored_solomachine_key(ctx, substitute_id)?;
+            smc::check_substitute_and_update_state(c, sub, ty).and_then(|next| {
+                set_client_state_with_key(
+                    ctx,
+                    subject_id,
+                    &Any::pack(&next),
+                    substitute_key.as_deref(),
+                )
+            })
         }
         ClientState::Localhost(_) => Err(cerr::update_client_failed(
             "cannot update localhost client with a proposal",
@@ -1288,6 +1370,123 @@ mod tests {
             "{}",
             error.log
         );
+    }
+
+    /// A solo machine client state (nightly fuzz-exec, deliver
+    /// `ibc-upgrades` seed 103025): its consensus state's public key `Any`
+    /// carries the unknown field `1024:255` (`80 40 ff 01`).
+    const SM_CLIENT_WITH_UNKNOWN: &str = "08011a570a4a8040ff010a1f2f636f736d6f732e63727970746f2e\
+        736563703235366b312e5075624b657912230a2102a49b55e52b0bf35862bf9bac86c462531fa1d9340228c5f2\
+        7839c47d937963b5120774657374696e67180a";
+    /// The same consensus state without the unknown field.
+    const SM_CONSENSUS: &str = "0a460a1f2f636f736d6f732e63727970746f2e736563703235366b312e5075\
+        624b657912230a2102a49b55e52b0bf35862bf9bac86c462531fa1d9340228c5f27839c47d937963b5120774\
+        657374696e67180a";
+
+    fn sm_create_ctx(ms: &mut sdk::MultiStore) -> Context<'_> {
+        let mut ctx = Context::new(ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        set_params(
+            &mut ctx,
+            &Params {
+                allowed_clients: vec!["*".into()],
+            },
+        )
+        .unwrap();
+        set_next_client_sequence(&mut ctx, 0).unwrap();
+        ctx
+    }
+
+    fn sm_any<M: Name>(hex_value: &str) -> Any {
+        Any {
+            type_url: M::type_url(),
+            value: hex::decode(hex_value).unwrap(),
+        }
+    }
+
+    /// `Initialize` compares with `reflect.DeepEqual`, which includes the
+    /// public key `Any`'s `XXX_unrecognized`: a client whose key carries an
+    /// unknown field the message's consensus state lacks fails, and the
+    /// error prints the field.
+    #[test]
+    fn solomachine_initialize_compares_public_key_unknown_fields() {
+        let mut ms = localhost_ctx_ms();
+        let mut ctx = sm_create_ctx(&mut ms);
+        let client = sm_any::<sm::ClientState>(SM_CLIENT_WITH_UNKNOWN);
+        let consensus = sm_any::<sm::ConsensusState>(SM_CONSENSUS);
+        let error = create_client(&mut ctx, &client, &consensus)
+            .expect_err("the public keys' unknown fields differ");
+        assert!(
+            error
+                .log
+                .contains(" 1024:255 > diversifier:\"testing\" timestamp:10 , got: "),
+            "{}",
+            error.log
+        );
+    }
+
+    /// When both copies carry the same unknown field Go accepts the client
+    /// and stores it with the field, which gogoproto `Marshal` writes after
+    /// the `Any`'s known fields.
+    #[test]
+    fn solomachine_initialize_stores_public_key_unknown_fields() {
+        let mut ms = localhost_ctx_ms();
+        let mut ctx = sm_create_ctx(&mut ms);
+        let client = sm_any::<sm::ClientState>(SM_CLIENT_WITH_UNKNOWN);
+        let raw = hex::decode(SM_CLIENT_WITH_UNKNOWN).unwrap();
+        // Field 3 (consensus_state): tag 0x1a, length 0x57.
+        let consensus = Any {
+            type_url: sm::ConsensusState::type_url(),
+            value: raw[4..].to_vec(),
+        };
+        let id = create_client(&mut ctx, &client, &consensus).expect("the states are equal");
+        let stored = sm_any::<sm::ClientState>(
+            "08011a570a4a0a1f2f636f736d6f732e63727970746f2e736563703235366b312e5075624b657912230a\
+             2102a49b55e52b0bf35862bf9bac86c462531fa1d9340228c5f27839c47d937963b58040ff0112077465\
+             7374696e67180a",
+        );
+        assert_eq!(get_client_state(&mut ctx, &id).unwrap(), Some(stored));
+    }
+
+    /// Go re-marshals the stored client state on every later write (a
+    /// proof verification's sequence bump, a header update, a freeze, a
+    /// recovery), keeping the key `Any`'s `XXX_unrecognized`; Rust decoded
+    /// it with prost and dropped it (#1011).
+    #[test]
+    fn solomachine_later_writes_keep_public_key_unknown_fields() {
+        let mut ms = localhost_ctx_ms();
+        let mut ctx = sm_create_ctx(&mut ms);
+        let client = sm_any::<sm::ClientState>(SM_CLIENT_WITH_UNKNOWN);
+        let raw = hex::decode(SM_CLIENT_WITH_UNKNOWN).unwrap();
+        let consensus = Any {
+            type_url: sm::ConsensusState::type_url(),
+            value: raw[4..].to_vec(),
+        };
+        let id = create_client(&mut ctx, &client, &consensus).expect("the states are equal");
+        let Some(ClientState::Solomachine(mut cs)) = client_state(&mut ctx, &id).unwrap() else {
+            panic!("a solo machine client");
+        };
+        cs.sequence += 1;
+        let before = ctx.gas.consumed();
+        set_client_state(&mut ctx, &id, &Any::pack(cs.as_ref())).unwrap();
+        let used = ctx.gas.consumed() - before;
+        let stored = sm_any::<sm::ClientState>(
+            "08021a570a4a0a1f2f636f736d6f732e63727970746f2e736563703235366b312e5075624b657912230a\
+             2102a49b55e52b0bf35862bf9bac86c462531fa1d9340228c5f27839c47d937963b58040ff0112077465\
+             7374696e67180a",
+        );
+        assert_eq!(
+            get_client_state(&mut ctx, &id).unwrap(),
+            Some(stored.clone())
+        );
+        // Gas is Go's: the write alone, no read for the stored key.
+        let before = ctx.gas.consumed();
+        ctx.set(
+            crate::STORE_KEY,
+            host::full_client_state_key(&id),
+            stored.encode_to_vec(),
+        )
+        .unwrap();
+        assert_eq!(ctx.gas.consumed() - before, used);
     }
 
     #[test]

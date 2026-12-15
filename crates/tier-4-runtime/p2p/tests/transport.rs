@@ -6,12 +6,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use p2p::secret_connection::{ByteWrite, SecretConnection, put_uvarint};
 use p2p::transport::{RejectReason, UpgradedConn};
 use p2p::{
-    NetAddress, NodeInfo, NodeKey, ProtocolVersion, Transport, TransportConfig, TransportError,
+    NetAddress, NodeInfo, NodeKey, ProtocolVersion, Resolver, Transport, TransportConfig,
+    TransportError,
 };
 use tokio::net::{TcpListener, TcpStream};
 
@@ -377,4 +380,150 @@ async fn dial_to_a_closed_port_is_an_io_error() {
     });
     dialed.unwrap();
     accepted.unwrap();
+}
+
+/// A NodeInfo for `seed` that reports a host name as its listen address.
+fn named(seed: u8, host: &str) -> NodeInfo {
+    NodeInfo {
+        listen_addr: format!("{host}:26656"),
+        ..info(seed)
+    }
+}
+
+/// A transport that looks up host names with `lookup`.
+fn resolving(
+    seed: u8,
+    handshake_timeout: Duration,
+    lookup: impl Fn(&str) -> std::io::Result<Vec<IpAddr>> + Send + Sync + 'static,
+) -> Transport {
+    Transport::new(
+        key(seed),
+        info(seed),
+        TransportConfig {
+            handshake_timeout,
+            resolver: Resolver::with_lookup(lookup),
+            ..TransportConfig::default()
+        },
+    )
+}
+
+/// Holds lookups until it is opened (or dropped).
+#[derive(Clone, Default)]
+struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl Gate {
+    /// Block until the gate opens. Gives up after 20 s, so that a lookup
+    /// which holds a runtime worker fails the test and does not hang it.
+    fn wait(&self) {
+        let (open, cv) = &*self.0;
+        let guard = open.lock().unwrap();
+        drop(
+            cv.wait_timeout_while(guard, Duration::from_secs(20), |open| !*open)
+                .unwrap(),
+        );
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        let (open, cv) = &*self.0;
+        *open.lock().unwrap() = true;
+        cv.notify_all();
+    }
+}
+
+/// The peer chooses the host name in its listen address, and so chooses
+/// how long the lookup takes. The lookup must not hold a runtime worker,
+/// and the handshake timeout must end it. This runtime has one worker: a
+/// lookup on the worker would stop the ticker and the timeout too.
+#[tokio::test]
+async fn a_slow_lookup_of_the_reported_listen_address_does_not_hold_the_runtime() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let server = resolving(2, Duration::from_millis(300), move |_| {
+        held.wait();
+        Ok(vec![LOCALHOST])
+    });
+    let client = Transport::new(key(1), named(1, "slow.example"), config());
+
+    let ticks = Arc::new(AtomicUsize::new(0));
+    let heartbeat = tokio::spawn({
+        let ticks = ticks.clone();
+        async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                ticks.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    });
+
+    let start = Instant::now();
+    let before = ticks.load(Ordering::SeqCst);
+    let (_, accepted) = connect(&client, &server, 2).await;
+    let took = start.elapsed();
+    let ticked = ticks.load(Ordering::SeqCst) - before;
+    heartbeat.abort();
+
+    match reason(accepted) {
+        RejectReason::NodeInfoInvalid(e) => assert!(e.contains("timeout"), "{e}"),
+        other => panic!("expected an invalid NodeInfo, got {other:?}"),
+    }
+    assert!(took < Duration::from_secs(5), "the handshake took {took:?}");
+    assert!(ticked >= 5, "other tasks ran {ticked} times in {took:?}");
+    drop(gate);
+}
+
+/// A peer that reports a DNS name is accepted when the name resolves, as
+/// Go does, and refused when it does not. The address is resolved one
+/// time; an IP literal needs no lookup.
+#[tokio::test]
+async fn a_name_in_the_listen_address_is_resolved_once_in_the_handshake() {
+    let lookups = Arc::new(Mutex::new(Vec::new()));
+    let seen = lookups.clone();
+    let server = resolving(2, Duration::from_secs(5), move |host| {
+        seen.lock().unwrap().push(host.to_string());
+        match host {
+            "node.example" => Ok(vec!["192.0.2.7".parse().unwrap()]),
+            _ => Err(std::io::Error::other("no such host")),
+        }
+    });
+    let on_server = listener().await;
+
+    let literal = transport(1);
+    let (_, accepted) = connect_on(&on_server, &literal, &server, 2).await;
+    let accepted = accepted.unwrap();
+    assert_eq!(
+        accepted.net_address,
+        NetAddress::with_id(key(1).id(), LOCALHOST, 26656)
+    );
+    assert!(lookups.lock().unwrap().is_empty());
+    server.cleanup(accepted.remote_addr);
+
+    let good = Transport::new(key(3), named(3, "node.example"), config());
+    let (_, accepted) = connect_on(&on_server, &good, &server, 2).await;
+    let accepted = accepted.unwrap();
+    assert_eq!(
+        accepted.net_address,
+        NetAddress::with_id(key(3).id(), "192.0.2.7".parse().unwrap(), 26656)
+    );
+    assert_eq!(*lookups.lock().unwrap(), ["node.example"]);
+    // The debug form names the connection, not the address the peer reports.
+    let shown = format!("{accepted:?}");
+    assert!(shown.contains("outbound: false"), "{shown}");
+    assert!(!shown.contains("192.0.2.7"), "{shown}");
+    server.cleanup(accepted.remote_addr);
+
+    let bad = Transport::new(key(4), named(4, "missing.example"), config());
+    let (_, accepted) = connect_on(&on_server, &bad, &server, 2).await;
+    let refused = accepted.unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .starts_with("node info invalid: error looking up host: missing.example"),
+        "{refused}"
+    );
+    assert!(matches!(
+        refused,
+        TransportError::Rejected(RejectReason::NodeInfoInvalid(_))
+    ));
 }

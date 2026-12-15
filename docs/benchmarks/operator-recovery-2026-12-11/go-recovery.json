@@ -1,0 +1,58 @@
+{
+  "schedule": {
+    "start_at": 1797027939,
+    "halt_height": 16720720,
+    "restart_at": 1797036039,
+    "check_height": 16721353
+  },
+  "sync": {
+    "start_epoch": 1797027939,
+    "tip_s": 1814.7,
+    "tip_h": 16719779,
+    "mem_peak_B": 13349593088,
+    "rss_peak_KiB": 8976024,
+    "cpu_usec": 1164364709,
+    "verify": {
+      "height": "16719783",
+      "chain_id": "celestia",
+      "local_block_id": "9EE1186016ED7FC2D376E1098959E362E9C00F43AC108BAA8E916AE8CE520FB1",
+      "reference_block_id": "9EE1186016ED7FC2D376E1098959E362E9C00F43AC108BAA8E916AE8CE520FB1",
+      "match": true
+    },
+    "snapshot": 16719000,
+    "discovery_s": 917.7150859832764,
+    "restore_s": 848.1409950256348
+  },
+  "at_tip": {
+    "final_app_height": 16720720,
+    "halt_log_height": 16720721,
+    "halted_epoch": 1797032429
+  },
+  "catchup": {
+    "start_epoch": 1797036039,
+    "tip_s": 50.9,
+    "tip_h": 16722012,
+    "mem_peak_B": 4028178432,
+    "rss_peak_KiB": 3381996,
+    "cpu_usec": 103452823,
+    "verify": {
+      "height": "16722015",
+      "chain_id": "celestia",
+      "local_block_id": "7B22786E7EA69740D0DACE4D73B707F40E0C2C01414C36555DEB1F68985544B8",
+      "reference_block_id": "7B22786E7EA69740D0DACE4D73B707F40E0C2C01414C36555DEB1F68985544B8",
+      "match": true
+    },
+    "from_height": 16720720,
+    "blocks": 1292,
+    "blocks_per_s": 25.38,
+    "check": {
+      "height": 16721353,
+      "block_id": "B1A511B40007D862FFC9B969050CE3532A30A84F953F15C37170E4FC47AE8709",
+      "reference_block_id": "B1A511B40007D862FFC9B969050CE3532A30A84F953F15C37170E4FC47AE8709",
+      "app_hash_next": "815733635F812F01FD5AF82534A9626D6A782E32C68B50791874CACD1DB12A5A",
+      "reference_app_hash_next": "815733635F812F01FD5AF82534A9626D6A782E32C68B50791874CACD1DB12A5A",
+      "match": true
+    }
+  }
+}
+

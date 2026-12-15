@@ -1,0 +1,211 @@
+{
+  "campaign": "execution",
+  "role": "both",
+  "name": "bench-execution-48881520605-p1-both",
+  "outcome": "ok",
+  "reason": "",
+  "last_height": "",
+  "target": "10",
+  "tip_t": "",
+  "tip_h": "",
+  "snapshot": "",
+  "rust_commit": "eca8e8783e46edf9cf9b3ce4de97937c94b85ab1",
+  "go_commit": "58be8ae90d00518800df5506b3a1e988f009c1c6",
+  "node_commit": "",
+  "bin_sha": "35309b0f6d2bf520f48a9d9ea8d9cab9adff2b2910816a457b9e0648513266bc",
+  "bin_size_B": "",
+  "bin_stripped_B": "",
+  "node_sha": "",
+  "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "trust_height": "",
+  "trust_hash": "",
+  "egress": "4mbit",
+  "sync_peak_B": "",
+  "sync_tip_rss_KiB": "",
+  "slice_peak": "",
+  "unit_peaks": {},
+  "cpu_usec": "",
+  "rss_peak": "",
+  "mem_max": "",
+  "disk_hwm": "",
+  "end": "",
+  "du": "4096\t/data/home",
+  "window": "30",
+  "window_start_s": "",
+  "bridge": null,
+  "workload": "",
+  "node_tag": "v0.36.0",
+  "machine": "n2-highcpu-32",
+  "kernel": "7.0.0-1021-gcp",
+  "cpus": "32",
+  "mem": "32849956",
+  "verify": [],
+  "poll_columns": "elapsed_s local_h ref_h catching_up mem_current_B rss_KiB disk_used_B cpu_usec earliest_h mem_peak_B",
+  "poll_interval_s": "",
+  "timings": "",
+  "range": null,
+  "host": {
+    "cpu_model": "Intel(R) Xeon(R) CPU @ 2.60GHz",
+    "vcpus": "32",
+    "mem_KiB": "32849956",
+    "machine_type": "n2-highcpu-32",
+    "disk_layout": "nvme-raid0:4",
+    "cpu_flags": "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology nonstop_tsc cpuid tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch ssbd ibrs ibpb stibp ibrs_enhanced fsgsbase tsc_adjust bmi1 hle avx2 smep bmi2 erms invpcid rtm avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves arat avx512vbmi umip avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq rdpid fsrm md_clear arch_capabilities",
+    "data_fs_B": "1583647821824",
+    "gfni": true,
+    "sha_ni": true,
+    "avx512f": true,
+    "vaes": true
+  },
+  "disk": null,
+  "arm": "",
+  "execution": {
+    "go": {
+      "heights": 509,
+      "txs": 381520,
+      "heavy_blocks": 37,
+      "max_block_bytes": 22259092,
+      "app_hash_compared": 509,
+      "app_hash_mismatches": 0,
+      "exec_blocks_per_s": 0.8134868174393258,
+      "exec_txs_per_s": 609.7475257160149,
+      "finalize_commit": {
+        "p50_ms": 674.9156190000001,
+        "p99_ms": 10552.789291
+      },
+      "prepare_heavy": {
+        "p50_ms": 326.012891,
+        "p99_ms": 406.080726
+      },
+      "process_heavy": {
+        "p50_ms": 313.27518799999996,
+        "p99_ms": 402.292882
+      },
+      "prepare_light": {
+        "p50_ms": 234.201866,
+        "p99_ms": 278.53924800000004
+      },
+      "process_light": {
+        "p50_ms": 208.99229,
+        "p99_ms": 246.15357500000002
+      },
+      "checktx_new_tx_per_s": 2550.144875901421,
+      "checktx_recheck_tx_per_s": 6737.190219807789,
+      "end_memory": {
+        "rss_mb": 2593,
+        "hwm_mb": 4318
+      },
+      "state_disk_mb": 456
+    },
+    "rs": {
+      "heights": 509,
+      "txs": 381520,
+      "heavy_blocks": 37,
+      "max_block_bytes": 22259092,
+      "app_hash_compared": 509,
+      "app_hash_mismatches": 0,
+      "exec_blocks_per_s": 3.457589431090127,
+      "exec_txs_per_s": 2591.629704812388,
+      "finalize_commit": {
+        "p50_ms": 211.532197,
+        "p99_ms": 1235.015059
+      },
+      "prepare_heavy": {
+        "p50_ms": 246.546189,
+        "p99_ms": 318.319364
+      },
+      "process_heavy": {
+        "p50_ms": 146.105233,
+        "p99_ms": 210.73513699999998
+      },
+      "prepare_light": {
+        "p50_ms": 50.248293,
+        "p99_ms": 57.905302999999996
+      },
+      "process_light": {
+        "p50_ms": 48.363341999999996,
+        "p99_ms": 51.364214999999994
+      },
+      "checktx_new_tx_per_s": 5939.500046129696,
+      "checktx_recheck_tx_per_s": 9573.185429068535,
+      "end_memory": {
+        "rss_mb": 2955,
+        "hwm_mb": 3491
+      },
+      "state_disk_mb": 732
+    },
+    "app_version": "v11.0.0",
+    "core_version": "v0.42.8",
+    "go_toolchain": "go1.26.10",
+    "phases": "A",
+    "gen_chain_s": 1345,
+    "replay_s": 2251,
+    "chain": {
+      "chain_id": "rs-bench-1",
+      "celestia_app": "11.0.0",
+      "last_height": 509,
+      "generation_secs": 1331,
+      "generated_at": "2026-12-11T22:11:56Z"
+    },
+    "go_builds": {
+      "celestia-appd": {
+        "binary_sha256": "c275dafc8f7382343ede7de1801fb7893045d5ac5058469f5a50688c4dce1b9b",
+        "build_tags": [
+          "ledger"
+        ],
+        "buildvcs": false,
+        "compiler": "go version go1.26.10 linux/amd64",
+        "goflags": "-mod=mod",
+        "ldflags": "-X github.com/cosmos/cosmos-sdk/version.Name=celestia-app -X github.com/cosmos/cosmos-sdk/version.AppName=celestia-appd -X github.com/cosmos/cosmos-sdk/version.Version=11.0.0 -X github.com/cosmos/cosmos-sdk/version.Commit=58be8ae90d00518800df5506b3a1e988f009c1c6 -X github.com/cosmos/cosmos-sdk/version.BuildTags=ledger -X github.com/celestiaorg/celestia-app/v11/cmd/celestia-appd/cmd.v2UpgradeHeight=0",
+        "module": "github.com/celestiaorg/celestia-app/v11@v11.0.0",
+        "module_sum": "h1:Svn1Fd1QE9ZRrCBNcfB2g5wD/ikH6MQ1eku8XXdIW1E=",
+        "package": "./cmd/celestia-appd",
+        "schema_version": 1,
+        "source_commit": "58be8ae90d00518800df5506b3a1e988f009c1c6",
+        "target": {
+          "CGO_ENABLED": "1",
+          "GOAMD64": "v1",
+          "GOARCH": "amd64",
+          "GOARM": "",
+          "GOEXPERIMENT": "",
+          "GOFIPS140": "off",
+          "GOOS": "linux"
+        }
+      },
+      "cometbft": {
+        "binary_sha256": "baadf5cbd3518f97db01e3cddeb19419a80b43cb91ce6bfbadf9604cf8dd5fdf",
+        "build_tags": [],
+        "buildvcs": false,
+        "compiler": "go version go1.26.10 linux/amd64",
+        "goflags": "-mod=mod",
+        "ldflags": "",
+        "module": "github.com/celestiaorg/celestia-core@v0.42.8",
+        "module_sum": "h1:e05SbgQRRGkdVCZKb3zG+A0URI1XLS76iKMYdH+CcgE=",
+        "package": "./cmd/cometbft",
+        "schema_version": 1,
+        "source_commit": "aa1b5ebeec1b9b0c1392ea2b625ad8874ce4db21",
+        "target": {
+          "CGO_ENABLED": "1",
+          "GOAMD64": "v1",
+          "GOARCH": "amd64",
+          "GOARM": "",
+          "GOEXPERIMENT": "",
+          "GOFIPS140": "off",
+          "GOOS": "linux"
+        }
+      }
+    },
+    "sha256": {
+      "celestia-appd": "c275dafc8f7382343ede7de1801fb7893045d5ac5058469f5a50688c4dce1b9b",
+      "cometbft": "baadf5cbd3518f97db01e3cddeb19419a80b43cb91ce6bfbadf9604cf8dd5fdf",
+      "abci-recorder": "2081cee77ab27787869ff87567c3647fad53885d4fa0ea791cf88d0cfe607272",
+      "celestia-rs": "35309b0f6d2bf520f48a9d9ea8d9cab9adff2b2910816a457b9e0648513266bc",
+      "abci_bench": "4ec833d75a525408c5ab7f453703a09ab2a17cce8f2228ee8c24371481f13414",
+      "bench_load": "b80c72947507a8218038070f50fc1bc80a4fb1b899223921c6ba49cc9a4f469b"
+    },
+    "results_md": "Machine: Linux x86_64, Intel(R) Xeon(R) CPU @ 2.60GHz, 32 CPUs, 31.3 GiB RAM\n\n### A. App-only replay (509 heights, 381520 txs, 37 blocks over 2 MiB, max block 21.2 MiB)\n\nRust/Go ratio: < 1 means Rust is faster / smaller.\n\n| metric | Go celestia-appd | celestia-rs | Rust/Go |\n|---|---|---|---|\n| FinalizeBlock+Commit, all blocks p50 | 674.9 ms | 211.5 ms | 0.31x |\n| FinalizeBlock+Commit, all blocks p99 | 10552.8 ms | 1235.0 ms | 0.12x |\n| FinalizeBlock+Commit, light blocks p50 | 674.3 ms | 210.7 ms | 0.31x |\n| FinalizeBlock+Commit, light blocks p99 | 10552.8 ms | 1233.7 ms | 0.12x |\n| FinalizeBlock+Commit, heavy blocks p50 | 701.8 ms | 214.8 ms | 0.31x |\n| FinalizeBlock+Commit, heavy blocks p99 | 848.7 ms | 1307.1 ms | 1.54x |\n| FinalizeBlock p50 | 575.7 ms | 146.6 ms | 0.25x |\n| FinalizeBlock p99 | 750.8 ms | 1148.8 ms | 1.53x |\n| Commit p50 | 93.0 ms | 65.4 ms | 0.70x |\n| Commit p99 | 9845.1 ms | 687.0 ms | 0.07x |\n| PrepareProposal, max-size squares p50 | 326.0 ms | 246.5 ms | 0.76x |\n| PrepareProposal, max-size squares p99 | 406.1 ms | 318.3 ms | 0.78x |\n| ProcessProposal, max-size squares p50 | 313.3 ms | 146.1 ms | 0.47x |\n| ProcessProposal, max-size squares p99 | 402.3 ms | 210.7 ms | 0.52x |\n| PrepareProposal, light blocks p50 | 234.2 ms | 50.2 ms | 0.21x |\n| PrepareProposal, light blocks p99 | 278.5 ms | 57.9 ms | 0.21x |\n| ProcessProposal, light blocks p50 | 209.0 ms | 48.4 ms | 0.23x |\n| ProcessProposal, light blocks p99 | 246.2 ms | 51.4 ms | 0.21x |\n| execution throughput | 0.81 blocks/s (610 tx/s) | 3.46 blocks/s (2592 tx/s) | 0.24x |\n| CheckTx (new) throughput (381520 txs) | 2550 tx/s | 5940 tx/s | 0.43x |\n| CheckTx (recheck) throughput (470733 txs) | 6737 tx/s | 9573 tx/s | 0.70x |\n| app RSS at end (peak) | 2593 MB (4318) | 2955 MB (3491) | 1.14x |\n| app state on disk at end | 456 MB | 732 MB | 1.61x |\n| app hash mismatches vs recording | 0 / 509 | 0 / 509 | |"
+  },
+  "recovery": null,
+  "mem_peak_polled": ""
+}
+

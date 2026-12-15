@@ -1,7 +1,7 @@
 name: Remote signers
 # celestia-rs validators with real external signers: tmkms (stock and
 # Celestia builds, softsign and YubiHSM), a Horcrux threshold cluster and
-# cosmos/kms (conformance/remote-signers).
+# cosmos/kms and celestiaorg/kms (conformance/remote-signers).
 on:
   workflow_dispatch:
   schedule:
@@ -59,7 +59,7 @@ jobs:
           WORK_ROOT: ${{ runner.temp }}/remote-signers
         run: |
           failed=()
-          for s in tmkms-softsign tmkms-yubihsm tmkms-celestia horcrux cosmos-kms; do
+          for s in tmkms-softsign tmkms-yubihsm tmkms-celestia horcrux cosmos-kms celestia-kms; do
             WORK=$WORK_ROOT/$s conformance/remote-signers/run.sh "$s" || failed+=("$s")
           done
           if [ ${#failed[@]} -gt 0 ]; then echo "failed: ${failed[*]}"; exit 1; fi

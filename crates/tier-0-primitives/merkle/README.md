@@ -20,9 +20,6 @@ stays centralized in the workspace.
 
 ## Consumed by
 
-- `tendermint-types`
-- `cosmos-types`
-- `abci-types`
 - `nmt`
 - `shares`
 - `square`

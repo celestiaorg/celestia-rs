@@ -25,9 +25,6 @@ independently.
 
 - `merkle`
 - `crypto`
-- `tendermint-types`
-- `cosmos-types`
-- `abci-types`
 - `nmt`
 - `shares`
 - `square`

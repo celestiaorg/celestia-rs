@@ -2,9 +2,11 @@
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::sync::Arc;
 
 use celestia_core_proto::tendermint::p2p as pb;
 use serde::{Deserialize, Serialize};
+use tokio::sync::Semaphore;
 
 use crate::key::NodeId;
 
@@ -102,17 +104,173 @@ fn parse_port(s: &str) -> Result<u16, String> {
         .map_err(|_| format!("strconv.ParseUint: parsing {s:?}: value out of range"))
 }
 
+/// The blocking system lookup of a host name (libc `getaddrinfo`).
+fn system_lookup(host: &str) -> std::io::Result<Vec<IpAddr>> {
+    Ok((host, 0u16).to_socket_addrs()?.map(|sa| sa.ip()).collect())
+}
+
+/// Run blocking work without holding a runtime worker: on a multi-thread
+/// runtime the worker hands its other tasks over first.
+fn off_worker<T>(f: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(f)
+        }
+        _ => f(),
+    }
+}
+
+fn first_ip(host: &str, found: std::io::Result<Vec<IpAddr>>) -> Result<IpAddr, NetAddressError> {
+    found
+        .map_err(|e| NetAddressError::Lookup(format!("{host}: {e}")))?
+        .first()
+        .map(|ip| canonical(*ip))
+        .ok_or_else(|| NetAddressError::Lookup(format!("{host}: no addresses")))
+}
+
 /// Resolve a host name or IP literal to one IP (Go takes the first).
+///
+/// A host name is looked up with the blocking system resolver and no time
+/// limit. Use this only for strings from the operator's configuration.
+/// Names that a peer supplies go through [`Resolver`].
 pub fn resolve_host(host: &str) -> Result<IpAddr, NetAddressError> {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(canonical(ip));
     }
-    let mut it = (host, 0u16)
-        .to_socket_addrs()
+    first_ip(host, off_worker(|| system_lookup(host)))
+}
+
+/// The host of an address that is not resolved yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Host {
+    /// An IP literal.
+    Ip(IpAddr),
+    /// A name that needs a lookup.
+    Name(String),
+}
+
+/// `ID@host:port` checked for syntax only: the host may be a name that was
+/// not looked up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnresolvedAddress {
+    /// The peer's node ID.
+    pub id: NodeId,
+    /// IP literal or host name.
+    pub host: Host,
+    /// TCP port.
+    pub port: u16,
+}
+
+impl UnresolvedAddress {
+    /// Parse `[proto://]ID@host:port` without a lookup. Accepts what
+    /// [`NetAddress::parse`] accepts when the host resolves.
+    pub fn parse(addr: &str) -> Result<Self, NetAddressError> {
+        let without = remove_protocol(addr);
+        let parts: Vec<&str> = without.split('@').collect();
+        if parts.len() != 2 {
+            return Err(NetAddressError::NoId(addr.into()));
+        }
+        let id: NodeId = parts[0].parse().map_err(|e: crate::key::InvalidId| {
+            NetAddressError::Invalid(format!("{without}: {e}"))
+        })?;
+        let (host, port) = split_host_port(parts[1]).map_err(NetAddressError::Invalid)?;
+        if host.is_empty() {
+            return Err(NetAddressError::Invalid(format!(
+                "{}: host is empty",
+                parts[1]
+            )));
+        }
+        let port = parse_port(port).map_err(NetAddressError::Invalid)?;
+        let host = host
+            .parse::<IpAddr>()
+            .map_or_else(|_| Host::Name(host.into()), |ip| Host::Ip(canonical(ip)));
+        Ok(Self { id, host, port })
+    }
+}
+
+/// A blocking host name lookup.
+pub type LookupFn = dyn Fn(&str) -> std::io::Result<Vec<IpAddr>> + Send + Sync;
+
+/// Looks up host names that peers supply.
+///
+/// A lookup never runs on a runtime worker: it runs on the blocking thread
+/// pool. At most [`Resolver::MAX_CONCURRENT_LOOKUPS`] lookups run at one
+/// time for each direction (inbound and outbound connections are counted
+/// apart, so that strangers who connect to us cannot use up the lookups of
+/// the connections we dial). A lookup that the caller stops waiting for
+/// keeps its slot until the system resolver returns, so abandoned lookups
+/// cannot fill the blocking pool. The caller sets the time limit.
+#[derive(Clone)]
+pub struct Resolver {
+    lookup: Arc<LookupFn>,
+    inbound: Arc<Semaphore>,
+    outbound: Arc<Semaphore>,
+}
+
+impl fmt::Debug for Resolver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Resolver").finish_non_exhaustive()
+    }
+}
+
+impl Default for Resolver {
+    fn default() -> Self {
+        Self::with_lookup(system_lookup)
+    }
+}
+
+impl Resolver {
+    /// Lookups that may run at one time for each direction.
+    pub const MAX_CONCURRENT_LOOKUPS: usize = 8;
+
+    /// A resolver that uses `lookup` in place of the system resolver.
+    /// `lookup` may block.
+    pub fn with_lookup(
+        lookup: impl Fn(&str) -> std::io::Result<Vec<IpAddr>> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            lookup: Arc::new(lookup),
+            inbound: Arc::new(Semaphore::new(Self::MAX_CONCURRENT_LOOKUPS)),
+            outbound: Arc::new(Semaphore::new(Self::MAX_CONCURRENT_LOOKUPS)),
+        }
+    }
+
+    /// Resolve the address a peer reports for itself. `outbound` says
+    /// whether we dialed the connection. An IP literal needs no lookup.
+    pub async fn resolve(
+        &self,
+        addr: &UnresolvedAddress,
+        outbound: bool,
+    ) -> Result<NetAddress, NetAddressError> {
+        let ip = match &addr.host {
+            Host::Ip(ip) => *ip,
+            Host::Name(name) => self.lookup(name.clone(), outbound).await?,
+        };
+        Ok(NetAddress::with_id(addr.id, ip, addr.port))
+    }
+
+    async fn lookup(&self, host: String, outbound: bool) -> Result<IpAddr, NetAddressError> {
+        let slots = if outbound {
+            &self.outbound
+        } else {
+            &self.inbound
+        };
+        let slot = slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|e| NetAddressError::Lookup(format!("{host}: {e}")))?;
+        let lookup = self.lookup.clone();
+        let name = host.clone();
+        let found = tokio::task::spawn_blocking(move || {
+            // The slot is free again only when the lookup has returned.
+            let _slot = slot;
+            lookup(&name)
+        })
+        .await
         .map_err(|e| NetAddressError::Lookup(format!("{host}: {e}")))?;
-    it.next()
-        .map(|sa| canonical(sa.ip()))
-        .ok_or_else(|| NetAddressError::Lookup(format!("{host}: no addresses")))
+        first_ip(&host, found)
+    }
 }
 
 fn v4_in(ip: Ipv4Addr, net: [u8; 4], bits: u32) -> bool {
@@ -163,6 +321,9 @@ impl NetAddress {
 
     /// Parse `[proto://]ID@host:port`, resolving host names
     /// (`NewNetAddressString`).
+    ///
+    /// The lookup blocks without a time limit (see [`resolve_host`]): use
+    /// this only for strings from the operator's configuration.
     pub fn parse(addr: &str) -> Result<Self, NetAddressError> {
         let without = remove_protocol(addr);
         let parts: Vec<&str> = without.split('@').collect();
@@ -460,5 +621,105 @@ mod tests {
         assert_eq!(a("2607:f8b0:1:2::1").group_key(false), "2607:f8b0::");
         assert_eq!(a("2001:470:abcd::1").group_key(false), "2001:470:a000::");
         assert_eq!(a("2002:102:304::1").group_key(false), "1.2.0.0");
+    }
+
+    #[test]
+    fn unresolved_address_checks_syntax_without_a_lookup() {
+        let id = "aa".repeat(20);
+        let parse = |hp: &str| UnresolvedAddress::parse(&format!("{id}@{hp}"));
+        let a = parse("tcp-host.invalid:26656").unwrap();
+        assert_eq!(a.host, Host::Name("tcp-host.invalid".into()));
+        assert_eq!(a.port, 26656);
+        assert_eq!(
+            parse("[::ffff:1.2.3.4]:1").unwrap().host,
+            Host::Ip("1.2.3.4".parse().unwrap())
+        );
+        assert_eq!(
+            UnresolvedAddress::parse(&format!("tcp://{id}@1.2.3.4:5")).unwrap(),
+            UnresolvedAddress {
+                id: id.parse().unwrap(),
+                host: Host::Ip("1.2.3.4".parse().unwrap()),
+                port: 5,
+            }
+        );
+        for bad in ["host.invalid", "host.invalid:", "host.invalid:65536", ":1"] {
+            assert!(
+                matches!(parse(bad), Err(NetAddressError::Invalid(_))),
+                "{bad}"
+            );
+        }
+        assert!(matches!(
+            UnresolvedAddress::parse("host.invalid:1"),
+            Err(NetAddressError::NoId(_))
+        ));
+        assert!(matches!(
+            UnresolvedAddress::parse("xyz@host.invalid:1"),
+            Err(NetAddressError::Invalid(_))
+        ));
+    }
+
+    /// Callers that give up do not free a slot: the slot is free when the
+    /// lookup returns. Inbound lookups do not use the outbound slots.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn resolver_bounds_running_lookups_for_each_direction() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let (release, held) = mpsc::channel::<()>();
+        let held = std::sync::Mutex::new(held);
+        let running = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let (r, m) = (running.clone(), most.clone());
+        let resolver = Resolver::with_lookup(move |host| {
+            if host == "fast.invalid" {
+                return Ok(vec!["192.0.2.1".parse().unwrap()]);
+            }
+            m.fetch_max(r.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            // Returns when the test drops `release`.
+            let _ = held
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .recv_timeout(Duration::from_secs(20));
+            r.fetch_sub(1, Ordering::SeqCst);
+            Err(std::io::Error::other("no such host"))
+        });
+        let addr = |host: &str| UnresolvedAddress {
+            id: NodeId([1; 20]),
+            host: Host::Name(host.into()),
+            port: 1,
+        };
+        let slow = addr("slow.invalid");
+        let limit = Duration::from_millis(200);
+        let waits = (0..3 * Resolver::MAX_CONCURRENT_LOOKUPS).map(|_| {
+            let (resolver, slow) = (resolver.clone(), slow.clone());
+            async move { tokio::time::timeout(limit, resolver.resolve(&slow, false)).await }
+        });
+        for w in waits.map(tokio::spawn).collect::<Vec<_>>() {
+            assert!(w.await.unwrap().is_err(), "a held lookup must time out");
+        }
+        assert_eq!(
+            most.load(Ordering::SeqCst),
+            Resolver::MAX_CONCURRENT_LOOKUPS
+        );
+        // Every inbound slot is still held: an inbound lookup waits, an
+        // outbound lookup runs.
+        let fast = addr("fast.invalid");
+        assert!(
+            tokio::time::timeout(limit, resolver.resolve(&fast, false))
+                .await
+                .is_err()
+        );
+        let out = tokio::time::timeout(Duration::from_secs(10), resolver.resolve(&fast, true))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(out.ip, "192.0.2.1".parse::<IpAddr>().unwrap());
+        drop(release);
+        let again = tokio::time::timeout(Duration::from_secs(10), resolver.resolve(&fast, false))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(again.port, 1);
     }
 }

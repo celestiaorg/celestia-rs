@@ -36,7 +36,7 @@ fuzz_target!(|data: &[u8]| {
             if let Ok(p) = p2ppb::DefaultNodeInfo::decode(msg) {
                 let ni = p2p::NodeInfo::from_proto(&p);
                 let _ = ni.validate();
-                let _ = ni.net_address();
+                let _ = ni.unresolved_address();
                 let _ = ni.compatible_with(&ni);
             }
         }

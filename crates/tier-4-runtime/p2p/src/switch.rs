@@ -451,8 +451,11 @@ impl Switch {
             }
             None => None,
         };
-        self.node_info()
-            .validate()
+        // Our own NodeInfo: as Go's `Validate`, the listen address must
+        // also resolve.
+        let ours = self.node_info();
+        ours.validate()
+            .and_then(|()| ours.net_address().map(drop).map_err(|e| e.to_string()))
             .map_err(|e| SwitchError::Config(format!("invalid node info: {e}")))?;
 
         // Reactor processors.
@@ -839,9 +842,7 @@ impl Switch {
         let persistent = if conn.outbound {
             self.is_peer_persistent(&conn.socket_addr)
         } else {
-            conn.node_info
-                .net_address()
-                .is_ok_and(|a| self.is_peer_persistent(&a))
+            self.is_peer_persistent(&conn.net_address)
         };
         let descs = read(&self.inner.ch_descs).clone();
         let (peer, rx) = Peer::start(conn, persistent, &descs, self.inner.config.mconn.clone())
@@ -938,7 +939,7 @@ impl Switch {
             let addr = if peer.is_outbound() {
                 Some(peer.socket_addr().clone())
             } else {
-                peer.node_info().net_address().ok()
+                Some(peer.net_address().clone())
             };
             if let Some(a) = addr {
                 // A peer that drops soon after connecting (e.g. at its

@@ -360,7 +360,7 @@ fn run(data: &[u8]) {
         std::thread::spawn(move || signer(path, shared, garbage))
     };
     let (_, honest, _, other) = keys();
-    let listened = RemotePv::listen(
+    let listened = RemotePv::listen_without_retries(
         &format!("unix://{}", path.display()),
         CHAIN,
         p2p::NodeKey::from_seed(&[1; 32]),

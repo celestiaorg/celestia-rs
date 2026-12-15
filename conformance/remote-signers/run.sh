@@ -27,6 +27,8 @@
 #                           for part of the run
 #   cosmos-kms              cosmos/kms, file backend, TCP (see README: it has
 #                           no SignRawBytes, so the validator cannot propose)
+#   celestia-kms            celestiaorg/kms (cosmos/kms plus SignRawBytes),
+#                           file backend, TCP
 #
 # Env: RS (celestia-rs binary, default target/debug/celestia-rs),
 #      SIGNER_BIN (default target/remote-signers-bin),
@@ -87,7 +89,7 @@ PY
 VOTE_EXTENSIONS=0
 case "$SCENARIO" in
   tmkms-celestia|horcrux) VOTE_EXTENSIONS=1 ;;
-  tmkms-softsign|tmkms-yubihsm|cosmos-kms) ;;
+  tmkms-softsign|tmkms-yubihsm|cosmos-kms|celestia-kms) ;;
   *) echo "unknown scenario: $SCENARIO" >&2; exit 2 ;;
 esac
 
@@ -195,8 +197,8 @@ path = \"$S/consensus.key\""
     start_cosigner() { "$HX" start --home "$S/cosigner_$1" >> "$W/signer-$1.log" 2>&1 & SIGNER_PIDS+=($!); }
     start_signer() { for i in 1 2 3; do start_cosigner $i; done; }
     ;;
-  cosmos-kms)
-    KMS=$BIN/cosmos-kms
+  cosmos-kms|celestia-kms)
+    KMS=$BIN/$SCENARIO
     "$KMS" init --home "$S" >/dev/null
     cat > "$S/kms.yaml" <<EOF
 chains:
@@ -265,6 +267,10 @@ else
   kill -0 $NODE_PID 2>/dev/null || FAIL+=("node exited")
   if grep -E "raw-bytes signing through the remote signer is disabled|invalid .* signature from remote signer|signer_key_changed" "$W/node.log"; then
     FAIL+=("node logged a signer protocol error")
+  fi
+  if [ "$SCENARIO" = celestia-kms ]; then
+    # The compact blocks were signed by kms through SignRawBytes.
+    grep -q "signed raw bytes" "$W/signer.log" || FAIL+=("kms did not log a SignRawBytes signature")
   fi
 fi
 

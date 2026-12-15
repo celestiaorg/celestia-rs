@@ -43,6 +43,10 @@ struct Case {
     /// Path elements as a client writes them.
     #[prost(string, repeated, tag = "4")]
     path: Vec<String>,
+    /// Run the queries as celestia-app v11 does (they check the share
+    /// range and the block encoding first); else as v10.
+    #[prost(bool, tag = "5")]
+    v11: bool,
 }
 
 /// Checks a proof; returns the share range it proves.
@@ -126,24 +130,26 @@ fuzz_target!(|data: &[u8]| {
         ..Block::default()
     }
     .encode_to_vec();
+    let release = if case.v11 { 11 } else { 10 };
 
     if !case.path.is_empty() {
         let path: Vec<&str> = case.path.iter().map(String::as_str).collect();
-        let _ = query_tx_inclusion_proof(&path, &block);
-        let _ = query_share_inclusion_proof(&path, &block);
-        let _ = query_share_inclusion_proof(&path, data);
+        let _ = query_tx_inclusion_proof(&path, &block, release);
+        let _ = query_share_inclusion_proof(&path, &block, release);
+        let _ = query_share_inclusion_proof(&path, data, release);
     }
 
     // The proof of one transaction.
     let index = case.a.to_string();
-    let by_tx = query_tx_inclusion_proof(&[&index], &block);
+    let by_tx = query_tx_inclusion_proof(&[&index], &block, release);
     if let Ok(proof) = &by_tx {
         assert_eq!(
             Ok(proof),
-            query_tx_inclusion_proof(&[&index], &block).as_ref()
+            query_tx_inclusion_proof(&[&index], &block, release).as_ref()
         );
         let (start, end) = check(proof);
-        let by_range = query_share_inclusion_proof(&[&start.to_string(), &end.to_string()], &block);
+        let by_range =
+            query_share_inclusion_proof(&[&start.to_string(), &end.to_string()], &block, release);
         assert_eq!(
             by_range.as_ref().ok(),
             Some(proof),
@@ -154,7 +160,8 @@ fuzz_target!(|data: &[u8]| {
     // The proof of a share range.
     let begin = case.a % 4096;
     let end = begin + 1 + case.b % 64;
-    if let Ok(proof) = query_share_inclusion_proof(&[&begin.to_string(), &end.to_string()], &block)
+    if let Ok(proof) =
+        query_share_inclusion_proof(&[&begin.to_string(), &end.to_string()], &block, release)
     {
         let (start, stop) = check(&proof);
         assert_eq!((start, stop), (begin as usize, end as usize));

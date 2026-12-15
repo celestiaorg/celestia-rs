@@ -296,7 +296,7 @@ the prime-order subgroup.
 Random key generation is intentionally out of scope for this crate.
 
 **REQ-17.** No crate outside `crypto` should depend directly on
-`ed25519-consensus`, `k256`, `secp256k1`, `blst`, or other signature-provider
+`curve25519-dalek`, `secp256k1`, `blst`, or other signature-provider
 crates for these primitive helpers unless a future crate spec explicitly grants
 an exception.
 
@@ -377,8 +377,8 @@ Each scenario must be registered in BOTH the Go fixturegen
 1. **Scaffold the crate.** Create
    `crates/tier-0-primitives/crypto/{Cargo.toml,src/lib.rs}` and add the path
    to the root `Cargo.toml` `[workspace] members`.
-2. **Pick provider crates conservatively.** Prefer `ed25519-consensus` or an
-   equivalent ZIP-215-capable verifier for Ed25519, `k256` for secp256k1, and
+2. **Pick provider crates conservatively.** For Ed25519, implement ZIP-215
+   verification on `curve25519-dalek` (it replaced `ed25519-consensus`), `k256` for secp256k1, and
    `blst` for BLS12-381. Keep provider types private.
 3. **Write tests first.** Translate REQ-1..REQ-15 into named API tests. Include
    negative tests for malformed keys, high-S secp256k1 signatures, invalid BLS

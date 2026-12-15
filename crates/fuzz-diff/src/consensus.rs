@@ -36,6 +36,8 @@ pub const OPS: &[&str] = &[
     "c_evidence",
     "c_partset",
     "c_ed25519",
+    "c_ed25519_batch",
+    "c_ed25519_std",
     "c_secp256k1",
     "c_prop",
     "c_secp256r1",
@@ -225,6 +227,18 @@ fn validate_want_parts_v9(w: &propagation::types::WantParts) -> Result<(), Strin
         return Err("WantParts: MissingPartsCount cannot be negative or zero".into());
     }
     Ok(())
+}
+
+/// The oracles for app versions 10 and 11 are built with celestia-core
+/// v0.42.8, which has no check for a negative height or round
+/// (v0.42.10 added it, and the node has it).
+fn validate_want_parts_v0_42_8(w: &propagation::types::WantParts) -> Result<(), String> {
+    propagation::types::WantParts {
+        height: w.height.max(0),
+        round: w.round.max(0),
+        ..w.clone()
+    }
+    .validate_basic()
 }
 
 /// The Rust side of op `op`.
@@ -742,7 +756,7 @@ fn run(op: &str, m: &BTreeMap<u64, Vec<Vec<u8>>>, c: &mut Res) {
                     Msg::CompactBlock(v) => v.validate_basic(),
                     Msg::HaveParts(v) => v.validate_basic(),
                     Msg::WantParts(v) if app_v9 => validate_want_parts_v9(v),
-                    Msg::WantParts(v) => v.validate_basic(),
+                    Msg::WantParts(v) => validate_want_parts_v0_42_8(v),
                     Msg::RecoveryPart(v) => v.validate_basic(),
                 },
             );
@@ -844,6 +858,54 @@ fn run(op: &str, m: &BTreeMap<u64, Vec<Vec<u8>>>, c: &mut Res) {
                 }
                 _ => c.put("ok", "false"),
             }
+        }
+        "c_ed25519_std" => {
+            // Go: `crypto/ed25519.Verify` (x/fibre validator signatures
+            // before app v12), false for a key that is not 32 bytes.
+            let ok = x_fibre::promise::verify_ed25519_go(
+                first(m, 1).unwrap_or_default(),
+                first(m, 2).unwrap_or_default(),
+                first(m, 3).unwrap_or_default(),
+            );
+            c.put("ok", &ok.to_string());
+        }
+        "c_ed25519_batch" => {
+            // Go: `ed25519.BatchVerifier` (`Add` per item, then `Verify`):
+            // false for an empty batch, and per-item answers that are all
+            // true when the batch passes, else each item's single check.
+            let none: &[Vec<u8>] = &[];
+            let field = |n: u64| m.get(&n).map_or(none, Vec::as_slice);
+            let (pks, msgs, sigs) = (field(1), field(2), field(3));
+            let mut items = Vec::new();
+            for (i, pk) in pks.iter().enumerate() {
+                let msg = msgs.get(i).map_or(&[][..], Vec::as_slice);
+                let sig = sigs.get(i).map_or(&[][..], Vec::as_slice);
+                let k = format!("add{i}");
+                match (
+                    <&[u8; 32]>::try_from(pk.as_slice()),
+                    <&[u8; 64]>::try_from(sig),
+                ) {
+                    (Err(_), _) => c.put(
+                        &k,
+                        &format!(
+                            "err:pubkey size is incorrect; expected: 32, got {}",
+                            pk.len()
+                        ),
+                    ),
+                    (_, Err(_)) => c.put(&k, "err:invalid signature"),
+                    (Ok(pk), Ok(sig)) => {
+                        c.put(&k, "ok");
+                        items.push((pk, msg, sig));
+                    }
+                }
+            }
+            let ok = !items.is_empty() && crypto::ed25519::verify_all(items.iter().copied());
+            let valid: Vec<String> = items
+                .iter()
+                .map(|(pk, msg, sig)| (ok || crypto::ed25519::verify(pk, msg, sig)).to_string())
+                .collect();
+            c.put("ok", &ok.to_string());
+            c.put("valid", &valid.join(","));
         }
         "c_secp256k1" => {
             let (pk, msg, sig) = (
@@ -1137,6 +1199,17 @@ fn evidence_fixture() -> serde_json::Value {
         .unwrap_or(serde_json::Value::Null)
 }
 
+/// `conformance/fixtures/crypto/ed25519-zip215.json` (celestia-core's
+/// answers for ZIP-215 edge cases), or null when it is missing.
+fn ed25519_vectors() -> serde_json::Value {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/fixtures/crypto/ed25519-zip215.json");
+    std::fs::read(&p)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or(serde_json::Value::Null)
+}
+
 fn hx(v: &serde_json::Value) -> Vec<u8> {
     hex::decode(v.as_str().unwrap_or_default()).unwrap_or_default()
 }
@@ -1156,6 +1229,15 @@ struct Seeds {
 pub fn seeds(op: &str) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     match op {
+        "c_ed25519_std" => {
+            for c in ed25519_vectors()["single"].as_array().into_iter().flatten() {
+                out.push(input(&[
+                    (1, &hx(&c["public_key"])),
+                    (2, &hx(&c["message"])),
+                    (3, &hx(&c["signature"])),
+                ]));
+            }
+        }
         "c_vote" | "c_ed25519" | "c_secp256k1" => {
             let f = fixture("votes");
             let mut derived_cross_chain_vote = false;
@@ -1223,6 +1305,38 @@ pub fn seeds(op: &str) -> Vec<Vec<u8>> {
                         ]));
                     }
                 }
+            }
+            if op == "c_ed25519" {
+                // ZIP-215 edges: small-order points in every encoding,
+                // mixed-order keys and R, non-canonical S, off-curve keys.
+                for c in ed25519_vectors()["single"].as_array().into_iter().flatten() {
+                    out.push(input(&[
+                        (1, &hx(&c["public_key"])),
+                        (2, &hx(&c["message"])),
+                        (3, &hx(&c["signature"])),
+                    ]));
+                }
+            }
+        }
+        "c_ed25519_batch" => {
+            let v = ed25519_vectors();
+            let single = v["single"].as_array().cloned().unwrap_or_default();
+            for b in v["batches"].as_array().into_iter().flatten() {
+                let mut fields = Vec::new();
+                for i in b["items"].as_array().into_iter().flatten() {
+                    let Some(c) = i
+                        .as_u64()
+                        .and_then(|i| single.get(usize::try_from(i).ok()?))
+                    else {
+                        continue;
+                    };
+                    fields.push((1, hx(&c["public_key"])));
+                    fields.push((2, hx(&c["message"])));
+                    fields.push((3, hx(&c["signature"])));
+                }
+                let refs: Vec<(u64, &[u8])> =
+                    fields.iter().map(|(n, b)| (*n, b.as_slice())).collect();
+                out.push(input(&refs));
             }
         }
         "c_proposal" => {

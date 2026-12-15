@@ -3,6 +3,7 @@
 //! per peer.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use ctypes::vote::{PRECOMMIT_TYPE, PREVOTE_TYPE, is_vote_type_valid};
 use ctypes::{BlockId, ValidatorSet, Vote};
@@ -10,12 +11,17 @@ use ctypes::{BlockId, ValidatorSet, Vote};
 use crate::vote_set::{VoteError, VoteSet};
 
 /// Prevotes and precommits of one round.
+///
+/// A copy shares both vote sets with the original (Go copies the
+/// `*VoteSet` pointers). A vote set that is shared is copied before it is
+/// changed, so a copy never sees a later change: it stays the consistent
+/// view it was when it was made.
 #[derive(Debug, Clone)]
 pub struct RoundVoteSet {
     /// Prevotes.
-    pub prevotes: VoteSet,
+    pub prevotes: Arc<VoteSet>,
     /// Precommits.
-    pub precommits: VoteSet,
+    pub precommits: Arc<VoteSet>,
 }
 
 /// `HeightVoteSet`.
@@ -23,7 +29,7 @@ pub struct RoundVoteSet {
 pub struct HeightVoteSet {
     chain_id: String,
     height: i64,
-    val_set: ValidatorSet,
+    val_set: Arc<ValidatorSet>,
     extensions_enabled: bool,
     round: i32,
     round_vote_sets: BTreeMap<i32, RoundVoteSet>,
@@ -42,7 +48,7 @@ impl HeightVoteSet {
         let mut hvs = Self {
             chain_id: chain_id.to_owned(),
             height,
-            val_set,
+            val_set: Arc::new(val_set),
             extensions_enabled,
             round: 0,
             round_vote_sets: BTreeMap::new(),
@@ -86,30 +92,18 @@ impl HeightVoteSet {
     }
 
     fn add_round(&mut self, round: i32) {
-        let prevotes = VoteSet::new(
-            &self.chain_id,
-            self.height,
-            round,
-            PREVOTE_TYPE,
-            self.val_set.clone(),
-        );
-        let precommits = if self.extensions_enabled {
-            VoteSet::new_extended(
+        let vote_set = |vote_type, extensions_enabled| {
+            Arc::new(VoteSet::with_validators(
                 &self.chain_id,
                 self.height,
                 round,
-                PRECOMMIT_TYPE,
-                self.val_set.clone(),
-            )
-        } else {
-            VoteSet::new(
-                &self.chain_id,
-                self.height,
-                round,
-                PRECOMMIT_TYPE,
-                self.val_set.clone(),
-            )
+                vote_type,
+                Arc::clone(&self.val_set),
+                extensions_enabled,
+            ))
         };
+        let prevotes = vote_set(PREVOTE_TYPE, false);
+        let precommits = vote_set(PRECOMMIT_TYPE, self.extensions_enabled);
         self.round_vote_sets.insert(
             round,
             RoundVoteSet {
@@ -140,11 +134,13 @@ impl HeightVoteSet {
         }
     }
 
+    /// The vote set to change. One that a copy of this height vote set
+    /// shares is copied first (its votes are not: they are shared).
     fn get_mut(&mut self, round: i32, vote_type: i32) -> Option<&mut VoteSet> {
         let rvs = self.round_vote_sets.get_mut(&round)?;
         match vote_type {
-            PREVOTE_TYPE => Some(&mut rvs.prevotes),
-            PRECOMMIT_TYPE => Some(&mut rvs.precommits),
+            PREVOTE_TYPE => Some(Arc::make_mut(&mut rvs.prevotes)),
+            PRECOMMIT_TYPE => Some(Arc::make_mut(&mut rvs.precommits)),
             _ => None,
         }
     }
@@ -152,13 +148,13 @@ impl HeightVoteSet {
     /// `Prevotes(round)`.
     #[must_use]
     pub fn prevotes(&self, round: i32) -> Option<&VoteSet> {
-        self.round_vote_sets.get(&round).map(|r| &r.prevotes)
+        self.round_vote_sets.get(&round).map(|r| &*r.prevotes)
     }
 
     /// `Precommits(round)`.
     #[must_use]
     pub fn precommits(&self, round: i32) -> Option<&VoteSet> {
-        self.round_vote_sets.get(&round).map(|r| &r.precommits)
+        self.round_vote_sets.get(&round).map(|r| &*r.precommits)
     }
 
     /// All tracked rounds.

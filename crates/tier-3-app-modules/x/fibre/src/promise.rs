@@ -202,28 +202,7 @@ pub fn verify_secp256k1(key: &[u8], msg: &[u8], sig: &[u8]) -> bool {
 /// check with canonical `s`, as used by the fibre `SignatureSet`).
 #[must_use]
 pub fn verify_ed25519_go(public_key: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    use curve25519_dalek_ng::edwards::{CompressedEdwardsY, EdwardsPoint};
-    use curve25519_dalek_ng::scalar::Scalar;
-    if public_key.len() != 32 || sig.len() != ED25519_SIGNATURE_SIZE || sig[63] & 0b1110_0000 != 0 {
-        return false;
-    }
-    let mut a = [0u8; 32];
-    a.copy_from_slice(public_key);
-    let Some(a_point) = CompressedEdwardsY(a).decompress() else {
-        return false;
-    };
-    let mut s = [0u8; 32];
-    s.copy_from_slice(&sig[32..]);
-    let Some(s) = Scalar::from_canonical_bytes(s) else {
-        return false;
-    };
-    let mut input = Vec::with_capacity(64 + msg.len());
-    input.extend_from_slice(&sig[..32]);
-    input.extend_from_slice(public_key);
-    input.extend_from_slice(msg);
-    let k = Scalar::from_bytes_mod_order_wide(&hash::sha512(&input));
-    let r = EdwardsPoint::vartime_double_scalar_mul_basepoint(&k, &-a_point, &s);
-    r.compress().as_bytes() == &sig[..32]
+    crypto::ed25519::verify_go_std(public_key, msg, sig)
 }
 
 /// A validator's certificate signature: celestia-app v12 verifies it with
@@ -341,8 +320,8 @@ mod tests {
     /// not. celestia-app v12 accepts it (ZIP-215); v10 and v11 reject it.
     #[test]
     fn validator_signatures_follow_zip215_from_v12() {
-        use curve25519_dalek_ng::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
-        use curve25519_dalek_ng::scalar::Scalar;
+        use curve25519_dalek::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
+        use curve25519_dalek::scalar::Scalar;
 
         let seed = [9u8; 32];
         let pk = crypto::ed25519::private_key_from_seed(&seed);
@@ -352,7 +331,7 @@ mod tests {
         a[0] &= 0b1111_1000;
         a[31] &= 0b0111_1111;
         a[31] |= 0b0100_0000;
-        let a = Scalar::from_bits(a);
+        let a = Scalar::from_bytes_mod_order(a);
         let msg = b"certificate sign bytes";
         let r = Scalar::from_bytes_mod_order([3u8; 32]);
         let big_r = (r * ED25519_BASEPOINT_POINT + EIGHT_TORSION[1]).compress();

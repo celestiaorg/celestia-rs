@@ -2,7 +2,7 @@
 //! requests by height and round, outstanding request accounting and the
 //! cache of compact blocks that could not be verified yet.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,6 +15,16 @@ use crate::types::CompactBlock;
 pub const MAX_UNVERIFIED_PROPOSALS: usize = 24;
 /// Capacity of the received-haves queue (`receivedHaves`).
 pub const RECEIVED_HAVES_CAPACITY: usize = 20_000;
+
+/// `MaxPeerStateHeights`: caps the heights a [`PeerState`] tracks. A full
+/// one keeps its lowest heights and refuses higher ones.
+pub const MAX_PEER_STATE_HEIGHTS: usize = 16;
+/// `MaxPeerStateRoundsPerHeight`: caps the rounds a [`PeerState`] tracks
+/// per height. A full height evicts its lowest round to admit a new one.
+pub const MAX_PEER_STATE_ROUNDS_PER_HEIGHT: usize = 32;
+/// `MaxServesPerPart`: how many times one part of a cached proposal is
+/// sent to one peer. Above one so that honest retries still work.
+pub const MAX_SERVES_PER_PART: u8 = 3;
 
 /// `request`: an announced part to maybe request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +61,108 @@ impl PartState {
     }
 }
 
+/// `admitLowest`: whether `key` may be stored in `m`, which holds at most
+/// `limit` keys. A full map keeps its lowest keys: the highest key is
+/// evicted to make room for a lower one, and a key above all present ones
+/// is refused.
+fn admit_lowest<V>(m: &mut HashMap<i64, V>, key: i64, limit: usize) -> bool {
+    if m.contains_key(&key) || m.len() < limit {
+        return true;
+    }
+    let highest = m.keys().copied().fold(key, i64::max);
+    if highest == key {
+        return false;
+    }
+    m.remove(&highest);
+    true
+}
+
+/// `admitEvictLowest`: makes room for `key` in `m`, which holds at most
+/// `limit` keys, by evicting the lowest key when `m` is full and `key` is
+/// not present.
+///
+/// Rounds are never refused: after a long stall the node must still
+/// request parts for the current round, which is the highest, and for an
+/// older round that delayed precommits commit. The highest round is never
+/// the lowest of a full height, so it is never evicted.
+fn admit_evict_lowest<V>(m: &mut HashMap<i32, V>, key: i32, limit: usize) {
+    if m.contains_key(&key) || m.len() < limit {
+        return;
+    }
+    if let Some(lowest) = m.keys().copied().min() {
+        m.remove(&lowest);
+    }
+}
+
+/// `servedParts`: how many times each part of one block was sent to one
+/// peer.
+#[derive(Debug, Clone)]
+struct ServedParts {
+    /// The part-set hash of the block the counts belong to.
+    block_hash: Vec<u8>,
+    /// `counts[i]` is how many times part `i` was sent to the peer.
+    counts: Vec<u8>,
+}
+
+/// The served-part counts of one peer by height and round
+/// (`PeerState.servedParts`). Entries are pruned on commit.
+#[derive(Debug, Default)]
+struct ServedByRound(HashMap<i64, HashMap<i32, ServedParts>>);
+
+impl ServedByRound {
+    /// `UnservedParts`.
+    fn unserved(
+        &mut self,
+        height: i64,
+        round: i32,
+        block_hash: &[u8],
+        wanted: &BitArray,
+    ) -> BitArray {
+        let rounds = self.0.entry(height).or_default();
+        // `servedPartsForBlock`: new counts, all zero, when there are none
+        // yet or the existing ones are for another block.
+        let current = rounds
+            .get(&round)
+            .is_some_and(|s| s.block_hash == block_hash && s.counts.len() == wanted.size());
+        if !current {
+            rounds.insert(
+                round,
+                ServedParts {
+                    block_hash: block_hash.to_vec(),
+                    counts: vec![0; wanted.size()],
+                },
+            );
+        }
+        let mut unserved = wanted.clone();
+        if let Some(served) = rounds.get(&round) {
+            for index in wanted.true_indices() {
+                if served.counts[index] >= MAX_SERVES_PER_PART {
+                    unserved.set(index, false);
+                }
+            }
+        }
+        unserved
+    }
+
+    /// `RecordServedParts`.
+    fn record(&mut self, height: i64, round: i32, block_hash: &[u8], indices: &[usize]) {
+        let Some(served) = self.0.get_mut(&height).and_then(|h| h.get_mut(&round)) else {
+            return;
+        };
+        if served.block_hash != block_hash {
+            return;
+        }
+        for index in indices {
+            // Stop counting at the limit so the counter can't overflow.
+            if let Some(c) = served.counts.get_mut(*index)
+                && *c < MAX_SERVES_PER_PART
+            {
+                *c += 1;
+            }
+        }
+    }
+}
+
 /// `PeerState`.
 pub struct PeerState {
     /// The peer.
@@ -61,6 +173,7 @@ pub struct PeerState {
     /// `receivedHaves`.
     pub received_haves: VecDeque<Request>,
     remaining_requests: HashMap<i64, HashMap<i32, i64>>,
+    served_parts: ServedByRound,
     /// `consensusPeerState`.
     pub consensus_peer_state: Arc<dyn PeerStateEditor>,
     unverified_proposals: HashMap<i64, Arc<CompactBlock>>,
@@ -85,18 +198,38 @@ impl PeerState {
             concurrent_reqs: 0,
             received_haves: VecDeque::new(),
             remaining_requests: HashMap::new(),
+            served_parts: ServedByRound::default(),
             consensus_peer_state: editor,
             unverified_proposals: HashMap::new(),
         }
     }
 
-    /// `Initialize`.
-    pub fn initialize(&mut self, height: i64, round: i32, size: usize) {
-        self.state
-            .entry(height)
-            .or_default()
-            .entry(round)
-            .or_insert_with(|| PartState::new(size));
+    /// `Initialize`: the state of a height and round, created when it is
+    /// not there. `None` when the cap on tracked heights refuses it.
+    pub fn initialize(&mut self, height: i64, round: i32, size: usize) -> Option<&mut PartState> {
+        if !admit_lowest(&mut self.state, height, MAX_PEER_STATE_HEIGHTS) {
+            return None;
+        }
+        let rounds = self.state.entry(height).or_default();
+        admit_evict_lowest(rounds, round, MAX_PEER_STATE_ROUNDS_PER_HEIGHT);
+        Some(rounds.entry(round).or_insert_with(|| PartState::new(size)))
+    }
+
+    /// How many (height, round) entries are kept for the peer (tests /
+    /// diagnostics).
+    #[must_use]
+    pub fn tracked_rounds(&self) -> usize {
+        let mut keys: HashSet<(i64, i32)> = HashSet::new();
+        for (h, rounds) in &self.state {
+            keys.extend(rounds.keys().map(|r| (*h, *r)));
+        }
+        for (h, rounds) in &self.remaining_requests {
+            keys.extend(rounds.keys().map(|r| (*h, *r)));
+        }
+        for (h, rounds) in &self.served_parts.0 {
+            keys.extend(rounds.keys().map(|r| (*h, *r)));
+        }
+        keys.len()
     }
 
     /// `DecreaseRemainingRequests`.
@@ -111,12 +244,43 @@ impl PeerState {
         *r = (*r - sub).max(0);
     }
 
-    /// `SetRemainingRequests`.
-    pub fn set_remaining_requests(&mut self, height: i64, round: i32, count: i64) {
-        self.remaining_requests
-            .entry(height)
-            .or_default()
-            .insert(round, count);
+    /// `SetRemainingRequests`: `false`, storing nothing, when the cap on
+    /// tracked heights refuses it.
+    pub fn set_remaining_requests(&mut self, height: i64, round: i32, count: i64) -> bool {
+        if !admit_lowest(&mut self.remaining_requests, height, MAX_PEER_STATE_HEIGHTS) {
+            return false;
+        }
+        let rounds = self.remaining_requests.entry(height).or_default();
+        admit_evict_lowest(rounds, round, MAX_PEER_STATE_ROUNDS_PER_HEIGHT);
+        rounds.insert(round, count);
+        true
+    }
+
+    /// `UnservedParts`: the wanted parts that were sent to the peer fewer
+    /// than [`MAX_SERVES_PER_PART`] times. Counts for another block at this
+    /// height and round are dropped.
+    pub fn unserved_parts(
+        &mut self,
+        height: i64,
+        round: i32,
+        block_hash: &[u8],
+        wanted: &BitArray,
+    ) -> BitArray {
+        self.served_parts
+            .unserved(height, round, block_hash, wanted)
+    }
+
+    /// `RecordServedParts`: counts one send of each given part to the
+    /// peer. Does nothing when another block is now tracked at this height
+    /// and round.
+    pub fn record_served_parts(
+        &mut self,
+        height: i64,
+        round: i32,
+        block_hash: &[u8],
+        indices: &[usize],
+    ) {
+        self.served_parts.record(height, round, block_hash, indices);
     }
 
     /// `GetRemainingRequests`.
@@ -139,16 +303,14 @@ impl PeerState {
 
     /// `AddHaves`.
     pub fn add_haves(&mut self, height: i64, round: i32, haves: &BitArray) {
-        self.initialize(height, round, haves.size());
-        if let Some(s) = self.part_state_mut(height, round) {
+        if let Some(s) = self.initialize(height, round, haves.size()) {
             s.haves.add(haves);
         }
     }
 
     /// `AddWants`.
     pub fn add_wants(&mut self, height: i64, round: i32, wants: &BitArray) {
-        self.initialize(height, round, wants.size());
-        if let Some(s) = self.part_state_mut(height, round) {
+        if let Some(s) = self.initialize(height, round, wants.size()) {
             s.wants.add(wants);
         }
     }
@@ -159,8 +321,7 @@ impl PeerState {
             tracing::error!("peer state requests is nil or empty");
             return;
         }
-        self.initialize(height, round, requests.size());
-        if let Some(s) = self.part_state_mut(height, round) {
+        if let Some(s) = self.initialize(height, round, requests.size()) {
             s.requests.add(requests);
             s.requested_at = Some(Instant::now());
         }
@@ -247,6 +408,9 @@ impl PeerState {
         if let Some(h) = self.remaining_requests.get_mut(&height) {
             h.remove(&round);
         }
+        if let Some(h) = self.served_parts.0.get_mut(&height) {
+            h.remove(&round);
+        }
     }
 
     /// `prune`: drops heights below `prune_past_height` (unverified compact
@@ -255,6 +419,7 @@ impl PeerState {
         self.state.retain(|h, _| *h >= prune_past_height);
         self.remaining_requests
             .retain(|h, _| *h >= prune_past_height);
+        self.served_parts.0.retain(|h, _| *h >= prune_past_height);
         self.unverified_proposals
             .retain(|h, _| *h > prune_past_height);
     }
@@ -305,5 +470,105 @@ impl PeerState {
         if self.received_haves.len() < RECEIVED_HAVES_CAPACITY {
             self.received_haves.push_back(r);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys<K: Copy + Ord, V>(m: &HashMap<K, V>) -> Vec<K> {
+        let mut k: Vec<K> = m.keys().copied().collect();
+        k.sort_unstable();
+        k
+    }
+
+    #[test]
+    fn a_full_height_map_keeps_its_lowest_heights() {
+        let mut m: HashMap<i64, u8> = HashMap::new();
+        for h in [10, 20, 30] {
+            assert!(admit_lowest(&mut m, h, 3));
+            m.insert(h, 0);
+        }
+        // A height that is there is always admitted.
+        assert!(admit_lowest(&mut m, 30, 3));
+        // A height above all others is refused, and nothing is evicted.
+        assert!(!admit_lowest(&mut m, 31, 3));
+        assert_eq!(keys(&m), vec![10, 20, 30]);
+        // A lower height evicts the highest one.
+        assert!(admit_lowest(&mut m, 15, 3));
+        m.insert(15, 0);
+        assert_eq!(keys(&m), vec![10, 15, 20]);
+    }
+
+    #[test]
+    fn a_full_round_map_evicts_its_lowest_round() {
+        let mut m: HashMap<i32, u8> = HashMap::new();
+        for r in [1, 2, 3] {
+            admit_evict_lowest(&mut m, r, 3);
+            m.insert(r, 0);
+        }
+        // A round that is there evicts nothing.
+        admit_evict_lowest(&mut m, 1, 3);
+        assert_eq!(keys(&m), vec![1, 2, 3]);
+        // A new round evicts the lowest one, also when it is lower itself.
+        admit_evict_lowest(&mut m, 9, 3);
+        m.insert(9, 0);
+        assert_eq!(keys(&m), vec![2, 3, 9]);
+        admit_evict_lowest(&mut m, 0, 3);
+        m.insert(0, 0);
+        assert_eq!(keys(&m), vec![0, 3, 9]);
+    }
+
+    fn bits(size: usize, set: &[usize]) -> BitArray {
+        let mut b = BitArray::new(size);
+        for i in set {
+            b.set(*i, true);
+        }
+        b
+    }
+
+    #[test]
+    fn a_part_is_unserved_until_it_was_sent_the_maximum_number_of_times() {
+        let mut served = ServedByRound::default();
+        let wanted = bits(4, &[0, 2]);
+        for _ in 0..MAX_SERVES_PER_PART {
+            assert_eq!(served.unserved(5, 0, b"block", &wanted), wanted);
+            served.record(5, 0, b"block", &[2]);
+        }
+        assert_eq!(served.unserved(5, 0, b"block", &wanted), bits(4, &[0]));
+        // The counter stops at the limit, and an index outside the block
+        // is skipped.
+        served.record(5, 0, b"block", &[2, 2, 2, 4]);
+        assert_eq!(served.unserved(5, 0, b"block", &wanted), bits(4, &[0]));
+        // Other rounds and heights have their own counts.
+        assert_eq!(served.unserved(5, 1, b"block", &wanted), wanted);
+        assert_eq!(served.unserved(6, 0, b"block", &wanted), wanted);
+    }
+
+    #[test]
+    fn counts_for_another_block_are_dropped() {
+        let mut served = ServedByRound::default();
+        let wanted = bits(4, &[1]);
+        for _ in 0..MAX_SERVES_PER_PART {
+            served.unserved(5, 0, b"one", &wanted);
+            served.record(5, 0, b"one", &[1]);
+        }
+        assert!(served.unserved(5, 0, b"one", &wanted).is_empty());
+        // A send recorded for a block that is not the tracked one, or for
+        // a round without counts, changes nothing.
+        served.record(5, 0, b"two", &[1]);
+        served.record(5, 3, b"one", &[1]);
+        served.record(9, 0, b"one", &[1]);
+        assert!(served.unserved(5, 0, b"one", &wanted).is_empty());
+        // Another block at this height and round starts from zero, and so
+        // does the same hash with another number of parts.
+        assert_eq!(served.unserved(5, 0, b"two", &wanted), wanted);
+        for _ in 0..MAX_SERVES_PER_PART {
+            served.record(5, 0, b"two", &[1]);
+        }
+        assert!(served.unserved(5, 0, b"two", &wanted).is_empty());
+        let longer = bits(6, &[1]);
+        assert_eq!(served.unserved(5, 0, b"two", &longer), longer);
     }
 }

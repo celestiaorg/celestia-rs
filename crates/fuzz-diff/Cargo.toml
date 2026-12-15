@@ -66,3 +66,5 @@ x-packetforward = { path = "../tier-3-app-modules/x/packetforward" }
 x-slashing = { path = "../tier-3-app-modules/x/slashing" }
 x-staking = { path = "../tier-3-app-modules/x/staking" }
 x-transfer = { path = "../tier-3-app-modules/x/transfer" }
+# Go crypto/ed25519.Verify port (`c_ed25519_std`).
+x-fibre = { path = "../tier-3-app-modules/x/fibre" }

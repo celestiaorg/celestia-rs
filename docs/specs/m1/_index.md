@@ -14,9 +14,9 @@
 | 2 | `encoding` | 0 | [encoding.md](encoding.md) | implemented |
 | 3 | `crypto` | 0 | [crypto.md](crypto.md) | implemented |
 | 4 | `merkle` | 0 | [merkle.md](merkle.md) | implemented |
-| 5 | `tendermint-types` | 1 | [tendermint-types.md](tendermint-types.md) | implemented |
-| 6 | `cosmos-types` | 1 | [cosmos-types.md](cosmos-types.md) | implemented |
-| 7 | `abci-types` | 1 | [abci-types.md](abci-types.md) | implemented |
+| 5 | `tendermint-types` | 1 | removed | removed 2026-12-11: no other crate used it |
+| 6 | `cosmos-types` | 1 | removed | removed 2026-12-11: no other crate used it |
+| 7 | `abci-types` | 1 | removed | removed 2026-12-11: no other crate used it |
 | 8 | `nmt` | 1 | [nmt.md](nmt.md) | implemented |
 | 9 | `shares` | 1 | [shares.md](shares.md) | implemented |
 | 10 | `square` | 1 | [square.md](square.md) | implemented |
@@ -34,6 +34,10 @@ hash ─┬─→ merkle ─→ tendermint-types ─→ cosmos-types ─→ shar
       └─→ crypto                    └─→ abci-types         └─→ nmt ──→ square
 encoding ──→ {merkle, tendermint-types, cosmos-types, abci-types, nmt, shares, square}
 ```
+
+The node grew its own CometBFT and Cosmos types (`ctypes`, `celestia-core-proto`,
+`celestia-proto`) and never used `tendermint-types`, `cosmos-types` or
+`abci-types`; they were removed on 2026-12-11 with their fixtures and specs.
 
 ## Sequencing
 

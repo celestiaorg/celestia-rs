@@ -225,6 +225,7 @@ fn crawler_transport(cfg: &CrawlConfig) -> Transport {
             dial_timeout: cfg.dial_timeout,
             handshake_timeout: cfg.handshake_timeout,
             allow_duplicate_ip: true,
+            ..TransportConfig::default()
         },
     )
 }

@@ -84,7 +84,7 @@ fn hostile(body: &[u8]) {
     };
     let path = path(&input.path);
     let member = verify_membership(&proof, &specs, &input.root, &path, &input.value).is_ok();
-    let absent = verify_non_membership(&proof, &specs, &input.root, &path).is_ok();
+    let absent = verify_non_membership(&proof, &specs, &input.root, &path, &input.proof).is_ok();
     assert!(!(member && absent), "proof verifies presence and absence");
     if member {
         let mut other = input.value.clone();
@@ -149,7 +149,8 @@ fn generated(mut body: &[u8]) -> Option<()> {
         ],
     };
     // As a relayer submits it.
-    let decoded = decode_proof(&proof.encode_to_vec()).expect("own proof decodes");
+    let raw = proof.encode_to_vec();
+    let decoded = decode_proof(&raw).expect("own proof decodes");
     assert_eq!(decoded, proof);
     let specs = sdk_specs();
     let keys = path(&[STORE.as_bytes().to_vec(), probe.clone()]);
@@ -164,12 +165,12 @@ fn generated(mut body: &[u8]) -> Option<()> {
         other[0] ^= 1;
         assert!(verify_membership(&proof, &specs, root.as_slice(), &keys, &other).is_err());
         assert!(verify_membership(&proof, &specs, root.as_slice(), &other_keys, &value).is_err());
-        assert!(verify_non_membership(&proof, &specs, root.as_slice(), &keys).is_err());
+        assert!(verify_non_membership(&proof, &specs, root.as_slice(), &keys, &raw).is_err());
         let mut other_root = root.to_vec();
         other_root[0] ^= 1;
         assert!(verify_membership(&proof, &specs, &other_root, &keys, &value).is_err());
     } else {
-        verify_non_membership(&proof, &specs, root.as_slice(), &keys)
+        verify_non_membership(&proof, &specs, root.as_slice(), &keys, &raw)
             .expect("own non-membership proof verifies");
         assert!(verify_membership(&proof, &specs, root.as_slice(), &keys, b"v").is_err());
     }

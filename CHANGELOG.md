@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- The remote-signer end-to-end tests run a validator with celestiaorg/kms
+  v0.1.1-celestia, cosmos/kms with `SignRawBytes` added. It proposes
+  blocks, signs compact blocks and survives a signer restart. Use it for a
+  Celestia validator instead of cosmos/kms v0.1.0, which cannot propose.
+
 ### Changed
 
 - With a remote signer, a vote, proposal or compact-block signature waits
@@ -30,6 +37,15 @@
   `da-light` command now exits with an error that points to Lumina. The
   `da-light` Cargo feature is kept as an alias for `bridge-p2p`, so existing
   `--features da-light` builds still compile.
+
+### Fixed
+
+- Block propagation gets a block from its original parts when the parity
+  parts of the compact block do not decode to it, as celestia-core
+  v0.42.11 does. After a failed decode the node drops the parity parts,
+  takes no more of them for that proposal, and requests the missing
+  original parts. Before, the node kept the parity parts, requested
+  nothing more, and did not get the block.
 
 ## v0.1.0 (2026-11-27)
 

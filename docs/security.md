@@ -177,6 +177,21 @@ or Ristretto points. The exception covers only Snow 0.10.0 and
 `x25519-dalek` 2.0.1. Revisit it when either dependency upgrades or by
 2027-01-15. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0620.html)
 
+### Ed25519 on curve25519-dalek 5 (2026-12-12)
+
+`crypto::ed25519` used `ed25519-consensus` 2.1 and `curve25519-dalek-ng`
+4.1, a fork of curve25519-dalek 4 that no longer follows upstream fixes. Key derivation, signing, ZIP-215
+single and batch verification and Go's `crypto/ed25519.Verify` (x/fibre
+before app v12) are now written in `crypto::ed25519` on curve25519-dalek 5.
+Before the change, `conformance/fixtures/crypto/ed25519-zip215.json` pinned
+the old code to celestia-core and Go's stdlib, and fuzz-diff gained batch
+and stdlib ops. The new code passes those vectors, a differential proptest
+against `ed25519-consensus` and `ed25519-dalek` 3
+(`crates/tier-0-primitives/crypto/tests/ed25519_reference.rs`, three
+million cases), and 15 million fuzz-diff inputs against the v9, v10 and v11
+oracles with no mismatch. Both old crates stay in the lockfile through
+Lumina's `tendermint` 0.41 (the fibre client), not through consensus code.
+
 ### Chrono maintenance advisory (2026-11-17, resolved 2026-12-11)
 
 RustSec lists every Chrono version as unmaintained. The workspace resolved
@@ -207,7 +222,7 @@ RUSTSEC-2026-0543 exception is removed from `deny.toml`.
 
 | Crates | Latest | Why not now |
 |---|---|---|
-| prost / prost-types / prost-build 0.13, prost-reflect 0.14, protox 0.7, pbjson / pbjson-build 0.7, tonic 0.12, cosmos-sdk-proto 0.26 | 0.14 / 0.16 / 0.10 / 0.9 / 0.14 / 0.27 | Protobuf encoding of every tx, block and query (consensus-critical); one coordinated migration with regenerated code, gated on the full parity suite. |
+| prost / prost-types / prost-build 0.13, prost-reflect 0.14, protox 0.7, pbjson / pbjson-build 0.7, tonic 0.12 | 0.14 / 0.16 / 0.10 / 0.9 / 0.14 | Protobuf encoding of every tx, block and query (consensus-critical); one coordinated migration with regenerated code, gated on the full parity suite. |
 | sha2, sha3, ripemd, digest, hmac, hkdf, pbkdf2 0.10 – 0.12; k256, p256 0.13; x25519-dalek 2; aes, aes-gcm, chacha20poly1305, argon2, bcrypt | digest-0.11 generation | One RustCrypto migration (the traits changed together): hashing, signatures, secret connection, keyring file encryption. No advisory against the current versions. |
 | rocksdb 0.24, redb 2 | 0.25, 4 | Storage engine of the node (on-disk format, compaction behavior); redb 4 needs rustc 1.90. |
 | bech32 0.9 | 0.12 | Address encoding; the API was rewritten (and Go's btcutil rules are ported in `encoding::bech32`). |
@@ -1313,6 +1328,8 @@ Fixed (each pinned by a test; consensus-relevant ones also by
 | 129 | `x_ibc::gojson::to_serde` object keys | string values were converted to gostr's Go form but object keys were not: a key with a char of the reserved set (U+10FF80 to U+10FFFF) was marshalled as `\ufffd` where Go writes the char's UTF-8 (the same class as findings 111 and 113) | as finding 128 | keys converted like values; the same test (#910) |
 | 130 | `nmt::Proof::verify_leaf_hashes` | an empty proof (`start == end == 0`, which `validate_basic` accepts for the "namespace outside the root's range" case) with no leaf hashes reached the root computation, where `split_point(0)` subtracts from zero: a panic in debug builds (`debug_assert`) and in release builds (`overflow-checks = true`). Go's `VerifyLeafHashes` returns `ErrInvalidRange` for `start >= end` | a panic in the public API of the `nmt` crate only: no crate of the node depends on it, and `verify_namespace` handles the empty proof before this call | `verify_leaf_hashes` refuses `start >= end` with `InvalidRange`, as Go does; `tests/regressions.rs`. Found by the `nmt` fuzz target in its first 1 500 executions |
 | 131 | ICA host `MsgModuleQuerySafe` allow list (`x_icahost::host::MODULE_QUERY_SAFE`; v6+) | Rust allowed `/ibc.core.client.v1.Query/UpgradedConsensusState`. ibc-go v8.7.2's compiled `ibc/core/client/v1/query.proto` descriptor marks only `VerifyMembership` `cosmos.query.v1.module_query_safe`, so `newModuleQuerySafeAllowList` leaves it out and Go fails the message with `ibc/8` (`not module query safe`) before routing the query. Rust ran the query: `undefined/1` when no upgraded consensus state is stored, success at an upgrade height. Any account can send the message as a plain transaction; it is also reachable through an ICA packet. The other 38 entries match every `module_query_safe` method in the gogo descriptors of the pinned Go modules (found by the F1.3 per-message outcome review, 2026-12-11) | a different tx result code from one plain transaction: `LastResultsHash` and app-hash split | entry removed; `x-icahost` test `upgraded_consensus_state_is_not_module_query_safe`; `fixtures/ica-module-query-safe.script` in `deliver-regressions.txt` and `coverage.sh` (Go v10.6.0 / v9.0.8: `ibc/8`; the old Rust gave 2 FinalizeBlock mismatches) |
+| 132 | solo machine public key `Any` unknown fields (`x_ibc::client::create_client`; v4+) | finding 93 kept the key `Any`'s `Value` as received, but not the `Any`'s own unknown fields. gogoproto keeps those in `XXX_unrecognized`, which `Initialize`'s `reflect.DeepEqual` compares and `setClientState` stores (after the known fields); prost drops them. A `MsgCreateClient` whose client copy of the key carried a non-critical unknown field (`1024:255`) that the message's consensus state lacked failed in Go (`consensus state in initial client does not equal initial consensus state`) and succeeded in Rust. With the field in both copies, Rust stored the client state without it | tx result and app-hash split, from any sender | `Initialize` compares, prints and stores the gogoproto `Marshal` (`txdecode::gogo_repack`); `x-ibc` tests `solomachine_initialize_compares_public_key_unknown_fields` and `..._stores_public_key_unknown_fields`; `ibc-upgrades` seed 103025 in `deliver-regressions.txt`. Found by the nightly `fuzz-exec` (`deliver-0of6`, 1 app-hash split). Later writes of a solo machine client state (update, misbehaviour, proof sequence) still re-encode it with prost |
+| 133 | 06-solomachine public key `Any` unknown fields on later writes (v4+) | the tx decoder keeps non-critical unknown fields (field number with bit 1024) inside `Any`s, and gogoproto keeps them in `Any.XXX_unrecognized`. Go re-marshals the decoded client state on every write (proof verification's sequence bump, `UpdateClient` with a header, a misbehaviour freeze, `RecoverClient`) and signs the header's new key with them (`HeaderData`); Rust re-encoded with prost and dropped them. Row 132 (#1010) covered `CreateClient` only | **anyone** creates a solo machine client whose key `Any` carries such a field (both copies, so `Initialize` accepts it), then updates it or uses it in a proof: the stored client state, and the app hash, split Rust validators from Go ones; a header whose new key carries one verifies in Go and fails in Rust | every solo machine write goes through `smc::encode_client_state`, which keeps the key `Any`'s gogoproto bytes (the header's new key, the recovery substitute's key, else the stored key, read without gas as Go holds the struct); `HeaderData` sign bytes use the header's raw key; tests `client::tests::solomachine_later_writes_keep_public_key_unknown_fields` (bytes and gas), `solomachine::tests::header_data_keeps_new_key_unknown_fields`. Found by the #1011 class audit |
 
 Open:
 

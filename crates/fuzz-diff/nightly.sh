@@ -243,7 +243,7 @@ consensus)
   # celestia-core's types (votes, proposals, headers, blocks, commits,
   # validator sets and updates, params, evidence, part sets, signatures),
   # checked against each app release's pinned celestia-core.
-  OPS=c_vote,c_proposal,c_header,c_block,c_commit,c_valset,c_valupd,c_params,c_evidence,c_partset,c_ed25519,c_secp256k1,c_prop,c_secp256r1,c_ics23,c_groth16,c_vblock
+  OPS=c_vote,c_proposal,c_header,c_block,c_commit,c_valset,c_valupd,c_params,c_evidence,c_partset,c_ed25519,c_ed25519_batch,c_ed25519_std,c_secp256k1,c_prop,c_secp256r1,c_ics23,c_groth16,c_vblock
   share=$((BUDGET / 3 - 60))
   if [ "$share" -le 0 ]; then
     echo "consensus budget must exceed 180 seconds" >&2

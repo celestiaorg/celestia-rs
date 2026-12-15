@@ -13,7 +13,7 @@ use tokio::io::{ReadHalf, WriteHalf};
 use tokio::net::TcpStream;
 
 use crate::key::{NodeId, NodeKey};
-use crate::netaddress::NetAddress;
+use crate::netaddress::{NetAddress, Resolver};
 use crate::node_info::{MAX_NODE_INFO_SIZE, NodeInfo};
 use crate::secret_connection::{
     Abortable, ByteWrite, SecretConnection, SecretReader, SecretWriter, encode_delimited,
@@ -90,6 +90,9 @@ pub struct TransportConfig {
     pub handshake_timeout: Duration,
     /// Accept several connections from one IP.
     pub allow_duplicate_ip: bool,
+    /// Looks up a host name in the listen address a peer reports. Each
+    /// lookup is limited by `handshake_timeout`.
+    pub resolver: Resolver,
 }
 
 impl Default for TransportConfig {
@@ -98,6 +101,7 @@ impl Default for TransportConfig {
             dial_timeout: Duration::from_secs(1),
             handshake_timeout: Duration::from_secs(3),
             allow_duplicate_ip: false,
+            resolver: Resolver::default(),
         }
     }
 }
@@ -116,6 +120,9 @@ pub struct UpgradedConn {
     pub remote_addr: SocketAddr,
     /// The dialed address (outbound) or `id@remote_addr` (inbound).
     pub socket_addr: NetAddress,
+    /// The address the peer reports for itself (`ID@listen_addr`), resolved
+    /// during the handshake.
+    pub net_address: NetAddress,
     /// Whether we dialed.
     pub outbound: bool,
 }
@@ -283,9 +290,21 @@ impl Transport {
         let theirs = celestia_core_proto::gogo_decode::<pb::DefaultNodeInfo>(body.as_slice())
             .map_err(|e| auth(format!("handshake failed: {e}")))?;
         let theirs = NodeInfo::from_proto(&theirs);
-        theirs
-            .validate()
-            .map_err(|e| TransportError::Rejected(RejectReason::NodeInfoInvalid(e)))?;
+        let invalid = |e: String| TransportError::Rejected(RejectReason::NodeInfoInvalid(e));
+        let reported = theirs.validate_address().map_err(invalid)?;
+        // Go's `Validate` also looks up a host name in the listen address.
+        // The peer chooses that name, so the lookup runs off the runtime
+        // workers and has a time limit.
+        let resolve = self.config.resolver.resolve(&reported, dialed.is_some());
+        let net_address = tokio::time::timeout(timeout, resolve)
+            .await
+            .map_err(|_| {
+                invalid(format!(
+                    "error looking up host: {}: i/o timeout",
+                    theirs.listen_addr
+                ))
+            })?
+            .map_err(|e| invalid(e.to_string()))?;
         if theirs.node_id().ok() != Some(conn_id) {
             return Err(auth(format!(
                 "conn.ID ({conn_id}) NodeInfo.ID ({}) mismatch",
@@ -310,6 +329,7 @@ impl Transport {
             id: conn_id,
             remote_addr: remote,
             socket_addr,
+            net_address,
             outbound: dialed.is_some(),
         })
     }
