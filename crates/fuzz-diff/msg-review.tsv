@@ -26,7 +26,7 @@ type	outcome	class	reason
 /celestia.fibre.v1.MsgDepositToEscrow	sdk/7	validated-earlier	bad signer (x/fibre/types/msgs.go:19-21, handler msg_server.go:36-39); PP ante signer decode rejects the block, app/process_proposal.go:148. Legacy-escrow ante (x/fibre/ante/ante.go:152-168) skips Finalize
 /celestia.fibre.v1.MsgDepositToEscrow	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; EmitTypedEvent error defensive (msg_server.go:65-67)
 /celestia.fibre.v1.MsgDepositToEscrow	undefined/111222	harness-gap	harness: escrow exists in another denom: Coin.Add panics (msg_server.go:57-58); needs a non-utia deposit, filtered only in CheckTx/PrepareProposal (x/fibre/ante/ante.go:152-168)
-/celestia.fibre.v1.MsgPayForFibre	ok	harness-gap	harness: promise signed by escrow owner plus >2/3 devnet validator ed25519 signatures; PP settles then FinalizeBlock repeats
+/celestia.fibre.v1.MsgPayForFibre	ok	observed	Go success in the recorded corpus (8 recorded; fibre,v105-closure-fibre); the generated campaigns do not reach it
 /celestia.fibre.v1.MsgPayForFibre	sdk/18	harness-gap	harness: malformed validator sig after quorum: PP sig check stops at quorum (keeper/msg_server.go:398-404), VB rejects (msgs.go:123-127); needs unfiltered proposal. Handler sdk/18 via PP/deliver escrow divergence
 /celestia.fibre.v1.MsgPayForFibre	sdk/37	validated-earlier	PFF inside MsgExec/MsgSubmitProposal (app/ante/nested_msg.go:55-56); PP runs the same ante and rejects, app/process_proposal.go:148
 /celestia.fibre.v1.MsgPayForFibre	sdk/38	validated-earlier	escrow not found (x/fibre/keeper/msg_server.go:153-156); stateful check returns first on same state (x/fibre/keeper/keeper.go:440-443)
@@ -35,7 +35,7 @@ type	outcome	class	reason
 /celestia.fibre.v1.MsgPayForFibre	sdk/8	validated-earlier	signer pubkey != 33 bytes (msgs.go:94-96); PP validatePayForFibreTxShape runs PaymentPromise.ValidateBasic, app/check_tx.go:188, app/process_proposal.go:126
 /celestia.fibre.v1.MsgPayForFibre	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; withdrawal shortfall (keeper.go:507-509) defensive: pending sum = Balance-Available
 /celestia.fibre.v1.MsgPayForFibre	undefined/111222	harness-gap	harness: non-utia escrow: IsGTE panics (keeper.go:451); PP recovers and rejects (app/pff_execution.go:18-21), so needs PP/deliver escrow divergence plus a non-utia deposit
-/celestia.fibre.v1.MsgPaymentPromiseTimeout	ok	harness-gap	harness: owner-signed promise with escrow, submitted after payment_promise_timeout
+/celestia.fibre.v1.MsgPaymentPromiseTimeout	ok	observed	Go success in the recorded corpus (4 recorded; fibre,v105-closure-fibre); the generated campaigns do not reach it
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/18	observed	-
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/37	validated-earlier	timeout inside MsgExec/MsgSubmitProposal (app/ante/nested_msg.go:57-58); PP runs the same ante and rejects, app/process_proposal.go:148
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/38	validated-earlier	escrow not found (msg_server.go:241-244); stateful check returns first on same state (x/fibre/keeper/keeper.go:440-443)
@@ -59,7 +59,7 @@ type	outcome	class	reason
 /celestia.fibre.v1.MsgUpdateFibreParams	sdk/7	validated-earlier	bad authority address (x/fibre/types/msgs.go:147-149); authority is the signer: PP ante signer decode rejects the block, app/process_proposal.go:148
 /celestia.fibre.v1.MsgUpdateFibreParams	undefined/1	observed-ante	-
 /celestia.forwarding.v1.MsgForward	forwarding/3	observed	-
-/celestia.forwarding.v1.MsgForward	ok	harness-gap	harness: funded derived forward address, warp token with enrolled router (HL scenario)
+/celestia.forwarding.v1.MsgForward	ok	observed	Go success in the recorded corpus (8 recorded; v105-closure-zkism-forwarding,v9-zkism-forwarding,zkism-forwarding); the generated campaigns do not reach it
 /celestia.forwarding.v1.MsgForward	sdk/9	harness-gap	harness: forward_addr bech32 with empty or >255-byte payload (x/forwarding/types/msgs.go:34-36, VerifyAddressFormat); signer variant validated-earlier by PP ante
 /celestia.forwarding.v1.MsgForward	undefined/1	observed	-
 /celestia.forwarding.v1.MsgForward	undefined/111222	defensive	SpendableCoin SubAmount panics only if locked > balance (msg_server.go:101; bank view.go:204-208); vesting accounting keeps locked <= balance
@@ -88,7 +88,7 @@ type	outcome	class	reason
 /celestia.zkism.v1.MsgCreateInterchainSecurityModule	zkism/3	observed-ante	-
 /celestia.zkism.v1.MsgCreateInterchainSecurityModule	zkism/7	observed-ante	-
 /celestia.zkism.v1.MsgCreateInterchainSecurityModule	zkism/9	observed-ante	-
-/celestia.zkism.v1.MsgSubmitMessages	ok	harness-gap	harness: proof from testdata fixture against an ISM created with the fixture state
+/celestia.zkism.v1.MsgSubmitMessages	ok	observed	Go success in the recorded corpus (3 recorded; v105-closure-zkism-forwarding,v9-zkism-forwarding,zkism-forwarding); the generated campaigns do not reach it
 /celestia.zkism.v1.MsgSubmitMessages	sdk/18	observed-ante	-
 /celestia.zkism.v1.MsgSubmitMessages	sdk/29	observed	-
 /celestia.zkism.v1.MsgSubmitMessages	undefined/1	harness-gap	harness: Groth16 proof points fail to decode (verifier.go:103-106); type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; store/event errors defensive
@@ -101,7 +101,7 @@ type	outcome	class	reason
 /celestia.zkism.v1.MsgSubmitMessages	zkism/6	harness-gap	harness: proof prefix != sha256(vkey)[:4] (x/zkism/types/verifier.go:83-85)
 /celestia.zkism.v1.MsgSubmitMessages	zkism/8	harness-gap	harness: public values state root != ISM state root (msg_server.go:124-126)
 /celestia.zkism.v1.MsgSubmitMessages	zkism/9	harness-gap	harness: merkle tree address mismatch (msg_server.go:134-136)
-/celestia.zkism.v1.MsgUpdateInterchainSecurityModule	ok	harness-gap	harness: proof from testdata fixture against an ISM created with the fixture state
+/celestia.zkism.v1.MsgUpdateInterchainSecurityModule	ok	observed	Go success in the recorded corpus (3 recorded; v105-closure-zkism-forwarding,v9-zkism-forwarding,zkism-forwarding); the generated campaigns do not reach it
 /celestia.zkism.v1.MsgUpdateInterchainSecurityModule	sdk/18	observed-ante	-
 /celestia.zkism.v1.MsgUpdateInterchainSecurityModule	sdk/29	observed	-
 /celestia.zkism.v1.MsgUpdateInterchainSecurityModule	undefined/1	harness-gap	harness: Groth16 proof points fail to decode (verifier.go:103-106); type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; store/event errors defensive
@@ -184,7 +184,7 @@ type	outcome	class	reason
 /cosmos.authz.v1beta1.MsgRevoke	authz/2	observed	-
 /cosmos.authz.v1beta1.MsgRevoke	authz/5	state-invariant	removeFromGrantQueue missing queue item (keeper.go:249,382-384); queue maintained with every grant write
 /cosmos.authz.v1beta1.MsgRevoke	authz/7	observed	-
-/cosmos.authz.v1beta1.MsgRevoke	ok	harness-gap	harness: granter revokes an existing grant
+/cosmos.authz.v1beta1.MsgRevoke	ok	observed	Go success in the recorded corpus (4 recorded; authz-feegrant,utf8,v105-authz-feegrant,v105-closure-authz-feegrant,v105-closure-utf8,v9-authz-feegrant,v9-utf8); the generated campaigns do not reach it
 /cosmos.authz.v1beta1.MsgRevoke	sdk/18	observed	-
 /cosmos.authz.v1beta1.MsgRevoke	sdk/7	observed	-
 /cosmos.authz.v1beta1.MsgRevoke	undefined/1	observed-ante	-
@@ -1210,7 +1210,7 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	ibc/14	harness-gap	harness: upgraded_client_state Any omitted (02-client/types/msgs.go:333)
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	ibc/2	harness-gap	harness: signer != gov authority; only after gov resets the circuit breaker (core/keeper/msg_server.go:121)
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	ibc/5	harness-gap	harness: signer is not bech32 (02-client/types/msgs.go:330)
-/ibc.core.client.v1.MsgIBCSoftwareUpgrade	ok	harness-gap	harness: gov proposal after a gov MsgResetCircuitBreaker re-enables the type (disabled at genesis, app/default_overrides.go:218)
+/ibc.core.client.v1.MsgIBCSoftwareUpgrade	ok	observed	Go success in the recorded corpus (1 by a passed proposal; ibc-upgrades); the generated campaigns do not reach it
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	sdk/18	harness-gap	harness: plan time set/upgraded_client_state set/empty name/height<=0 (x/upgrade types/plan.go:16-27); handler: plan height in past or name done (x/upgrade keeper.go:196,206)
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	undefined/1	harness-gap	harness: circuit breaker disables the type at genesis: "tx type not allowed" (x/circuit ante/circuit.go:36); nested via MsgExec/proposal the router fails (baseapp/msg_service_router.go:192)
 /ibc.core.client.v1.MsgRecoverClient	client/10	harness-gap	harness: solomachine subject with a non-solomachine substitute (06-solomachine/proposal_handle.go:29)

@@ -13,7 +13,7 @@ PARAMS = "/cosmos.bank.v1beta1.MsgUpdateParams"
 OUT = f"""TYPE {SEND} delivered=4 go_ok=1 check_rejected=0
 TYPE {PARAMS} delivered=1 go_ok=0 check_rejected=0
 TYPE >{SEND} delivered=1 go_ok=0 check_rejected=0
-CODE 3 {SEND} sdk/5 detail
+CODE 4 {SEND} sdk/5 detail
 CODE 1 {PARAMS} gov/13 detail
 ERROR_ACCOUNTING sdk-message-index-v1
 HANDLER_ERROR 2 {SEND} sdk/5
@@ -30,19 +30,27 @@ COMPLETE = [
     (PARAMS, "ok", "observed", "-"),
     (PARAMS, "gov/13", "observed", "-"),
 ]
+REGISTRY = f"""type\tv10\tv9\trust_handler\tsynth\trecorded_ok\trecorded_fail\tnested_ok\tnested_fail\tproposal_executed\tscenarios
+{SEND}\t1\t1\t1\t0\t0\t0\t0\t0\t0\t
+{PARAMS}\t1\t1\t1\t0\t0\t0\t0\t0\t0\t
+/cosmos.crisis.v1beta1.MsgVerifyInvariant\t0\t0\t0\t0\t0\t0\t0\t0\t0\t
+"""
 
 
 class MsgReviewTests(unittest.TestCase):
-    def run_review(self, rows, out=OUT):
+    def run_review(self, rows, out=OUT, registry=REGISTRY):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / "runs").mkdir()
             (folder / "runs" / "deliver-x.out").write_text(out)
             ledger = folder / "ledger.tsv"
             ledger.write_text(HEADER + "".join("\t".join(r) + "\n" for r in rows))
-            return subprocess.run(
-                [sys.executable, str(SCRIPT), str(folder / "runs"), "--ledger", str(ledger),
-                 "--out", str(folder / "report.md"), "--check"],
+            args = [sys.executable, str(SCRIPT), str(folder / "runs"), "--ledger", str(ledger),
+                    "--out", str(folder / "report.md"), "--check"]
+            if registry is not None:
+                (folder / "rec.tsv").write_text(registry)
+                args += ["--recorded", str(folder / "rec.tsv")]
+            return subprocess.run(args,
                 text=True, capture_output=True)
 
     def test_complete_ledger_passes_and_counts_nested_and_proposal_outcomes(self):
@@ -82,6 +90,25 @@ class MsgReviewTests(unittest.TestCase):
                 result = self.run_review(rows)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("ledger line", result.stderr)
+
+    def test_registered_type_absent_from_runs_and_ledger_fails(self):
+        staking = "/cosmos.staking.v1beta1.MsgDelegate"
+        registry = REGISTRY + f"{staking}\t1\t0\t1\t0\t0\t0\t0\t0\t0\t\n"
+        result = self.run_review(COMPLETE, registry=registry)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"{staking} ok: no ledger row", result.stdout)
+        self.assertNotIn("MsgVerifyInvariant", result.stdout)
+
+    def test_check_needs_the_registry_inventory(self):
+        result = self.run_review(COMPLETE, registry=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--recorded", result.stderr)
+
+    def test_missing_handler_error_counters_are_rejected(self):
+        truncated = OUT.split("ERROR_ACCOUNTING sdk-message-index-v1\n")[0] + "ERROR_ACCOUNTING sdk-message-index-v1\n"
+        result = self.run_review(COMPLETE, truncated)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("incomplete handler-error accounting", result.stderr)
 
     def test_unmeasured_outputs_are_rejected(self):
         result = self.run_review(COMPLETE, OUT.replace("ERROR_ACCOUNTING sdk-message-index-v1\n", "")

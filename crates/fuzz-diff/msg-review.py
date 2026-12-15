@@ -18,9 +18,15 @@ Observed, from the `deliver` outputs of `coverage.sh`:
   message is the type (`CODE`); for errors an ante decorator returns for that
   message, which carry no handler index.
 
-`--check` fails when a registered type has no `ok` row, a required outcome
-was not observed, an observed handler error code has no row, or a reason
-class is given for an outcome the run did observe.
+The registered types come from the `fuzz-diff coverage` table given with
+`--recorded` (rows registered at app version 9 or 10), not from the run, so a
+type that no campaign sends still needs its rows. Each delivery output must
+account for every failed transaction: its `CODE` totals must equal its
+`HANDLER_ERROR` plus `UNATTRIBUTED_ERROR` totals, as in `coverage-table.py`.
+
+`--check` needs `--recorded`. It fails when a registered type has no `ok`
+row, a required outcome was not observed, an observed handler error code has
+no row, or a reason class is given for an outcome the run did observe.
 
 usage: msg-review.py <coverage out-dir> --ledger msg-review.tsv --out report.md
        [--recorded rec.tsv] [--check]
@@ -77,7 +83,15 @@ def observe(out_dir, recorded=None):
         if not re.search(r"^(TYPE|CODE) ", text, re.M):
             continue
         outputs += 1
-        measured += "\nERROR_ACCOUNTING sdk-message-index-v1\n" in "\n" + text
+        marked = "\nERROR_ACCOUNTING sdk-message-index-v1\n" in "\n" + text
+        measured += marked
+        tx_errors = sum(int(line.split()[1]) for line in text.splitlines()
+                        if line.startswith("CODE "))
+        indexed = sum(int(line.split()[1]) for line in text.splitlines()
+                      if line.startswith(("HANDLER_ERROR ", "UNATTRIBUTED_ERROR ")))
+        if marked and tx_errors != indexed:
+            raise ValueError(f"incomplete handler-error accounting: {path}: {tx_errors} "
+                             f"transaction errors != {indexed} indexed/unattributed errors")
         for line in text.splitlines():
             parts = line.split()
             if line.startswith("TYPE "):
@@ -95,6 +109,7 @@ def observe(out_dir, recorded=None):
                 first[(parts[2], parts[3])] += int(parts[1])
     if outputs and measured != outputs:
         raise ValueError(f"handler errors not measured in {outputs - measured}/{outputs} delivery outputs")
+    registry = set()
     if recorded:
         lines = Path(recorded).read_text().splitlines()
         header = lines[0].split("\t")
@@ -102,12 +117,14 @@ def observe(out_dir, recorded=None):
             row = dict(zip(header, line.split("\t")))
             for col in ("recorded_ok", "nested_ok", "proposal_executed"):
                 ok[row.get("type", "")] += int(row.get(col) or 0)
-    return types, ok, handler, first
+            if "1" in (row.get("v10"), row.get("v9")):
+                registry.add(row["type"])
+    return types, ok, handler, first, registry
 
 
-def review(ledger, types, ok, handler, first):
+def review(ledger, types, ok, handler, first, registry):
     problems, table = [], []
-    registered = types | {kind for kind, _ in ledger}
+    registered = types | registry | {kind for kind, _ in ledger}
     for kind in sorted(registered):
         if (kind, "ok") not in ledger:
             problems.append(f"{kind} ok: no ledger row")
@@ -138,6 +155,10 @@ def main():
     parser.add_argument("--recorded", type=Path)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
+    if args.check and not args.recorded:
+        print("--check needs --recorded (the `fuzz-diff coverage` table) for the registered types",
+              file=sys.stderr)
+        sys.exit(2)
     try:
         ledger = parse_ledger(args.ledger.read_text())
         observed = observe(args.out_dir, args.recorded)

@@ -729,7 +729,7 @@ test), then start that harness's count again.
   On the branch profile of `88092335` (267 runs, zero mismatches against
   v9.0.8, v10.6.0 and v11.0.0; 6,229 / 18,115 LLVM branch arms), both
   `--check` runs pass: 1,930 regions and 1,367 outcomes reviewed, none
-  pending. 743 branch rows and 466 outcome rows are harness gaps that name
+  pending. 743 branch rows and 459 outcome rows are harness gaps that name
   the generator change that reaches them, so the exit stays open. Report:
   `docs/fuzz-coverage.md`, "Branch and per-message outcome review".
 

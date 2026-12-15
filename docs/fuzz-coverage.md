@@ -722,8 +722,9 @@ COVERAGE_BRANCH=1 COVERAGE_TOOLCHAIN=nightly-2026-11-02 DEVNET_BIN=$PWD/target/d
 git archive HEAD crates | tar -x -C <src>
 crates/fuzz-diff/branch-review.py <out>/branches.json --source <src> \
   --ledger crates/fuzz-diff/branch-review.tsv --out <out>/reviewed.json --check
+target/release/fuzz-diff coverage > <out>/rec.tsv
 crates/fuzz-diff/msg-review.py <out> --ledger crates/fuzz-diff/msg-review.tsv \
-  --out <out>/msg-review.md --check
+  --recorded <out>/rec.tsv --out <out>/msg-review.md --check
 ```
 
 The full profile takes about one hour on one Mac.
@@ -758,15 +759,18 @@ covered.
 
 `msg-review.py` lists, for each of the 128 registered `sdk.Msg` types, the
 success outcome and every error code its handler can return, and checks
-them against `crates/fuzz-diff/msg-review.tsv` and the profile. An outcome
-the profile observed may not be classed as a gap, and an observed outcome
-must have a row. On this profile `--check` reports no problems for the
-1,367 outcomes:
+them against `crates/fuzz-diff/msg-review.tsv` and the profile. The
+registered types come from the `fuzz-diff coverage` table, so a type that
+no campaign sends still needs rows; a success in the recorded corpus counts
+as observed. Each delivery output must account for every failed transaction
+with a handler or unattributed error. An outcome that was observed may not
+be classed as a gap, and an observed outcome must have a row. On this
+profile `--check` reports no problems for the 1,367 outcomes:
 
 | Class | Outcomes |
 |---|---:|
-| observed | 412 |
-| harness-gap | 466 |
+| observed | 419 |
+| harness-gap | 459 |
 | state-invariant | 197 |
 | observed-ante | 115 |
 | validated-earlier | 109 |
@@ -776,7 +780,7 @@ must have a row. On this profile `--check` reports no problems for the
 ### Harness gaps
 
 Most of the reachable-but-unexecuted work is in IBC: 294 of the 743
-branch rows and 292 of the 466 outcome rows. The main generator changes
+branch rows and 291 of the 459 outcome rows. The main generator changes
 named there are:
 
 - proofs that are valid in shape but wrong in content (mutated leaf and
@@ -798,5 +802,5 @@ Not met yet. Every registered message type has a reviewed outcome list, and
 every uncovered branch arm of a message handler or ante decorator has a
 reason or names the harness change that reaches it (section above). The
 exit also needs every type executed successfully and with each of its error
-codes, so the 466 outcome and 743 branch rows classed `harness-gap` remain
+codes, so the 459 outcome and 743 branch rows classed `harness-gap` remain
 open work.
