@@ -699,10 +699,108 @@ ed25519 code signs and verifies in every run: `consensus_peers` (22/s),
 inputs are short scripts, so one execution does much work, but they need
 long runs more than the byte-level targets do.
 
+## Branch and per-message outcome review (2026-12-15)
+
+*Profile of `88092335` (#1001 head after merging main at `cbca8db4`).*
+All 267 scheduled runs of `coverage.sh` in branch mode completed with zero
+differential mismatches against celestia-app v9.0.8, v10.6.0 (with
+celestia-core v0.42.8) and v11.0.0. LLVM measured 6,229 of 18,115
+handwritten branch arms. Over `x/*`, line coverage is 72.8% of 35,584
+lines and branch coverage 62.5% (3,892 of 6,226 arms); `x/ante` alone is
+65.9% (655 of 994 arms).
+
+The v10 oracle must be the pinned v10.6.0 release. `build-bins.sh` still
+builds v10.5.0 by default, and against it 15 runs report PrepareProposal and
+CheckTx mismatches that come from the older release, not from Rust:
+
+```sh
+APP_VERSION=v10.6.0 CORE_VERSION=v0.42.8 conformance/devnet/build-bins.sh
+APP_VERSION=v9.0.8 APPD_ONLY=1 DEVNET_BIN=target/devnet-bin/v9 conformance/devnet/build-bins.sh
+APP_VERSION=v11.0.0 APPD_ONLY=1 DEVNET_BIN=target/devnet-bin/v11 conformance/devnet/build-bins.sh
+COVERAGE_BRANCH=1 COVERAGE_TOOLCHAIN=nightly-2026-11-02 DEVNET_BIN=$PWD/target/devnet-bin \
+  crates/fuzz-diff/coverage.sh <out>
+git archive HEAD crates | tar -x -C <src>
+crates/fuzz-diff/branch-review.py <out>/branches.json --source <src> \
+  --ledger crates/fuzz-diff/branch-review.tsv --out <out>/reviewed.json --check
+target/release/fuzz-diff coverage > <out>/rec.tsv
+crates/fuzz-diff/msg-review.py <out> --ledger crates/fuzz-diff/msg-review.tsv \
+  --recorded <out>/rec.tsv --out <out>/msg-review.md --check
+```
+
+The full profile takes about one hour on one Mac.
+
+### Uncovered branch arms
+
+`branch-review.py` keys each uncovered handler or ante region in `x/*` to a
+row of `crates/fuzz-diff/branch-review.tsv` by file, function and condition
+text, so a row survives line moves. `--check` fails on a region without a
+row and reports rows that match nothing. On this profile all 1,930
+uncovered regions have a reason and none is pending:
+
+| Class | Regions |
+|---|---:|
+| harness-gap | 743 |
+| validated-earlier | 273 |
+| outside-scope | 222 |
+| mainnet-state | 219 |
+| go-disabled | 174 |
+| defensive | 116 |
+| state-invariant | 113 |
+| instantiation | 70 |
+
+The class definitions are in `branch-review.py`. Every `harness-gap` row
+names the generator change that reaches it. 113 regions are new since the
+previous review, 88 of them in the Go-ordered ICS-23 verifier
+(`x/ibc/src/ics23go.rs`). 38 rows of the previous review no longer match
+an uncovered region and are removed: their code was replaced or is now
+covered.
+
+### Outcomes of every registered message type
+
+`msg-review.py` lists, for each of the 128 registered `sdk.Msg` types, the
+success outcome and every error code its handler can return, and checks
+them against `crates/fuzz-diff/msg-review.tsv` and the profile. The
+registered types come from the `fuzz-diff coverage` table, so a type that
+no campaign sends still needs rows; a success in the recorded corpus counts
+as observed. Each delivery output must account for every failed transaction
+with a handler or unattributed error. An outcome that was observed may not
+be classed as a gap, and an observed outcome must have a row. On this
+profile `--check` reports no problems for the 1,367 outcomes:
+
+| Class | Outcomes |
+|---|---:|
+| observed | 419 |
+| harness-gap | 459 |
+| state-invariant | 197 |
+| observed-ante | 115 |
+| validated-earlier | 109 |
+| defensive | 57 |
+| go-disabled | 11 |
+
+### Harness gaps
+
+Most of the reachable-but-unexecuted work is in IBC: 294 of the 743
+branch rows and 291 of the 459 outcome rows. The main generator changes
+named there are:
+
+- proofs that are valid in shape but wrong in content (mutated leaf and
+  inner ops, proof specs other than the IAVL and Tendermint specs, one-sided
+  and non-adjacent non-existence proofs);
+- solo machine and Tendermint client messages with each `ValidateBasic` and
+  verification failure;
+- channel and connection handshakes in each wrong state, and
+  acknowledgements with `null` results.
+
+Outside IBC the larger groups are staking (validator and delegation edge
+states), the ICA host, zkISM proofs, Hyperlane, transfer denominations with
+non-ASCII runes, packet-forward memos and v1beta1 governance content
+(`SoftwareUpgradeProposal`, `ParameterChangeProposal`).
+
 ## Status against the F1.3 exit
 
-Not met yet: the per-type outcome table exists and every handler module
-runs, but (1) the harness gaps above, (2) per-type attribution of
-  proposal executions in a regenerated full report, and (3) the list of uncovered branches of each
-message handler and ante decorator with a reason (needs the nightly
-branch instrumentation) remain.
+Not met yet. Every registered message type has a reviewed outcome list, and
+every uncovered branch arm of a message handler or ante decorator has a
+reason or names the harness change that reaches it (section above). The
+exit also needs every type executed successfully and with each of its error
+codes, so the 459 outcome and 743 branch rows classed `harness-gap` remain
+open work.

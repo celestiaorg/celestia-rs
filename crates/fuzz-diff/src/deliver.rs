@@ -5001,18 +5001,37 @@ fn executed_type_urls(app_version: u64, tx: &[u8]) -> Vec<String> {
 /// Go's runMsgs adds this prefix only when a message-service handler returns
 /// an error. Do not infer a handler from the transaction's first message or
 /// search user-controlled inner error text for another index.
+///
+/// authz `DispatchActions` (cosmos-sdk v0.52.12 fork) wraps an inner
+/// handler's error as `failed to execute message; message %v`, the message's
+/// text rather than its index. A failure inside a `MsgExec` holding exactly
+/// one message is attributed to that inner handler (`>` + its type URL);
+/// with more inner messages the failing one is unknown and the error stays
+/// with `MsgExec`.
 fn failing_handler_type(app_version: u64, tx: &[u8], log: &str) -> Option<String> {
+    let (index, rest) = handler_error_index(log)?;
+    let tx = txdecode::decode_for(app_version, tx).ok()?;
+    let message = tx.body.messages.get(index)?;
+    if message.type_url == "/cosmos.authz.v1beta1.MsgExec"
+        && rest.starts_with("failed to execute message; message ")
+        && let Ok(exec) =
+            celestia_proto::cosmos::authz::v1beta1::MsgExec::decode(message.value.as_slice())
+        && let [inner] = exec.msgs.as_slice()
+    {
+        return Some(format!(">{}", inner.type_url));
+    }
+    Some(message.type_url.clone())
+}
+
+/// The index of an SDK handler-error prefix at the start of `log`, and the
+/// wrapped error text after it.
+fn handler_error_index(log: &str) -> Option<(usize, &str)> {
     let rest = log.strip_prefix("failed to execute message; message index: ")?;
-    let (index, _) = rest.split_once(": ")?;
+    let (index, rest) = rest.split_once(": ")?;
     if index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let index = index.parse::<usize>().ok()?;
-    let tx = txdecode::decode_for(app_version, tx).ok()?;
-    tx.body
-        .messages
-        .get(index)
-        .map(|message| message.type_url.clone())
+    Some((index.parse::<usize>().ok()?, rest))
 }
 
 fn observe_handler_error(
@@ -9819,7 +9838,50 @@ fn authority_msgs(
         }],
     }));
     out.extend(failing_authority_msgs(recipient, validator, app_version));
+    if std::env::var("DELIVER_CIRCUIT_TRIP_ALL").is_ok() {
+        let disabled = query_app::<circuit::DisabledListResponse>(
+            rust,
+            "/cosmos.circuit.v1.Query/DisabledList",
+            &circuit::QueryDisabledListRequest {},
+        )
+        .map(|r| r.disabled_list)
+        .unwrap_or_default();
+        out.push(circuit_trip_all_msg(&disabled));
+    }
     out
+}
+
+/// `DELIVER_CIRCUIT_TRIP_ALL`: a gov-signed `MsgTripCircuitBreaker` for
+/// every type URL the app registers as `sdk.Msg`. The gov module account is
+/// the circuit keeper's authority, so the proposal passes the permission
+/// check. Once it executes, a message of those types nested in `MsgExec` or
+/// a proposal fails the router's circuit check (`undefined/1`, `tx type not
+/// allowed`), the outcome F1.3 lists for every type. CheckTx and
+/// ProcessProposal run the circuit ante, so a tripped top-level message
+/// never reaches a block; the wrappers that carry nested messages stay
+/// enabled. Types already `disabled` are left out: the handler fails the
+/// whole message for one (`message ... is already disabled`).
+fn circuit_trip_all_msg(disabled: &[String]) -> Any {
+    const CIRCUIT_TRIP_KEEP: &[&str] = &[
+        "/cosmos.authz.v1beta1.MsgExec",
+        "/cosmos.gov.v1.MsgSubmitProposal",
+        "/cosmos.gov.v1.MsgDeposit",
+        "/cosmos.gov.v1.MsgVote",
+        "/cosmos.gov.v1.MsgVoteWeighted",
+    ];
+    let mut msg_type_urls: Vec<String> = txdecode::testing::type_urls()
+        .iter()
+        .filter(|(_, _, interfaces)| interfaces & 1 != 0)
+        .map(|(url, _, _)| (*url).to_owned())
+        .filter(|url| !disabled.contains(url) && !CIRCUIT_TRIP_KEEP.contains(&url.as_str()))
+        .collect();
+    msg_type_urls.sort();
+    Any::pack(
+        &celestia_proto::cosmos::circuit::v1::MsgTripCircuitBreaker {
+            authority: GOV.to_owned(),
+            msg_type_urls,
+        },
+    )
 }
 
 /// One gov-signed message per gov-routable handler that passes
@@ -15960,6 +16022,129 @@ mod tests {
                 10
             );
         }
+    }
+
+    /// authz `DispatchActions` (cosmos-sdk v0.52.12 fork) wraps an inner
+    /// handler error as `failed to execute message; message %v`: the
+    /// message's text, not its index. The failing inner handler is known
+    /// only when `MsgExec` holds one message (`>` marks it nested).
+    /// Authorization rejections are not wrapped and stay with `MsgExec`.
+    #[test]
+    fn handler_errors_inside_msg_exec_are_attributed_to_the_inner_handler() {
+        let send = Any::pack(&celestia_proto::cosmos::bank::v1beta1::MsgSend::default());
+        let delegate = Any::pack(&celestia_proto::cosmos::staking::v1beta1::MsgDelegate::default());
+        let exec = |msgs: Vec<Any>| {
+            Any::pack(&celestia_proto::cosmos::authz::v1beta1::MsgExec {
+                msgs,
+                ..Default::default()
+            })
+        };
+        let body = TxBody {
+            messages: vec![
+                send.clone(),
+                exec(vec![delegate.clone()]),
+                exec(vec![send.clone(), delegate.clone()]),
+            ],
+            ..Default::default()
+        };
+        let tx = wire_tx(&body.encode_to_vec(), &[]);
+        let failure = |codespace: &str, code: u32, log: &str| abci::ExecTxResult {
+            code,
+            codespace: codespace.into(),
+            log: log.into(),
+            ..Default::default()
+        };
+        let outer = "failed to execute message; message index: ";
+        let inner = "failed to execute message; message ";
+        let exec_url = "/cosmos.authz.v1beta1.MsgExec";
+        for version in [9, 10] {
+            let mut stats = Stats::default();
+            for (result, key) in [
+                (
+                    failure(
+                        "staking",
+                        3,
+                        &format!(
+                            "{outer}1: {inner}delegator_address:\"x\" : validator does not exist"
+                        ),
+                    ),
+                    format!(">{} staking/3", delegate.type_url),
+                ),
+                // Two inner messages: which one failed is not in the log.
+                (
+                    failure(
+                        "sdk",
+                        5,
+                        &format!("{outer}2: {inner}from_address:\"x\" : insufficient funds"),
+                    ),
+                    format!("{exec_url} sdk/5"),
+                ),
+                (
+                    failure(
+                        "authz",
+                        2,
+                        &format!("{outer}1: failed to get grant with given granter"),
+                    ),
+                    format!("{exec_url} authz/2"),
+                ),
+                // A top-level message that is not MsgExec keeps its own error.
+                (
+                    failure(
+                        "sdk",
+                        5,
+                        &format!("{outer}0: {inner}text: insufficient funds"),
+                    ),
+                    format!("{} sdk/5", send.type_url),
+                ),
+            ] {
+                let before = stats.handler_errors.get(&key).copied().unwrap_or(0);
+                observe_handler_error(&mut stats, version, &tx, &result);
+                assert_eq!(stats.handler_errors.get(&key), Some(&(before + 1)), "{key}");
+            }
+            assert!(stats.unattributed_errors.is_empty());
+        }
+    }
+
+    #[test]
+    fn circuit_trip_all_names_every_registered_msg_type() {
+        let disabled = ["/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade".to_owned()];
+        let any = circuit_trip_all_msg(&disabled);
+        let msg = celestia_proto::cosmos::circuit::v1::MsgTripCircuitBreaker::decode(
+            any.value.as_slice(),
+        )
+        .unwrap();
+        assert_eq!(any.type_url, "/cosmos.circuit.v1.MsgTripCircuitBreaker");
+        assert_eq!(msg.authority, GOV);
+        for url in [
+            "/cosmos.bank.v1beta1.MsgSend",
+            "/cosmos.gov.v1beta1.MsgSubmitProposal",
+            "/cosmos.circuit.v1.MsgResetCircuitBreaker",
+            "/hyperlane.warp.v1.MsgRemoteTransfer",
+            "/ibc.core.client.v1.MsgUpdateClient",
+        ] {
+            assert!(msg.msg_type_urls.iter().any(|u| u == url), "{url}");
+        }
+        // Not sdk.Msg: responses (except warp's, which hyperlane-cosmos
+        // registers as one) and nested-only types are left out.
+        let responses: Vec<_> = msg
+            .msg_type_urls
+            .iter()
+            .filter(|u| u.ends_with("Response"))
+            .collect();
+        assert_eq!(responses, ["/hyperlane.warp.v1.MsgSetTokenResponse"]);
+        assert!(
+            !msg.msg_type_urls
+                .iter()
+                .any(|u| u == "/cosmos.bank.v1beta1.Input")
+        );
+        assert!(!msg.msg_type_urls.contains(&disabled[0]));
+        for kept in [
+            "/cosmos.authz.v1beta1.MsgExec",
+            "/cosmos.gov.v1.MsgSubmitProposal",
+        ] {
+            assert!(!msg.msg_type_urls.iter().any(|u| u == kept), "{kept}");
+        }
+        assert!(msg.msg_type_urls.windows(2).all(|w| w[0] < w[1]));
     }
 
     #[test]
