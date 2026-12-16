@@ -372,6 +372,18 @@ impl Cp {
     }
 
     fn put_connection_at(&mut self, cp_conn: &str, state: i32, a_client: &str, a_conn: &str) {
+        self.put_connection_delay(cp_conn, state, a_client, a_conn, 0);
+    }
+
+    /// The counterparty's connection end `cp_conn` with a delay period.
+    fn put_connection_delay(
+        &mut self,
+        cp_conn: &str,
+        state: i32,
+        a_client: &str,
+        a_conn: &str,
+        delay_period: u64,
+    ) {
         let end = conn::ConnectionEnd {
             client_id: CP_CLIENT.into(),
             versions: vec![conn::Version {
@@ -386,7 +398,7 @@ impl Cp {
                     key_prefix: b"ibc".to_vec(),
                 }),
             }),
-            delay_period: 0,
+            delay_period,
         };
         // gogoproto's encoding, which Go compares with.
         self.put(
@@ -699,7 +711,11 @@ pub struct Driver {
     client_required: bool,
     client: ProofCampaign,
     clients: crate::ibcclient::Clients,
+    /// State of the driver-built flows of the light-client catalogue.
+    flows: flow::Flows,
 }
+
+mod flow;
 
 /// Memo of the transfers the proof-mutation catalogue acknowledges and times
 /// out, to find their packets among the ones the chain under test sends.
@@ -2328,10 +2344,16 @@ impl Driver {
                     "connection_open_init" => attr(e, "connection_id"),
                     _ => None,
                 });
+                let case = crate::ibcclient::catalogue().get(i).copied();
                 if r.code == 0
-                    && let (Some(id), Some(case)) = (created, crate::ibcclient::catalogue().get(i))
+                    && let (Some(id), Some(case)) = (created, case)
                 {
-                    self.clients.created(case, &id);
+                    self.clients.created(&case, &id);
+                }
+                if let Some(crate::ibcclient::Op::Flow(w)) = case.map(|c| c.op)
+                    && r.code == 0
+                {
+                    self.flow_done(w, r);
                 }
             }
             Finalized::Retry(i, Some((code, _, log)))
@@ -2445,10 +2467,10 @@ impl Driver {
                 self.client.next = index + 1;
                 continue;
             }
-            let built = if let crate::ibcclient::Op::IcaTry(kind) = case.op {
-                Ok(Some(self.ica_try(c, kind)))
-            } else {
-                self.clients.build(case, &env)
+            let built = match case.op {
+                crate::ibcclient::Op::IcaTry(kind) => Ok(Some(self.ica_try(c, kind))),
+                crate::ibcclient::Op::Flow(w) => self.flow_step(c, w),
+                _ => self.clients.build(case, &env),
             };
             match built {
                 Ok(Some(msgs)) => {
@@ -5861,8 +5883,9 @@ mod tests {
             accounts: Vec::new(),
         };
         for (i, case) in catalogue().into_iter().enumerate() {
-            if !case.applies(c.app_version) {
-                // Not sent at app version 10, and not required.
+            if !case.applies(c.app_version) || matches!(case.op, Op::Flow(_)) {
+                // Not sent at app version 10, and not required; flows have
+                // their own test.
                 continue;
             }
             c.now += 6;
@@ -5931,10 +5954,25 @@ mod tests {
                 }],
             );
         }
-        assert!(d.client_campaign_complete());
-        d.require_client_campaign().expect("every case as required");
+        // Every case before the flows finalized as required.
+        let flows = catalogue()
+            .iter()
+            .position(|c| matches!(c.op, Op::Flow(_)))
+            .expect("flow cases");
+        assert_eq!(d.client.next, flows);
+        let problems: Vec<_> = d
+            .client
+            .problems(
+                catalogue()
+                    .into_iter()
+                    .take(flows)
+                    .map(|c| (c.name.to_owned(), c.expect)),
+            )
+            .into_iter()
+            .collect();
+        assert!(problems.is_empty(), "{problems:?}");
         let report = d.client_campaign_report();
-        assert_eq!(report.len(), catalogue().len());
+        assert_eq!(report.len(), flows);
         assert!(
             report.contains(&format!(
                 "IBC_CLIENT software_upgrade_time {NOT_AT_VERSION}/{}",
@@ -5942,6 +5980,139 @@ mod tests {
             )),
             "{report:?}"
         );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn flows_relay_each_step_with_the_ids_earlier_steps_created() {
+        use crate::ibcclient::{Flow, Op, catalogue};
+        use celestia_proto::celestia_core_proto::abci::{Event, EventAttribute, ExecTxResult};
+        let ev = |ty: &str, kv: &[(&str, String)]| Event {
+            r#type: ty.into(),
+            attributes: kv
+                .iter()
+                .map(|(k, v)| EventAttribute {
+                    key: (*k).into(),
+                    value: v.clone(),
+                    index: true,
+                })
+                .collect(),
+        };
+        let mut d = Driver {
+            a_client: Some("07-tendermint-0".into()),
+            a_conn: Some("connection-0".into()),
+            trusted: 1,
+            ..Default::default()
+        }
+        .with_client_mutation_requirement(true);
+        let cases = catalogue();
+        let first = cases
+            .iter()
+            .position(|c| matches!(c.op, Op::Flow(_)))
+            .expect("flow cases");
+        d.client.next = first;
+        let mut rng = crate::mutate::Rng::new(7);
+        let mut now = 1_800_000_000;
+        let mut jumped = false;
+        let mut sent = 0;
+        while !d.client_campaign_complete() {
+            let jump = d.client_campaign_time_jump();
+            let case = cases[d.client.next];
+            assert_eq!(
+                jump != 0,
+                case.op == Op::Flow(Flow::DelayRecvHeight),
+                "{}",
+                case.name
+            );
+            jumped |= jump != 0;
+            now += 5 + jump;
+            let c = StepCtx {
+                app_version: 10,
+                now,
+                now_nanos: 0,
+                last_committed_nanos: 0,
+                rng: &mut rng,
+                signer: "celestia1relayer".into(),
+                accounts: Vec::new(),
+            };
+            let Some(msgs) = d.client_step(&c) else {
+                // Only the relay after the jump and the timeouts wait.
+                assert!(
+                    matches!(case.op, Op::Flow(Flow::DelayRecvOk | Flow::PkTimeout(_))),
+                    "{}",
+                    case.name
+                );
+                continue;
+            };
+            sent += 1;
+            let tx = vec![u8::try_from(sent % 250).unwrap_or(0); 4];
+            d.bind_proof_signed_tx(&msgs, tx.clone());
+            let Op::Flow(w) = case.op else {
+                unreachable!("flows are last")
+            };
+            let events = match w {
+                Flow::DelayConnInit => vec![ev(
+                    "connection_open_init",
+                    &[("connection_id", "connection-5".into())],
+                )],
+                Flow::DelayChanTry | Flow::PkChanTry | Flow::IcaOpenTry(_) => {
+                    vec![ev(
+                        "channel_open_try",
+                        &[
+                            ("channel_id", format!("channel-{sent}")),
+                            (
+                                "version",
+                                r#"{"address":"celestia1ica","encoding":"proto3json"}"#.into(),
+                            ),
+                        ],
+                    )]
+                }
+                Flow::PkSend | Flow::PkSendTimeout => vec![ev(
+                    "send_packet",
+                    &[
+                        ("packet_timeout_height", "0-0".into()),
+                        ("packet_sequence", "1".into()),
+                        ("packet_src_port", "transfer".into()),
+                        ("packet_src_channel", "channel-10".into()),
+                        ("packet_dst_port", "transfer".into()),
+                        ("packet_dst_channel", "channel-902".into()),
+                        ("packet_data_hex", hex::encode(b"{}")),
+                        (
+                            "packet_timeout_timestamp",
+                            ((now + 20) * 1_000_000_000).to_string(),
+                        ),
+                    ],
+                )],
+                _ => Vec::new(),
+            };
+            let code = match case.expect {
+                crate::ibcproof::Expect::Ok => 0,
+                _ => 1,
+            };
+            let log = match case.expect {
+                crate::ibcproof::Expect::FailWith(t) => t.to_owned(),
+                _ => String::new(),
+            };
+            d.observe_proof_finalized(
+                &[tx],
+                &[ExecTxResult {
+                    code,
+                    log,
+                    events,
+                    ..Default::default()
+                }],
+            );
+        }
+        assert!(jumped);
+        let skipped: Vec<_> = d
+            .client
+            .outcomes
+            .iter()
+            .filter(|(i, o)| **i >= first && o.1 == "skipped")
+            .map(|(i, o)| format!("{}: {}", cases[*i].name, o.2))
+            .collect();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(sent, cases.len() - first);
     }
 
     #[test]
