@@ -1476,3 +1476,26 @@ fn a_lock_info_that_does_not_convert_is_corruption() {
     let (msgs, _, err) = decode_all(&framed_record(1, &msg));
     assert_eq!((msgs.len(), err), (1, None));
 }
+
+/// #1028: `from_proto` rejects a `LockInfo` block time outside Go's range.
+/// Prost's decoder already rejects one in a record's bytes, so this check
+/// matters for a message built in memory.
+#[test]
+fn from_proto_rejects_a_lock_info_time_go_cannot_hold() {
+    let p = pbc::TimedWalMessage {
+        time: Some(t(1).to_proto()),
+        msg: Some(pbc::WalMessage {
+            sum: Some(pbc::wal_message::Sum::LockInfo(pbc::LockInfo {
+                height: 7,
+                round: 1,
+                block_id: Some(ctypes::BlockId::default().to_proto()),
+                block_time: Some(protobuf_wkt::Timestamp {
+                    seconds: 253_402_300_800,
+                    nanos: 0,
+                }),
+            })),
+        }),
+    };
+    let err = TimedWalMessage::from_proto(&p).unwrap_err();
+    assert!(err.contains("after 10000-01-01"), "{err}");
+}
