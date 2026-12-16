@@ -37,9 +37,14 @@ NODES = {"cert_only": ("cert-only", "http://127.0.0.1:6340"), "relative": ("rela
 
 
 def load_module(name, path):
+    # No bytecode: retained verifiers check the exact files in their directory.
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    old, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = old
     return module
 
 

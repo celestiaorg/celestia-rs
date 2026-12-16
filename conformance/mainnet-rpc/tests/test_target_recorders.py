@@ -620,6 +620,22 @@ RECORDERS = [
 
 
 class Recorders(unittest.TestCase):
+    def test_target_verifiers_leave_no_bytecode_in_retained_packages(self):
+        # Retained verifiers check their exact on-disk inventory.
+        retained = [HERE / "comet-http-boundaries/v10.5.0", HERE / "proxy-tls-framing/v10.5.0",
+                    HERE / "persistence", HERE / "populated-governance"]
+        for directory in retained:
+            shutil.rmtree(directory / "__pycache__", ignore_errors=True)
+        subprocess.run([sys.executable, "-c",
+                        "import importlib.util,sys\n"
+                        "for p,d in zip(sys.argv[1::2],sys.argv[2::2]):\n"
+                        "    s=importlib.util.spec_from_file_location('m',p);m=importlib.util.module_from_spec(s);s.loader.exec_module(m)\n"
+                        "    getattr(m,'verify_target',getattr(m,'verify',None))(d)\n",
+                        str(COMET / "verify_target.py"), str(HERE / "v11.0.0/comet-http"),
+                        str(PROXY / "verify_target.py"), str(HERE / "v11.0.0/proxy-tls-framing")], check=True)
+        for directory in retained:
+            self.assertFalse((directory / "__pycache__").exists(), directory)
+
     def test_recorders_take_the_target_from_oracle(self):
         for name in RECORDERS:
             text = (ROOT / name).read_text()
