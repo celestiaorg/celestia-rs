@@ -290,12 +290,18 @@ class Observer:
             self.next_height = h+1
 
 
+# ADR 0013: the C1.1 acceptance window is 12 hours at the tip. The observer
+# runs one hour longer so that both edges of the window are inside its life.
+ACCEPTANCE_WINDOW_SECONDS = 12*3600
+DEFAULT_SECONDS = ACCEPTANCE_WINDOW_SECONDS+3600
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
     parser.add_argument("--output", required=True)
-    parser.add_argument("--seconds", type=int, default=73*3600)
+    parser.add_argument("--seconds", type=int, default=DEFAULT_SECONDS)
     parser.add_argument("--interval", type=int, default=5)
     args = parser.parse_args()
     if args.seconds < 1 or args.interval < 1:

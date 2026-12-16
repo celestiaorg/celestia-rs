@@ -5,8 +5,9 @@ Completed milestones (M0–M4, D1, R1, S1–S3, V9, M9–M12, B1) and their
 progress notes are archived in
 [`docs/milestones-completed.md`](docs/milestones-completed.md). Direction
 and scope decisions: [`docs/adr/0001-project-direction-2026-10.md`](docs/adr/0001-project-direction-2026-10.md).
-Observation windows: [`ADR 0009`](docs/adr/0009-three-night-acceptance.md)
-(owner, 2026-10-28: three clean nights; three days for the mainnet soak).
+Observation windows: [`ADR 0013`](docs/adr/0013-twelve-hour-acceptance.md)
+(owner, 2026-12-16: no criterion needs more than 12 hours of elapsed time;
+12 hours for the mainnet window; one clean nightly run, ADR 0011).
 Blockers needing the owner: [`OPEN_QUESTIONS.md`](OPEN_QUESTIONS.md).
 
 **End state:** evidence sufficient to recommend Rust for Celestia mainnet's
@@ -26,11 +27,12 @@ experimental DA roles. The v11 patch behavior and v12 activation boundaries
 are documented separately from the v10 qualification oracle. The latest
 operator comparisons use celestia-app v11.0.0. [Release](https://github.com/celestiaorg/celestia-rs/releases/tag/v0.1.0) · [Version gates](docs/v11-patch-release.md) · [Mainnet benchmarks](docs/benchmarks/operator-sync-2026-11-26.md)
 
-C1.1 still needs a continuous three-day record on the qualifying candidate.
+C1.1 still needs a continuous 12-hour record on the qualifying candidate (ADR 0013).
 Three reference RPCs corroborated local block and app hashes at all 45 heights
 excluded from the November audit. Local transaction-result commitments for
-those heights are missing from the retained evidence. C1.5 still needs
-alert-delivery evidence, and F1 and Q1 remain open. The non-archival RPC suite
+those heights are missing from the retained evidence. C1.5 has
+alert-delivery evidence (2026-11-10) and needs a recheck on the candidate;
+F1 and Q1 remain open. The non-archival RPC suite
 has completed its bounded baseline. F1.8 still needs exact-candidate replay
 receipts for the required Mainnet and Mocha eras. [Replay coverage](https://github.com/celestiaorg/celestia-rs/issues/302) · [Validator recheck](docs/validator-track-record-2026-11-25.md) · [RPC readiness](conformance/mainnet-rpc/readiness.json)
 
@@ -91,7 +93,7 @@ Remaining:
 
 - [ ] Mainnet full-node qualification on the Mac over P2P. The M14
   validator's node was at the tip with `check-apphash.sh` OK on Nov 5;
-  C1.1's continuous three-day record and F1.8's complete parity coverage
+  C1.1's continuous 12-hour record and F1.8's complete parity coverage
   remain open. Historically it was at the tip from 15,104,013 (signing)
   to 15,115,857, then went offline before the v10 upgrade height
   (15,116,658). The Nov 5 spot checks do not reconstruct the Mac's
@@ -152,6 +154,9 @@ Every item must pass on the commit the canary runs.
   *2026-12-11 (ADR 0011):* the window is now **24 hours** at the tip on the
   frozen candidate; the month-long record on earlier commits is supporting
   evidence only.
+  *2026-12-16 (ADR 0013):* the window is now **12 hours** at the tip on the
+  frozen candidate. No qualification criterion needs more than 12 hours of
+  elapsed time. `observe_validator.py` runs for 13 hours by default.
 
 - [ ] **C1.2 Execution differentials nightly.** F1.1: nightly jobs run
   `json_*`, `exec`, `pp` and `deliver` (with `DELIVER_IBC`, `DELIVER_HL`,
@@ -270,6 +275,16 @@ Every item must pass on the commit the canary runs.
   the observed 56.303623 TIA as canary-scale. These are owner statements,
   not an independent secret audit. C1.5 remains open for alert-delivery
   evidence in [#300](https://github.com/celestiaorg/celestia-rs/issues/300).
+  *2026-11-10:* the [alert-delivery test](docs/alert-delivery-test-2026-11-10.md)
+  fired the production `AppHashMismatch` rule; the recipient confirmed both
+  the firing and the resolved email (#300 closed). The staking-aware
+  collector and `ValidatorJailedUnknown` rule were installed on 2026-11-06
+  ([monitoring evidence](docs/monitoring-drift-evidence-2026-11-06.md),
+  #297 closed).
+  *2026-12-16:* every C1.5 item has evidence. What stays: when the frozen
+  candidate is installed on the Mac for the 12-hour window, refresh the
+  launchd plists and monitoring files from that commit and re-check that
+  alerts evaluate. Then C1.5 passes on the candidate.
 
 ## F1 — Consensus-split assurance (gate for more than canary stake)
 
@@ -322,7 +337,7 @@ message-ID and Merkle-root multisig delivery modes are implemented.
 coverage and determinism evidence below records progress on earlier
 candidates. Production qualification still requires all exit criteria on
 one exact candidate, including volume, coverage, mainnet-shaped state,
-independent review and three consecutive clean nights. Green CI or a
+independent review and one clean nightly run (ADR 0011). Green CI or a
 running canary does not establish that qualification.
 
 ### Remaining work and exit criteria
@@ -902,8 +917,11 @@ test), then start that harness's count again.
   disabled. The [combined receipt](docs/evidence/qualification-2278be4.json)
   retains those checks. This remains bounded devnet evidence; the
   mainnet-shaped upgrade rehearsal and other F1 gates remain open.
-  Exit: `deliver` across the upgrade (Go v9.0.8 → v10.5.0, Rust in one
-  process), with fuzzed state built before it (pending unbondings and
+  *Retargeted 2026-12-16 (ADR 0012):* the upgrade that the candidate must
+  pass is now v10.6.0 → v11.0.0 (`v11-upgrade`), as Mainnet ran it at
+  16,375,762. The v9.0.8 → v10 upgrade stays a historical regression.
+  Exit: `deliver` across the upgrade (Go v10.6.0 → v11.0.0, Rust in one
+  process; was v9.0.8 → v10.5.0), with fuzzed state built before it (pending unbondings and
   redelegations, open proposals, grants, allowances, vesting, IBC
   channels, hyperlane routes) and fuzzed txs after it, clean over at least
   50 upgrade runs with different seeds; and F1.6's mainnet-state rehearsal
@@ -1009,14 +1027,16 @@ test), then start that harness's count again.
   parameters. Exit: `deliver` and `pp` run from a mainnet snapshot
   restored into both apps (validator keys replaced the same way in both,
   like a testnet fork), clean over at least 10 000 generated blocks; and
-  the v9 → v10 upgrade executed on that state with every store's root
-  hash equal.
+  the v10 → v11 upgrade (ADR 0012) executed on that state with every
+  store's root hash equal. Run the blocks in parallel shards so that the
+  campaign ends within 12 hours (ADR 0013).
 
 - [ ] **F1.7 Consensus-layer differential.** The consensus oracle ops
   listed below already compare celestia-core behavior under mutation and
   run in the nightly execution workflow. Qualification still needs the
   required input volume after each op's last fix. Required scope against
-  pinned celestia-core v0.42.3 / v0.40.9:
+  pinned celestia-core v0.42.8 (celestia-app v11.0.0, ADR 0012; was
+  v0.42.3 / v0.40.9):
   `ValidateBlock` and header validation, `LastCommit` / commit
   verification, vote and proposal signature checks, duplicate-vote and
   light-client-attack evidence verification, validator updates from
@@ -1277,8 +1297,10 @@ test), then start that harness's count again.
   whole app-version-9 era, from the v9 activation height to the tip (needs
   a v9 snapshot near activation, or a Go-produced one); (b) Mocha's v9 era
   and its v9 → v10 upgrade at 1,082,620 (carried over from V9); (c) the
-  mainnet full node of M13 at the tip, release build, continuously from
-  M13 until M14 starts.
+  mainnet full node at the tip, release build, for the 12-hour C1.1
+  window on the frozen candidate (ADR 0013; was "continuously from M13
+  until M14 starts"). Run (a) and (b) in parallel segments joined at
+  checkpoints, so that each campaign ends within 12 hours.
   *2026-10-20:* `follow` matched mainnet 15,105,001 → 15,137,961 (32,961
   heights, the last ~11,600 of the v9 era and ~21,300 at v10).
   *2026-11-05:* [live investigation](docs/live-validator-evidence-2026-11-05.md)
