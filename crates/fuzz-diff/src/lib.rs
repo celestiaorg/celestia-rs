@@ -27,6 +27,7 @@ pub mod exec;
 pub mod ibcclient;
 pub mod ibcmock;
 pub mod ibcproof;
+pub mod ibcspec;
 pub mod jsonops;
 pub mod mainnet;
 pub mod mutate;

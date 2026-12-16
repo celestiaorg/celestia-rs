@@ -2326,12 +2326,25 @@ impl Driver {
                 let created = r.events.iter().find_map(|e| match e.r#type.as_str() {
                     "create_client" => attr(e, "client_id"),
                     "connection_open_init" => attr(e, "connection_id"),
+                    "channel_open_init" => attr(e, "channel_id"),
                     _ => None,
                 });
+                let case = crate::ibcclient::catalogue().get(i).copied();
                 if r.code == 0
-                    && let (Some(id), Some(case)) = (created, crate::ibcclient::catalogue().get(i))
+                    && let (Some(id), Some(case)) = (created, case)
                 {
-                    self.clients.created(case, &id);
+                    self.clients.created(&case, &id);
+                }
+                if r.code == 0
+                    && let Some(case) = case
+                {
+                    let sent = r
+                        .events
+                        .iter()
+                        .filter(|e| e.r#type == "send_packet")
+                        .filter_map(packet_of)
+                        .collect();
+                    self.clients.sent(&case, sent);
                 }
             }
             Finalized::Retry(i, Some((code, _, log)))

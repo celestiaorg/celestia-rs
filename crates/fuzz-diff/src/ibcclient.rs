@@ -31,6 +31,7 @@ use std::collections::BTreeMap;
 use x_ibc::lightclients::light;
 
 use crate::ibcproof::Expect;
+use crate::ibcspec::{self, Nx, Spec};
 
 /// A validator key of a synthetic chain (index of a fixed seed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +117,9 @@ pub const OTHER: &[Val] = &[
 ];
 /// An ed25519 and a secp256k1 validator (single verification).
 pub const MIXED: &[Val] = &[Val(Key::Ed(1), 10), Val(Key::Secp(4), 10)];
+/// [`MIXED`] with the ed25519 validator first (more power), so a batch
+/// check meets its signature before the secp256k1 key.
+pub const MIXED_HEAVY: &[Val] = &[Val(Key::Ed(1), 20), Val(Key::Secp(4), 10)];
 
 /// The `tendermint.types.Validator` of `v`.
 #[must_use]
@@ -249,6 +253,8 @@ pub struct Chain {
     pub trusting: i64,
     /// Whether the client state has the default upgrade path.
     pub upgrade_path: bool,
+    /// Its first proof spec ([`Spec::Sdk`]: the SDK specs).
+    pub spec: Spec,
 }
 
 /// Height of the consensus state every dedicated client is created with.
@@ -264,6 +270,15 @@ const fn chain(chain_id: &'static str, revision: u64, vals: &'static [Val]) -> C
         age: 1000,
         trusting: TRUSTING,
         upgrade_path: true,
+        spec: Spec::Sdk,
+    }
+}
+
+/// A chain whose client verifies proofs with `spec`.
+const fn crafted(chain_id: &'static str, spec: Spec) -> Chain {
+    Chain {
+        spec,
+        ..chain(chain_id, 0, SINGLE)
     }
 }
 
@@ -293,7 +308,11 @@ impl Chain {
             max_clock_drift: Some(dur(600)),
             frozen_height: Some(cl::Height::default()),
             latest_height: Some(self.height(latest)),
-            proof_specs: vec![ics23::iavl_spec(), ics23::tendermint_spec()],
+            proof_specs: if self.spec == Spec::Sdk {
+                vec![ics23::iavl_spec(), ics23::tendermint_spec()]
+            } else {
+                self.spec.specs()
+            },
             upgrade_path: if self.upgrade_path {
                 vec!["upgrade".into(), "upgradedIBCState".into()]
             } else {
@@ -700,6 +719,25 @@ pub enum Op {
     /// transfer `MsgChannelOpenAck` of a channel id, sent once the named
     /// connection exists.
     ChanAck(&'static str, &'static str),
+    /// `MsgConnectionOpenTry` on a dedicated client whose proof of the
+    /// counterparty INIT connection is crafted for the client's proof spec
+    /// with this many inner ops ([`crate::ibcspec`]); an update whose app
+    /// hash commits to it goes first.
+    CraftTry(&'static str, usize),
+    /// `MsgConnectionOpenAck` of a named INIT connection on a dedicated
+    /// client, proving a crafted counterparty TRYOPEN connection.
+    CraftConnAck(&'static str),
+    /// transfer `MsgChannelOpenInit` (named) over a named connection.
+    CraftChanInit(&'static str, &'static str),
+    /// `MsgChannelOpenAck` of a named channel, proving a crafted
+    /// counterparty TRYOPEN channel.
+    CraftChanAck(&'static str),
+    /// This many 1utia transfers over a named channel, timing out at the
+    /// client's next height.
+    CraftSend(&'static str, usize),
+    /// `MsgTimeout` of the named channel's packet `i` with a crafted
+    /// non-membership proof of its receipt.
+    CraftTimeout(&'static str, usize, Nx),
 }
 
 /// A catalogue entry: name, relay, required outcome, and seconds to wait
@@ -1362,6 +1400,7 @@ pub fn catalogue() -> Vec<Case> {
             O,
         ),
     ];
+    out.extend(crafted_cases());
     for c in [
         case(
             "short_expired_update",
@@ -1392,6 +1431,170 @@ pub fn catalogue() -> Vec<Case> {
     out
 }
 
+/// Cases that check proofs crafted for clients with custom proof specs
+/// (`ics23` spec checks Go runs only for such specs), and a mixed-key
+/// update whose batch check meets a short ed25519 signature first.
+fn crafted_cases() -> Vec<Case> {
+    static CASES: std::sync::OnceLock<Vec<Case>> = std::sync::OnceLock::new();
+    CASES.get_or_init(build_crafted_cases).clone()
+}
+
+fn build_crafted_cases() -> Vec<Case> {
+    use Expect::{Fail as F, Ok as O};
+    use Nx::{LeftOnly as L, RightOnly as R, TwoLeaf};
+    use ibcspec::Step as St;
+    let mut out = vec![
+        case(
+            "create_mixed_heavy",
+            Op::Create("mixed_heavy", chain("cp-1", 1, MIXED_HEAVY)),
+            O,
+        ),
+        case(
+            "mixed_heavy_short_sig",
+            update("mixed_heavy", 11, CREATED, Time::At(60), Edit::ShortSig(0)),
+            F,
+        ),
+    ];
+    // Clients whose connection handshake (ConnOpenTry) proves a membership.
+    for (name, chain_id, spec, tries) in [
+        (
+            "cr_mindepth",
+            "crmindepth",
+            Spec::MinDepth1,
+            &[(0, F), (1, O)][..],
+        ),
+        (
+            "cr_maxdepth",
+            "crmaxdepth",
+            Spec::MaxDepth1,
+            &[(2, F), (1, O)][..],
+        ),
+        ("cr_cs20", "crcs", Spec::InnerCs20, &[(1, O)][..]),
+        ("cr_cs0", "crcs", Spec::InnerCs0, &[(1, F)][..]),
+        (
+            "cr_sha512",
+            "crsha",
+            Spec::IavlInnerSha512,
+            &[(0, O), (1, F)][..],
+        ),
+        ("cr_cs32", "crcs", Spec::IavlCs32, &[(0, O)][..]),
+        ("cr_max13", "crmax", Spec::IavlMax13, &[(0, O)][..]),
+        ("cr_leaf512", "crleaf", Spec::IavlLeafSha512, &[(0, O)][..]),
+        (
+            "cr_prekey",
+            "crleaf",
+            Spec::IavlLeafPrehashKey,
+            &[(0, O)][..],
+        ),
+        (
+            "cr_preval",
+            "crleaf",
+            Spec::IavlLeafPrehashValue,
+            &[(0, O)][..],
+        ),
+        ("cr_nolen", "crleaf", Spec::IavlLeafNoLength, &[(0, O)][..]),
+        ("cr_noleaf", "crleaf", Spec::NoLeaf, &[(0, F)][..]),
+    ] {
+        out.push(case(
+            leak(format!("create_{name}")),
+            Op::Create(name, crafted(chain_id, spec)),
+            O,
+        ));
+        for &(depth, expect) in tries {
+            out.push(case(
+                leak(format!("{name}_try_depth{depth}")),
+                Op::CraftTry(name, depth),
+                expect,
+            ));
+        }
+    }
+    // Clients with an open channel, whose packet timeouts prove a
+    // non-membership.
+    for (name, chain_id, spec, sent, timeouts) in [
+        (
+            "cr_main",
+            "crmain",
+            Spec::Main,
+            5,
+            &[
+                (0, R(St::Right(0xaa)), F),
+                (0, R(St::Weird), F),
+                (0, L(St::Left(0xaa)), F),
+                (0, L(St::Weird), F),
+                (0, R(St::Left(0xaa)), O),
+                (1, R(St::Right(0)), O),
+                (2, L(St::Right(0xaa)), O),
+                (3, L(St::Left(0)), O),
+                (4, TwoLeaf, O),
+            ][..],
+        ),
+        (
+            "cr_order10",
+            "crorder",
+            Spec::Order10,
+            1,
+            &[
+                (0, R(St::PastCap), F),
+                (0, R(St::ShortPrefix), F),
+                (0, L(St::Branch0), F),
+                (0, TwoLeaf, F),
+            ][..],
+        ),
+        (
+            "cr_noorder",
+            "crorder",
+            Spec::NoOrder,
+            1,
+            &[(0, R(St::Flat), F), (0, L(St::Flat), F)][..],
+        ),
+        (
+            "cr_noinner",
+            "crinner",
+            Spec::NoInner,
+            1,
+            &[(0, R(St::Flat), F)][..],
+        ),
+    ] {
+        out.extend([
+            case(
+                leak(format!("create_{name}")),
+                Op::Create(name, crafted(chain_id, spec)),
+                O,
+            ),
+            case(
+                leak(format!("{name}_conn_init")),
+                Op::ConnInit {
+                    name,
+                    client: name,
+                    version: None,
+                },
+                O,
+            ),
+            case(leak(format!("{name}_conn_ack")), Op::CraftConnAck(name), O),
+            case(
+                leak(format!("{name}_chan_init")),
+                Op::CraftChanInit(name, name),
+                O,
+            ),
+            case(leak(format!("{name}_chan_ack")), Op::CraftChanAck(name), O),
+            case(leak(format!("{name}_send")), Op::CraftSend(name, sent), O),
+        ]);
+        for (i, &(packet, nx, expect)) in timeouts.iter().enumerate() {
+            out.push(case(
+                leak(format!("{name}_timeout_{i}")),
+                Op::CraftTimeout(name, packet, nx),
+                expect,
+            ));
+        }
+    }
+    out
+}
+
+/// `s` as a static name (built once per process).
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
 /// A dedicated client: its chain, id (once created) and times.
 #[derive(Clone, Debug)]
 pub struct Client {
@@ -1405,6 +1608,8 @@ pub struct Client {
     pub base: i64,
     /// Time of each header sent (`Time::Fresh` resolved).
     pub times: BTreeMap<i64, i64>,
+    /// Height of the last crafted-proof update built.
+    pub crafted: i64,
 }
 
 /// The dedicated clients of the campaign.
@@ -1414,6 +1619,12 @@ pub struct Clients {
     pub by_name: BTreeMap<&'static str, Client>,
     /// Ids of named solo machine clients and connections.
     pub ids: BTreeMap<&'static str, String>,
+    /// The dedicated client of each named connection.
+    pub conns: BTreeMap<&'static str, &'static str>,
+    /// Ids and connections of named channels.
+    pub chans: BTreeMap<&'static str, (String, &'static str)>,
+    /// Packets sent over named channels, in order.
+    pub packets: BTreeMap<&'static str, Vec<ch::Packet>>,
 }
 
 /// What a case needs from the step: block time and signer.
@@ -1590,6 +1801,20 @@ pub fn sm_misbehaviour(kind: SmMb) -> solo::Misbehaviour {
 /// The update header of `client` (`Op::Update`).
 #[must_use]
 pub fn update_header(chain: &Chain, h: i64, trusted: i64, secs: i64, edit: Edit) -> tmlc::Header {
+    update_header_with(chain, h, trusted, secs, edit, None)
+}
+
+/// [`update_header`] whose header carries `app` as app hash (a crafted
+/// proof's root, [`crate::ibcspec`]).
+#[must_use]
+pub fn update_header_with(
+    chain: &Chain,
+    h: i64,
+    trusted: i64,
+    secs: i64,
+    edit: Edit,
+    app: Option<Vec<u8>>,
+) -> tmlc::Header {
     let vals = match edit {
         Edit::SignedBy(v) => v,
         _ => chain.vals,
@@ -1599,6 +1824,9 @@ pub fn update_header(chain: &Chain, h: i64, trusted: i64, secs: i64, edit: Edit)
         _ => chain.chain_id,
     };
     let mut th = header(chain_id, h, secs, vals, 0);
+    if let Some(app) = app {
+        th.app_hash = app;
+    }
     match edit {
         Edit::NoPartSetHeader => {
             if let Some(b) = th.last_block_id.as_mut() {
@@ -1801,6 +2029,16 @@ pub fn misbehaviour(chain: &Chain, client_id: &str, base: i64, kind: Mb) -> tmlc
     }
 }
 
+/// The counterparty connection and channel of the crafted-proof clients
+/// (the mock counterparty uses neither).
+const CRAFT_CP_CONN: &str = "connection-900";
+const CRAFT_CP_CHAN: &str = "channel-900";
+
+/// `m` as gogoproto encodes it (which Go compares proven values with).
+fn gogo<M: prost::Name>(m: &M) -> Vec<u8> {
+    txdecode::gogo_repack(&Any::pack(m)).value
+}
+
 fn ver(v: Ver) -> conn::Version {
     conn::Version {
         identifier: v.0.into(),
@@ -1881,6 +2119,7 @@ impl Clients {
                         created_at: env.now,
                         base,
                         times: BTreeMap::from([(CREATED, base)]),
+                        crafted: CREATED,
                     },
                 );
                 Any::pack(&cl::MsgCreateClient {
@@ -2092,20 +2331,27 @@ impl Clients {
                 signer,
             }),
             Op::ConnInit {
-                client, version, ..
-            } => Any::pack(&conn::MsgConnectionOpenInit {
-                client_id: if client == "09-localhost" {
-                    client.to_owned()
-                } else if let Ok(id) = self.id(client) {
-                    id
-                } else {
-                    self.get(client)?.1
-                },
-                counterparty: Some(cp_conn("")),
-                version: version.map(ver),
-                delay_period: 0,
-                signer,
-            }),
+                name,
+                client,
+                version,
+            } => {
+                if !name.is_empty() {
+                    self.conns.insert(name, client);
+                }
+                Any::pack(&conn::MsgConnectionOpenInit {
+                    client_id: if client == "09-localhost" {
+                        client.to_owned()
+                    } else if let Ok(id) = self.id(client) {
+                        id
+                    } else {
+                        self.get(client)?.1
+                    },
+                    counterparty: Some(cp_conn("")),
+                    version: version.map(ver),
+                    delay_period: 0,
+                    signer,
+                })
+            }
             Op::ConnTry(client, versions) => Any::pack(&conn::MsgConnectionOpenTry {
                 client_id: self.get(client)?.1,
                 previous_connection_id: String::new(),
@@ -2186,6 +2432,203 @@ impl Clients {
                 proof_height: proof_height(),
                 signer,
             }),
+            Op::CraftTry(client, depth) => {
+                let (c, id) = self.get(client)?;
+                let spec = c.chain.spec;
+                let expected = conn::ConnectionEnd {
+                    client_id: "07-tendermint-0".into(),
+                    versions: vec![ver(DEFAULT_VERSION)],
+                    state: conn::State::Init as i32,
+                    counterparty: Some(conn::Counterparty {
+                        client_id: id.clone(),
+                        connection_id: String::new(),
+                        prefix: Some(MerklePrefix {
+                            key_prefix: b"ibc".to_vec(),
+                        }),
+                    }),
+                    delay_period: 0,
+                };
+                let (proof, app) = ibcspec::membership(
+                    spec,
+                    &format!("connections/{CRAFT_CP_CONN}"),
+                    &gogo(&expected),
+                    depth,
+                );
+                let (update, h) = self.crafted_update(client, env, app)?;
+                return Ok(Some(vec![
+                    update,
+                    Any::pack(&conn::MsgConnectionOpenTry {
+                        client_id: id,
+                        previous_connection_id: String::new(),
+                        client_state: None,
+                        counterparty: Some(cp_conn(CRAFT_CP_CONN)),
+                        delay_period: 0,
+                        counterparty_versions: vec![ver(DEFAULT_VERSION)],
+                        proof_height: Some(h),
+                        proof_init: proof,
+                        proof_client: Vec::new(),
+                        proof_consensus: Vec::new(),
+                        consensus_height: None,
+                        signer,
+                        host_consensus_state_proof: Vec::new(),
+                    }),
+                ]));
+            }
+            Op::CraftConnAck(name) => {
+                let conn_id = self.id(name)?;
+                let client = *self
+                    .conns
+                    .get(name)
+                    .ok_or_else(|| format!("connection {name} has no client"))?;
+                let (c, client_id) = self.get(client)?;
+                let spec = c.chain.spec;
+                let expected = conn::ConnectionEnd {
+                    client_id: "07-tendermint-0".into(),
+                    versions: vec![ver(DEFAULT_VERSION)],
+                    state: conn::State::Tryopen as i32,
+                    counterparty: Some(conn::Counterparty {
+                        client_id,
+                        connection_id: conn_id.clone(),
+                        prefix: Some(MerklePrefix {
+                            key_prefix: b"ibc".to_vec(),
+                        }),
+                    }),
+                    delay_period: 0,
+                };
+                let (proof, app) = ibcspec::membership(
+                    spec,
+                    &format!("connections/{CRAFT_CP_CONN}"),
+                    &gogo(&expected),
+                    0,
+                );
+                let (update, h) = self.crafted_update(client, env, app)?;
+                return Ok(Some(vec![
+                    update,
+                    Any::pack(&conn::MsgConnectionOpenAck {
+                        connection_id: conn_id,
+                        counterparty_connection_id: CRAFT_CP_CONN.into(),
+                        version: Some(ver(DEFAULT_VERSION)),
+                        client_state: None,
+                        proof_height: Some(h),
+                        proof_try: proof,
+                        proof_client: Vec::new(),
+                        proof_consensus: Vec::new(),
+                        consensus_height: None,
+                        signer,
+                        host_consensus_state_proof: Vec::new(),
+                    }),
+                ]));
+            }
+            Op::CraftChanInit(_, conn) => Any::pack(&ch::MsgChannelOpenInit {
+                port_id: "transfer".into(),
+                channel: Some(transfer_channel(ch::State::Init, false, "", self.id(conn)?)),
+                signer,
+            }),
+            Op::CraftChanAck(name) => {
+                let (chan_id, conn) = self
+                    .chans
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("channel {name} not opened"))?;
+                let client = *self
+                    .conns
+                    .get(conn)
+                    .ok_or_else(|| format!("connection {conn} has no client"))?;
+                let spec = self.get(client)?.0.chain.spec;
+                let expected = ch::Channel {
+                    state: ch::State::Tryopen as i32,
+                    ordering: ch::Order::Unordered as i32,
+                    counterparty: Some(ch::Counterparty {
+                        port_id: "transfer".into(),
+                        channel_id: chan_id.clone(),
+                    }),
+                    connection_hops: vec![CRAFT_CP_CONN.into()],
+                    version: "ics20-1".into(),
+                    upgrade_sequence: 0,
+                };
+                let (proof, app) = ibcspec::membership(
+                    spec,
+                    &format!("channelEnds/ports/transfer/channels/{CRAFT_CP_CHAN}"),
+                    &gogo(&expected),
+                    0,
+                );
+                let (update, h) = self.crafted_update(client, env, app)?;
+                return Ok(Some(vec![
+                    update,
+                    Any::pack(&ch::MsgChannelOpenAck {
+                        port_id: "transfer".into(),
+                        channel_id: chan_id,
+                        counterparty_channel_id: CRAFT_CP_CHAN.into(),
+                        counterparty_version: "ics20-1".into(),
+                        proof_try: proof,
+                        proof_height: Some(h),
+                        signer,
+                    }),
+                ]));
+            }
+            Op::CraftSend(name, n) => {
+                let (chan_id, conn) = self
+                    .chans
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("channel {name} not opened"))?;
+                let client = *self
+                    .conns
+                    .get(conn)
+                    .ok_or_else(|| format!("connection {conn} has no client"))?;
+                let c = self.get(client)?.0;
+                let timeout = c.chain.height(c.crafted + 1);
+                let transfer = Any::pack(
+                    &celestia_proto::ibc::applications::transfer::v1::MsgTransfer {
+                        source_port: "transfer".into(),
+                        source_channel: chan_id,
+                        token: Some(celestia_proto::cosmos::base::v1beta1::Coin {
+                            denom: "utia".into(),
+                            amount: "1".into(),
+                        }),
+                        sender: signer,
+                        receiver: "fuzz-crafted-receiver".into(),
+                        timeout_height: Some(timeout),
+                        timeout_timestamp: 0,
+                        memo: String::new(),
+                    },
+                );
+                return Ok(Some(vec![transfer; n]));
+            }
+            Op::CraftTimeout(name, i, nx) => {
+                let (_, conn) = self
+                    .chans
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("channel {name} not opened"))?;
+                let packet = self
+                    .packets
+                    .get(name)
+                    .and_then(|p| p.get(i))
+                    .cloned()
+                    .ok_or_else(|| format!("channel {name} has no packet {i}"))?;
+                let client = *self
+                    .conns
+                    .get(conn)
+                    .ok_or_else(|| format!("connection {conn} has no client"))?;
+                let spec = self.get(client)?.0.chain.spec;
+                let key = format!(
+                    "receipts/ports/{}/channels/{}/sequences/{}",
+                    packet.destination_port, packet.destination_channel, packet.sequence
+                );
+                let (proof, app) = ibcspec::non_membership(spec, &key, nx);
+                let (update, h) = self.crafted_update(client, env, app)?;
+                return Ok(Some(vec![
+                    update,
+                    Any::pack(&ch::MsgTimeout {
+                        next_sequence_recv: packet.sequence,
+                        packet: Some(packet),
+                        proof_unreceived: proof,
+                        proof_height: Some(h),
+                        signer,
+                    }),
+                ]));
+            }
             Op::ChanAck(conn, id) => Any::pack(&ch::MsgChannelOpenAck {
                 port_id: "transfer".into(),
                 channel_id: {
@@ -2202,7 +2645,7 @@ impl Clients {
         Ok(Some(vec![msg]))
     }
 
-    /// Records the id a case created (client or connection).
+    /// Records the id a case created (client, connection or channel).
     pub fn created(&mut self, case: &Case, id: &str) {
         match case.op {
             Op::Create(name, _) => {
@@ -2213,8 +2656,46 @@ impl Clients {
             Op::SmCreate(name, _) | Op::ConnInit { name, .. } if !name.is_empty() => {
                 self.ids.insert(name, id.to_owned());
             }
+            Op::CraftChanInit(name, conn) => {
+                self.chans.insert(name, (id.to_owned(), conn));
+            }
             _ => {}
         }
+    }
+
+    /// Records the packets a [`Op::CraftSend`] case sent.
+    pub fn sent(&mut self, case: &Case, packets: Vec<ch::Packet>) {
+        if let Op::CraftSend(name, _) = case.op {
+            self.packets.entry(name).or_default().extend(packets);
+        }
+    }
+
+    /// An update of a dedicated client to its next crafted height, whose
+    /// header carries `app` as app hash, and that height.
+    fn crafted_update(
+        &mut self,
+        client: &str,
+        env: &Env<'_>,
+        app: Vec<u8>,
+    ) -> Result<(Any, cl::Height), String> {
+        let (_, id) = self.get(client)?;
+        let c = self
+            .by_name
+            .get_mut(client)
+            .ok_or_else(|| format!("client {client} not created"))?;
+        c.crafted += 1;
+        let h = c.crafted;
+        let secs = env.now - 5;
+        c.times.insert(h, secs);
+        let header = update_header_with(&c.chain, h, CREATED, secs, Edit::None, Some(app));
+        Ok((
+            Any::pack(&cl::MsgUpdateClient {
+                client_id: id,
+                client_message: Some(Any::pack(&header)),
+                signer: env.signer.to_owned(),
+            }),
+            c.chain.height(h),
+        ))
     }
 }
 
@@ -2330,6 +2811,21 @@ mod tests {
         let hd = update_header(&mixed, 30, CREATED, base + 60, Edit::ShortSig(0));
         let e = verify(&mixed, &hd, CREATED, base).expect_err("rejected");
         assert!(e.contains("wrong signature (#0)"), "{e}");
+        // The ed25519 validator leads, so the batch check meets its short
+        // signature (not the secp256k1 key) first.
+        let heavy = chain("cp-1", 1, MIXED_HEAVY);
+        assert!(matches!(
+            validator(&MIXED_HEAVY[0]).pub_key.and_then(|k| k.sum),
+            Some(public_key::Sum::Ed25519(_))
+        ));
+        let hd = update_header(&heavy, 11, CREATED, base + 60, Edit::ShortSig(0));
+        let e = verify(&heavy, &hd, CREATED, base).expect_err("rejected");
+        assert!(e.contains("wrong signature (#0)"), "{e}");
+        assert!(
+            catalogue()
+                .iter()
+                .any(|c| c.name == "mixed_heavy_short_sig" && c.expect == Expect::Fail)
+        );
     }
 
     #[test]
@@ -2529,9 +3025,23 @@ mod tests {
             let id = match c.op {
                 Op::ConnInit { .. } => format!("connection-{i}"),
                 Op::SmCreate(..) => format!("06-solomachine-{i}"),
+                Op::CraftChanInit(..) => format!("channel-{i}"),
                 _ => format!("07-tendermint-{i}"),
             };
             clients.created(c, &id);
+            if let Op::CraftSend(_, n) = c.op {
+                let packets = (1..=n)
+                    .map(|seq| ch::Packet {
+                        sequence: u64::try_from(seq).unwrap_or(0),
+                        source_port: "transfer".into(),
+                        source_channel: "channel-1".into(),
+                        destination_port: "transfer".into(),
+                        destination_channel: CRAFT_CP_CHAN.into(),
+                        ..ch::Packet::default()
+                    })
+                    .collect();
+                clients.sent(c, packets);
+            }
         }
     }
 }

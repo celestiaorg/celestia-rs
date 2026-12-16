@@ -896,6 +896,13 @@ pub fn catalogue() -> Vec<(Case, Expect)> {
             second: Some(20),
             right: false,
         },
+        // Grows a small backing array within twice its capacity
+        // (`nextslicecap` doubles it).
+        Nonexist::RepeatPrefix {
+            first: 3,
+            second: Some(10),
+            right: false,
+        },
         Nonexist::RepeatPrefix {
             first: 10,
             second: Some(12),
