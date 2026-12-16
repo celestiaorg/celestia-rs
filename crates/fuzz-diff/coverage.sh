@@ -348,10 +348,25 @@ for scen in ibc v9-ibc; do
   case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
   run "ibc-client-mutations-$scen" GO_APPD="$A" DELIVER_IBC=1 \
     DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE=1 -- \
-    crates/fuzz-diff/deliver-diff.sh "$scen" 360 0 8086
+    crates/fuzz-diff/deliver-diff.sh "$scen" 480 0 8086
 done
 run "ibc-client-mutations-v11-upgrade" GO_APPD="$V10" GO_APPD_NEXT="$V11" DELIVER_IBC=1 \
-  DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE=1 -- crates/fuzz-diff/deliver-diff.sh upgrade 360 0 8086
+  DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE=1 -- crates/fuzz-diff/deliver-diff.sh upgrade 480 0 8086
+# Client recovery and allowed-client proposals, then a localhost channel
+# handshake and packets (ibc_governed_fixtures.rs) at app versions 9, 10
+# and 11.
+for scen in v9-gov gov upgrade; do
+  case $scen in
+    v9-*) C=(GO_APPD="$V9") ;;
+    gov) C=(GO_APPD="$V10") ;;
+    *) C=(GO_APPD="$V10" GO_APPD_NEXT="$V11") ;;
+  esac
+  run "ibc-governed-boundaries-$scen" "${C[@]}" DELIVER_GOVPASS=1 DELIVER_SCRIPT_AT=4 \
+    DELIVER_TIME_JUMP_AT=5,7 DELIVER_TIME_JUMP_SECONDS=31536000,90000 \
+    DELIVER_SCRIPT=crates/fuzz-diff/fixtures/ibc-governed-boundaries.script \
+    DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/ibc-governed-boundaries.expected.json -- \
+    crates/fuzz-diff/deliver-diff.sh "$scen" 12 0 17394
+done
 for scen in ibc v9-ibc; do
   case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
   run "upgrade-try-fast-forward-$scen" GO_APPD="$A" DELIVER_IBC=1 \

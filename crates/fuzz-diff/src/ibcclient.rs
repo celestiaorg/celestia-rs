@@ -1798,6 +1798,47 @@ pub fn sm_misbehaviour(kind: SmMb) -> solo::Misbehaviour {
     }
 }
 
+/// The solo machine consensus state of `key` (diversifier `fuzz`,
+/// timestamp 5).
+#[must_use]
+pub fn sm_consensus_of(key: Key) -> solo::ConsensusState {
+    solo::ConsensusState {
+        public_key: Some(secp_any(key)),
+        ..sm_consensus(5)
+    }
+}
+
+/// Valid solo machine misbehaviour at `sequence`: two signatures of `key`
+/// over other data at the same path.
+#[must_use]
+pub fn sm_misbehaviour_signed(key: Key, sequence: u64) -> solo::Misbehaviour {
+    let path = celestia_proto::ibc::core::commitment::v1::MerklePath {
+        key_path: vec!["ibc".into(), "clients/x/clientState".into()],
+    }
+    .encode_to_vec();
+    let sd = |data: u8| {
+        let sign_bytes = solo::SignBytes {
+            sequence,
+            timestamp: 6,
+            diversifier: "fuzz".into(),
+            path: path.clone(),
+            data: vec![data],
+        }
+        .encode_to_vec();
+        solo::SignatureAndData {
+            signature: single_sig(key.sign(&sign_bytes)),
+            path: path.clone(),
+            data: vec![data],
+            timestamp: 6,
+        }
+    };
+    solo::Misbehaviour {
+        sequence,
+        signature_one: Some(sd(1)),
+        signature_two: Some(sd(2)),
+    }
+}
+
 /// The update header of `client` (`Op::Update`).
 #[must_use]
 pub fn update_header(chain: &Chain, h: i64, trusted: i64, secs: i64, edit: Edit) -> tmlc::Header {
