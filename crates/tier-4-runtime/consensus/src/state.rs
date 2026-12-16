@@ -1489,10 +1489,19 @@ impl ConsensusState {
             &block_id,
         ) {
             self.rs.proposal_block = None;
-            if !parts_has_header(
+            if parts_has_header(
                 self.rs.proposal_block_parts.as_ref(),
                 &block_id.part_set_header,
             ) {
+                // celestia-core v0.43: always register the commit. A WAL
+                // replay can restore the header while the propagator
+                // holds no entry for it (#1025), and an incomplete entry
+                // is only fetched as catch-up once it is marked. For an
+                // entry that is complete or already marked, the call
+                // changes nothing.
+                let psh = block_id.part_set_header.clone();
+                self.propagator.add_commitment(height, commit_round, &psh);
+            } else {
                 self.rs.proposal_block_parts = Some(PartSet::from_header(
                     &block_id.part_set_header,
                     BLOCK_PART_SIZE_BYTES,
