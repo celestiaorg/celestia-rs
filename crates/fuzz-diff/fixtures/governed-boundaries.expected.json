@@ -396,9 +396,39 @@
     "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
   },
   {
+    "code": 9,
+    "codespace": "gov",
+    "log_contains": "no handler exists for proposal type",
+    "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
+  },
+  {
     "code": 18,
     "codespace": "sdk",
     "log_contains": "height must be greater than 0",
+    "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
+  },
+  {
+    "code": 18,
+    "codespace": "sdk",
+    "log_contains": "name cannot be empty",
+    "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
+  },
+  {
+    "code": 18,
+    "codespace": "sdk",
+    "log_contains": "time-based upgrades have been deprecated",
+    "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
+  },
+  {
+    "code": 18,
+    "codespace": "sdk",
+    "log_contains": "upgrade logic for IBC has been moved",
+    "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
+  },
+  {
+    "code": 9,
+    "codespace": "gov",
+    "log_contains": "no handler exists for proposal type",
     "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
   },
   {
@@ -454,6 +484,12 @@
     "codespace": "undefined",
     "log_contains": "panic",
     "type_url": "/celestia.fibre.v1.MsgRequestWithdrawal"
+  },
+  {
+    "code": 4,
+    "codespace": "sdk",
+    "log_contains": "invalid authority",
+    "type_url": "/celestia.fibre.v1.MsgUpdateFibreParams"
   },
   {
     "code": 9,

@@ -13,7 +13,10 @@
 //! later blocks send the transactions that the executed proposals make
 //! reachable, and a `doublesign` line slashes a validator by the double-sign
 //! fraction a proposal set to one, so its tokens become zero while its
-//! delegator shares stay.
+//! delegator shares stay. The last two blocks send v1beta1 contents that
+//! fail their own checks, and transactions that `CheckTx` rejects but
+//! `ProcessProposal` accepts (a `ValidateBasic` failure or a recovered
+//! panic), which only the unfiltered scripted proposal delivers.
 //!
 //! The tests compare the committed fixtures with this generator. To
 //! regenerate it, run the tests with `FUZZ_DIFF_BLESS_FIXTURES=1`.
@@ -591,24 +594,67 @@ fn blocks(upgrades_disabled: bool, first_proposal: u64) -> Vec<(&'static str, Ve
             6,
             "",
         ),
+        // A valid content reaches the pre-execution at submit, where the
+        // empty legacy router fails it.
         fail(
             0,
-            legacy(
-                Any::pack(&upgrade::SoftwareUpgradeProposal {
-                    title: "governed".into(),
-                    description: "governed".into(),
-                    plan: Some(upgrade::Plan {
-                        name: "governed".into(),
-                        ..Default::default()
-                    }),
-                }),
-                DEPOSIT,
-            ),
-            "sdk",
-            18,
-            "height must be greater than 0",
+            legacy(parameter_change(vec![change("s", "k", "v")]), DEPOSIT),
+            "gov",
+            9,
+            "no handler exists for proposal type",
         ),
     ];
+    // `Plan.ValidateBasic`: each field check, then a valid plan.
+    #[allow(deprecated)]
+    let plan = |name: &str, height, time, ucs| {
+        legacy(
+            Any::pack(&upgrade::SoftwareUpgradeProposal {
+                title: "governed".into(),
+                description: "governed".into(),
+                plan: Some(upgrade::Plan {
+                    name: String::from(name),
+                    height,
+                    time,
+                    upgraded_client_state: ucs,
+                    ..Default::default()
+                }),
+            }),
+            DEPOSIT,
+        )
+    };
+    let mut legacy_txs = legacy_txs;
+    for (msg, log) in [
+        (
+            plan("governed", 0, None, None),
+            "height must be greater than 0",
+        ),
+        (plan("", 1, None, None), "name cannot be empty"),
+        (
+            plan(
+                "governed",
+                1,
+                Some(protobuf_wkt::Timestamp {
+                    seconds: 1,
+                    nanos: 0,
+                }),
+                None,
+            ),
+            "time-based upgrades have been deprecated",
+        ),
+        (
+            plan("governed", 1, None, Some(text_again())),
+            "upgrade logic for IBC has been moved",
+        ),
+    ] {
+        legacy_txs.push(fail(0, msg, "sdk", 18, log));
+    }
+    legacy_txs.push(fail(
+        0,
+        plan("governed", 1, None, None),
+        "gov",
+        9,
+        "no handler exists for proposal type",
+    ));
     let panics = unchecked_txs(&acc, &val, legacy(text_again(), ""));
     vec![
         (
@@ -774,6 +820,16 @@ fn unchecked_txs(
                     amount: "1".into(),
                 }),
             }),
+        ),
+        fail(
+            OTHER,
+            Any::pack(&fibre::MsgUpdateFibreParams {
+                authority: acc(OTHER),
+                params: Some(x_fibre::default_params()),
+            }),
+            "sdk",
+            4,
+            "invalid authority",
         ),
         fail(
             OTHER,
