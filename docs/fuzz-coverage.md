@@ -1042,7 +1042,7 @@ cases. `coverage.sh` runs it at app versions 9, 10 and 11
 (`ibc-client-mutations-*`), and `deliver-regressions.txt` pins the v9 and
 v10 runs. All three runs (360 blocks, seed 8086; also seed 9123) finished
 with zero mismatches against v9.0.8, v10.6.0 and v11.0.0. They found two
-log-only differences, now fixed (`docs/security.md` finding 136).
+log-only differences, now fixed (`docs/security.md` finding 137).
 
 A branch-instrumented profile of only these three runs covers both arms of
 114 regions classed `harness-gap`: 38 in `light.rs`, 31 in `tendermint.rs`,

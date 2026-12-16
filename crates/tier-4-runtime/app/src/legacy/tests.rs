@@ -661,10 +661,20 @@ fn genesis_validators_must_match_the_request() {
         }),
         power,
     };
-    assert!(check_genesis_validators(&[], &[v(1, 1)]).is_ok());
-    assert!(check_genesis_validators(&[v(2, 1), v(1, 1)], &[v(1, 1), v(2, 1)]).is_ok());
-    assert!(check_genesis_validators(&[v(1, 1)], &[v(1, 2)]).is_err());
-    assert!(check_genesis_validators(&[v(1, 1)], &[v(1, 1), v(2, 1)]).is_err());
+    let check = |req: &[abci::ValidatorUpdate], res: &[abci::ValidatorUpdate]| {
+        check_genesis_validators(req, &mut res.to_vec()).map_err(|e| e.log)
+    };
+    assert_eq!(check(&[], &[v(1, 1)]), Ok(()));
+    assert_eq!(check(&[v(2, 1), v(1, 1)], &[v(1, 1), v(2, 1)]), Ok(()));
+    // cosmos-sdk v0.46 panics with these values (note the trailing space).
+    assert_eq!(
+        check(&[v(1, 1)], &[v(1, 2)]),
+        Err("genesisValidators[0] != req.Validators[0] ".to_owned())
+    );
+    assert_eq!(
+        check(&[v(1, 1)], &[v(1, 1), v(2, 1)]),
+        Err("len(RequestInitChain.Validators) != len(GenesisValidators) (1 != 2)".to_owned())
+    );
 }
 
 /// The blobstream hook stores the default EVM address of a new validator
