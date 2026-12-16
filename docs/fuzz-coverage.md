@@ -902,11 +902,65 @@ specs other than the SDK ones (`ics23go.rs` 42), the ICA host (29), client
 and upgrade messages (`client.rs` 24, `upgrade.rs` 23), channel handshakes
 in wrong states (`channel.rs` 23) and the solo machine (19).
 
+## IBC light-client and handshake campaign (2026-12-16)
+
+`DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE=1` (with `DELIVER_IBC=1`) runs a fixed
+catalogue of 142 relays (`crates/fuzz-diff/src/ibcclient.rs`) after the
+proof-content campaign and fails the run unless each one finalizes with the
+required outcome. Each 07-tendermint case creates its own client of a
+synthetic chain (any chain ID, revision, validator set and trusting
+period); only signatures matter to the light client, so these chains need
+no store:
+
+- `MsgUpdateClient` with a header changed in one field of the header, the
+  commit or a validator, signed by one, three (batch verification) or
+  mixed ed25519 and secp256k1 validators: bad and missing signatures,
+  double votes, too little trusted or new power, other chain IDs and
+  revisions, expired trusted states, headers between two stored
+  consensus states that freeze the client;
+- misbehaviour (as `MsgUpdateClient` and `MsgSubmitMisbehaviour`) that
+  freezes a client, and each check of its basic validation;
+- `MsgUpgradeClient` of frozen or unsuitable clients, `MsgCreateClient`
+  with bad trust levels, heights and type pairs, and client
+  `MsgUpdateParams`, `MsgRecoverClient` and `MsgIBCSoftwareUpgrade` from
+  the relayer (the circuit breaker of app versions 9 and 10 rejects
+  `MsgIBCSoftwareUpgrade` in CheckTx, so those six cases run at app
+  version 11 only);
+- solo machine creates with bad consensus states, headers with empty or
+  wrong-type signature data and a valid one, and misbehaviour that fails
+  each basic check;
+- `MsgConnectionOpenInit`, `Try` and `Ack` with unsupported versions or
+  identifiers, and channel `Init`, `Try` and `Ack` over connections in the
+  wrong state, without the ordering feature, or on a frozen client.
+
+The deliver loop holds its random time jumps (up to 15 days) until the
+campaign has sent its last case, so its clients do not expire between two
+cases. `coverage.sh` runs it at app versions 9, 10 and 11
+(`ibc-client-mutations-*`), and `deliver-regressions.txt` pins the v9 and
+v10 runs. All three runs (360 blocks, seed 8086; also seed 9123) finished
+with zero mismatches against v9.0.8, v10.6.0 and v11.0.0. They found two
+log-only differences, now fixed (`docs/security.md` finding 135).
+
+A branch-instrumented profile of only these three runs covers both arms of
+114 regions classed `harness-gap`: 38 in `light.rs`, 31 in `tendermint.rs`,
+14 in `client.rs`, 12 in the solo machine, 9 in `msgs.rs`, 5 in
+`connection.rs` and 5 in `channel.rs`. Their rows are removed. 19 outcome
+rows are now `observed` (for example `MsgUpdateClient` with
+`07-tendermint/5`, `07-tendermint/14` and `06-solomachine/2`,
+`MsgUpgradeClient` with `client/25` and `ibc/9`, and `MsgChannelOpenInit`
+with `connection/9` and `client/29`). The ledgers now hold 489 branch rows
+and 347 outcome rows classed `harness-gap`; 185 and 263 of them are IBC.
+The largest IBC groups left are proof specs other than the SDK ones
+(`ics23go.rs` 42), the ICA host (27), channel upgrades (`upgrade.rs` 23),
+packet and upgrade states in `channel.rs` (18), and light-client rows that
+need a delayed connection, a recovery proposal or a governance change of
+the allowed clients (`tendermint.rs` 13, `client.rs` 10).
+
 ## Status against the F1.3 exit
 
 Not met yet. Every registered message type has a reviewed outcome list, and
 every uncovered branch arm of a message handler or ante decorator has a
 reason or names the harness change that reaches it (section above). The
 exit also needs every type executed successfully and with each of its error
-codes, so the 366 outcomes (282 of them IBC) and 603 branch rows classed
+codes, so the 347 outcomes (263 of them IBC) and 489 branch rows classed
 `harness-gap` remain open work.

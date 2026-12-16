@@ -805,31 +805,28 @@ impl ProofCampaign {
         }
     }
 
-    /// Records the finalized result of the case in flight (`None` when it
-    /// is not in the block and must be built again).
+    /// Records the finalized result of the case in flight.
     fn finalize<'r>(
         &mut self,
         txs: &[Vec<u8>],
         results: &'r [celestia_proto::celestia_core_proto::abci::ExecTxResult],
-    ) -> Option<
-        Option<(
-            usize,
-            &'r celestia_proto::celestia_core_proto::abci::ExecTxResult,
-        )>,
-    > {
+    ) -> Finalized<'r> {
         let Some((case, _, Some(tx))) = self.pending.take() else {
-            return None;
+            return Finalized::Idle;
         };
-        let r = txs
+        let Some(r) = txs
             .iter()
             .position(|t| *t == tx)
-            .and_then(|i| results.get(i))?;
+            .and_then(|i| results.get(i))
+        else {
+            return Finalized::Retry;
+        };
         self.outcomes
             .insert(case, (r.code, r.codespace.clone(), r.log.clone()));
         self.event_types
             .insert(case, r.events.iter().map(|e| e.r#type.clone()).collect());
         self.next = self.next.max(case + 1);
-        Some(Some((case, r)))
+        Finalized::Done(case, r)
     }
 
     /// The problems of the cases of `names` and `expects` (empty: done).
@@ -874,6 +871,19 @@ impl ProofCampaign {
             })
             .collect()
     }
+}
+
+/// What [`ProofCampaign::finalize`] found for the case in flight.
+enum Finalized<'r> {
+    /// No signed case was in flight.
+    Idle,
+    /// Its transaction is not in the block: build it again.
+    Retry,
+    /// The case index and its result.
+    Done(
+        usize,
+        &'r celestia_proto::celestia_core_proto::abci::ExecTxResult,
+    ),
 }
 
 /// The outcome of a catalogue case that does not run at the app version.
@@ -2253,12 +2263,12 @@ impl Driver {
         results: &[celestia_proto::celestia_core_proto::abci::ExecTxResult],
     ) {
         match self.proof.finalize(txs, results) {
-            Some(Some(_)) => self.bump("proof_case_finalized"),
-            Some(None) => self.bump("proof_case_retry"),
-            None => {}
+            Finalized::Done(..) => self.bump("proof_case_finalized"),
+            Finalized::Retry => self.bump("proof_case_retry"),
+            Finalized::Idle => {}
         }
         match self.client.finalize(txs, results) {
-            Some(Some((i, r))) => {
+            Finalized::Done(i, r) => {
                 self.bump("client_case_finalized");
                 let created = r.events.iter().find_map(|e| match e.r#type.as_str() {
                     "create_client" => attr(e, "client_id"),
@@ -2271,8 +2281,8 @@ impl Driver {
                     self.clients.created(case, &id);
                 }
             }
-            Some(None) => self.bump("client_case_retry"),
-            None => {}
+            Finalized::Retry => self.bump("client_case_retry"),
+            Finalized::Idle => {}
         }
     }
 

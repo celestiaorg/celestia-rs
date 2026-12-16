@@ -1317,7 +1317,7 @@ pub fn sm_create(kind: SmCreate) -> solo::ClientState {
     match kind {
         SmCreate::Single | SmCreate::SequenceZero | SmCreate::ConsensusMismatch => {}
         SmCreate::Multi => {
-            cons.public_key = Some(multisig_any(vec![sm_key(), secp_any(Key::Secp(10))]))
+            cons.public_key = Some(multisig_any(vec![sm_key(), secp_any(Key::Secp(10))]));
         }
         SmCreate::TimestampZero => cons.timestamp = 0,
         SmCreate::EmptyDiversifier => cons.diversifier = String::new(),
@@ -1413,8 +1413,8 @@ pub fn sm_misbehaviour(kind: SmMb) -> solo::Misbehaviour {
     let mut two = sd(2, 2);
     match kind {
         SmMb::SequenceZero | SmMb::OtherData => {}
-        SmMb::SameData => two.data = one.data.clone(),
-        SmMb::EqualSignatures => two.signature = one.signature.clone(),
+        SmMb::SameData => two.data.clone_from(&one.data),
+        SmMb::EqualSignatures => two.signature.clone_from(&one.signature),
         SmMb::EmptySignature => one.signature = Vec::new(),
         SmMb::EmptyData => one.data = Vec::new(),
         SmMb::EmptyPath => one.path = Vec::new(),
