@@ -29,9 +29,14 @@ SPEC.loader.exec_module(oracle)
 
 
 def load(path, name):
+    # No bytecode cache: the WebSocket verifier refuses any extra file in its tree.
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    old, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = old
     return module
 
 
@@ -142,11 +147,83 @@ class RestHeights(TargetPackage):
                        check=True)
 
 
+WS = ROOT / "conformance/websocket-lifecycle"
+
+
+class WebsocketLifecycle(TargetPackage):
+    package = "websocket-lifecycle"
+    sources = ("conformance/websocket-lifecycle/record.sh", "conformance/websocket-lifecycle/main.go")
+
+    def setUp(self):
+        super().setUp()
+        self.verify = load(WS / "verify.py", "websocket_lifecycle_target_test")
+        identity = {"celestia_app": self.target["celestia_app"],
+                    "celestia_app_commit": self.target["celestia_app_commit"],
+                    "celestia_core": self.target["celestia_core"], "cosmos_sdk": self.target["cosmos_sdk"],
+                    "go_builder": self.target["go_toolchain"], "rpc": "http://127.0.0.1:28657"}
+        start = self.started + timedelta(minutes=2)
+        for historical, name, offset in (("go-v10.5.0.json", "go.json", 0),
+                                         ("go-v10.5.0-cors-disabled.json", "go-cors-disabled.json", 3)):
+            capture = json.loads((WS / "testdata" / historical).read_text())
+            capture["baseline"] = identity
+            capture["captured_at_start"] = (start + timedelta(minutes=offset)).isoformat()
+            capture["captured_at_end"] = (start + timedelta(minutes=offset + 2)).isoformat()
+            (self.out / name).write_text(json.dumps(capture))
+        (self.out / "oracle").mkdir()
+        for name in ("genesis.json", "config-cors-enabled.toml", "config-cors-disabled.toml", "app.toml"):
+            shutil.copy(WS / "testdata/oracle" / name, self.out / "oracle" / name)
+
+    def test_historical_evidence_still_verifies(self):
+        # record.sh, main.go, verify.py and README.md moved to the target; the
+        # manifest still binds their v10.5.0 bytes, kept under v10.5.0/sources.
+        subprocess.run([sys.executable, str(WS / "verify.py")], check=True, cwd=WS)
+
+    def test_target_package_passes(self):
+        self.bind()
+        self.verify.verify_target(self.out)
+
+    def test_historical_baseline_is_refused(self):
+        self.bind()
+        capture = json.loads((self.out / "go.json").read_text())
+        capture["baseline"]["celestia_app"] = "v10.5.0"
+        self.rewrite("go.json", capture)
+        with self.assertRaisesRegex(ValueError, "baseline"):
+            self.verify.verify_target(self.out)
+
+    def test_quota_invariant_is_checked(self):
+        self.bind()
+        capture = json.loads((self.out / "go.json").read_text())
+        capture["quota"]["reclaimed_after_disconnect"] = False
+        self.rewrite("go.json", capture)
+        with self.assertRaises((AssertionError, ValueError)):
+            self.verify.verify_target(self.out)
+
+    def test_ping_and_read_deadline_windows_are_checked(self):
+        self.bind()
+        capture = json.loads((self.out / "go.json").read_text())
+        capture["timing"]["server_ping_ms"] = 10000
+        self.rewrite("go.json", capture)
+        with self.assertRaises((AssertionError, ValueError)):
+            self.verify.verify_target(self.out)
+
+    def test_committed_target_capture_verifies(self):
+        self.verify.verify_target(HERE / "v11.0.0/websocket-lifecycle")
+
+    def test_historical_package_is_not_a_target_package(self):
+        with self.assertRaises((OSError, ValueError)):
+            self.verify.verify_target(WS / "testdata")
+
+    def test_command_line(self):
+        self.bind()
+        subprocess.run([sys.executable, str(WS / "verify.py"), "--target", str(self.out)], check=True)
+
+
 # Recorders that write a new package for the target. Like the retargeted
 # capture scripts, they take the release from oracle.py only.
 RECORDERS = [
     "conformance/mainnet-rpc/target-node.sh",
     "conformance/mainnet-rpc/rest-boundaries/record.sh",
+    "conformance/websocket-lifecycle/record.sh",
 ]
 
 
@@ -163,6 +240,11 @@ class Recorders(unittest.TestCase):
             text = (ROOT / name).read_text()
             self.assertIn("target_finish", text, name)
             self.assertIn("verify.py\" --target", text, name)
+
+    def test_websocket_recorder_names_no_default_oracle(self):
+        text = (WS / "main.go").read_text()
+        for literal in PINNED_LITERALS:
+            self.assertNotIn(literal, text, f"main.go repeats {literal}")
 
     def test_recorders_parse(self):
         for name in RECORDERS:

@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Offline verifier for the paired current-release live transaction campaign."""
+"""Offline verifier for the paired current-release live transaction campaign.
+
+The release a capture was made against comes from its Go build receipt and
+must be the target oracle or a historical oracle of
+conformance/mainnet-rpc/policy.json (oracle.py). Every identity check below
+uses that oracle; nothing names a release here except the reviewed
+semantic digests.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +24,8 @@ import urllib.parse
 from typing import Any
 
 import harness
+
+ORACLE_SOURCE = pathlib.Path(__file__).resolve().parents[1] / "oracle.py"
 
 
 PUBLIC_FILES = {
@@ -52,11 +61,57 @@ EXPECTED_INTENTIONAL_DIFFERENCES = ["raw-malformed-protobuf"]
 # unset makes a source-only candidate fail closed rather than admitting mutable
 # paired facts by checksum alone.
 EXPECTED_SEMANTIC_DIGEST = "3fea258f0f8e2ddc3f5429e7d7389d794fad1c7d176cf634c5c6e4633e8e6a89"
+# The capture the digest above was reviewed for.
+EXPECTED_SEMANTIC_DIGEST_RELEASE = "v10.5.0"
+# Reviewed digests of later captures, by celestia-app release. A capture of a
+# release without a reviewed digest fails closed; after review, add it here.
+REVIEWED_SEMANTIC_DIGESTS: dict[str, str] = {}
 SENSITIVE = re.compile(r"(^|/)(data|keyring[^/]*|node_key\.json|priv_validator[^/]*|.*\.mnemonic|.*\.log)(/|$)", re.I)
 
 
 class VerificationError(harness.HarnessError):
     pass
+
+
+def oracle_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("live_tx_closure_oracle", ORACLE_SOURCE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def known_oracles() -> list[dict[str, Any]]:
+    """The target oracle, then each historical oracle of policy.json."""
+    module = oracle_module()
+    policy = module.load_policy()
+    return [module.target(policy)] + [module.lookup(policy, name) for name in policy.get("historical_oracles", {})]
+
+
+def oracle_for(field: str, value: Any, code: str, detail: str) -> dict[str, Any]:
+    for oracle in known_oracles():
+        if oracle[field] == value:
+            return oracle
+    raise VerificationError(f"{code}: {detail}")
+
+
+def reviewed_semantic_digest(oracle: dict[str, Any]) -> str | None:
+    if oracle["celestia_app"] == EXPECTED_SEMANTIC_DIGEST_RELEASE:
+        return EXPECTED_SEMANTIC_DIGEST
+    return REVIEWED_SEMANTIC_DIGESTS.get(oracle["celestia_app"])
+
+
+def reviewed_sources(name: str) -> set[str]:
+    """Hashes of the capture source `name` that the repository retains.
+
+    The active file, and for a capture-time copy kept after a retarget
+    (conformance/mainnet-rpc/<release>/sources), that copy.
+    """
+    here = pathlib.Path(__file__).resolve().parent
+    repository = here.parents[2]
+    active = here / name
+    frozen = oracle_module().historical_source(repository, f"conformance/mainnet-rpc/live-tx-closure/{name}")
+    return {hashlib.sha256(path.read_bytes()).hexdigest() for path in {active, frozen} if path.is_file()}
 
 
 def require(condition: bool, code: str, detail: str) -> None:
@@ -121,9 +176,13 @@ def safe_inventory(root: pathlib.Path, manifest: dict[str, Any]) -> None:
         require(record["sha256"] == hashlib.sha256(data).hexdigest(), "inventory.hash", name)
 
 
-def verify_observation(observation: dict[str, Any], capture_started: dt.datetime) -> None:
+def verify_observation(observation: dict[str, Any], capture_started: dt.datetime,
+                       oracle: dict[str, Any] | None = None) -> None:
     fields = {"endpoint", "observed_at", "chain_id", "version", "app_protocol", "status_height", "abci_height", "responses"}
     harness.require_fields(observation, fields, "mainnet observation")
+    if oracle is None:
+        oracle = oracle_for("api_identity", observation["version"], "observation.release",
+                            "active release identity differs")
     endpoint = urllib_split(observation["endpoint"])
     require(endpoint[0] == "https", "observation.endpoint", "endpoint is not HTTPS")
     try:
@@ -138,7 +197,8 @@ def verify_observation(observation: dict[str, Any], capture_started: dt.datetime
     require((dt.datetime.now(dt.timezone.utc) - observed).total_seconds() >= -300,
             "observation.future", "observation is more than five minutes in the future")
     require((capture_started - observed).total_seconds() <= 3600, "observation.stale", "observation is older than one hour")
-    require(observation["chain_id"] == "celestia" and observation["version"] == "10.5.0" and observation["app_protocol"] == 10,
+    require(observation["chain_id"] == "celestia" and observation["version"] == oracle["api_identity"] and
+            observation["app_protocol"] == oracle["app_version"],
             "observation.release", "active release identity differs")
     require(observation["status_height"] == observation["abci_height"], "observation.height", "status/ABCI height differs")
     responses = harness.require_fields(observation["responses"], {"status", "abci_info"}, "observation responses")
@@ -151,9 +211,9 @@ def verify_observation(observation: dict[str, Any], capture_started: dt.datetime
     require(parsed["status"]["node_info"]["network"] == "celestia", "observation.raw", "raw chain differs")
     abci_response = harness.require_fields(parsed["abci_info"]["response"], harness.ABCI_INFO_RESPONSE_FIELDS,
                                            "observation ABCI response")
-    require(abci_response["data"] == "celestia-app" and abci_response["version"] == "10.5.0",
+    require(abci_response["data"] == "celestia-app" and abci_response["version"] == oracle["api_identity"],
             "observation.raw", "raw application identity differs")
-    require(int(abci_response["app_version"]) == 10, "observation.raw", "raw app protocol differs")
+    require(int(abci_response["app_version"]) == oracle["app_version"], "observation.raw", "raw app protocol differs")
     require(int(parsed["status"]["sync_info"]["latest_block_height"]) == observation["status_height"],
             "observation.raw", "raw status height differs")
     require(int(abci_response["last_block_height"]) == observation["abci_height"],
@@ -200,13 +260,20 @@ def verify_lockfile(repository: pathlib.Path, source_commit: str, expected_sha25
             "receipt.rust", "recorded Cargo.lock hash differs")
 
 
-def verify_receipts(receipts: dict[str, Any], support: dict[str, Any]) -> None:
+def receipt_oracle(receipts: dict[str, Any]) -> dict[str, Any]:
+    """The oracle a capture's Go build receipt names: the target or a historical oracle."""
     harness.require_fields(receipts, {"go", "rust", "transport_client", "capture_sources"}, "build receipts")
     go = harness.require_fields(receipts["go"], {"module", "source_commit", "core_commit", "compiler", "tags", "binary_sha256", "command", "build_info", "build_info_sha256", "cli_source_sha256"}, "Go receipt")
-    require(go["module"] == "github.com/celestiaorg/celestia-app/v10@v10.5.0", "receipt.go", "Go module differs")
-    require(go["source_commit"] == "6013e758d5dceb75827ad191c8d739d7c43cfa04", "receipt.go", "Go source differs")
-    require(go["core_commit"] == "a5537d84a008d566abc503d2ea41e30f2301403d", "receipt.go", "core source differs")
-    require(go["compiler"] == "go1.26.9" and go["tags"] == ["ledger"], "receipt.go", "Go toolchain/tags differ")
+    return oracle_for("build_stamp", go["module"], "receipt.go", "Go module differs")
+
+
+def verify_receipts(receipts: dict[str, Any], support: dict[str, Any], oracle: dict[str, Any] | None = None) -> None:
+    oracle = oracle or receipt_oracle(receipts)
+    go = harness.require_fields(receipts["go"], {"module", "source_commit", "core_commit", "compiler", "tags", "binary_sha256", "command", "build_info", "build_info_sha256", "cli_source_sha256"}, "Go receipt")
+    require(go["module"] == oracle["build_stamp"], "receipt.go", "Go module differs")
+    require(go["source_commit"] == oracle["celestia_app_commit"], "receipt.go", "Go source differs")
+    require(go["core_commit"] == oracle["celestia_core_commit"], "receipt.go", "core source differs")
+    require(go["compiler"] == oracle["go_toolchain"] and go["tags"] == ["ledger"], "receipt.go", "Go toolchain/tags differ")
     require(re.fullmatch(r"[0-9a-f]{64}", go["binary_sha256"]) is not None and
             re.fullmatch(r"[0-9a-f]{64}", go["cli_source_sha256"]) is not None,
             "receipt.go", "Go binary/CLI source hash invalid")
@@ -215,17 +282,17 @@ def verify_receipts(receipts: dict[str, Any], support: dict[str, Any]) -> None:
     ldflags = (
         "-X github.com/cosmos/cosmos-sdk/version.Name=celestia-app "
         "-X github.com/cosmos/cosmos-sdk/version.AppName=celestia-appd "
-        "-X github.com/cosmos/cosmos-sdk/version.Version=10.5.0 "
+        f"-X github.com/cosmos/cosmos-sdk/version.Version={oracle['api_identity']} "
         f"-X github.com/cosmos/cosmos-sdk/version.Commit={go['source_commit']} "
         "-X github.com/cosmos/cosmos-sdk/version.BuildTags=ledger "
-        "-X github.com/celestiaorg/celestia-app/v10/cmd/celestia-appd/cmd.v2UpgradeHeight=0"
+        f"-X {oracle['app_module']}/cmd/celestia-appd/cmd.v2UpgradeHeight=0"
     )
     require(go["command"] == ["go", "build", "-buildvcs=false", "-tags=ledger", f"-ldflags={ldflags}", "-o", "celestia-appd", "./cmd/celestia-appd"],
             "receipt.go", "Go build command differs")
-    require("go1.26.9" in go["build_info"] and
-            "path\tgithub.com/celestiaorg/celestia-app/v10/cmd/celestia-appd" in go["build_info"] and
-            "mod\tgithub.com/celestiaorg/celestia-app/v10\t(devel)" in go["build_info"] and
-            "=>\tgithub.com/celestiaorg/celestia-core\tv0.42.3" in go["build_info"],
+    require(oracle["go_toolchain"] in go["build_info"] and
+            f"path\t{oracle['app_module']}/cmd/celestia-appd" in go["build_info"] and
+            f"mod\t{oracle['app_module']}\t(devel)" in go["build_info"] and
+            f"=>\tgithub.com/celestiaorg/celestia-core\t{oracle['celestia_core']}" in go["build_info"],
             "receipt.go", "Go build-info module/core/toolchain differs")
     rust = harness.require_fields(receipts["rust"], {"source_commit", "compiler", "binary_sha256", "command", "features", "version_long", "cargo_lock_sha256"}, "Rust receipt")
     require(rust["source_commit"] == support["candidate_commit"], "receipt.rust", "candidate commit differs")
@@ -246,14 +313,13 @@ def verify_receipts(receipts: dict[str, Any], support: dict[str, Any]) -> None:
             client["go_mod_sha256"] == hashlib.sha256((client_root / "go.mod").read_bytes()).hexdigest() and
             client["go_sum_sha256"] == hashlib.sha256((client_root / "go.sum").read_bytes()).hexdigest(),
             "receipt.client", "transport client source/module hashes differ")
-    require(client["compiler"] == "go1.26.9" and client["command"] == ["go", "build", "-trimpath", "-o", "provider-client", "."],
+    require(client["compiler"] == oracle["go_toolchain"] and client["command"] == ["go", "build", "-trimpath", "-o", "provider-client", "."],
             "receipt.client", "transport client build recipe differs")
     sources = receipts["capture_sources"]
     require(isinstance(sources, dict) and set(sources) == {"harness.py", "verify.py", "capture.py", "driver.py", "blob_proxy.py", "campaign.py"},
             "receipt.sources", "capture source inventory differs")
-    here = pathlib.Path(__file__).parent
     for name in ("harness.py", "verify.py", "capture.py", "driver.py", "blob_proxy.py", "campaign.py"):
-        require(sources[name] == hashlib.sha256((here / name).read_bytes()).hexdigest(),
+        require(sources[name] in reviewed_sources(name),
                 "receipt.sources", f"{name} source hash differs")
     for digest in sources.values():
         require(isinstance(digest, str) and len(digest) == 64, "receipt.sources", "capture source hash invalid")
@@ -296,10 +362,10 @@ def verify_topology(topology: dict[str, Any], receipts: dict[str, Any]) -> None:
             generation_ticks.add(identity)
 
 
-def verify_genesis(genesis: dict[str, Any]) -> None:
+def verify_genesis(genesis: dict[str, Any], oracle: dict[str, Any]) -> None:
     fields = {"app_name", "app_version", "genesis_time", "chain_id", "initial_height", "app_hash", "app_state", "consensus"}
     harness.require_fields(genesis, fields, "genesis")
-    require(genesis["app_name"] == "celestia-appd" and genesis["app_version"] == "10.5.0" and
+    require(genesis["app_name"] == "celestia-appd" and genesis["app_version"] == oracle["api_identity"] and
             genesis["chain_id"] == "rs-devnet-187" and genesis["initial_height"] == 1,
             "genesis.identity", "app/chain/initial height differs")
     consensus = harness.require_fields(genesis["consensus"], {"params", "validators"}, "genesis consensus")
@@ -1388,19 +1454,22 @@ def verify(root: pathlib.Path) -> None:
     cleanup = load(root / "cleanup.json")
     resources = load(root / "resources.json")
     blob = load(root / "blob-proxy.json")
-    verify_observation(observation, capture_started)
-    verify_receipts(receipts, support)
+    oracle = receipt_oracle(receipts)
+    verify_observation(observation, capture_started, oracle)
+    verify_receipts(receipts, support, oracle)
     verify_topology(topology, receipts)
-    verify_genesis(genesis)
+    verify_genesis(genesis, oracle)
     verify_configs(configs, topology)
     generation_intervals = verify_resources(resources, capture_started, capture_completed, topology, receipts)
     last_state = verify_cases(inputs, responses, inclusions, cleanup, topology["max_txs"],
                               topology["max_txs_bytes"], receipts, generation_intervals)
     verify_blob(blob, inputs, receipts)
     verify_cleanup(cleanup, inputs, responses, inclusions, receipts, last_state, generation_intervals)
-    require(re.fullmatch(r"[0-9a-f]{64}", EXPECTED_SEMANTIC_DIGEST) is not None,
-            "semantic.digest", "reviewed semantic digest is unset")
-    require(semantic_digest(root) == EXPECTED_SEMANTIC_DIGEST,
+    reviewed = reviewed_semantic_digest(oracle)
+    require(reviewed is not None and re.fullmatch(r"[0-9a-f]{64}", reviewed) is not None,
+            "semantic.digest", f"no reviewed semantic digest for {oracle['celestia_app']}; "
+            f"this capture has {semantic_digest(root)}: review it, then add it to REVIEWED_SEMANTIC_DIGESTS")
+    require(semantic_digest(root) == reviewed,
             "semantic.digest", "semantic evidence differs from reviewed digest")
 
 
