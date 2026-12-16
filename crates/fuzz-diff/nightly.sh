@@ -9,7 +9,7 @@
 #
 # usage: crates/fuzz-diff/nightly.sh <job> <seed> [findings-dir]
 #   job: regressions | json | consensus | exec | pp | deliver-<k>of<n> | upgrade-<k>of<n> |
-#        campaign-<k>of<n>
+#        campaign-<k>of<n> | mainnet-<k>of<n>
 #
 # Environment:
 #   DEVNET_BIN   Go binaries: $DEVNET_BIN/celestia-appd (v10.6.0),
@@ -19,6 +19,8 @@
 #   BUDGET_SECS  wall-clock budget of the shard (default 5400); a run is
 #                only started while at least its estimate is left
 #   BLOCKS       generated blocks per deliver run (default 300)
+#   MAINNET_SCALE  FUZZ_MAINNET scale of the mainnet-* job (default 0.05;
+#                docs/mainnet-shaped-state.md)
 #   DRY_RUN=1    print the runs, do not execute them
 #
 # Every run's output is kept under the findings dir; a run with a
@@ -311,6 +313,34 @@ upgrade-*of*)
     [ $((j % 3)) -eq 0 ] && f+=(DELIVER_SWEEP=1)
     [ $((j % 2)) -eq 1 ] && f+=(DELIVER_RECHECK=1)
     upgrade_run "$s" "${f[@]}"
+  done
+  ;;
+mainnet-*of*)
+  # F1.6: deliver, pp and the v9 -> v10 upgrade from a mainnet-shaped
+  # genesis (FUZZ_MAINNET, docs/mainnet-shaped-state.md). The seed also
+  # generates the state, so every run starts from a different one. An
+  # upgrade run fails unless Go actually switched binaries.
+  k=${JOB#mainnet-}; n=${k#*of}; k=${k%of*}
+  scale=${MAINNET_SCALE:-0.05}
+  r=0
+  while [ $(($(elapsed) + BLOCKS)) -le "$BUDGET" ] && { [ -z "${DRY_RUN:-}" ] || [ $r -lt 5 ]; }; do
+    s=$((SEED * 1000 + r * n + k))
+    case $((r % 5)) in
+    0 | 1)
+      scen=$(pick "$r" empty v9-empty)
+      # shellcheck disable=SC2046
+      deliver_run "$scen" "$s" "FUZZ_MAINNET=$scale" $(deliver_flags "$scen" "$s")
+      ;;
+    2 | 3)
+      scen=$(pick "$r" empty v9-empty)
+      run "pp-mainnet-$scen-s$s" 60 GO_APPD="$(appd_for "$scen")" "FUZZ_MAINNET=$scale" -- \
+        "$ROOT/crates/fuzz-diff/pp-diff.sh" "$scen" 40 "$s"
+      ;;
+    4)
+      upgrade_run "$s" "FUZZ_MAINNET=$scale" DELIVER_UPGRADE_SWITCH_REQUIRE=1 DELIVER_IBC=1
+      ;;
+    esac
+    r=$((r + 1))
   done
   ;;
 campaign-*of*)

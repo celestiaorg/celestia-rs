@@ -96,6 +96,31 @@ class NightlyFlagsTest(unittest.TestCase):
             runs.append((flags, words))
         return runs
 
+    def test_mainnet_job_runs_every_harness_from_mainnet_shaped_state(self):
+        runs = self.dry_runs("mainnet-0of1", 7)
+        kinds = set()
+        seeds = []
+        for flags, command in runs:
+            self.assertEqual(flags["FUZZ_MAINNET"], "0.05")
+            seeds.append(command[-1])
+            script = Path(command[0]).name
+            if script == "pp-diff.sh":
+                kinds.add(("pp", command[-3]))
+            elif command[-4] == "v9-upgrade":
+                kinds.add(("upgrade", "v9-upgrade"))
+                self.assertTrue(flags["GO_APPD"].endswith("/v9/celestia-appd"))
+                self.assertIn("GO_APPD_NEXT", flags)
+                self.assertIn("DELIVER_UPGRADE", flags)
+                # A run where the upgrade never happens must fail.
+                self.assertEqual(flags["DELIVER_UPGRADE_SWITCH_REQUIRE"], "1")
+            else:
+                kinds.add(("deliver", command[-4]))
+        self.assertEqual(kinds, {("deliver", "empty"), ("deliver", "v9-empty"),
+                                 ("pp", "empty"), ("pp", "v9-empty"),
+                                 ("upgrade", "v9-upgrade")})
+        # Every run generates its own state: no seed repeats.
+        self.assertEqual(len(seeds), len(set(seeds)))
+
     def test_upgrade_rotation_covers_signed_modes_and_flag_combinations(self):
         observed = set()
         for seed in range(18):

@@ -163,6 +163,10 @@ impl EvidenceRequirement {
 pub struct Stats {
     /// Recorded heights replayed.
     pub replayed: u64,
+    /// `FUZZ_MAINNET`: what the mainnet-shaped genesis added.
+    pub mainnet: Option<String>,
+    /// `DELIVER_UPGRADE_SWITCH_REQUIRE`: the run must switch Go binaries.
+    pub upgrade_switch_required: Option<()>,
     /// Generated blocks finalized.
     pub blocks: u64,
     /// Generated txs sent to `CheckTx`.
@@ -2115,6 +2119,20 @@ impl Stats {
                 "incomplete DELIVER_GOV_ABSTAIN_REQUIRE coverage: no rejected proposal had an all-abstain final tally"
             );
         }
+        Ok(())
+    }
+
+    /// `DELIVER_UPGRADE_SWITCH_REQUIRE=1`: an upgrade run passes only if the
+    /// upgrade happened (Go switched binaries) and both apps agreed after it.
+    pub fn require_upgrade_switch(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.upgrade_switch_required.is_none()
+                || self
+                    .upgrade
+                    .iter()
+                    .any(|l| l.contains("Go switched binaries")),
+            "incomplete DELIVER_UPGRADE_SWITCH_REQUIRE: the upgrade never happened (no Go binary switch)"
+        );
         Ok(())
     }
 
@@ -5120,6 +5138,7 @@ pub fn run(
     seed: u64,
 ) -> anyhow::Result<Stats> {
     let evidence_requirement = EvidenceRequirement::from_env()?;
+    let mainnet_shape = crate::mainnet::shape_from_env()?;
     let verifier = hyperlane::Verifier::from_env()?;
     let hl_on = std::env::var("DELIVER_HL").is_ok();
     let hl_reject = std::env::var("DELIVER_HL_REJECT").is_ok();
@@ -5905,6 +5924,9 @@ pub fn run(
             Vec::new()
         },
         hl_recovery_id_required: hl_recovery_id_required.then_some(()),
+        upgrade_switch_required: std::env::var_os("DELIVER_UPGRADE_SWITCH_REQUIRE")
+            .is_some()
+            .then_some(()),
         ..Stats::default()
     };
     if ibc_close_init_failure_required {
@@ -5973,6 +5995,11 @@ pub fn run(
     let mut last_fb: Option<abci::RequestFinalizeBlock> = None;
     // The validator updates of the last two replayed blocks.
     let mut recent_updates: [Vec<abci::ValidatorUpdate>; 2] = Default::default();
+    // Mainnet-shaped runs: the genesis set and every replayed block's
+    // updates (the recording's commits only have the devnet validators).
+    let mut genesis_updates: Vec<abci::ValidatorUpdate> = Vec::new();
+    let mut mainnet_gentx_validators: Vec<String> = Vec::new();
+    let mut replayed_updates: Vec<Vec<abci::ValidatorUpdate>> = Vec::new();
     let mut last_pp: Option<abci::RequestPrepareProposal> = None;
     let (mut cons_conn, mut mem_conn) = (0u32, 0u32);
     // A replayed `FinalizeBlock` whose `Commit` the recording lacks: the
@@ -5993,6 +6020,11 @@ pub fn run(
             continue;
         }
         if let Some(request::Value::InitChain(ic)) = &mut req.value {
+            if let Some(shape) = &mainnet_shape {
+                let summary = crate::mainnet::patch_init_chain(ic, shape, seed)?;
+                stats.mainnet = Some(summary.to_string());
+                mainnet_gentx_validators = summary.gentx_validators;
+            }
             let (patched, a) = patch_app_state(
                 &ic.app_state_bytes,
                 !stats.gov_required.is_empty() || !stats.gov_fail_required.is_empty(),
@@ -6024,6 +6056,7 @@ pub fn run(
                 let ours = rust
                     .init_chain(ic.clone())
                     .map_err(|e| anyhow::anyhow!("{e}"))?;
+                genesis_updates.clone_from(&ours.validators);
                 if ours.app_hash != gr.app_hash || ours.validators != gr.validators {
                     stats
                         .mismatches
@@ -6044,6 +6077,20 @@ pub fn run(
                                 c.join("\n  ")
                             ));
                             stats.split = true;
+                            if g.app_hash != o.app_hash
+                                && std::env::var("DELIVER_DUMP_SPLIT").is_ok()
+                            {
+                                // Commit both and print the store entries
+                                // that differ.
+                                let commit_req = Request {
+                                    value: Some(request::Value::Commit(abci::RequestCommit {})),
+                                };
+                                go.call_or_exception(r.conn, &commit_req)?;
+                                rust.commit().map_err(|e| anyhow::anyhow!("{e}"))?;
+                                for line in dump_split(&mut go, r.conn, &mut rust) {
+                                    stats.mismatches.push(format!("  {line}"));
+                                }
+                            }
                             return Ok(stats);
                         }
                         stats.log_mismatches.extend(
@@ -6067,6 +6114,7 @@ pub fn run(
                         }
                         recent_updates.rotate_left(1);
                         recent_updates[1].clone_from(&o.validator_updates);
+                        replayed_updates.push(o.validator_updates.clone());
                     }
                     (response::Value::Exception(_), Err(_)) => {
                         // Both halted (e.g. an upgrade without handler).
@@ -6229,10 +6277,20 @@ pub fn run(
             }
         }
     }
-    if gn.validators.is_empty() {
-        // No operator address in the scenario's messages and events: the
-        // bonded validators from the Rust app (same state as Go).
-        gn.validators.extend(bonded_validators(&mut rust));
+    if gn.validators.is_empty() || mainnet_shape.is_some() {
+        // No operator address in the scenario's messages and events (or a
+        // mainnet-shaped genesis): the bonded validators from the Rust app
+        // (same state as Go). In a mainnet-shaped run the recording's own
+        // validators come first: they sign every block and the recorded
+        // upgrade signals, so the bootstrap stake goes to them.
+        let mut ordered = mainnet_gentx_validators.clone();
+        ordered.append(&mut gn.validators);
+        ordered.extend(bonded_validators(&mut rust));
+        for v in ordered {
+            if !gn.validators.contains(&v) {
+                gn.validators.push(v);
+            }
+        }
     }
     if let Some(ids) = gn.dict.ints.get("proposal_id") {
         gn.proposals.clone_from(ids);
@@ -6257,6 +6315,16 @@ pub fn run(
                 .collect()
         })
         .unwrap_or_default();
+    let initial = if mainnet_shape.is_some() && !initial.is_empty() {
+        let set = mainnet_signers(&initial, &genesis_updates, &replayed_updates);
+        if let Some(m) = &mut stats.mainnet {
+            use std::fmt::Write as _;
+            let _ = write!(m, ", {} validators sign the last replayed block", set.len());
+        }
+        set
+    } else {
+        initial
+    };
     let no_votes = initial.is_empty();
     // valsets[h]: the set that signs block h.
     let mut valsets: BTreeMap<i64, ValSet> = BTreeMap::new();
@@ -6579,12 +6647,22 @@ pub fn run(
                     if pubkey_rejection_required && i + 3 >= gn.accts.len() {
                         continue;
                     }
+                    // Mainnet-shaped state has about 4.8e14 utia bonded to
+                    // validators that never vote or signal: five times the
+                    // stake (half of each account's balance) keeps the fuzz
+                    // accounts above the governance and the signal (5/6)
+                    // thresholds.
+                    let stake = if mainnet_shape.is_some() {
+                        "500000000000000"
+                    } else {
+                        "100000000000000"
+                    };
                     let msg = Any::pack(&celestia_proto::cosmos::staking::v1beta1::MsgDelegate {
                         delegator_address: gn.accts[i].acc.clone(),
                         validator_address: v.clone(),
                         amount: Some(Coin {
                             denom: "utia".into(),
-                            amount: "100000000000000".into(),
+                            amount: stake.into(),
                         }),
                     });
                     if let Some(t) = sign_simple(&gn, i, vec![msg], 1_000_000) {
@@ -11062,6 +11140,26 @@ fn stake_lifecycle_misbehavior(
         time: Some(time),
         total_voting_power: set.iter().map(|v| v.1).sum(),
     })
+}
+
+/// The set signing the last replayed block of a mainnet-shaped run: the
+/// apps' genesis validators with every replayed block's updates except the
+/// last two (the generator applies those), so validators the recording
+/// never saw also sign. Validators in the recorded commit keep signing
+/// every block; the others are sometimes absent, like fuzz validators.
+fn mainnet_signers(
+    template: &ValSet,
+    genesis: &[abci::ValidatorUpdate],
+    replayed: &[Vec<abci::ValidatorUpdate>],
+) -> ValSet {
+    let mut set = apply_updates(&Vec::new(), genesis);
+    for updates in &replayed[..replayed.len().saturating_sub(2)] {
+        set = apply_updates(&set, updates);
+    }
+    for v in &mut set {
+        v.2 = !template.iter().any(|t| t.0 == v.0);
+    }
+    set
 }
 
 fn apply_updates(set: &ValSet, updates: &[abci::ValidatorUpdate]) -> ValSet {
@@ -17029,5 +17127,48 @@ mod tests {
             assert!(!signers.contains(&address));
         }
         assert!(decoded > 100);
+    }
+
+    fn ed_update(key: u8, power: i64) -> abci::ValidatorUpdate {
+        use celestia_proto::celestia_core_proto::tendermint::crypto::{PublicKey, public_key::Sum};
+        abci::ValidatorUpdate {
+            pub_key: Some(PublicKey {
+                sum: Some(Sum::Ed25519(vec![key; 32])),
+            }),
+            power,
+        }
+    }
+
+    #[test]
+    fn mainnet_signers_follow_the_genesis_set_and_replayed_updates() {
+        let addr = |k: u8| update_address(&ed_update(k, 1)).unwrap();
+        // The recorded block's commit only has the devnet validator.
+        let template: ValSet = vec![(addr(1), 10, false)];
+        let genesis = vec![ed_update(1, 10), ed_update(2, 5), ed_update(3, 1)];
+        // The last two replayed blocks' updates are applied later by the
+        // generator; the earlier ones change the set signing the template.
+        let replayed = vec![
+            vec![ed_update(3, 0)],
+            vec![ed_update(2, 7)],
+            vec![ed_update(1, 0)],
+        ];
+        let set = mainnet_signers(&template, &genesis, &replayed);
+        assert_eq!(set, vec![(addr(1), 10, false), (addr(2), 5, true)]);
+        // Without replayed blocks the genesis set signs.
+        assert_eq!(
+            mainnet_signers(&template, &genesis, &[]),
+            vec![(addr(1), 10, false), (addr(2), 5, true), (addr(3), 1, true)]
+        );
+    }
+
+    #[test]
+    fn an_upgrade_switch_requirement_needs_the_go_binary_switch() {
+        let mut st = Stats::default();
+        assert!(st.require_upgrade_switch().is_ok());
+        st.upgrade_switch_required = Some(());
+        assert!(st.require_upgrade_switch().is_err());
+        st.upgrade
+            .push("h=33: Go switched binaries, app version 9 -> 10".into());
+        assert!(st.require_upgrade_switch().is_ok());
     }
 }
