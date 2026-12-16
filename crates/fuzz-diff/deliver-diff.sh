@@ -13,6 +13,11 @@
 # through $DEVNET_BIN and $DEVNET_BIN/v9 by the differential CI build.
 # Environment: DELIVER_TYPES=<substr,...> narrows the synthesized message
 # types.
+# FUZZ_MAINNET=<scale in (0,1]> replaces the recorded genesis state with a
+# seeded mainnet-shaped one (docs/mainnet-shaped-state.md; pp-diff.sh reads
+# it too). DELIVER_UPGRADE_SWITCH_REQUIRE=1 (with DELIVER_UPGRADE) fails a
+# run in which Go never switched binaries, that is, the upgrade never
+# happened.
 # FUZZ_RUST_STORE=backend runs the Rust app on a storage-backed multi-store
 # (over an in-memory backend) with the latest-value cache in verify mode,
 # instead of the in-memory store. pp-diff.sh and exec-diff.sh read it too.

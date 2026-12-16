@@ -103,6 +103,8 @@ pub struct Stats {
     pub go_accepted: u64,
     /// Disagreements (also printed).
     pub mismatches: Vec<String>,
+    /// `FUZZ_MAINNET`: what the mainnet-shaped genesis added.
+    pub mainnet: Option<String>,
 }
 
 /// The Go decision: `Some(true)` accept, `Some(false)` reject, `None` an
@@ -185,6 +187,7 @@ pub fn run(scenario: &str, addr: &str, per_height: usize, seed: u64) -> anyhow::
         m.harvest(t);
     }
     let mut app_version = 0u64;
+    let mainnet_shape = crate::mainnet::shape_from_env()?;
     for r in records.iter().filter(|r| r.dir == Direction::Request) {
         let req = Request::decode(r.bytes.as_slice())?;
         let flush = matches!(req.value, Some(request::Value::Flush(_)));
@@ -195,6 +198,30 @@ pub fn run(scenario: &str, addr: &str, per_height: usize, seed: u64) -> anyhow::
                     .as_ref()
                     .and_then(|c| c.version.as_ref())
                     .map_or(0, |v| v.app);
+                if let Some(shape) = &mainnet_shape {
+                    // Both apps start from the same mainnet-shaped state;
+                    // their InitChain results must agree before any
+                    // proposal is compared.
+                    let mut ic = ic.clone();
+                    stats.mainnet =
+                        Some(crate::mainnet::patch_init_chain(&mut ic, shape, seed)?.to_string());
+                    let ours = rust
+                        .init_chain(ic.clone())
+                        .map_err(|e| anyhow::anyhow!("{e}"))?;
+                    let req = Request {
+                        value: Some(request::Value::InitChain(ic)),
+                    };
+                    match go.call(r.conn, &req)?.value {
+                        Some(response::Value::InitChain(g))
+                            if g.app_hash == ours.app_hash && g.validators == ours.validators => {}
+                        g => anyhow::bail!(
+                            "{scenario}: mainnet-shaped InitChain differs: go={g:?} rust app_hash={} validators={}",
+                            hex::encode(&ours.app_hash),
+                            ours.validators.len()
+                        ),
+                    }
+                    continue;
+                }
                 rust.init_chain(ic.clone())
                     .map_err(|e| anyhow::anyhow!("{e}"))?;
             }
