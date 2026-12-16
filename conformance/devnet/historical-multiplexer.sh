@@ -31,7 +31,7 @@ TO=$ORACLE_APP_VERSION_NUMBER
 FROM=$((TO - 1))
 W=$(mktemp -d)
 FAIL=()
-CHAIN_ID=test
+CHAIN_ID="test"
 mkdir "$OUT"
 source "$ROOT/conformance/devnet/lib-mixed.sh"
 trap 'cleanup; echo "node logs: $W"' EXIT
@@ -74,7 +74,8 @@ release = {"captured_at": datetime.datetime.now(datetime.timezone.utc).isoformat
            "embedded_module": prev, "embedded_binary_sha256": digest(os.environ["EMBEDDED_PREV_BIN"])}
 (out / "release.json").write_text(json.dumps(release, indent=2) + "\n")
 PY
-export PATH=$(dirname "$PREV_BIN"):$BIN:$PATH
+PATH=$(dirname "$PREV_BIN"):$BIN:$PATH
+export PATH
 D=$W/network
 mkdir "$D"
 make_net "$D" "$CHAIN_ID" "go rs go" "5000000000 0 0"

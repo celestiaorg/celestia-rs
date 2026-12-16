@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared steps of the target-oracle package recorders. Source it from bash.
 #
 # A recorder calls, in order:
@@ -141,8 +142,7 @@ PY
 
 target_wait_gateway_ready() {
   # The gateway reaches the app through gRPC once both are serving.
-  local attempt
-  for attempt in $(seq 1 100); do
+  for _ in $(seq 1 100); do
     curl -fsS --max-time 2 "http://127.0.0.1:$(target_rest_port)/cosmos/base/node/v1beta1/config" >/dev/null 2>&1 \
       && return 0
     sleep 0.2

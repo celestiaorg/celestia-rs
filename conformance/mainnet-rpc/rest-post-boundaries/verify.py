@@ -621,16 +621,6 @@ def verify_target(directory: pathlib.Path) -> None:
 
 
 def main() -> None:
-    import sys
-    if sys.argv[1:2] == ["--target"] and len(sys.argv) == 3:
-        try:
-            verify_target(pathlib.Path(sys.argv[2]))
-        except (KeyError, OSError, ValueError) as error:
-            sys.exit(f"target REST POST package failed: {error}")
-        print(f"verified the target REST POST/body package {sys.argv[2]}")
-        return
-    if len(sys.argv) != 1:
-        sys.exit(__doc__)
     provenance = json.loads((HERE / "provenance.json").read_text())
     verify_provenance(provenance)
     capture = json.loads((HERE / "rest-post-boundaries.json").read_text())
@@ -638,5 +628,19 @@ def main() -> None:
     print("verified 82 v10.5.0 REST POST/body boundary cases and provenance")
 
 
+def cli() -> None:
+    import sys
+    if sys.argv[1:2] == ["--target"] and len(sys.argv) == 3:
+        try:
+            verify_target(pathlib.Path(sys.argv[2]))
+        except (KeyError, OSError, ValueError) as error:
+            sys.exit(f"target REST POST package failed: {error}")
+        print(f"verified the target REST POST/body package {sys.argv[2]}")
+    elif len(sys.argv) == 1:
+        main()
+    else:
+        sys.exit(__doc__)
+
+
 if __name__ == "__main__":
-    main()
+    cli()

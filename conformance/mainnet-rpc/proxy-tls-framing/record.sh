@@ -95,8 +95,7 @@ PY
 }
 
 wait_port() {
-  local attempt
-  for attempt in $(seq 1 240); do
+  for _ in $(seq 1 240); do
     python3 -c 'import socket,sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=0.2)' "$1" \
       2>/dev/null && return 0
     sleep 0.25
@@ -106,8 +105,7 @@ wait_port() {
 }
 
 wait_height() { # <endpoint> <tls>
-  local attempt
-  for attempt in $(seq 1 240); do
+  for _ in $(seq 1 240); do
     python3 - "$1" "$2" "$WORK/tls/localhost.crt" 2>/dev/null <<'PY' && return 0
 import json, ssl, sys, urllib.request
 context = ssl.create_default_context(cafile=sys.argv[3]) if sys.argv[2] == "true" else None
@@ -121,8 +119,7 @@ PY
 }
 
 wait_tls_failure() {
-  local attempt
-  for attempt in $(seq 1 240); do
+  for _ in $(seq 1 240); do
     grep -q 'Error serving server with TLS' "$1" 2>/dev/null && return 0
     sleep 0.25
   done

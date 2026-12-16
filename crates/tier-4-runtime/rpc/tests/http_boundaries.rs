@@ -632,6 +632,7 @@ async fn target_go_tls_and_config_boundaries_match_or_are_bounded() {
     .await;
 }
 
+#[allow(clippy::expect_used)] // The shared body of two tests.
 async fn tls_and_config_boundaries_match(fixture: &str) {
     let fixture: Value = serde_json::from_str(fixture).unwrap();
     let case = |name: &str| {

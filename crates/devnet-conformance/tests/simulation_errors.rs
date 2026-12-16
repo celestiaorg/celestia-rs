@@ -1,4 +1,5 @@
-//! Current-source v10.5.0 Simulate statuses through actual gRPC sockets.
+//! Go Simulate statuses (the retained v10.5.0 capture and the capture of the
+//! target oracle) through actual gRPC sockets.
 //! Go diagnostic source frames are the one documented message deviation.
 
 #![allow(clippy::too_many_lines)]
@@ -15,16 +16,65 @@ struct Metadata {
     artifacts_sha256: BTreeMap<String, String>,
 }
 
+fn repository() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The capture of the target oracle (`policy.json` `oracle`), with its own
+/// copies of the capture sources under `sources/`.
+fn target_root() -> anyhow::Result<std::path::PathBuf> {
+    let oracle = devnet_conformance::target_oracle()?;
+    let release = oracle["celestia_app"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("target release missing"))?;
+    Ok(repository().join(format!("conformance/mainnet-rpc/{release}/simulation")))
+}
+
 #[test]
 fn current_release_fixture_identity() -> anyhow::Result<()> {
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let repository = repository();
     let root = repository.join("conformance/mainnet-rpc/simulation");
-    let metadata: Metadata = serde_json::from_slice(&std::fs::read(root.join("metadata.json"))?)?;
     // The recorder now targets the current oracle; the v10.5.0 capture-time
     // copies of edited sources are retained under `v10.5.0/sources/`.
     let historical = repository.join("conformance/mainnet-rpc/v10.5.0/sources");
+    fixture_identity(
+        &root,
+        &historical,
+        "6013e758d5dceb75827ad191c8d739d7c43cfa04",
+        "go1.26.9",
+    )
+}
+
+#[test]
+fn target_release_fixture_identity() -> anyhow::Result<()> {
+    let oracle = devnet_conformance::target_oracle()?;
+    let root = target_root()?;
+    fixture_identity(
+        &root,
+        &root.join("sources"),
+        oracle["celestia_app_commit"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("target commit missing"))?,
+        oracle["go_toolchain"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("target toolchain missing"))?,
+    )?;
+    let state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("go-state.json"))?)?;
+    assert_eq!(state["version"], oracle["api_identity"]);
+    Ok(())
+}
+
+fn fixture_identity(
+    root: &Path,
+    retained_sources: &Path,
+    commit: &str,
+    toolchain: &str,
+) -> anyhow::Result<()> {
+    let repository = repository();
+    let metadata: Metadata = serde_json::from_slice(&std::fs::read(root.join("metadata.json"))?)?;
     for (name, expected) in &metadata.source_sha256 {
-        let retained = historical.join(name);
+        let retained = retained_sources.join(name);
         let path = if retained.is_file() {
             retained
         } else {
@@ -45,12 +95,12 @@ fn current_release_fixture_identity() -> anyhow::Result<()> {
     }
     let build: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("oracle-build.json"))?)?;
-    assert_eq!(
-        build["source_commit"],
-        "6013e758d5dceb75827ad191c8d739d7c43cfa04"
-    );
+    assert_eq!(build["source_commit"], commit);
     assert_eq!(build["build_tags"], serde_json::json!(["ledger"]));
-    assert_eq!(build["compiler"], "go version go1.26.9 linux/amd64");
+    assert_eq!(
+        build["compiler"],
+        format!("go version {toolchain} linux/amd64")
+    );
     Ok(())
 }
 
@@ -78,8 +128,15 @@ fn height(values: Option<&BTreeMap<String, Vec<String>>>) -> Option<&str> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn current_release_simulation_errors() -> anyhow::Result<()> {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/mainnet-rpc/simulation");
+    simulation_errors(&repository().join("conformance/mainnet-rpc/simulation")).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn target_release_simulation_errors() -> anyhow::Result<()> {
+    simulation_errors(&target_root()?).await
+}
+
+async fn simulation_errors(root: &Path) -> anyhow::Result<()> {
     let cases: Vec<Case> = serde_json::from_slice(&std::fs::read(root.join("go-errors.json"))?)?;
     let state: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("go-state.json"))?)?;
@@ -91,7 +148,8 @@ async fn current_release_simulation_errors() -> anyhow::Result<()> {
     let mut app = app::App::new();
     app.set_pruning(app::PruningOptions::nothing());
     // Reuse the public inputs only; the expected errors above were freshly
-    // recorded from v10.5.0. Historical answers are not relabelled current.
+    // recorded from the Go oracle of `root`. Historical answers are not
+    // relabelled current.
     let replay = devnet_conformance::replay::replay_into("empty", &mut app, 0, None)?;
     assert!(replay.errors.is_empty(), "{:?}", replay.errors);
     let info = app.info();

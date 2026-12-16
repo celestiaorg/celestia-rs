@@ -72,8 +72,7 @@ PY
   gzip -n -c "$home/config/app.toml" >"$OUT/app.toml.gz"
   "$ORACLE_BIN" start --force-no-bbr --home "$home" >>"$TARGET_WORK/$name.log" 2>&1 &
   PIDS+=($!)
-  local attempt
-  for attempt in $(seq 1 120); do
+  for _ in $(seq 1 120); do
     if curl -fsS --max-time 2 "http://127.0.0.1:$2/status" 2>/dev/null \
       | python3 -c 'import json,sys; sys.exit(int(json.load(sys.stdin)["result"]["sync_info"]["latest_block_height"]) < 2)' 2>/dev/null; then
       return 0
