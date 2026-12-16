@@ -1506,6 +1506,22 @@ impl ConsensusState {
                     is_commit: true,
                     block_parts: self.proposal_parts_bits(),
                 });
+            } else if self
+                .rs
+                .proposal_block_parts
+                .as_ref()
+                .is_some_and(|p| !p.is_complete())
+                && self.propagator.get_proposal(height, commit_round).is_none()
+            {
+                // Departs from Go (#1024): the part set is the committed one
+                // but incomplete, and the propagator does not hold it. This
+                // is the state after a restart replays a proposal and some of
+                // its parts from the WAL: the propagator's cache was lost, so
+                // nothing requests the missing parts and, without block
+                // sync, the node never leaves the commit step. Go
+                // (v0.42.3) adds the commitment only for an unknown part set.
+                let psh = block_id.part_set_header.clone();
+                self.propagator.add_commitment(height, commit_round, &psh);
             }
         }
         // Done enterCommit.
