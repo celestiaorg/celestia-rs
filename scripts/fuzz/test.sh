@@ -147,6 +147,9 @@ FAKE
 cat >"$t/gsutil" <<'FAKE'
 #!/usr/bin/env bash
 echo "gsutil $*" >>"$FAKE_LOG"
+# `cp` of a consensus result archive: only VM 0 has one.
+if [[ $2 == cp && $3 == */consensus-fuzz/*cfuzz0-* && -n ${FAKE_GCS_TGZ:-} ]]; then cp "$FAKE_GCS_TGZ" "$4"; fi
+[[ $2 != cp || $3 == */consensus-fuzz/*cfuzz0-* ]]
 FAKE
 cat >"$t/gcloud" <<'FAKE'
 #!/usr/bin/env bash
@@ -195,6 +198,146 @@ check "delete: the VM" grep -q "^vmexec delete $vm$" "$FAKE_LOG"
 check "delete: the transfer files" grep -q "^gsutil -q rm -r gs://fibreda-celestia-rs-genesis/vmexec/$vm/$" "$FAKE_LOG"
 check "delete: prints the VM time" grep -q "^VM time: 2.00 h (about 3.10 USD at 1.55 USD/h)$" <<<"$out"
 check "delete: confirms" grep -q "^deleted $vm " <<<"$out"
+
+
+# --- consensus volume helpers (F1.7) ------------------------------------------
+nightly=$here/../../crates/fuzz-diff/nightly.sh
+ops=$(fuzz_consensus_ops "$nightly")
+eq "consensus ops come from the nightly job" 19 "$(tr , '\n' <<<"$ops" | grep -c '^c_[a-z0-9_]*$')"
+check "consensus ops include c_vblock" grep -qw c_vblock <<<"${ops//,/ }"
+eq "core of app 11" v0.42.8 "$(fuzz_core_for_app 11)"
+eq "core of app 10" v0.42.8 "$(fuzz_core_for_app 10)"
+eq "core of app 9" v0.40.9 "$(fuzz_core_for_app 9)"
+refute "no core for app 8" fuzz_core_for_app 8
+check  "cfuzz name ok"          fuzz_valid_cfuzz_name rootulp-01k7rnxx-cfuzz-20261216
+refute "cfuzz name: fuzz"       fuzz_valid_cfuzz_name rootulp-01k7rnxx-fuzz-20261216
+refute "cfuzz name: indexed"    fuzz_valid_cfuzz_name rootulp-01k7rnxx-cfuzz3-20261216
+refute "cfuzz name: injection"  fuzz_valid_cfuzz_name 'rootulp-01k7;id-cfuzz-20261216'
+refute "cfuzz name: too long"   fuzz_valid_cfuzz_name "rootulp-$(printf 'a%.0s' {1..39})-cfuzz-20261216"
+eq "vm name of index 3" rootulp-01k7rnxx-cfuzz3-20261216 "$(fuzz_cfuzz_vm_name rootulp-01k7rnxx-cfuzz-20261216 3)"
+# Shards: every op gets S shards whose inputs add up to at least N, seeds
+# are distinct, and the VMs split them without overlap.
+all=$(fuzz_consensus_shards c_a,c_b 3 10 500 2 all)
+eq "shard lines" 6 "$(wc -l <<<"$all")"
+eq "first shard" "c_a 0 500 4" "$(head -n 1 <<<"$all")"
+eq "inputs of c_a" 12 "$(awk '$1 == "c_a" { n += $4 } END { print n }' <<<"$all")"
+eq "distinct seeds" 6 "$(awk '{ print $3 }' <<<"$all" | sort -u | wc -l)"
+vm0=$(fuzz_consensus_shards c_a,c_b 3 10 500 2 0)
+vm1=$(fuzz_consensus_shards c_a,c_b 3 10 500 2 1)
+eq "vm 0 shards" 3 "$(wc -l <<<"$vm0")"
+eq "vms cover every shard once" "$(sort <<<"$all")" "$(sort <<<"$vm0"$'\n'"$vm1")"
+eq "exact division" "c_a 0 1 50000000" "$(fuzz_consensus_shards c_a 2 100000000 1 1 all | head -n 1)"
+eq "cost of c_vote" 90 "$(fuzz_consensus_cost c_vote)"
+eq "an unknown op costs the most" 791 "$(fuzz_consensus_cost c_new)"
+check "every nightly op has a measured cost" bash -c ". '$here/lib.sh'; for o in ${ops//,/ }; do case \$o in c_groth16) ;; *) [ \$(fuzz_consensus_cost \$o) -lt 791 ] || exit 1 ;; esac; done"
+# Two 5e7-input shards of 90 us on one job: 9,000 s.
+eq "plan hours, one job" 2.50 "$(fuzz_consensus_hours c_vote 2 100000000 1 1 100)"
+# Work 2 x 9,000 + 2 x 79,100 s at half speed on two jobs: 176,200 / 2 + 79,100 / 2 s.
+eq "plan hours, list bound" 35.46 "$(fuzz_consensus_hours c_vote,c_groth16 2 100000000 1 2 50)"
+eq "plan hours, two VMs" 1.25 "$(fuzz_consensus_hours c_vote 2 100000000 2 1 100)"
+
+# --- consensus-cloud.sh with fake tools ---------------------------------------
+ccloud() { "$here/consensus-cloud.sh" "$@"; }
+cvm=rootulp-01k7rnxx-cfuzz-20261216
+sha=$(git -C "$here/../.." rev-parse HEAD)
+check "plan prints the hours" grep -q "hours" <<<"$(ccloud plan)"
+refute "plan refuses more than 12 hours" ccloud plan --hours 13
+refute "plan refuses a run that cannot finish" ccloud plan --vms 1 --jobs 4
+check "the default plan fits" ccloud plan
+refute "plan refuses 0 shards" ccloud plan --shards-per-op 0
+refute "plan refuses text inputs" ccloud plan --inputs 1e8
+refute "plan refuses an unknown argument" ccloud plan --frobnicate
+: >"$FAKE_LOG"
+refute "start needs --commit" ccloud start "$cvm"
+refute "start refuses a short commit" ccloud start "$cvm" --commit abc123
+refute "start refuses a bad name" ccloud start "$vm" --commit "$sha"
+refute "start refuses an unknown commit" ccloud start "$cvm" --commit "$(printf 'f%.0s' {1..40})"
+refute "start refuses app version 8" ccloud start "$cvm" --commit "$sha" --app-version 8
+refute "collect needs --commit" ccloud collect "$cvm"
+refute "status refuses a bad name" ccloud status 'x;y'
+eq "a refused consensus call reaches no tool" "" "$(cat "$FAKE_LOG")"
+
+check "start two VMs" ccloud start "$cvm" --commit "$sha" --vms 2 --jobs 12
+for i in 0 1; do
+  n=rootulp-01k7rnxx-cfuzz$i-20261216
+  check "start: create $n" grep -q "^vmexec create $n --purpose fuzz --machine-type n2-standard-32 --boot-gb 100 --hours 12 --gcs$" "$FAKE_LOG"
+  check "start: ship $n" grep -q "^vmexec ship $n --repo " "$FAKE_LOG"
+  check "start: build fuzz-diff on $n" grep -q "^vmexec build $n -- build --release --locked -p fuzz-diff$" "$FAKE_LOG"
+  check "start: job on $n" grep -q "^vmexec job $n start cfuzz .*consensus-vm-run.sh --run $cvm --vm $n --commit $sha --app-version 11 --inputs 100000000 --shards-per-op 16 --vms 2 --vm-index $i --jobs 12 --seed 1000000 --deadline [0-9]*$" "$FAKE_LOG"
+done
+refute "start: a good start deletes nothing" grep -q "delete" "$FAKE_LOG"
+: >"$FAKE_LOG"
+FAKE_FAIL=build refute "start fails if a build fails" ccloud start "$cvm" --commit "$sha" --vms 2 --jobs 12
+check "start: a failed start deletes VM 0" grep -q "^vmexec delete rootulp-01k7rnxx-cfuzz0-20261216$" "$FAKE_LOG"
+check "start: a failed start deletes VM 1" grep -q "^vmexec delete rootulp-01k7rnxx-cfuzz1-20261216$" "$FAKE_LOG"
+: >"$FAKE_LOG"
+FAKE_EXISTS=rootulp-01k7rnxx-cfuzz1-20261216 refute "start refuses a name in use" ccloud start "$cvm" --commit "$sha" --vms 2 --jobs 12
+refute "start: a VM that was there before is not touched" grep -q "^vmexec" "$FAKE_LOG"
+
+: >"$FAKE_LOG"
+check "status" ccloud status "$cvm" --vms 2
+check "status: each VM" grep -q "^vmexec job rootulp-01k7rnxx-cfuzz1-20261216 status cfuzz$" "$FAKE_LOG"
+: >"$FAKE_LOG"
+check "delete" ccloud delete "$cvm" --vms 2
+check "delete: VM 1" grep -q "^vmexec delete rootulp-01k7rnxx-cfuzz1-20261216$" "$FAKE_LOG"
+check "delete: transfer files" grep -q "^gsutil -q rm -r gs://fibreda-celestia-rs-genesis/vmexec/rootulp-01k7rnxx-cfuzz0-20261216/$" "$FAKE_LOG"
+
+# collect: the fake gsutil serves one VM's result archive.
+mkdir -p "$t/c/run/shards/c_vote-0"
+printf '{"op":"c_vote","shard":0,"seed":1000000,"iters":5,"app_version":11}' >"$t/c/run/shards/c_vote-0/meta.json"
+printf 'done: 5 inputs in 1s; per op (inputs, Go accepts): {"c_vote": (5, 2)}\n' >"$t/c/run/shards/c_vote-0/err"
+echo 0 >"$t/c/run/shards/c_vote-0/exit"
+printf '\0\0\0\0' >"$t/c/oracle"
+printf 'o: go1.26.10\n\tdep\tgithub.com/cometbft/cometbft\tv1.0.1\n\t=>\tgithub.com/celestiaorg/celestia-core\tv0.42.8\n' >"$t/c/build-info.txt"
+python3 "$here/../quality/consensus_receipt.py" vm --vm rootulp-01k7rnxx-cfuzz0-20261216 --run-dir "$t/c/run" \
+  --oracle "$t/c/oracle" --build-info "$t/c/build-info.txt" --commit "$sha" --clean --app-version 11 \
+  --out "$t/c/run/receipt.json"
+tar czf "$t/c/vm0.tgz" -C "$t/c/run" receipt.json shards
+export FAKE_GCS_TGZ=$t/c/vm0.tgz
+: >"$FAKE_LOG"
+out=$(ccloud collect "$cvm" --commit "$sha" --inputs 5 --out "$t/c/out" 2>&1) || true
+check "collect: downloads the VM's archive" grep -q "^gsutil -q cp gs://fibreda-celestia-rs-genesis/consensus-fuzz/$cvm/rootulp-01k7rnxx-cfuzz0-20261216.tgz " "$FAKE_LOG"
+check "collect: aggregate receipt" test -f "$t/c/out/aggregate.json"
+eq "collect: c_vote inputs" 5 "$(jq -r .ops.c_vote.inputs "$t/c/out/aggregate.json")"
+eq "collect: not qualified with 18 ops missing" false "$(jq -r .qualified "$t/c/out/aggregate.json")"
+check "collect: prints the table" grep -q '^| `c_vote` | 5 | 5 | 2 | 0 | 0 | 1 | yes |$' <<<"$out"
+
+# --- consensus-vm-run.sh with a fake fuzz-diff --------------------------------
+# The fake reports exactly the inputs it was asked for; c_vblock mismatches.
+cat >"$t/fuzz-diff" <<'FAKE'
+#!/usr/bin/env bash
+while (($#)); do case $1 in --ops) op=$2 ;; --iters) n=$2 ;; --max-secs) echo "$2" >>"$FAKE_SECS" ;; esac; shift; done
+[[ -n ${FUZZ_ORACLE_V11:-} ]] || { echo "no oracle" >&2; exit 3; }
+echo "done: $n inputs in 1s; per op (inputs, Go accepts): {\"$op\": ($n, 1)}" >&2
+if [[ $op == c_vblock ]]; then echo "       2  c_vblock: go ok rust err:#" >&2; exit 1; fi
+FAKE
+chmod +x "$t/fuzz-diff"
+printf '\0\0\0\0' >"$t/oracle-v11"
+chmod +x "$t/oracle-v11"
+vmrun() {
+  CFUZZ_REPO=$here/../.. CFUZZ_OUT=$1 CFUZZ_FUZZ_DIFF=$t/fuzz-diff CFUZZ_ORACLE=$t/oracle-v11 \
+    CFUZZ_BUILD_INFO=$t/c/build-info.txt CFUZZ_NO_UPLOAD=1 FAKE_SECS=$t/secs \
+    "$here/consensus-vm-run.sh" --run "$cvm" --vm rootulp-01k7rnxx-cfuzz1-20261216 --commit "$sha" \
+    --app-version 11 --inputs 10 --shards-per-op 2 --vms 2 --vm-index 1 --jobs 4 --seed 7 --deadline "$2"
+}
+check "vm run" vmrun "$t/vr" $(($(date +%s) + 3600))
+r=$t/vr/receipt.json
+eq "vm run: shards of VM 1" 19 "$(jq '.shards | length' "$r")"
+eq "vm run: each shard did its inputs" 5 "$(jq '[.shards[] | .inputs] | unique | .[0]' "$r")"
+eq "vm run: c_vblock mismatched" mismatch "$(jq -r '.shards[] | select(.op == "c_vblock") | .status' "$r")"
+eq "vm run: the others are ok" 18 "$(jq '[.shards[] | select(.status == "ok")] | length' "$r")"
+eq "vm run: odd seeds on VM 1" 0 "$(jq '[.shards[] | select(.seed % 2 == 1)] | length' "$r")"
+eq "vm run: oracle core" v0.42.8 "$(jq -r .oracle.celestia_core "$r")"
+check "vm run: fuzz-diff stops before the deadline" awk '$1 > 3400 && $1 < 3541 { ok = 1 } END { exit !ok }' "$t/secs"
+eq "vm run: the longest shard first" c_groth16 "$(head -n 1 "$t/vr/shards.txt" | cut -d' ' -f1)"
+eq "vm run: the shortest shard last" c_params "$(tail -n 1 "$t/vr/shards.txt" | cut -d' ' -f1)"
+check "vm run: result archive" tar tzf "$t/vr/result.tgz" receipt.json
+check "vm run: finished" grep -q "^done .*mismatch=1 ok=18" "$t/vr/finished"
+check "vm run after the deadline" vmrun "$t/vr2" "$(date +%s)"
+eq "vm run after the deadline: all skipped" 19 "$(jq '[.shards[] | select(.status == "skipped")] | length' "$t/vr2/receipt.json")"
+refute "vm run refuses another commit" env CFUZZ_REPO="$here/../.." CFUZZ_OUT="$t/vr3" "$here/consensus-vm-run.sh" --run "$cvm" --vm x \
+  --commit "$(printf 'f%.0s' {1..40})" --app-version 11 --inputs 1 --shards-per-op 1 --vms 1 --vm-index 0 --jobs 1 --seed 1 --deadline 1
+check "vm run: a refused run says why" grep -q "not f" "$t/vr3/finished"
 
 if ((fails)); then echo "$fails failed"; exit 1; fi
 echo "all passed"
