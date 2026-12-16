@@ -485,6 +485,18 @@ pub fn legacy_submit_proposal(
     })
 }
 
+/// `ErrInvalidProposalType` wrapped with the content's `ProposalType()`.
+/// Only `CommunityPoolSpendProposal` decodes as a `v1beta1.Content` without
+/// being a valid proposal type; its `ProposalType()` is
+/// `"CommunityPoolSpend"` (cosmos-sdk v0.52.12 x/distribution).
+fn invalid_content_type(content: &Any) -> sdk::SdkError {
+    let name = match content.type_url.as_str() {
+        "/cosmos.distribution.v1beta1.CommunityPoolSpendProposal" => "CommunityPoolSpend",
+        other => other,
+    };
+    errors::invalid_proposal_type().wrap(name)
+}
+
 /// Title and description of a legacy content after `IsValidProposalType`
 /// and the content's own `ValidateBasic` (cosmos-sdk v0.52.12
 /// `legacyMsgServer.SubmitProposal`).
@@ -503,7 +515,7 @@ fn legacy_content_title_description(
         "/ibc.core.client.v1.UpgradeProposal",
     ];
     if !registered.contains(&content.type_url.as_str()) {
-        return Err(errors::invalid_proposal_type().wrap(&content.type_url));
+        return Err(invalid_content_type(content));
     }
     // Every registered content type has `title = 1` and `description = 2`.
     let tp = v1beta1::TextProposal::decode(content.value.as_slice())
@@ -754,6 +766,23 @@ mod tests {
         assert_eq!(check(sup("t", "v12", 0)), Err(("sdk", 18)));
         assert_eq!(check(sup("", "v12", 1)), Err(("gov", 5)));
         assert!(check(sup("t", "v12", 1)).is_ok());
+    }
+
+    /// An unregistered content wraps `ErrInvalidProposalType` with the
+    /// content's `ProposalType()`, not its type URL (cosmos-sdk v0.52.12
+    /// `legacyMsgServer.SubmitProposal`).
+    #[test]
+    fn invalid_content_type_is_named_by_proposal_type() {
+        use celestia_proto::Any;
+        use celestia_proto::cosmos::distribution::v1beta1::CommunityPoolSpendProposal;
+        use prost::{Message, Name};
+        let any = Any {
+            type_url: CommunityPoolSpendProposal::type_url(),
+            value: CommunityPoolSpendProposal::default().encode_to_vec(),
+        };
+        let e = super::invalid_content_type(&any);
+        assert_eq!((e.codespace, e.code), ("gov", 6));
+        assert_eq!(e.log, "CommunityPoolSpend: invalid proposal type");
     }
 
     /// Go compares `Duration.Seconds()`, which rounds whole seconds and

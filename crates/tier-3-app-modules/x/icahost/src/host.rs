@@ -498,6 +498,10 @@ pub fn deserialize_cosmos_tx(
     txdecode::scoped_v9(v9, || deserialize_cosmos_tx_inner(data, encoding, reg, v9))
 }
 
+/// `%T` of `new(sdk.Msg)`: `sdk.Msg` aliases gogoproto's `proto.Message`,
+/// itself an alias of an anonymous interface type.
+const GO_MSG_INTERFACE: &str = "*interface { ProtoMessage(); Reset(); String() string }";
+
 fn deserialize_cosmos_tx_inner(
     data: &[u8],
     encoding: &str,
@@ -524,7 +528,7 @@ fn deserialize_cosmos_tx_inner(
                 }
                 if !is_msg(&m.type_url) {
                     return Err(wrap(format!(
-                        "no concrete type registered for type URL {} against interface *types.Msg",
+                        "no concrete type registered for type URL {} against interface {GO_MSG_INTERFACE}",
                         m.type_url
                     )));
                 }
@@ -563,7 +567,7 @@ fn deserialize_cosmos_tx_inner(
         // `UnpackAny` into `sdk.Msg`: the type must be registered.
         if !is_msg(&m.type_url) {
             return Err(x_ibc::errors::unregistered(format!(
-                "no concrete type registered for type URL {} against interface *types.Msg",
+                "no concrete type registered for type URL {} against interface {GO_MSG_INTERFACE}",
                 m.type_url
             )));
         }
@@ -1234,6 +1238,33 @@ mod tests {
             Some(Err(_)) | None
         ));
         assert_eq!(msg_v1_signers(false, &m).unwrap(), vec![vec![7u8; 20]]);
+    }
+
+    /// ibc-go's `CosmosTx.UnpackInterfaces` passes `new(sdk.Msg)`, and
+    /// `sdk.Msg` is an alias of gogoproto's anonymous `proto.Message`
+    /// interface, so `%T` prints the interface literal (seen in the
+    /// `ibccallbackerror-error` event of a v10.6.0 run).
+    #[test]
+    fn non_msg_type_url_names_the_go_interface_literal() {
+        let any = Any {
+            type_url: "/cosmos.auth.v1beta1.BaseAccount".into(),
+            value: Vec::new(),
+        };
+        let data = CosmosTx {
+            messages: vec![any],
+        }
+        .encode_to_vec();
+        let reg = Registry {
+            is_registered: |_| true,
+            is_msg: |_| false,
+        };
+        let err = deserialize_cosmos_tx(&data, ENCODING_PROTOBUF, reg, false).unwrap_err();
+        assert_eq!(
+            err.log,
+            "cannot unmarshal CosmosTx with protobuf: no concrete type registered for type URL \
+             /cosmos.auth.v1beta1.BaseAccount against interface \
+             *interface { ProtoMessage(); Reset(); String() string }"
+        );
     }
 
     #[test]

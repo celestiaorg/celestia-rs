@@ -29,26 +29,43 @@ capture instead of being normalized away.
 
 The evidence node used a three-client/five-subscription limit, 100-entry
 subscription and socket queues, `experimental_close_on_slow_client = true`,
-and CORS origin `https://allowed.example`. Reproduce both CORS modes, the
-fresh release/mainnet receipts, generated configs, and the manifest with:
+and CORS origin `https://allowed.example`.
+
+## New captures on the target oracle
+
+`record.sh` captures both CORS modes from the target oracle of
+`conformance/mainnet-rpc/oracle.py` into a new package. It does not rewrite
+`testdata/`. The recorder, `main.go`, `verify.py` and this README moved to the
+target after the v10.5.0 capture; the manifest binds their capture-time bytes,
+which are kept under `conformance/mainnet-rpc/v10.5.0/sources/`.
 
 ```sh
-APPD=/path/to/the/exact/oracle ./record.sh
+ORACLE_BIN=$DEVNET_BIN/celestia-appd MAINNET_OBSERVATION=<fresh observation> \
+  OUT=<new empty dir> ./record.sh
+python3 verify.py --target <dir>
 ```
+
+`verify.py --target` checks the target identity, the observation window and
+every hash (`oracle.py check-package`), then the same lifecycle invariants as
+the retained capture. `conformance/mainnet-rpc/v11.0.0/websocket-lifecycle/` is
+a Go-only capture made this way. It does not name a Rust candidate, and the #190
+closure review still uses the v10.5.0 capture.
 
 For an already-running equivalent node, the full recorder invocation is:
 
 ```sh
 go run . \
+  -app <celestia-app release> -app-commit <commit> -core <celestia-core release> \
+  -sdk <Cosmos SDK release> -go <Go toolchain> \
   -rpc http://127.0.0.1:28657 \
   -pprof http://127.0.0.1:8060 \
   -clients 3 \
   -large-frame-bytes 16777216 \
   -appd /path/to/celestia-appd \
   -home /path/to/oracle-home \
-  -chain-id ws190-105-1 \
+  -chain-id ws190-1 \
   -node tcp://127.0.0.1:28657 \
-  -out testdata/go-v10.5.0.json
+  -out <dir>/go.json
 ```
 
 The capture preserves full event payloads and their observed frame order.

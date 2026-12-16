@@ -457,6 +457,9 @@ fn main() -> anyhow::Result<()> {
         let per_height = argv.get(4).map_or(Ok(20), |s| s.parse())?;
         let seed = argv.get(5).map_or(Ok(1), |s| s.parse())?;
         let st = fuzz_diff::pp::run(scenario, addr, per_height, seed)?;
+        if let Some(m) = &st.mainnet {
+            eprintln!("MAINNET {m}");
+        }
         for m in &st.mismatches {
             println!("MISMATCH {m}");
         }
@@ -526,11 +529,17 @@ fn main() -> anyhow::Result<()> {
         let per_block = argv.get(5).map_or(Ok(8), |s| s.parse())?;
         let seed = argv.get(6).map_or(Ok(1), |s| s.parse())?;
         let st = fuzz_diff::deliver::run(scenario, addr, blocks, per_block, seed)?;
+        if let Some(m) = &st.mainnet {
+            println!("MAINNET {m}");
+        }
         for m in &st.mismatches {
             println!("MISMATCH {m}");
         }
         for m in &st.log_mismatches {
             println!("LOG {m}");
+        }
+        for line in &st.ibc_proof_report {
+            println!("{line}");
         }
         for (t, (n, ok, rej)) in &st.per_type {
             println!("TYPE {t} delivered={n} go_ok={ok} check_rejected={rej}");
@@ -579,6 +588,9 @@ fn main() -> anyhow::Result<()> {
         }
         for (t, n) in &st.gov_failed {
             println!("GOV_FAILED {t} {n}");
+        }
+        for (outcome, n) in &st.gov_handler_outcomes {
+            println!("GOV_HANDLER_OUTCOME {n} {outcome}");
         }
         for l in &st.script {
             println!("SCRIPT {l}");
@@ -722,6 +734,7 @@ fn main() -> anyhow::Result<()> {
         st.require_hl_coverage()?;
         st.require_gov_coverage()?;
         st.require_type_coverage()?;
+        st.require_upgrade_switch()?;
         st.require_direct_aux_coverage()?;
         st.require_malformed_multisig_coverage()?;
         st.require_zero_threshold_multisig_coverage()?;

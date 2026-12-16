@@ -138,20 +138,29 @@ impl Http {
     }
 }
 
-fn fixture() -> Value {
-    serde_json::from_str(include_str!(
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn p2p_empty_query_matches_current_go_over_reusable_http_and_websocket() {
+    empty_query_matches(include_str!(
         "../../../../conformance/mainnet-rpc/v10.5.0/empty-query.json"
     ))
-    .unwrap()
+    .await;
 }
 
+/// The same requests, captured on the target oracle (`policy.json` `oracle`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn p2p_empty_query_matches_target_go_over_reusable_http_and_websocket() {
+    empty_query_matches(include_str!(
+        "../../../../conformance/mainnet-rpc/v11.0.0/empty-query.json"
+    ))
+    .await;
+}
+
 #[allow(clippy::if_not_else)] // Keep the blocking HTTP arm outside the async WS arm.
-async fn p2p_empty_query_matches_current_go_over_reusable_http_and_websocket() {
+async fn empty_query_matches(fixture: &str) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(rpc::server::serve(listener, environment()));
-    let fixture = fixture();
+    let fixture: Value = serde_json::from_str(fixture).unwrap();
     for case in fixture["cases"].as_array().unwrap() {
         let case = case.clone();
         if case["transport"] != "websocket" {

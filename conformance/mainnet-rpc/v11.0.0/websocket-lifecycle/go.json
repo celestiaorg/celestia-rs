@@ -1,0 +1,1678 @@
+{
+  "captured_at_start": "2026-12-16T07:53:31.86176943Z",
+  "captured_at_end": "2026-12-16T07:55:13.567066595Z",
+  "baseline": {
+    "celestia_app": "v11.0.0",
+    "celestia_app_commit": "58be8ae90d00518800df5506b3a1e988f009c1c6",
+    "celestia_core": "v0.42.8",
+    "cosmos_sdk": "v0.52.12",
+    "go_builder": "go1.26.10",
+    "rpc": "http://127.0.0.1:38657"
+  },
+  "upgrade": [
+    {
+      "origin": "",
+      "status": 101,
+      "headers": {
+        "Connection": [
+          "Upgrade"
+        ],
+        "Upgrade": [
+          "websocket"
+        ]
+      },
+      "active_block_seen": true
+    },
+    {
+      "origin": "https://allowed.example",
+      "status": 101,
+      "headers": {
+        "Connection": [
+          "Upgrade"
+        ],
+        "Upgrade": [
+          "websocket"
+        ]
+      },
+      "active_block_seen": true
+    },
+    {
+      "origin": "https://denied.example",
+      "status": 101,
+      "headers": {
+        "Connection": [
+          "Upgrade"
+        ],
+        "Upgrade": [
+          "websocket"
+        ]
+      },
+      "active_block_seen": true
+    }
+  ],
+  "sequence": [
+    {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {}
+    },
+    {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "error": {
+        "code": -32603,
+        "message": "Internal error",
+        "data": "already subscribed"
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "error": {
+        "code": -32603,
+        "message": "Internal error",
+        "data": "failed to parse query: offset 10: EOF"
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "error": {
+        "code": -32603,
+        "message": "Internal error",
+        "data": "maximum query length exceeded"
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "error": {
+        "code": -32603,
+        "message": "Internal error",
+        "data": "subscription not found"
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "id": 6,
+      "result": {}
+    },
+    {
+      "jsonrpc": "2.0",
+      "id": 7,
+      "error": {
+        "code": -32603,
+        "message": "Internal error",
+        "data": "subscription not found"
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "id": 8,
+      "error": {
+        "code": -32603,
+        "message": "Internal error",
+        "data": "subscription not found"
+      }
+    }
+  ],
+  "quota": {
+    "clients_opened": 2,
+    "limit_error": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "error": {
+        "code": -32603,
+        "message": "Internal error",
+        "data": "max_subscription_clients 3 reached"
+      }
+    },
+    "reclaimed_after_disconnect": true,
+    "goroutines_before": 83,
+    "goroutines_at_limit": 89,
+    "goroutines_after_cleanup": 83,
+    "heap_bytes_before": 147952824,
+    "heap_bytes_at_limit": 148699824,
+    "heap_bytes_after_cleanup": 147142424,
+    "subscriptions_per_client": [
+      {
+        "jsonrpc": "2.0",
+        "id": 100,
+        "result": {}
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 101,
+        "result": {}
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 102,
+        "result": {}
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 103,
+        "result": {}
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 104,
+        "result": {}
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 105,
+        "error": {
+          "code": -32603,
+          "message": "Internal error",
+          "data": "max_subscriptions_per_client 5 reached"
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 106,
+        "result": {}
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 107,
+        "result": {}
+      }
+    ]
+  },
+  "events": {
+    "reconnect_before_height": 5,
+    "reconnect_after_height": 7,
+    "first_resubscribed_height": 8,
+    "missed_heights": 2,
+    "tx_command": {
+      "height": "0",
+      "txhash": "0949C8AD720BFCC57C3FD857EF975035840880C4E81958A4363A0C521F355F97",
+      "codespace": "",
+      "code": 0,
+      "data": "",
+      "raw_log": "",
+      "logs": [],
+      "info": "",
+      "gas_wanted": "0",
+      "gas_used": "0",
+      "tx": null,
+      "timestamp": "",
+      "events": [],
+      "signers": []
+    },
+    "tx_block_frames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 22,
+        "result": {
+          "query": "tm.event = 'NewBlock'",
+          "data": {
+            "type": "tendermint/event/NewBlock",
+            "value": {
+              "block": {
+                "header": {
+                  "version": {
+                    "block": "11",
+                    "app": "11"
+                  },
+                  "chain_id": "ws190-1",
+                  "height": "9",
+                  "time": "2026-12-16T07:53:51.79745167Z",
+                  "last_block_id": {
+                    "hash": "CFDB0C062B8AC8E32C0768962F214A5132363934CDB9577232CC33F4EDA06C8C",
+                    "parts": {
+                      "total": 1,
+                      "hash": "EE0166521ED1E272F677F1294DD560CE15B7C633E9FB18E88DD003FE7C40D4FB"
+                    }
+                  },
+                  "last_commit_hash": "7F808C29985ABF5854A680A162A4F1C8532BA0D7F179817C48F18C81AB9CDD1F",
+                  "data_hash": "3D96B7D238E7E0456F6AF8E7CDF0A67BD6CF9C2089ECB559C659DCAA1F880353",
+                  "validators_hash": "BA83191330F2228B423D6980F154A96BB140948CD23A584BC45063D703716399",
+                  "next_validators_hash": "BA83191330F2228B423D6980F154A96BB140948CD23A584BC45063D703716399",
+                  "consensus_hash": "3010BCE4084E97D799470DF8DE72F6983DD8AF1B7EB5050D29B7C541165DD1D6",
+                  "app_hash": "99C70E4E59CF091D57D3241704BC595397D87FC9294B298921FDBF04DFD6737B",
+                  "last_results_hash": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
+                  "evidence_hash": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
+                  "proposer_address": "991BC704C48DC3AF9265D59004DA1BE31D1E4100"
+                },
+                "data": {
+                  "txs": [],
+                  "square_size": "1"
+                },
+                "evidence": {
+                  "evidence": []
+                },
+                "last_commit": {
+                  "height": "8",
+                  "round": 0,
+                  "block_id": {
+                    "hash": "CFDB0C062B8AC8E32C0768962F214A5132363934CDB9577232CC33F4EDA06C8C",
+                    "parts": {
+                      "total": 1,
+                      "hash": "EE0166521ED1E272F677F1294DD560CE15B7C633E9FB18E88DD003FE7C40D4FB"
+                    }
+                  },
+                  "signatures": [
+                    {
+                      "block_id_flag": 2,
+                      "validator_address": "991BC704C48DC3AF9265D59004DA1BE31D1E4100",
+                      "timestamp": "2026-12-16T07:53:51.79745167Z",
+                      "signature": "N5PfuOkAflngs5r3bIaNnJ5PREN3DC/sDVhUnm0mpQJ85Q3jq0NV4SuZoqC+undeQK+moaTrMu6Gusq61vfUBA=="
+                    }
+                  ]
+                }
+              },
+              "block_id": {
+                "hash": "605C6EEB186A3FD6796CED7D8DF0D8C801DB8E839F98A58A37CF621A77ED322A",
+                "parts": {
+                  "total": 1,
+                  "hash": "E1286C35144288EF5A9229C15C7F50108E49EA18F675945DDB6685714F7D5272"
+                }
+              },
+              "result_finalize_block": {
+                "events": [
+                  {
+                    "type": "coin_received",
+                    "attributes": [
+                      {
+                        "key": "receiver",
+                        "value": "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "coinbase",
+                    "attributes": [
+                      {
+                        "key": "minter",
+                        "value": "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "coin_spent",
+                    "attributes": [
+                      {
+                        "key": "spender",
+                        "value": "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "coin_received",
+                    "attributes": [
+                      {
+                        "key": "receiver",
+                        "value": "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "transfer",
+                    "attributes": [
+                      {
+                        "key": "recipient",
+                        "value": "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+                        "index": true
+                      },
+                      {
+                        "key": "sender",
+                        "value": "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "message",
+                    "attributes": [
+                      {
+                        "key": "sender",
+                        "value": "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "mint",
+                    "attributes": [
+                      {
+                        "key": "inflation_rate",
+                        "value": "0.026700000000000000",
+                        "index": true
+                      },
+                      {
+                        "key": "annual_provisions",
+                        "value": "80100000000.000000000000000000",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "coin_spent",
+                    "attributes": [
+                      {
+                        "key": "spender",
+                        "value": "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "coin_received",
+                    "attributes": [
+                      {
+                        "key": "receiver",
+                        "value": "celestia1jv65s3grqf6v6jl3dp4t6c9t9rk99cd8k44vnj",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "transfer",
+                    "attributes": [
+                      {
+                        "key": "recipient",
+                        "value": "celestia1jv65s3grqf6v6jl3dp4t6c9t9rk99cd8k44vnj",
+                        "index": true
+                      },
+                      {
+                        "key": "sender",
+                        "value": "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "message",
+                    "attributes": [
+                      {
+                        "key": "sender",
+                        "value": "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "commission",
+                    "attributes": [
+                      {
+                        "key": "amount",
+                        "value": "647.290000000000000000utia",
+                        "index": true
+                      },
+                      {
+                        "key": "validator",
+                        "value": "celestiavaloper1u8p8v9kx5u7sd6w5530gkhw6fdy9hzssm3ldge",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "rewards",
+                    "attributes": [
+                      {
+                        "key": "amount",
+                        "value": "6472.900000000000000000utia",
+                        "index": true
+                      },
+                      {
+                        "key": "validator",
+                        "value": "celestiavaloper1u8p8v9kx5u7sd6w5530gkhw6fdy9hzssm3ldge",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  }
+                ],
+                "validator_updates": [],
+                "consensus_param_updates": {
+                  "block": {
+                    "max_bytes": "33554432",
+                    "max_gas": "-1"
+                  },
+                  "evidence": {
+                    "max_age_num_blocks": "100000",
+                    "max_age_duration": "172800000000000",
+                    "max_bytes": "1048576"
+                  },
+                  "validator": {
+                    "pub_key_types": [
+                      "ed25519"
+                    ]
+                  },
+                  "version": {
+                    "app": "11"
+                  },
+                  "abci": {}
+                },
+                "app_hash": "GwLiVDzEHtIH9IgwHDBT1IVcpDdA1UOS2RerQ+qugrI=",
+                "timeout_info": {
+                  "timeout_propose": "3000000000",
+                  "timeout_propose_delta": "500000000",
+                  "timeout_prevote": "2000000000",
+                  "timeout_prevote_delta": "500000000",
+                  "timeout_precommit": "3000000000",
+                  "timeout_precommit_delta": "500000000",
+                  "timeout_commit": "500000000",
+                  "delayed_precommit_timeout": "2100000000"
+                }
+              }
+            }
+          },
+          "events": {
+            "coin_received.mode": [
+              "BeginBlock",
+              "BeginBlock",
+              "BeginBlock"
+            ],
+            "coinbase.mode": [
+              "BeginBlock"
+            ],
+            "coin_spent.spender": [
+              "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+              "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s"
+            ],
+            "message.sender": [
+              "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+              "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s"
+            ],
+            "message.mode": [
+              "BeginBlock",
+              "BeginBlock"
+            ],
+            "mint.inflation_rate": [
+              "0.026700000000000000"
+            ],
+            "commission.amount": [
+              "647.290000000000000000utia"
+            ],
+            "commission.validator": [
+              "celestiavaloper1u8p8v9kx5u7sd6w5530gkhw6fdy9hzssm3ldge"
+            ],
+            "transfer.amount": [
+              "6605utia",
+              "6605utia"
+            ],
+            "commission.mode": [
+              "BeginBlock"
+            ],
+            "rewards.amount": [
+              "6472.900000000000000000utia"
+            ],
+            "tm.event": [
+              "NewBlock"
+            ],
+            "coin_received.receiver": [
+              "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+              "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+              "celestia1jv65s3grqf6v6jl3dp4t6c9t9rk99cd8k44vnj"
+            ],
+            "coinbase.minter": [
+              "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad"
+            ],
+            "coin_spent.mode": [
+              "BeginBlock",
+              "BeginBlock"
+            ],
+            "mint.amount": [
+              "6605"
+            ],
+            "rewards.validator": [
+              "celestiavaloper1u8p8v9kx5u7sd6w5530gkhw6fdy9hzssm3ldge"
+            ],
+            "rewards.mode": [
+              "BeginBlock"
+            ],
+            "coin_received.amount": [
+              "6605utia",
+              "6605utia",
+              "6605utia"
+            ],
+            "coinbase.amount": [
+              "6605utia"
+            ],
+            "coin_spent.amount": [
+              "6605utia",
+              "6605utia"
+            ],
+            "transfer.recipient": [
+              "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+              "celestia1jv65s3grqf6v6jl3dp4t6c9t9rk99cd8k44vnj"
+            ],
+            "transfer.sender": [
+              "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+              "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s"
+            ],
+            "transfer.mode": [
+              "BeginBlock",
+              "BeginBlock"
+            ],
+            "mint.annual_provisions": [
+              "80100000000.000000000000000000"
+            ],
+            "mint.mode": [
+              "BeginBlock"
+            ]
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 21,
+        "result": {
+          "query": "tm.event = 'Tx'",
+          "data": {
+            "type": "tendermint/event/Tx",
+            "value": {
+              "TxResult": {
+                "height": "10",
+                "tx": "CpABCo0BChwvY29zbW9zLmJhbmsudjFiZXRhMS5Nc2dTZW5kEm0KL2NlbGVzdGlhMXJtN3N4OGF0YTZ4c2N6cjNqbHFmOXJtZXhjd3hma3J3dWR1dHA1Ei9jZWxlc3RpYTFkMnhmYzdqbnh4amdtYzZ6NmN0ZTUzNHB2dGs5NXo5cHlzbmtubRoJCgR1dGlhEgExEmQKTgpGCh8vY29zbW9zLmNyeXB0by5zZWNwMjU2azEuUHViS2V5EiMKIQMq7/6mhFmEjSqV7lAv9ImbT71cMAmuzhS22dhA5eG6gRIECgIIARISCgwKBHV0aWESBDEwMDAQwJoMGkCxmwsMRRnIOPqndco9X2pLiNcON4KACrRsC6KUGRM9vh1mzmsHgz3nCXfhLpuT3wWFhUokhyHr/j5y+8GTQofD",
+                "result": {
+                  "data": "EiYKJC9jb3Ntb3MuYmFuay52MWJldGExLk1zZ1NlbmRSZXNwb25zZQ==",
+                  "gas_wanted": "200000",
+                  "gas_used": "81025",
+                  "events": [
+                    {
+                      "type": "coin_spent",
+                      "attributes": [
+                        {
+                          "key": "spender",
+                          "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                          "index": true
+                        },
+                        {
+                          "key": "amount",
+                          "value": "1000utia",
+                          "index": true
+                        }
+                      ]
+                    },
+                    {
+                      "type": "coin_received",
+                      "attributes": [
+                        {
+                          "key": "receiver",
+                          "value": "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+                          "index": true
+                        },
+                        {
+                          "key": "amount",
+                          "value": "1000utia",
+                          "index": true
+                        }
+                      ]
+                    },
+                    {
+                      "type": "transfer",
+                      "attributes": [
+                        {
+                          "key": "recipient",
+                          "value": "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+                          "index": true
+                        },
+                        {
+                          "key": "sender",
+                          "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                          "index": true
+                        },
+                        {
+                          "key": "amount",
+                          "value": "1000utia",
+                          "index": true
+                        }
+                      ]
+                    },
+                    {
+                      "type": "message",
+                      "attributes": [
+                        {
+                          "key": "sender",
+                          "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                          "index": true
+                        }
+                      ]
+                    },
+                    {
+                      "type": "tx",
+                      "attributes": [
+                        {
+                          "key": "fee",
+                          "value": "1000utia",
+                          "index": true
+                        },
+                        {
+                          "key": "fee_payer",
+                          "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                          "index": true
+                        }
+                      ]
+                    },
+                    {
+                      "type": "tx",
+                      "attributes": [
+                        {
+                          "key": "acc_seq",
+                          "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5/0",
+                          "index": true
+                        }
+                      ]
+                    },
+                    {
+                      "type": "tx",
+                      "attributes": [
+                        {
+                          "key": "signature",
+                          "value": "sZsLDEUZyDj6p3XKPV9qS4jXDjeCgAq0bAuilBkTPb4dZs5rB4M95wl34S6bk98FhYVKJIch6/4+cvvBk0KHww==",
+                          "index": true
+                        }
+                      ]
+                    },
+                    {
+                      "type": "message",
+                      "attributes": [
+                        {
+                          "key": "action",
+                          "value": "/cosmos.bank.v1beta1.MsgSend",
+                          "index": true
+                        },
+                        {
+                          "key": "sender",
+                          "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                          "index": true
+                        },
+                        {
+                          "key": "module",
+                          "value": "bank",
+                          "index": true
+                        },
+                        {
+                          "key": "msg_index",
+                          "value": "0",
+                          "index": true
+                        }
+                      ]
+                    },
+                    {
+                      "type": "coin_spent",
+                      "attributes": [
+                        {
+                          "key": "spender",
+                          "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                          "index": true
+                        },
+                        {
+                          "key": "amount",
+                          "value": "1utia",
+                          "index": true
+                        },
+                        {
+                          "key": "msg_index",
+                          "value": "0",
+                          "index": true
+                        }
+                      ]
+                    },
+                    {
+                      "type": "coin_received",
+                      "attributes": [
+                        {
+                          "key": "receiver",
+                          "value": "celestia1d2xfc7jnxxjgmc6z6cte534pvtk95z9pysnknm",
+                          "index": true
+                        },
+                        {
+                          "key": "amount",
+                          "value": "1utia",
+                          "index": true
+                        },
+                        {
+                          "key": "msg_index",
+                          "value": "0",
+                          "index": true
+                        }
+                      ]
+                    },
+                    {
+                      "type": "transfer",
+                      "attributes": [
+                        {
+                          "key": "recipient",
+                          "value": "celestia1d2xfc7jnxxjgmc6z6cte534pvtk95z9pysnknm",
+                          "index": true
+                        },
+                        {
+                          "key": "sender",
+                          "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                          "index": true
+                        },
+                        {
+                          "key": "amount",
+                          "value": "1utia",
+                          "index": true
+                        },
+                        {
+                          "key": "msg_index",
+                          "value": "0",
+                          "index": true
+                        }
+                      ]
+                    },
+                    {
+                      "type": "message",
+                      "attributes": [
+                        {
+                          "key": "sender",
+                          "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                          "index": true
+                        },
+                        {
+                          "key": "msg_index",
+                          "value": "0",
+                          "index": true
+                        }
+                      ]
+                    }
+                  ],
+                  "signers": [
+                    "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5"
+                  ]
+                }
+              }
+            }
+          },
+          "events": {
+            "coin_spent.amount": [
+              "1000utia",
+              "1utia"
+            ],
+            "coin_received.amount": [
+              "1000utia",
+              "1utia"
+            ],
+            "transfer.sender": [
+              "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+              "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5"
+            ],
+            "tx.fee_payer": [
+              "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5"
+            ],
+            "message.action": [
+              "/cosmos.bank.v1beta1.MsgSend"
+            ],
+            "tx.hash": [
+              "0949C8AD720BFCC57C3FD857EF975035840880C4E81958A4363A0C521F355F97"
+            ],
+            "coin_received.receiver": [
+              "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+              "celestia1d2xfc7jnxxjgmc6z6cte534pvtk95z9pysnknm"
+            ],
+            "tx.fee": [
+              "1000utia"
+            ],
+            "tx.signature": [
+              "sZsLDEUZyDj6p3XKPV9qS4jXDjeCgAq0bAuilBkTPb4dZs5rB4M95wl34S6bk98FhYVKJIch6/4+cvvBk0KHww=="
+            ],
+            "message.msg_index": [
+              "0",
+              "0"
+            ],
+            "coin_spent.msg_index": [
+              "0"
+            ],
+            "coin_received.msg_index": [
+              "0"
+            ],
+            "transfer.msg_index": [
+              "0"
+            ],
+            "coin_spent.spender": [
+              "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+              "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5"
+            ],
+            "transfer.recipient": [
+              "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+              "celestia1d2xfc7jnxxjgmc6z6cte534pvtk95z9pysnknm"
+            ],
+            "tx.acc_seq": [
+              "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5/0"
+            ],
+            "tm.event": [
+              "Tx"
+            ],
+            "transfer.amount": [
+              "1000utia",
+              "1utia"
+            ],
+            "message.sender": [
+              "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+              "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+              "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5"
+            ],
+            "message.module": [
+              "bank"
+            ],
+            "tx.height": [
+              "10"
+            ]
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 22,
+        "result": {
+          "query": "tm.event = 'NewBlock'",
+          "data": {
+            "type": "tendermint/event/NewBlock",
+            "value": {
+              "block": {
+                "header": {
+                  "version": {
+                    "block": "11",
+                    "app": "11"
+                  },
+                  "chain_id": "ws190-1",
+                  "height": "10",
+                  "time": "2026-12-16T07:53:54.399662026Z",
+                  "last_block_id": {
+                    "hash": "605C6EEB186A3FD6796CED7D8DF0D8C801DB8E839F98A58A37CF621A77ED322A",
+                    "parts": {
+                      "total": 1,
+                      "hash": "E1286C35144288EF5A9229C15C7F50108E49EA18F675945DDB6685714F7D5272"
+                    }
+                  },
+                  "last_commit_hash": "909AF97783C0FEE0649D2E18D12FB34134D98E7C56AACCB6E6DBCA8F92A124CB",
+                  "data_hash": "9486353252CCFF786C62BE0957472807FCE97C74EEC087E8102B8CBD44579C74",
+                  "validators_hash": "BA83191330F2228B423D6980F154A96BB140948CD23A584BC45063D703716399",
+                  "next_validators_hash": "BA83191330F2228B423D6980F154A96BB140948CD23A584BC45063D703716399",
+                  "consensus_hash": "3010BCE4084E97D799470DF8DE72F6983DD8AF1B7EB5050D29B7C541165DD1D6",
+                  "app_hash": "1B02E2543CC41ED207F488301C3053D4855CA43740D54392D917AB43EAAE82B2",
+                  "last_results_hash": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
+                  "evidence_hash": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
+                  "proposer_address": "991BC704C48DC3AF9265D59004DA1BE31D1E4100"
+                },
+                "data": {
+                  "txs": [
+                    "CpABCo0BChwvY29zbW9zLmJhbmsudjFiZXRhMS5Nc2dTZW5kEm0KL2NlbGVzdGlhMXJtN3N4OGF0YTZ4c2N6cjNqbHFmOXJtZXhjd3hma3J3dWR1dHA1Ei9jZWxlc3RpYTFkMnhmYzdqbnh4amdtYzZ6NmN0ZTUzNHB2dGs5NXo5cHlzbmtubRoJCgR1dGlhEgExEmQKTgpGCh8vY29zbW9zLmNyeXB0by5zZWNwMjU2azEuUHViS2V5EiMKIQMq7/6mhFmEjSqV7lAv9ImbT71cMAmuzhS22dhA5eG6gRIECgIIARISCgwKBHV0aWESBDEwMDAQwJoMGkCxmwsMRRnIOPqndco9X2pLiNcON4KACrRsC6KUGRM9vh1mzmsHgz3nCXfhLpuT3wWFhUokhyHr/j5y+8GTQofD"
+                  ],
+                  "square_size": "1"
+                },
+                "evidence": {
+                  "evidence": []
+                },
+                "last_commit": {
+                  "height": "9",
+                  "round": 0,
+                  "block_id": {
+                    "hash": "605C6EEB186A3FD6796CED7D8DF0D8C801DB8E839F98A58A37CF621A77ED322A",
+                    "parts": {
+                      "total": 1,
+                      "hash": "E1286C35144288EF5A9229C15C7F50108E49EA18F675945DDB6685714F7D5272"
+                    }
+                  },
+                  "signatures": [
+                    {
+                      "block_id_flag": 2,
+                      "validator_address": "991BC704C48DC3AF9265D59004DA1BE31D1E4100",
+                      "timestamp": "2026-12-16T07:53:54.399662026Z",
+                      "signature": "trfwH6H7POri8dngJs254G6nHxHa9vxx/0yQHQI8JwBtnkhQ5jrID5/gXGIRpkR/hbzX1PyHLcOblqLv/xGZCQ=="
+                    }
+                  ]
+                }
+              },
+              "block_id": {
+                "hash": "732C816A8CF8EDD39218FEEE55AAC8A670C7CCD611F7927D52E7B3F4A649CEFD",
+                "parts": {
+                  "total": 1,
+                  "hash": "4F2C955D3FD0AC1E89336B83E711EAD8263B6F094BA91F8B54B86BBB162CDCBA"
+                }
+              },
+              "result_finalize_block": {
+                "events": [
+                  {
+                    "type": "coin_received",
+                    "attributes": [
+                      {
+                        "key": "receiver",
+                        "value": "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "coinbase",
+                    "attributes": [
+                      {
+                        "key": "minter",
+                        "value": "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "coin_spent",
+                    "attributes": [
+                      {
+                        "key": "spender",
+                        "value": "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "coin_received",
+                    "attributes": [
+                      {
+                        "key": "receiver",
+                        "value": "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "transfer",
+                    "attributes": [
+                      {
+                        "key": "recipient",
+                        "value": "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+                        "index": true
+                      },
+                      {
+                        "key": "sender",
+                        "value": "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "message",
+                    "attributes": [
+                      {
+                        "key": "sender",
+                        "value": "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "mint",
+                    "attributes": [
+                      {
+                        "key": "inflation_rate",
+                        "value": "0.026700000000000000",
+                        "index": true
+                      },
+                      {
+                        "key": "annual_provisions",
+                        "value": "80100000000.000000000000000000",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "coin_spent",
+                    "attributes": [
+                      {
+                        "key": "spender",
+                        "value": "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "coin_received",
+                    "attributes": [
+                      {
+                        "key": "receiver",
+                        "value": "celestia1jv65s3grqf6v6jl3dp4t6c9t9rk99cd8k44vnj",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "transfer",
+                    "attributes": [
+                      {
+                        "key": "recipient",
+                        "value": "celestia1jv65s3grqf6v6jl3dp4t6c9t9rk99cd8k44vnj",
+                        "index": true
+                      },
+                      {
+                        "key": "sender",
+                        "value": "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+                        "index": true
+                      },
+                      {
+                        "key": "amount",
+                        "value": "6605utia",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "message",
+                    "attributes": [
+                      {
+                        "key": "sender",
+                        "value": "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "commission",
+                    "attributes": [
+                      {
+                        "key": "amount",
+                        "value": "647.290000000000000000utia",
+                        "index": true
+                      },
+                      {
+                        "key": "validator",
+                        "value": "celestiavaloper1u8p8v9kx5u7sd6w5530gkhw6fdy9hzssm3ldge",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  },
+                  {
+                    "type": "rewards",
+                    "attributes": [
+                      {
+                        "key": "amount",
+                        "value": "6472.900000000000000000utia",
+                        "index": true
+                      },
+                      {
+                        "key": "validator",
+                        "value": "celestiavaloper1u8p8v9kx5u7sd6w5530gkhw6fdy9hzssm3ldge",
+                        "index": true
+                      },
+                      {
+                        "key": "mode",
+                        "value": "BeginBlock",
+                        "index": true
+                      }
+                    ]
+                  }
+                ],
+                "tx_results": [
+                  {
+                    "code": 0,
+                    "data": "EiYKJC9jb3Ntb3MuYmFuay52MWJldGExLk1zZ1NlbmRSZXNwb25zZQ==",
+                    "log": "",
+                    "info": "",
+                    "gas_wanted": "200000",
+                    "gas_used": "81025",
+                    "events": [
+                      {
+                        "type": "coin_spent",
+                        "attributes": [
+                          {
+                            "key": "spender",
+                            "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                            "index": true
+                          },
+                          {
+                            "key": "amount",
+                            "value": "1000utia",
+                            "index": true
+                          }
+                        ]
+                      },
+                      {
+                        "type": "coin_received",
+                        "attributes": [
+                          {
+                            "key": "receiver",
+                            "value": "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+                            "index": true
+                          },
+                          {
+                            "key": "amount",
+                            "value": "1000utia",
+                            "index": true
+                          }
+                        ]
+                      },
+                      {
+                        "type": "transfer",
+                        "attributes": [
+                          {
+                            "key": "recipient",
+                            "value": "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+                            "index": true
+                          },
+                          {
+                            "key": "sender",
+                            "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                            "index": true
+                          },
+                          {
+                            "key": "amount",
+                            "value": "1000utia",
+                            "index": true
+                          }
+                        ]
+                      },
+                      {
+                        "type": "message",
+                        "attributes": [
+                          {
+                            "key": "sender",
+                            "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                            "index": true
+                          }
+                        ]
+                      },
+                      {
+                        "type": "tx",
+                        "attributes": [
+                          {
+                            "key": "fee",
+                            "value": "1000utia",
+                            "index": true
+                          },
+                          {
+                            "key": "fee_payer",
+                            "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                            "index": true
+                          }
+                        ]
+                      },
+                      {
+                        "type": "tx",
+                        "attributes": [
+                          {
+                            "key": "acc_seq",
+                            "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5/0",
+                            "index": true
+                          }
+                        ]
+                      },
+                      {
+                        "type": "tx",
+                        "attributes": [
+                          {
+                            "key": "signature",
+                            "value": "sZsLDEUZyDj6p3XKPV9qS4jXDjeCgAq0bAuilBkTPb4dZs5rB4M95wl34S6bk98FhYVKJIch6/4+cvvBk0KHww==",
+                            "index": true
+                          }
+                        ]
+                      },
+                      {
+                        "type": "message",
+                        "attributes": [
+                          {
+                            "key": "action",
+                            "value": "/cosmos.bank.v1beta1.MsgSend",
+                            "index": true
+                          },
+                          {
+                            "key": "sender",
+                            "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                            "index": true
+                          },
+                          {
+                            "key": "module",
+                            "value": "bank",
+                            "index": true
+                          },
+                          {
+                            "key": "msg_index",
+                            "value": "0",
+                            "index": true
+                          }
+                        ]
+                      },
+                      {
+                        "type": "coin_spent",
+                        "attributes": [
+                          {
+                            "key": "spender",
+                            "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                            "index": true
+                          },
+                          {
+                            "key": "amount",
+                            "value": "1utia",
+                            "index": true
+                          },
+                          {
+                            "key": "msg_index",
+                            "value": "0",
+                            "index": true
+                          }
+                        ]
+                      },
+                      {
+                        "type": "coin_received",
+                        "attributes": [
+                          {
+                            "key": "receiver",
+                            "value": "celestia1d2xfc7jnxxjgmc6z6cte534pvtk95z9pysnknm",
+                            "index": true
+                          },
+                          {
+                            "key": "amount",
+                            "value": "1utia",
+                            "index": true
+                          },
+                          {
+                            "key": "msg_index",
+                            "value": "0",
+                            "index": true
+                          }
+                        ]
+                      },
+                      {
+                        "type": "transfer",
+                        "attributes": [
+                          {
+                            "key": "recipient",
+                            "value": "celestia1d2xfc7jnxxjgmc6z6cte534pvtk95z9pysnknm",
+                            "index": true
+                          },
+                          {
+                            "key": "sender",
+                            "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                            "index": true
+                          },
+                          {
+                            "key": "amount",
+                            "value": "1utia",
+                            "index": true
+                          },
+                          {
+                            "key": "msg_index",
+                            "value": "0",
+                            "index": true
+                          }
+                        ]
+                      },
+                      {
+                        "type": "message",
+                        "attributes": [
+                          {
+                            "key": "sender",
+                            "value": "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5",
+                            "index": true
+                          },
+                          {
+                            "key": "msg_index",
+                            "value": "0",
+                            "index": true
+                          }
+                        ]
+                      }
+                    ],
+                    "codespace": "",
+                    "signers": [
+                      "celestia1rm7sx8ata6xsczr3jlqf9rmexcwxfkrwudutp5"
+                    ]
+                  }
+                ],
+                "validator_updates": [],
+                "consensus_param_updates": {
+                  "block": {
+                    "max_bytes": "33554432",
+                    "max_gas": "-1"
+                  },
+                  "evidence": {
+                    "max_age_num_blocks": "100000",
+                    "max_age_duration": "172800000000000",
+                    "max_bytes": "1048576"
+                  },
+                  "validator": {
+                    "pub_key_types": [
+                      "ed25519"
+                    ]
+                  },
+                  "version": {
+                    "app": "11"
+                  },
+                  "abci": {}
+                },
+                "app_hash": "Ad5rA1iT3hp+p7ahtjn2GVhj7PzE+jJBDQQC1lFtOcc=",
+                "timeout_info": {
+                  "timeout_propose": "3000000000",
+                  "timeout_propose_delta": "500000000",
+                  "timeout_prevote": "2000000000",
+                  "timeout_prevote_delta": "500000000",
+                  "timeout_precommit": "3000000000",
+                  "timeout_precommit_delta": "500000000",
+                  "timeout_commit": "500000000",
+                  "delayed_precommit_timeout": "2100000000"
+                }
+              }
+            }
+          },
+          "events": {
+            "coinbase.minter": [
+              "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad"
+            ],
+            "coinbase.mode": [
+              "BeginBlock"
+            ],
+            "transfer.recipient": [
+              "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+              "celestia1jv65s3grqf6v6jl3dp4t6c9t9rk99cd8k44vnj"
+            ],
+            "message.mode": [
+              "BeginBlock",
+              "BeginBlock"
+            ],
+            "mint.annual_provisions": [
+              "80100000000.000000000000000000"
+            ],
+            "commission.validator": [
+              "celestiavaloper1u8p8v9kx5u7sd6w5530gkhw6fdy9hzssm3ldge"
+            ],
+            "rewards.amount": [
+              "6472.900000000000000000utia"
+            ],
+            "rewards.mode": [
+              "BeginBlock"
+            ],
+            "coin_received.receiver": [
+              "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+              "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s",
+              "celestia1jv65s3grqf6v6jl3dp4t6c9t9rk99cd8k44vnj"
+            ],
+            "coin_spent.mode": [
+              "BeginBlock",
+              "BeginBlock"
+            ],
+            "mint.amount": [
+              "6605"
+            ],
+            "rewards.validator": [
+              "celestiavaloper1u8p8v9kx5u7sd6w5530gkhw6fdy9hzssm3ldge"
+            ],
+            "tm.event": [
+              "NewBlock"
+            ],
+            "coin_received.amount": [
+              "6605utia",
+              "6605utia",
+              "6605utia"
+            ],
+            "coinbase.amount": [
+              "6605utia"
+            ],
+            "coin_spent.spender": [
+              "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+              "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s"
+            ],
+            "coin_spent.amount": [
+              "6605utia",
+              "6605utia"
+            ],
+            "transfer.amount": [
+              "6605utia",
+              "6605utia"
+            ],
+            "mint.inflation_rate": [
+              "0.026700000000000000"
+            ],
+            "commission.amount": [
+              "647.290000000000000000utia"
+            ],
+            "coin_received.mode": [
+              "BeginBlock",
+              "BeginBlock",
+              "BeginBlock"
+            ],
+            "transfer.sender": [
+              "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+              "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s"
+            ],
+            "transfer.mode": [
+              "BeginBlock",
+              "BeginBlock"
+            ],
+            "message.sender": [
+              "celestia1m3h30wlvsf8llruxtpukdvsy0km2kum8emkgad",
+              "celestia17xpfvakm2amg962yls6f84z3kell8c5lpnjs3s"
+            ],
+            "mint.mode": [
+              "BeginBlock"
+            ],
+            "commission.mode": [
+              "BeginBlock"
+            ]
+          }
+        }
+      }
+    ],
+    "ordering_normalization": "independent subscription goroutines may interleave; require both Tx and NewBlock at the transaction height, retain but do not assert their relative frame order"
+  },
+  "timing": {
+    "server_ping_ms": 27000,
+    "no_pong_close_ms": 30002,
+    "client_ping_pong_payload": "probe",
+    "normalization": "server ping: 26-29s; no-pong close: 29-33s; heights/order are relational, not absolute"
+  },
+  "pressure": {
+    "requests_written": 2000,
+    "server_close_ms": 12001,
+    "close_error": "write tcp 127.0.0.1:53928-\u003e127.0.0.1:38657: write: connection reset by peer",
+    "health_after_disconnect": true,
+    "large_frame_bytes": 16777216,
+    "large_frame_error": "write tcp 127.0.0.1:58374-\u003e127.0.0.1:38657: write: connection reset by peer"
+  }
+}

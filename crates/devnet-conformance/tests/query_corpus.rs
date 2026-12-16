@@ -416,6 +416,37 @@ fn corpus_v105_authz_feegrant() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The authz/feegrant corpus captured on the target oracle (`policy.json`
+/// `oracle`). Its version answers are current, so nothing is adapted. Skips
+/// with a message while the capture is listed as pending.
+#[test]
+#[allow(clippy::print_stderr)] // Says that a pending capture was skipped.
+fn corpus_target_authz_feegrant() -> anyhow::Result<()> {
+    let Some(scenario) = devnet_conformance::target_scenario("authz-feegrant")? else {
+        eprintln!("{}", devnet_conformance::skip_pending("authz-feegrant"));
+        return Ok(());
+    };
+    assert!(
+        SCENARIOS.contains(&scenario.as_str()),
+        "{scenario} must join the corpus scenario list"
+    );
+    let abci = check_abci(&scenario)?;
+    assert!(abci.compared > 1000, "only {} ABCI cases", abci.compared);
+    assert!(
+        abci.mismatches.is_empty(),
+        "{} ABCI mismatches",
+        abci.mismatches.len()
+    );
+    let rest = check_rest(&scenario)?;
+    assert!(rest.compared > 500, "only {} REST cases", rest.compared);
+    assert!(
+        rest.mismatches.is_empty(),
+        "{} REST mismatches",
+        rest.mismatches.len()
+    );
+    Ok(())
+}
+
 macro_rules! corpus_tests {
     ($($name:ident => $scenario:literal;)*) => {$(
         #[test]
