@@ -61,10 +61,60 @@ pub(crate) fn be_u64(bz: &[u8]) -> Option<u64> {
     Some(u64::from_be_bytes(bz.get(..8)?.try_into().ok()?))
 }
 
-/// Decodes the module's genesis JSON.
+/// Decodes the module's genesis JSON as Go's `ProtoCodec.UnmarshalJSON`
+/// (gogoproto `jsonpb`) does. Two forms of a Go `export` differ from
+/// proto3 JSON and are rewritten first: `null` leaves a field unset (proof
+/// specs export `"empty_child": null`), and a Tendermint consensus state's
+/// `next_validators_hash` is a CometBFT `HexBytes`, decoded from hex
+/// (`HexBytes.UnmarshalJSON`) rather than base64.
 pub fn parse_genesis(genesis: &serde_json::Value) -> Result<GenesisState> {
-    serde_json::from_value(genesis.clone())
+    let mut g = genesis.clone();
+    drop_nulls(&mut g);
+    if let Some(clients) = g
+        .pointer_mut("/client_genesis/clients_consensus")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for states in clients
+            .iter_mut()
+            .filter_map(|c| c.get_mut("consensus_states"))
+            .filter_map(serde_json::Value::as_array_mut)
+        {
+            for cs in states
+                .iter_mut()
+                .filter_map(|s| s.get_mut("consensus_state"))
+            {
+                if cs["@type"] != "/ibc.lightclients.tendermint.v1.ConsensusState" {
+                    continue;
+                }
+                if let Some(h) = cs.get_mut("next_validators_hash") {
+                    let raw = h.as_str().ok_or_else(|| {
+                        sdk::error::sdk::json_unmarshal(format!(
+                            "ibc genesis: invalid hex string: {h}"
+                        ))
+                    })?;
+                    let bytes = hex::decode(raw).map_err(|e| {
+                        sdk::error::sdk::json_unmarshal(format!("ibc genesis: encoding/hex: {e}"))
+                    })?;
+                    *h = serde_json::Value::String(encoding::base64::encode_standard(&bytes));
+                }
+            }
+        }
+    }
+    serde_json::from_value(g)
         .map_err(|e| sdk::error::sdk::json_unmarshal(format!("ibc genesis: {e}")))
+}
+
+/// Removes every object member whose value is `null` (jsonpb leaves such a
+/// field unset; proto3 JSON decoders reject `null` for some types).
+fn drop_nulls(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Object(o) => {
+            o.retain(|_, x| !x.is_null());
+            o.values_mut().for_each(drop_nulls);
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(drop_nulls),
+        _ => {}
+    }
 }
 
 /// `InitGenesis`: client, then connection, then channel.
@@ -121,6 +171,67 @@ mod tests {
     }
 
     /// Genesis writes exactly the keys and values of the Go devnet dump.
+    /// A Go `export` of a chain with IBC clients: `HexBytes` hashes in hex
+    /// and `null` for unset bytes (proof specs' `empty_child`).
+    fn exported_client_genesis(next_validators_hash: &str) -> serde_json::Value {
+        let mut g = genesis_json();
+        g["client_genesis"]["clients"] = serde_json::json!([{
+            "client_id": "07-tendermint-0",
+            "client_state": {
+                "@type": "/ibc.lightclients.tendermint.v1.ClientState",
+                "chain_id": "peer-1",
+                "trust_level": {"numerator": "1", "denominator": "3"},
+                "trusting_period": "600s",
+                "unbonding_period": "1213200s",
+                "max_clock_drift": "600s",
+                "frozen_height": {"revision_number": "0", "revision_height": "0"},
+                "latest_height": {"revision_number": "1", "revision_height": "9"},
+                "proof_specs": [{
+                    "leaf_spec": {"hash": "SHA256", "prehash_key": "NO_HASH", "prehash_value": "SHA256", "length": "VAR_PROTO", "prefix": "AA=="},
+                    "inner_spec": {"child_order": [0, 1], "child_size": 33, "min_prefix_length": 4, "max_prefix_length": 12, "empty_child": null, "hash": "SHA256"},
+                    "max_depth": 0, "min_depth": 0, "prehash_key_before_comparison": false
+                }],
+                "upgrade_path": ["upgrade", "upgradedIBCState"],
+                "allow_update_after_expiry": true,
+                "allow_update_after_misbehaviour": true
+            }
+        }]);
+        g["client_genesis"]["clients_consensus"] = serde_json::json!([{
+            "client_id": "07-tendermint-0",
+            "consensus_states": [{
+                "height": {"revision_number": "1", "revision_height": "9"},
+                "consensus_state": {
+                    "@type": "/ibc.lightclients.tendermint.v1.ConsensusState",
+                    "timestamp": "2026-10-14T08:19:03.380630214Z",
+                    "root": {"hash": "X8q5nv60boufVt/GSk3C3/BPy8LSSq01pUmr7Ok85MI="},
+                    "next_validators_hash": next_validators_hash
+                }
+            }]
+        }]);
+        g["client_genesis"]["next_client_sequence"] = "1".into();
+        g
+    }
+
+    #[test]
+    fn exported_client_genesis_decodes_like_go_jsonpb() -> Result<()> {
+        use celestia_proto::ibc::lightclients::tendermint::v1::ConsensusState;
+        let hash = "3B329EF72BCC24457DADE5881B5E82DDBBFAB2CB300E9E7AEC12260870AAE8EB";
+        let gs = parse_genesis(&exported_client_genesis(hash))?;
+        let client = gs.client_genesis.unwrap_or_default();
+        assert_eq!(client.clients.len(), 1);
+        let any = client.clients_consensus[0].consensus_states[0]
+            .consensus_state
+            .clone()
+            .unwrap_or_default();
+        let cs = ConsensusState::decode(any.value.as_slice()).unwrap();
+        // `HexBytes.UnmarshalJSON`: the hex digits, not base64.
+        assert_eq!(cs.next_validators_hash, hex::decode(hash).unwrap());
+        // Lower case is valid hex too; a non-hex string is an error.
+        assert!(parse_genesis(&exported_client_genesis(&hash.to_lowercase())).is_ok());
+        assert!(parse_genesis(&exported_client_genesis("not-hex")).is_err());
+        Ok(())
+    }
+
     #[test]
     fn devnet_genesis_matches_go_state() -> Result<()> {
         let mut ms = ms();

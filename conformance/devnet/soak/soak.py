@@ -1246,25 +1246,31 @@ class Soak:
             ok, hs = self.in_sync()
             if ok:
                 return round(now() - t, 1)
-            if self.a.long and now() - t > 90:
-                self.unstick_commit_step(hs, unstuck, label)
+            if now() - t > 90:
+                # The long profile reconnects every kind; the default one
+                # only Go v0.42.3 nodes (a known upstream stall), so a Rust
+                # node left in the commit step still fails the run.
+                self.unstick_commit_step(hs, unstuck, label, kinds=None if self.a.long else ("go",))
             time.sleep(3)
         ok, hs = self.in_sync()
         if not ok:
             self.fail(f"network did not converge {timeout}s after {label}: heights {hs}")
         return None
 
-    def unstick_commit_step(self, hs, done, label):
+    def unstick_commit_step(self, hs, done, label, kinds=None):
         """A node left behind in the commit step without the committed
         block's parts stays there (celestia-core v0.42.3 too, see
         conformance/devnet/latency-stall.sh): the propagation reactor never
         re-requests parts from a peer it already asked, until the node
-        commits or the peer reconnects. Record it and reconnect the node."""
+        commits or the peer reconnects. Record it and reconnect the node,
+        if its kind is in `kinds` (None: every kind). `known` marks a Go node."""
         top = max((h for h in hs.values() if h is not None), default=0)
         for i, h in hs.items():
             if h is None or h >= top - 3 or i in done:
                 continue
             nd = self.nodes[i]
+            if kinds is not None and nd.kind not in kinds:
+                continue
             try:
                 rs = get_json(f"{nd.url}/consensus_state", timeout=3)["result"]["round_state"]
                 hh, rr, st = (int(x) for x in rs["height/round/step"].split("/"))
@@ -1273,9 +1279,11 @@ class Soak:
             if st != 8 or hh != h + 1:
                 continue
             done.add(i)
-            self.event("commit-step-stall", node=i, kind=nd.kind, height=hh, round=rr, after=label)
+            known = nd.kind == "go"
+            self.event("commit-step-stall", node=i, kind=nd.kind, height=hh, round=rr, after=label, known=known)
             self.metrics.setdefault("commit_stalls", []).append(
-                {"t": round(self.elapsed()), "node": i, "kind": nd.kind, "height": hh, "round": rr, "after": label})
+                {"t": round(self.elapsed()), "node": i, "kind": nd.kind, "height": hh, "round": rr, "after": label,
+                 "known": known})
             cut = [[i, j] for j in range(self.n) if j != i]
             self.control["cut"] = self.control.get("cut", []) + cut
             self.write_control()
