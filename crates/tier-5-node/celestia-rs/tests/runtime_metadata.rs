@@ -110,100 +110,118 @@ fn assert_scalar_type(actual: &Value, recorded: &Value, label: &str) {
     assert_eq!(kind(actual), kind(recorded), "{label}");
 }
 
+/// Go schema baselines: the retained v10.5.0 capture and the capture of the
+/// target oracle (`conformance/mainnet-rpc/v11.0.0/node-metadata`), with the
+/// release identity each one recorded.
+const FIXTURES: [(&str, &str, &str); 2] = [
+    (
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../conformance/node-metadata/v10.5.0/consensus.json"
+        )),
+        "10.5.0",
+        "6013e758d5dceb75827ad191c8d739d7c43cfa04",
+    ),
+    (
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../conformance/mainnet-rpc/v11.0.0/node-metadata/consensus.json"
+        )),
+        "11.0.0",
+        "58be8ae90d00518800df5506b3a1e988f009c1c6",
+    ),
+];
+
 fn assert_consensus_schema(rpc: SocketAddr) -> anyhow::Result<()> {
-    let fixture: Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../conformance/node-metadata/v10.5.0/consensus.json"
-    )))?;
-    let info: Value =
-        serde_json::from_str(fixture["responses"]["abci_info"]["body"].as_str().unwrap())?;
-    // The retained response is a v10.5.0 schema baseline. The production
-    // identity assertions below independently require the current target.
-    assert_eq!(info["result"]["response"]["version"], "10.5.0");
-    assert_eq!(
-        fixture["provenance"]["application_commit"],
-        "6013e758d5dceb75827ad191c8d739d7c43cfa04"
-    );
-    for method in ["consensus_state", "dump_consensus_state"] {
-        let recorded: Value =
-            serde_json::from_str(fixture["responses"][method]["body"].as_str().unwrap())?;
-        let (_, actual) = get(rpc, &format!("/{method}"))?;
-        assert_fields(&actual["result"], &recorded["result"], method);
-        let actual = &actual["result"]["round_state"];
-        let recorded = &recorded["result"]["round_state"];
-        assert_fields(actual, recorded, method);
-        // Consensus advances independently between requests. Keep exact field
-        // names and string-vs-number encodings while leaving only the values
-        // (height, round, step, timestamps, hashes, votes) unconstrained here.
-        let fields: &[&str] = if method == "consensus_state" {
-            &[
-                "height/round/step",
-                "start_time",
-                "proposal_block_hash",
-                "locked_block_hash",
-                "valid_block_hash",
-            ]
-        } else {
-            &[
-                "height",
-                "round",
-                "step",
-                "start_time",
-                "commit_time",
-                "locked_round",
-                "valid_round",
-                "commit_round",
-                "triggered_timeout_precommit",
-            ]
-        };
-        for &field in fields {
-            assert_scalar_type(&actual[field], &recorded[field], field);
-        }
-        let vote_field = if method == "consensus_state" {
-            "height_vote_set"
-        } else {
-            "votes"
-        };
-        let exemplar = &recorded[vote_field].as_array().unwrap()[0];
-        for votes in actual[vote_field].as_array().unwrap() {
-            assert_fields(votes, exemplar, vote_field);
-            for field in [
-                "round",
-                "prevotes",
-                "prevotes_bit_array",
-                "precommits",
-                "precommits_bit_array",
-            ] {
-                assert_scalar_type(&votes[field], &exemplar[field], field);
+    for (raw, version, commit) in FIXTURES {
+        let fixture: Value = serde_json::from_str(raw)?;
+        let info: Value =
+            serde_json::from_str(fixture["responses"]["abci_info"]["body"].as_str().unwrap())?;
+        // Each recorded response is a schema baseline of its Go release. The
+        // production identity assertions below independently require the target.
+        assert_eq!(info["result"]["response"]["version"], version);
+        assert_eq!(fixture["provenance"]["application_commit"], commit);
+        for method in ["consensus_state", "dump_consensus_state"] {
+            let recorded: Value =
+                serde_json::from_str(fixture["responses"][method]["body"].as_str().unwrap())?;
+            let (_, actual) = get(rpc, &format!("/{method}"))?;
+            assert_fields(&actual["result"], &recorded["result"], method);
+            let actual = &actual["result"]["round_state"];
+            let recorded = &recorded["result"]["round_state"];
+            assert_fields(actual, recorded, method);
+            // Consensus advances independently between requests. Keep exact field
+            // names and string-vs-number encodings while leaving only the values
+            // (height, round, step, timestamps, hashes, votes) unconstrained here.
+            let fields: &[&str] = if method == "consensus_state" {
+                &[
+                    "height/round/step",
+                    "start_time",
+                    "proposal_block_hash",
+                    "locked_block_hash",
+                    "valid_block_hash",
+                ]
+            } else {
+                &[
+                    "height",
+                    "round",
+                    "step",
+                    "start_time",
+                    "commit_time",
+                    "locked_round",
+                    "valid_round",
+                    "commit_round",
+                    "triggered_timeout_precommit",
+                ]
+            };
+            for &field in fields {
+                assert_scalar_type(&actual[field], &recorded[field], field);
             }
-        }
-        if method == "consensus_state" {
-            assert_fields(&actual["proposer"], &recorded["proposer"], "proposer");
-            assert_scalar_type(
-                &actual["proposer"]["address"],
-                &recorded["proposer"]["address"],
-                "proposer address",
-            );
-            assert_scalar_type(
-                &actual["proposer"]["index"],
-                &recorded["proposer"]["index"],
-                "proposer index",
-            );
-        } else {
-            for field in ["validators", "last_validators"] {
-                assert_fields(&actual[field], &recorded[field], field);
-                let exemplar = &recorded[field]["validators"].as_array().unwrap()[0];
-                for validator in actual[field]["validators"].as_array().unwrap() {
-                    assert_fields(validator, exemplar, "validator");
-                    for key in ["address", "voting_power", "proposer_priority"] {
-                        assert_scalar_type(&validator[key], &exemplar[key], key);
+            let vote_field = if method == "consensus_state" {
+                "height_vote_set"
+            } else {
+                "votes"
+            };
+            let exemplar = &recorded[vote_field].as_array().unwrap()[0];
+            for votes in actual[vote_field].as_array().unwrap() {
+                assert_fields(votes, exemplar, vote_field);
+                for field in [
+                    "round",
+                    "prevotes",
+                    "prevotes_bit_array",
+                    "precommits",
+                    "precommits_bit_array",
+                ] {
+                    assert_scalar_type(&votes[field], &exemplar[field], field);
+                }
+            }
+            if method == "consensus_state" {
+                assert_fields(&actual["proposer"], &recorded["proposer"], "proposer");
+                assert_scalar_type(
+                    &actual["proposer"]["address"],
+                    &recorded["proposer"]["address"],
+                    "proposer address",
+                );
+                assert_scalar_type(
+                    &actual["proposer"]["index"],
+                    &recorded["proposer"]["index"],
+                    "proposer index",
+                );
+            } else {
+                for field in ["validators", "last_validators"] {
+                    assert_fields(&actual[field], &recorded[field], field);
+                    let exemplar = &recorded[field]["validators"].as_array().unwrap()[0];
+                    for validator in actual[field]["validators"].as_array().unwrap() {
+                        assert_fields(validator, exemplar, "validator");
+                        for key in ["address", "voting_power", "proposer_priority"] {
+                            assert_scalar_type(&validator[key], &exemplar[key], key);
+                        }
+                        assert_fields(
+                            &validator["pub_key"],
+                            &exemplar["pub_key"],
+                            "validator pubkey",
+                        );
+                        assert_eq!(validator["pub_key"]["type"], exemplar["pub_key"]["type"]);
                     }
-                    assert_fields(
-                        &validator["pub_key"],
-                        &exemplar["pub_key"],
-                        "validator pubkey",
-                    );
-                    assert_eq!(validator["pub_key"]["type"], exemplar["pub_key"]["type"]);
                 }
             }
         }
@@ -212,51 +230,49 @@ fn assert_consensus_schema(rpc: SocketAddr) -> anyhow::Result<()> {
 }
 
 fn assert_node_schema(actual: &Value) -> anyhow::Result<()> {
-    let fixture: Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../conformance/node-metadata/v10.5.0/consensus.json"
-    )))?;
-    let status: Value =
-        serde_json::from_str(fixture["responses"]["status"]["body"].as_str().unwrap())?;
-    let recorded = &status["result"]["node_info"];
-    assert_fields(actual, recorded, "status node_info");
-    assert_fields(
-        &actual["protocol_version"],
-        &recorded["protocol_version"],
-        "status protocol_version",
-    );
-    assert_fields(&actual["other"], &recorded["other"], "status other");
-    for field in [
-        "id",
-        "listen_addr",
-        "network",
-        "version",
-        "channels",
-        "moniker",
-    ] {
-        assert_scalar_type(&actual[field], &recorded[field], field);
-    }
-    for field in ["p2p", "block", "app"] {
-        assert_scalar_type(
-            &actual["protocol_version"][field],
-            &recorded["protocol_version"][field],
-            field,
+    for (raw, _, _) in FIXTURES {
+        let fixture: Value = serde_json::from_str(raw)?;
+        let status: Value =
+            serde_json::from_str(fixture["responses"]["status"]["body"].as_str().unwrap())?;
+        let recorded = &status["result"]["node_info"];
+        assert_fields(actual, recorded, "status node_info");
+        assert_fields(
+            &actual["protocol_version"],
+            &recorded["protocol_version"],
+            "status protocol_version",
         );
+        assert_fields(&actual["other"], &recorded["other"], "status other");
+        for field in [
+            "id",
+            "listen_addr",
+            "network",
+            "version",
+            "channels",
+            "moniker",
+        ] {
+            assert_scalar_type(&actual[field], &recorded[field], field);
+        }
+        for field in ["p2p", "block", "app"] {
+            assert_scalar_type(
+                &actual["protocol_version"][field],
+                &recorded["protocol_version"][field],
+                field,
+            );
+        }
     }
     Ok(())
 }
 
 fn assert_net_info_schema(actual: &Value) -> anyhow::Result<()> {
-    let fixture: Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../conformance/node-metadata/v10.5.0/consensus.json"
-    )))?;
-    let net: Value =
-        serde_json::from_str(fixture["responses"]["net_info"]["body"].as_str().unwrap())?;
-    let recorded = &net["result"];
-    assert_fields(actual, recorded, "net_info");
-    for field in ["listening", "listeners", "n_peers", "peers"] {
-        assert_scalar_type(&actual[field], &recorded[field], field);
+    for (raw, _, _) in FIXTURES {
+        let fixture: Value = serde_json::from_str(raw)?;
+        let net: Value =
+            serde_json::from_str(fixture["responses"]["net_info"]["body"].as_str().unwrap())?;
+        let recorded = &net["result"];
+        assert_fields(actual, recorded, "net_info");
+        for field in ["listening", "listeners", "n_peers", "peers"] {
+            assert_scalar_type(&actual[field], &recorded[field], field);
+        }
     }
     Ok(())
 }

@@ -33,6 +33,17 @@ capture source under `sources/`.
 | `comet-http/` | `comet-http-boundaries/record.sh` | `comet-http-boundaries/verify_target.py` | all 43 cases equal |
 | `proxy-tls-framing/` | `proxy-tls-framing/record.sh` | `proxy-tls-framing/verify_target.py` | all 50 cases equal |
 | `websocket-lifecycle/` | `conformance/websocket-lifecycle/record.sh` | `conformance/websocket-lifecycle/verify.py --target` | same lifecycle invariants |
+| `node-metadata/` | `conformance/node-metadata/record.sh` | `conformance/node-metadata/verify.py --target` | same field sets; identity `11.0.0` / app version 11 |
+| `grpc-reflection/` | `conformance/grpc-reflection/record.sh` | `conformance/grpc-reflection/verify.py --target` | same services, files and errors; two more limit sessions |
+
+`grpc-reflection/app-limits.json.gz` has 14 sessions where v10.5.0 has 12:
+two more extension enumerations also end with the send-limit error.
+
+`conformance/fixtures/devnet/v110-live-tx` is the same kind of package for
+live-transactions (#187): `live-tx/record.sh` wrote it with a `receipt.json`,
+and `live-tx/verify.py --target` checks it. All 17 cases have the same
+results as the retained `v105-live-tx`. The broadcasts started at height 13,
+not 10.
 
 `rest-post/` replays the public empty-devnet ABCI recording, so its chain state
 keeps the app version of that recording (10); the software that answers is the
@@ -49,6 +60,9 @@ answers.
 The Rust tests that read these captures are
 `api-server` `target_go_rest_height_boundaries`, `rpc` `http_boundaries`
 `target_*`, `rpc` `empty_query` and `devnet-conformance` `simulation_errors`
-`target_*` and `querycorpus::net` `real_app_empty_query_matches_target_go_abci_frames`.
+`target_*`, `querycorpus::net` `real_app_empty_query_matches_target_go_abci_frames`,
+`celestia-rs` `runtime_metadata` (both fixtures) and
+`target_live_transactions_match_rust_production_transports`, and
+`grpc-reflection` `transport` `*_target_*`.
 None of these packages names a frozen Rust candidate, and none is a registered
 `scope-audit.json` package yet.

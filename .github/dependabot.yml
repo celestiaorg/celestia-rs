@@ -174,11 +174,14 @@ updates:
   # still show; no pull requests).
   - package-ecosystem: gomod
     directories:
+      - /conformance/fixtures/devnet/v110-live-tx/sources/conformance/devnet-oracle
+      - /conformance/fixtures/devnet/v110-live-tx/sources/conformance/rpccorpus/recorder
       - /conformance/grpc-lifecycle/v10.5.0/capture-source/snapshot/conformance/grpc-lifecycle/recorder
       - /conformance/mainnet-rpc/persistence/closure-evidence/batch-indexed/sources/conformance/rpccorpus/recorder
       - /conformance/mainnet-rpc/persistence/closure-evidence/batch-null/sources/conformance/rpccorpus/recorder
       - /conformance/mainnet-rpc/persistence/ordered-evidence/dump-sources
       - /conformance/mainnet-rpc/provider-soak/v10.5.0/2026-11-02-f51ce12/capture-sources/conformance/provider-client
+      - /conformance/mainnet-rpc/v11.0.0/grpc-reflection/sources/conformance/grpc-reflection
       - /conformance/mainnet-rpc/v11.0.0/simulation/sources/conformance/rpccorpus/recorder
       - /conformance/mainnet-rpc/v11.0.0/websocket-lifecycle/sources/conformance/websocket-lifecycle
     schedule:

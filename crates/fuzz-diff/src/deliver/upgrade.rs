@@ -80,7 +80,7 @@ pub(super) fn switch_go(go: &mut GoApp, from: u64, to: u64) -> anyhow::Result<()
 }
 
 /// A single-key account the driver creates on chain (vesting accounts).
-fn new_acct(seed: &str) -> Acct {
+pub(super) fn new_acct(seed: &str) -> Acct {
     let mut secret = hash::sha256(seed.as_bytes());
     secret[0] &= 0x7f;
     let pub_key = crypto::secp256k1::public_key_from_secret_key(&secret).unwrap_or([2u8; 33]);
@@ -1048,7 +1048,7 @@ impl Upgrade {
 }
 
 /// The account number of `acc` (Rust's committed state).
-fn account_number(rust: &mut app::App, acc: &str) -> Option<u64> {
+pub(super) fn account_number(rust: &mut app::App, acc: &str) -> Option<u64> {
     use celestia_proto::cosmos::auth::v1beta1 as auth;
     let r = rust.query(&abci::RequestQuery {
         data: auth::QueryAccountInfoRequest {

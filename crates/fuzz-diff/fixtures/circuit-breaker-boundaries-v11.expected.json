@@ -406,5 +406,23 @@
     "codespace": "undefined",
     "log_contains": "circuit breaker disables execution of this message",
     "type_url": "/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.circuit.v1.MsgTripCircuitBreaker"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/celestia.zkism.v1.MsgCreateInterchainSecurityModule"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/celestia.blob.v1.MsgPayForBlobs"
   }
 ]

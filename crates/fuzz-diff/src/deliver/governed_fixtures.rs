@@ -30,7 +30,7 @@ use super::{ACCOUNTS, GOV, accounts, module_address};
 /// A denomination that a passed proposal disables for sending.
 const NO_SEND: &str = "nosend";
 /// The deposit of each proposal (the scenarios' `min_deposit`).
-const DEPOSIT: &str = "10000000";
+pub(super) const DEPOSIT: &str = "10000000";
 /// The first block time jump: past every voting period, and more than the
 /// 24 hours a validator must wait between commission changes.
 pub(super) const JUMP_SECONDS: i64 = 90_000;
@@ -59,7 +59,7 @@ fn desc(code: &str) -> &'static str {
 /// A transaction submitting a proposal with `messages`, whose execution must
 /// end with `outcome` (`ok` or `codespace/code`) of `type_url`, the required
 /// error text being `log` followed by the code's description.
-fn propose(
+pub(super) fn propose(
     proposer: &str,
     messages: Vec<Any>,
     type_url: String,
@@ -97,7 +97,7 @@ fn propose(
     tx
 }
 
-fn create_validator(acct: &super::Acct, key: u8, value: &str, min_self: &str) -> Any {
+pub(super) fn create_validator(acct: &super::Acct, key: u8, value: &str, min_self: &str) -> Any {
     use celestia_proto::cosmos::{crypto::ed25519, staking::v1beta1 as staking};
     #[allow(deprecated)]
     let msg = staking::MsgCreateValidator {
@@ -910,6 +910,6 @@ pub(super) fn fixtures() -> Vec<Fixture> {
 }
 
 /// The id of the fixture's first proposal on the recorded `gov` state.
-const GOV_FIRST_PROPOSAL: u64 = 13;
+pub(super) const GOV_FIRST_PROPOSAL: u64 = 13;
 /// The id of the fixture's first proposal on the recorded `upgrade` state.
-const UPGRADE_FIRST_PROPOSAL: u64 = 11;
+pub(super) const UPGRADE_FIRST_PROPOSAL: u64 = 11;

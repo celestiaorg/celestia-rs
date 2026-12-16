@@ -1,4 +1,10 @@
-"""Offline integrity and behavior checks for the v10.5 live-tx evidence."""
+"""Offline integrity and behavior checks for the live-tx evidence.
+
+LiveTransactionEvidence checks the retained v10.5.0 fixture against its
+original hashes. TargetLiveTransactionEvidence checks the fixture that
+live-tx/record.sh wrote for the target oracle: live-tx/verify.py --target
+binds it to its receipt, and the same behavior checks run on it.
+"""
 
 import base64
 from datetime import datetime, timedelta, timezone
@@ -7,6 +13,7 @@ import hashlib
 import json
 from pathlib import Path
 import importlib.util
+import sys
 import unittest
 
 
@@ -14,8 +21,13 @@ ROOT = Path(__file__).resolve().parents[3]
 _ORACLE_SPEC = importlib.util.spec_from_file_location("rpc_oracle_sources", ROOT / "conformance/mainnet-rpc/oracle.py")
 ORACLE = importlib.util.module_from_spec(_ORACLE_SPEC)
 _ORACLE_SPEC.loader.exec_module(ORACLE)
-FIXTURE = ROOT / "conformance/fixtures/devnet/v105-live-tx"
-CAPTURE = FIXTURE / "capture"
+_VERIFY_SPEC = importlib.util.spec_from_file_location("live_tx_target_verify",
+                                                      ROOT / "conformance/mainnet-rpc/live-tx/verify.py")
+VERIFY = importlib.util.module_from_spec(_VERIFY_SPEC)
+sys.dont_write_bytecode, _BYTECODE = True, sys.dont_write_bytecode
+_VERIFY_SPEC.loader.exec_module(VERIFY)
+sys.dont_write_bytecode = _BYTECODE
+TARGET = ORACLE.target()
 
 
 def digest(path):
@@ -111,14 +123,22 @@ def response_result(exchange):
 
 
 class LiveTransactionEvidence(unittest.TestCase):
+    FIXTURE = ROOT / "conformance/fixtures/devnet/v105-live-tx"
+    CAPTURE = FIXTURE / "capture"
+    # The release the devnet ran and the mainnet observation named.
+    RELEASE = ("v10.5.0", "v0.42.3")
+    API_IDENTITY = "10.5.0"
+
     @classmethod
     def setUpClass(cls):
+        CAPTURE = cls.CAPTURE
         cls.capture = json.loads((CAPTURE / "transactions.json").read_text())
         cls.metadata = json.loads((CAPTURE / "metadata.json").read_text())
         cls.manifest = json.loads((CAPTURE / "inputs/manifest.json").read_text())
         cls.cases = {case["name"]: case for case in cls.capture["cases"]}
 
     def test_sources_artifacts_builds_and_inputs_are_bound(self):
+        FIXTURE, CAPTURE = self.FIXTURE, self.CAPTURE
         for name, expected in self.metadata["source_sha256"].items():
             # Historical captures bind their original builder, before active
             # oracle toolchain selection changed. Never rehash old receipts.
@@ -162,6 +182,7 @@ class LiveTransactionEvidence(unittest.TestCase):
             self.assertEqual(self.metadata["artifact_sha256"][f"capture/inputs/{name}"], expected)
 
     def test_mainnet_observation_is_fresh_ordered_and_self_consistent(self):
+        CAPTURE = self.CAPTURE
         observation = json.loads((CAPTURE / "mainnet-observation.json").read_text())
         parsed = {}
         for name in ("status", "abci_info"):
@@ -178,7 +199,7 @@ class LiveTransactionEvidence(unittest.TestCase):
         self.assertEqual(status["sync_info"]["latest_block_height"],
                          info["last_block_height"])
         self.assertEqual((observation["chain_id"], observation["version"]),
-                         ("celestia", "10.5.0"))
+                         ("celestia", self.API_IDENTITY))
 
         observed = datetime.fromisoformat(observation["observed_at"])
         started = datetime.fromisoformat(self.capture["started_at"])
@@ -192,6 +213,7 @@ class LiveTransactionEvidence(unittest.TestCase):
         self.assertLessEqual(captured, now + timedelta(minutes=5))
 
     def test_case_inventory_transports_modes_and_exact_requests(self):
+        CAPTURE = self.CAPTURE
         expected = {
             "malformed-rest-encoding": ("cosmos-rest", "sync"),
             "no-message": ("cosmos-grpc", "sync"),
@@ -337,6 +359,7 @@ class LiveTransactionEvidence(unittest.TestCase):
                 self.assertTrue(case["http"]["headers"].get("Content-Type"), case["name"])
 
     def test_blob_submission_and_final_capacity(self):
+        CAPTURE = self.CAPTURE
         blob = json.loads((CAPTURE / "blob-submission.json").read_text())
         tx = (CAPTURE / blob["tx_file"]).read_bytes()
         tx_hash = hashlib.sha256(tx).hexdigest().upper()
@@ -355,9 +378,10 @@ class LiveTransactionEvidence(unittest.TestCase):
         self.assertEqual(blob["after"]["unconfirmed"]["result"]["n_txs"], "0")
 
     def test_blocks_and_state_snapshots_are_structurally_verified(self):
+        FIXTURE, CAPTURE = self.FIXTURE, self.CAPTURE
         meta = json.loads((FIXTURE / "meta.json").read_text())
         self.assertEqual((meta["chain_id"], meta["celestia_app"], meta["celestia_core"]),
-                         ("rs-devnet-1", "v10.5.0", "v0.42.3"))
+                         ("rs-devnet-1", *self.RELEASE))
         committed = meta["committed_heights"]
         frames = archive_frames(FIXTURE / "blocks.bin.gz")
         self.assertEqual(len(frames), 2 * committed)
@@ -390,6 +414,21 @@ class LiveTransactionEvidence(unittest.TestCase):
         self.assertEqual(response["last_block_height"], str(committed))
         self.assertEqual(snapshots[committed]["app_hash"],
                          base64.b64decode(response["last_block_app_hash"]).hex())
+
+
+class TargetLiveTransactionEvidence(LiveTransactionEvidence):
+    FIXTURE = ROOT / f"conformance/fixtures/devnet/{TARGET['label']}-live-tx"
+    CAPTURE = FIXTURE / "capture"
+    RELEASE = (TARGET["celestia_app"], TARGET["celestia_core"])
+    API_IDENTITY = TARGET["api_identity"]
+
+    def test_sources_artifacts_builds_and_inputs_are_bound(self):
+        # The receipt binds the target identity, sources, builds and toolchain.
+        VERIFY.verify_target(self.FIXTURE)
+        for name, expected in self.manifest["transactions"].items():
+            path = self.CAPTURE / "inputs" / name
+            self.assertEqual(digest(path), expected, name)
+            self.assertEqual(self.metadata["artifact_sha256"][f"capture/inputs/{name}"], expected)
 
 
 if __name__ == "__main__":

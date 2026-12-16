@@ -1,7 +1,11 @@
-//! Replay the signed v10.5.0 live-transaction inputs through production listeners.
+//! Replay the signed live-transaction inputs through production listeners.
+//!
+//! It replays the retained v10.5.0 capture and the capture that
+//! `conformance/mainnet-rpc/live-tx/record.sh` wrote for the target oracle.
 //!
 //! The signatures bind `rs-devnet-1`, account number 1 and an ordered sequence.
-//! This test therefore rebuilds the admitted genesis through height 10 and sends
+//! This test therefore rebuilds the admitted genesis through the recorded
+//! initial height (10 in the retained capture) and sends
 //! the exact bytes in the recorded order. Live block times and inclusion heights
 //! are intentionally compared semantically; request bytes, transaction hashes,
 //! CheckTx/DeliverTx results and the final account sequence remain deterministic.
@@ -33,6 +37,11 @@ use serde_json::{Value, json};
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../conformance/fixtures/devnet/v105-live-tx"
+);
+/// The capture of the target oracle (`policy.json` `oracle`).
+const TARGET_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../conformance/fixtures/devnet/v110-live-tx"
 );
 const SENDER: &str = "celestia1avgyh77ycn997ja45q5q8ss8y9mr424j3snr0v";
 
@@ -66,6 +75,7 @@ impl HttpResponse {
 }
 
 fn fixture(
+    dir: &Path,
     home: &Path,
     rpc: SocketAddr,
     app: SocketAddr,
@@ -76,11 +86,7 @@ fn fixture(
     let config = home.join("config");
     std::fs::create_dir_all(&config).unwrap();
     std::fs::create_dir_all(home.join("data")).unwrap();
-    std::fs::copy(
-        Path::new(FIXTURE).join("genesis.json"),
-        config.join("genesis.json"),
-    )
-    .unwrap();
+    std::fs::copy(dir.join("genesis.json"), config.join("genesis.json")).unwrap();
     std::fs::copy(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../conformance/mainnet-rpc/live-tx/devnet-keys/priv_validator_key.json"),
@@ -181,8 +187,8 @@ impl nodestore::AppConn for ReplayApp {
     }
 }
 
-fn admitted_blocks() -> Vec<(ctypes::Block, ctypes::Commit)> {
-    let file = std::fs::File::open(Path::new(FIXTURE).join("blocks.bin.gz")).unwrap();
+fn admitted_blocks(dir: &Path) -> Vec<(ctypes::Block, ctypes::Commit)> {
+    let file = std::fs::File::open(dir.join("blocks.bin.gz")).unwrap();
     let mut archive = flate2::read::GzDecoder::new(file);
     let mut bytes = Vec::new();
     archive.read_to_end(&mut bytes).unwrap();
@@ -199,7 +205,12 @@ fn admitted_blocks() -> Vec<(ctypes::Block, ctypes::Commit)> {
     blocks
 }
 
-fn seed_admitted_height_ten(home: &Path, expected_status_root: &str) {
+fn seed_admitted_initial_height(
+    dir: &Path,
+    home: &Path,
+    initial: usize,
+    expected_status_root: &str,
+) {
     let genesis = celestia_rs::node::load_genesis(home).unwrap();
     let mut options = app::AppOptions {
         chain_id: Some(genesis.chain_id.clone()),
@@ -220,15 +231,15 @@ fn seed_admitted_height_ten(home: &Path, expected_status_root: &str) {
     let mut handshaker = Handshaker::new(state_store, state, block_store.clone(), &genesis, now);
     let mut state = handshaker.handshake(&mut executor).unwrap();
     assert_eq!(handshaker.n_blocks(), 0);
-    let blocks = admitted_blocks();
-    assert!(blocks.len() >= 11);
+    let blocks = admitted_blocks(dir);
+    assert!(blocks.len() > initial);
     assert_eq!(
-        hex::encode_upper(&blocks[9].0.header.app_hash),
+        hex::encode_upper(&blocks[initial - 1].0.header.app_hash),
         expected_status_root,
-        "height-10 status carries the block-10 header root (post-height-9)"
+        "the initial-height status carries its block's header root (the previous height's state)"
     );
-    let post_height_ten_root = blocks[10].0.header.app_hash.clone();
-    for (mut block, commit) in blocks.into_iter().take(10) {
+    let post_initial_root = blocks[initial].0.header.app_hash.clone();
+    for (mut block, commit) in blocks.into_iter().take(initial) {
         let height = state.last_block_height + 1;
         assert_eq!((block.header.height, commit.height), (height, height));
         executor.validate_block(&state, &mut block, now).unwrap();
@@ -247,15 +258,15 @@ fn seed_admitted_height_ten(home: &Path, expected_status_root: &str) {
             .apply_block(&state, block_id, &mut block, now)
             .unwrap();
     }
-    assert_eq!(state.last_block_height, 10);
+    assert_eq!(state.last_block_height, i64::try_from(initial).unwrap());
     assert_eq!(
-        state.app_hash, post_height_ten_root,
-        "committing height 10 must produce the root admitted by block 11"
+        state.app_hash, post_initial_root,
+        "committing the initial height must produce the root admitted by its successor"
     );
     drop(executor);
     std::fs::write(
         home.join("data/priv_validator_state.json"),
-        r#"{"height":"10","round":0,"step":3}"#,
+        format!(r#"{{"height":"{initial}","round":0,"step":3}}"#),
     )
     .unwrap();
 }
@@ -354,15 +365,12 @@ fn post_json(addr: SocketAddr, target: &str, body: &str) -> HttpResponse {
     .unwrap()
 }
 
-fn transaction(name: &str) -> Vec<u8> {
-    std::fs::read(Path::new(FIXTURE).join("capture/inputs").join(name)).unwrap()
+fn transaction(dir: &Path, name: &str) -> Vec<u8> {
+    std::fs::read(dir.join("capture/inputs").join(name)).unwrap()
 }
 
-fn capture() -> Value {
-    serde_json::from_slice(
-        &std::fs::read(Path::new(FIXTURE).join("capture/transactions.json")).unwrap(),
-    )
-    .unwrap()
+fn capture(dir: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(dir.join("capture/transactions.json")).unwrap()).unwrap()
 }
 
 fn capture_case<'a>(capture: &'a Value, name: &str) -> &'a Value {
@@ -565,6 +573,16 @@ fn recursive_account_number(value: &Value) -> Option<&str> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn admitted_live_transactions_match_rust_production_transports() {
+    replay(Path::new(FIXTURE), 10).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn target_live_transactions_match_rust_production_transports() {
+    replay(Path::new(TARGET_FIXTURE), 13).await;
+}
+
+/// `initial_height`: the height at which the capture started to broadcast.
+async fn replay(dir: &Path, initial_height: i64) {
     let addresses = ports::node_ports(5);
     let (rpc, app_grpc, core_grpc, p2p, rest) = (
         addresses[0],
@@ -574,10 +592,10 @@ async fn admitted_live_transactions_match_rust_production_transports() {
         addresses[4],
     );
     let directory = tempfile::tempdir().unwrap();
-    fixture(directory.path(), rpc, app_grpc, core_grpc, rest, p2p);
+    fixture(dir, directory.path(), rpc, app_grpc, core_grpc, rest, p2p);
 
-    let captured = capture();
-    assert_eq!(captured["initial_height"], 10);
+    let captured = capture(dir);
+    assert_eq!(captured["initial_height"], initial_height);
     let initial = capture_case(&captured, "malformed-rest-encoding");
     let expected_root =
         initial["before"]["status"]["body"]["result"]["sync_info"]["latest_app_hash"]
@@ -585,7 +603,12 @@ async fn admitted_live_transactions_match_rust_production_transports() {
             .unwrap();
     // Apply the admitted blocks and their recorded timestamps. Fresh block
     // times would change staking historical entries and cannot establish h10.
-    seed_admitted_height_ten(directory.path(), expected_root);
+    seed_admitted_initial_height(
+        dir,
+        directory.path(),
+        usize::try_from(initial_height).unwrap(),
+        expected_root,
+    );
 
     let log_path = directory.path().join("node.log");
     let mut node = spawn_node(directory.path(), &log_path);
@@ -593,9 +616,9 @@ async fn admitted_live_transactions_match_rust_production_transports() {
     // header until its first live commit. Wait for the empty successor block
     // so the recorded account-number-one signatures are checked in the same
     // steady-state context as the Go capture.
-    let status = wait_for_height(&mut node, rpc, 11, &log_path);
+    let status = wait_for_height(&mut node, rpc, initial_height + 1, &log_path);
     assert_eq!(status["result"]["node_info"]["network"], "rs-devnet-1");
-    assert!(height(&status) >= 11);
+    assert!(height(&status) > initial_height);
 
     let app_channel = tonic::transport::Endpoint::from_shared(format!("http://{app_grpc}"))
         .unwrap()
@@ -614,14 +637,14 @@ async fn admitted_live_transactions_match_rust_production_transports() {
     // height-zero context, which intentionally forces signer account number
     // zero. Gate broadcasts on the application commit that makes the frozen
     // account-number-one error string deterministic.
-    let info = wait_for_application_height(&mut node, rpc, 11, &log_path);
+    let info = wait_for_application_height(&mut node, rpc, initial_height + 1, &log_path);
     assert!(
         info["result"]["response"]["last_block_height"]
             .as_str()
             .unwrap()
             .parse::<i64>()
             .unwrap()
-            >= 11
+            > initial_height
     );
     let account = get_json(rest, &format!("/cosmos/auth/v1beta1/accounts/{SENDER}"));
     assert_eq!(recursive_account_number(&account), Some("1"));
@@ -909,15 +932,14 @@ async fn admitted_live_transactions_match_rust_production_transports() {
     );
     assert!(included > previous_height);
 
-    let blob: Value = serde_json::from_slice(
-        &std::fs::read(Path::new(FIXTURE).join("capture/blob-submission.json")).unwrap(),
-    )
-    .unwrap();
+    let blob: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("capture/blob-submission.json")).unwrap())
+            .unwrap();
     // Comet indexes the inner signed PFB transaction rather than the BlobTx
     // envelope. Rebuild the canonical envelope from the exact CLI namespace
     // and data retained by capture.sh. For v0 namespaces the ten supplied ID
     // bytes are left-padded to 28 bytes; v0 blobs have no signer field.
-    let blob_inner_tx = transaction("blob.tx");
+    let blob_inner_tx = transaction(dir, "blob.tx");
     assert_eq!(
         hex::encode(hash::sha256(&blob_inner_tx)),
         blob["tx_sha256"].as_str().unwrap()

@@ -14,7 +14,7 @@ type	outcome	class	reason
 /celestia.blob.v1.MsgPayForBlobs	sdk/13	observed-ante	-
 /celestia.blob.v1.MsgPayForBlobs	sdk/37	validated-earlier	PFB inside MsgExec/MsgSubmitProposal (app/ante/nested_msg.go:53-54); PP runs the same ante and rejects, app/process_proposal.go:148
 /celestia.blob.v1.MsgPayForBlobs	sdk/9	validated-earlier	signer bech32 empty/over-long payload (payforblob.go:126); PP ValidateBlobTx + ante signer decode reject, app/process_proposal.go:188,198
-/celestia.blob.v1.MsgPayForBlobs	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; VB bad signer (payforblob.go:126) validated-earlier; event error defensive (x/blob/keeper/keeper.go:58-62)
+/celestia.blob.v1.MsgPayForBlobs	undefined/1	observed	-
 /celestia.blob.v1.MsgUpdateBlobParams	ok	observed	-
 /celestia.blob.v1.MsgUpdateBlobParams	sdk/18	observed	-
 /celestia.blob.v1.MsgUpdateBlobParams	sdk/4	observed	-
@@ -25,25 +25,25 @@ type	outcome	class	reason
 /celestia.fibre.v1.MsgDepositToEscrow	sdk/5	observed	-
 /celestia.fibre.v1.MsgDepositToEscrow	sdk/7	validated-earlier	bad signer (x/fibre/types/msgs.go:19-21, handler msg_server.go:36-39); PP ante signer decode rejects the block, app/process_proposal.go:148. Legacy-escrow ante (x/fibre/ante/ante.go:152-168) skips Finalize
 /celestia.fibre.v1.MsgDepositToEscrow	undefined/1	observed	-
-/celestia.fibre.v1.MsgDepositToEscrow	undefined/111222	harness-gap	harness: escrow exists in another denom: Coin.Add panics (msg_server.go:57-58); needs a non-utia deposit, filtered only in CheckTx/PrepareProposal (x/fibre/ante/ante.go:152-168)
+/celestia.fibre.v1.MsgDepositToEscrow	undefined/111222	observed-ante	-
 /celestia.fibre.v1.MsgPayForFibre	ok	observed	Go success in the recorded corpus (8 recorded; fibre,v105-closure-fibre); the generated campaigns do not reach it
-/celestia.fibre.v1.MsgPayForFibre	sdk/18	harness-gap	harness: malformed validator sig after quorum: PP sig check stops at quorum (keeper/msg_server.go:398-404), VB rejects (msgs.go:123-127); needs unfiltered proposal. Handler sdk/18 via PP/deliver escrow divergence
+/celestia.fibre.v1.MsgPayForFibre	sdk/18	harness-gap	harness: malformed or duplicate certificates are rejected by Go's ProcessProposal (it runs ValidateBasic and applies the block's PFFs in order; power-boundaries tried both); the handler error needs PP and deliver escrow state to diverge
 /celestia.fibre.v1.MsgPayForFibre	sdk/37	validated-earlier	PFF inside MsgExec/MsgSubmitProposal (app/ante/nested_msg.go:55-56); PP runs the same ante and rejects, app/process_proposal.go:148
 /celestia.fibre.v1.MsgPayForFibre	sdk/38	validated-earlier	escrow not found (x/fibre/keeper/msg_server.go:153-156); stateful check returns first on same state (x/fibre/keeper/keeper.go:440-443)
 /celestia.fibre.v1.MsgPayForFibre	sdk/5	validated-earlier	deduct Balance < payment (msg_server.go:297-299); stateful check requires the same amount first (keeper.go:449-454, types/gas.go:38-40)
 /celestia.fibre.v1.MsgPayForFibre	sdk/7	validated-earlier	bad signer (x/fibre/types/msgs.go:107-109); PP ante signer decode rejects the block, app/process_proposal.go:148 and fibre ClassifyTxs bech32 decode, app/process_proposal.go:212
 /celestia.fibre.v1.MsgPayForFibre	sdk/8	validated-earlier	signer pubkey != 33 bytes (msgs.go:94-96); PP validatePayForFibreTxShape runs PaymentPromise.ValidateBasic, app/check_tx.go:188, app/process_proposal.go:126
-/celestia.fibre.v1.MsgPayForFibre	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; withdrawal shortfall (keeper.go:507-509) defensive: pending sum = Balance-Available
-/celestia.fibre.v1.MsgPayForFibre	undefined/111222	harness-gap	harness: non-utia escrow: IsGTE panics (keeper.go:451); PP recovers and rejects (app/pff_execution.go:18-21), so needs PP/deliver escrow divergence plus a non-utia deposit
+/celestia.fibre.v1.MsgPayForFibre	undefined/1	observed	-
+/celestia.fibre.v1.MsgPayForFibre	undefined/111222	harness-gap	harness: non-utia escrow: IsGTE panics (keeper.go:451); PP recovers and rejects (app/pff_execution.go:18-21), so needs PP/deliver escrow divergence (the non-utia escrow itself is reached in hyperlane-boundaries)
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	ok	observed	Go success in the recorded corpus (4 recorded; fibre,v105-closure-fibre); the generated campaigns do not reach it
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/18	observed	-
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/37	validated-earlier	timeout inside MsgExec/MsgSubmitProposal (app/ante/nested_msg.go:57-58); PP runs the same ante and rejects, app/process_proposal.go:148
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/38	validated-earlier	escrow not found (msg_server.go:241-244); stateful check returns first on same state (x/fibre/keeper/keeper.go:440-443)
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/5	validated-earlier	deduct Balance < payment (msg_server.go:297-299); stateful check requires the same amount first (keeper.go:449-454)
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/7	validated-earlier	bad signer (x/fibre/types/msgs.go:134-136); PP ante signer decode rejects the block, app/process_proposal.go:148
-/celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/8	harness-gap	harness: signer pubkey != 33 bytes (msgs.go:94-96); PP shape check covers only PFF (app/check_tx.go:181)
+/celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/8	observed-ante	-
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	undefined/1	observed	-
-/celestia.fibre.v1.MsgPaymentPromiseTimeout	undefined/111222	harness-gap	harness: escrow in non-utia denom: IsGTE panics (keeper.go:451); needs a non-utia deposit, filtered only in CheckTx/PrepareProposal (x/fibre/ante/ante.go:152-168)
+/celestia.fibre.v1.MsgPaymentPromiseTimeout	undefined/111222	observed-ante	-
 /celestia.fibre.v1.MsgRequestWithdrawal	ok	observed	-
 /celestia.fibre.v1.MsgRequestWithdrawal	sdk/10	observed-ante	-
 /celestia.fibre.v1.MsgRequestWithdrawal	sdk/18	observed	-
@@ -76,7 +76,7 @@ type	outcome	class	reason
 /celestia.signal.v1.MsgTryUpgrade	ok	observed	-
 /celestia.signal.v1.MsgTryUpgrade	sdk/9	validated-earlier	signer with empty/over-long payload (msgs.go:49); PP ante signer decode rejects the block, app/process_proposal.go:148
 /celestia.signal.v1.MsgTryUpgrade	signal/2	observed	-
-/celestia.signal.v1.MsgTryUpgrade	signal/3	harness-gap	harness: quorum signals version 0: header app version is 0 in FinalizeBlock so version <= 0 fails (keeper.go:119-123)
+/celestia.signal.v1.MsgTryUpgrade	signal/3	observed	-
 /celestia.signal.v1.MsgTryUpgrade	undefined/1	observed	-
 /celestia.signal.v1.MsgTryUpgrade	undefined/111222	defensive	threshold.Int64() panics only if 5/6 of last total power exceeds int64 (keeper.go:114); bounded by supply
 /celestia.valaddr.v1.MsgSetFibreProviderInfo	ok	observed	-
@@ -84,7 +84,7 @@ type	outcome	class	reason
 /celestia.valaddr.v1.MsgSetFibreProviderInfo	valaddr/1	observed-ante	-
 /celestia.valaddr.v1.MsgSetFibreProviderInfo	valaddr/2	observed	-
 /celestia.zkism.v1.MsgCreateInterchainSecurityModule	ok	observed	-
-/celestia.zkism.v1.MsgCreateInterchainSecurityModule	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; GetNextSequence/isms.Set/event errors defensive (x/zkism/keeper/msg_server.go:27-48)
+/celestia.zkism.v1.MsgCreateInterchainSecurityModule	undefined/1	observed	-
 /celestia.zkism.v1.MsgCreateInterchainSecurityModule	zkism/3	observed-ante	-
 /celestia.zkism.v1.MsgCreateInterchainSecurityModule	zkism/7	observed-ante	-
 /celestia.zkism.v1.MsgCreateInterchainSecurityModule	zkism/9	observed-ante	-
@@ -117,7 +117,7 @@ type	outcome	class	reason
 /cosmos.authz.v1beta1.MsgExec	07-tendermint/5	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	authz/2	observed	-
 /cosmos.authz.v1beta1.MsgExec	authz/5	state-invariant	DeleteGrant->removeFromGrantQueue missing queue item (authz keeper.go:382-384); queue is maintained with every grant write/delete
-/cosmos.authz.v1beta1.MsgExec	authz/6	harness-gap	harness: grant expired but not yet pruned: needs >200 grant-queue items expiring before the block, BeginBlocker prunes 200 (x/authz/module/abci.go; keeper.go:133)
+/cosmos.authz.v1beta1.MsgExec	authz/6	observed	-
 /cosmos.authz.v1beta1.MsgExec	authz/9	observed	-
 /cosmos.authz.v1beta1.MsgExec	channel/15	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	channel/16	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
@@ -152,13 +152,13 @@ type	outcome	class	reason
 /cosmos.authz.v1beta1.MsgExec	sdk/37	validated-earlier	NestedMsgDecorator rejects MsgPayForBlobs, fibre msgs, MsgExec or MsgSubmitProposal inside MsgExec (app/ante/nested_msg.go:52-66); PP runs the same ante and rejects, app/process_proposal.go:150
 /cosmos.authz.v1beta1.MsgExec	sdk/4	observed	-
 /cosmos.authz.v1beta1.MsgExec	sdk/5	observed	-
-/cosmos.authz.v1beta1.MsgExec	sdk/6	harness-gap	harness: inner msg registered but unrouted (e.g. ICA controller MsgRegisterInterchainAccount, owner=grantee): router.Handler nil (keeper.go:161-163)
+/cosmos.authz.v1beta1.MsgExec	sdk/6	observed	-
 /cosmos.authz.v1beta1.MsgExec	sdk/7	observed	-
 /cosmos.authz.v1beta1.MsgExec	sdk/9	observed	-
 /cosmos.authz.v1beta1.MsgExec	staking/3	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	transfer/10	observed	-
 /cosmos.authz.v1beta1.MsgExec	undefined/1	observed	-
-/cosmos.authz.v1beta1.MsgExec	undefined/111222	harness-gap	harness: recovered panic: inner MsgSend/MsgTransfer amount invalid (dup/neg/bad denom) panics in NewCoins inside Accept, or unsorted stored spend limit panics in safeAdd (types/coin.go)
+/cosmos.authz.v1beta1.MsgExec	undefined/111222	observed-ante	-
 /cosmos.authz.v1beta1.MsgExec	valaddr/1	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	zkism/5	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	zkism/7	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
@@ -268,7 +268,7 @@ type	outcome	class	reason
 /cosmos.distribution.v1beta1.MsgFundCommunityPool	undefined/111222	observed-ante	-
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	distribution/8	observed	-
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	ok	observed	-
-/cosmos.distribution.v1beta1.MsgSetWithdrawAddress	sdk/18	harness-gap	harness: Signer is a vesting account, created by enabled MsgCreateVestingAccount (msg_server.go:36-40).
+/cosmos.distribution.v1beta1.MsgSetWithdrawAddress	sdk/18	observed	-
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	sdk/4	observed	-
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	sdk/7	observed	-
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	undefined/1	observed-ante	-
@@ -338,11 +338,11 @@ type	outcome	class	reason
 /cosmos.gov.v1.MsgDeposit	undefined/111222	observed-ante	-
 /cosmos.gov.v1.MsgExecLegacyContent	gov/13	observed	-
 /cosmos.gov.v1.MsgExecLegacyContent	gov/5	validated-earlier	LegacyContentFromMessage failure (msg_server.go:157-160) needs a non-Content cached value, rejected by decoder (msgs.go:97-100); legacy handler wrap (167-170) go-disabled (no routes).
-/cosmos.gov.v1.MsgExecLegacyContent	gov/9	harness-gap	harness: Only nested in a v1 or v1beta1 MsgSubmitProposal: pre-executed in a cache ctx at submit (keeper/proposal.go:77-84); every content fails (empty router).
+/cosmos.gov.v1.MsgExecLegacyContent	gov/9	harness-gap	harness: the enclosing MsgSubmitProposal outcome is observed; the harness attributes submit-time pre-execution of the nested message to MsgSubmitProposal, not to MsgExecLegacyContent. Only nested in a v1 or v1beta1 MsgSubmitProposal: pre-executed in a cache ctx at submit (keeper/proposal.go:77-84); every content fails (empty router).
 /cosmos.gov.v1.MsgExecLegacyContent	ok	go-disabled	Legacy router has no routes (app:app/app.go:372), so HasRoute fails (msg_server.go:163-165); a proposal cannot even be submitted (gov/9).
-/cosmos.gov.v1.MsgExecLegacyContent	sdk/9	harness-gap	harness: authority bech32 with empty or >255-byte payload (types/address.go:172-178 via msgs.go:88).
+/cosmos.gov.v1.MsgExecLegacyContent	sdk/9	harness-gap	harness: the enclosing MsgSubmitProposal outcome is observed; the harness attributes submit-time pre-execution of the nested message to MsgSubmitProposal, not to MsgExecLegacyContent. authority bech32 with empty or >255-byte payload (types/address.go:172-178 via msgs.go:88).
 /cosmos.gov.v1.MsgExecLegacyContent	undefined/1	observed	-
-/cosmos.gov.v1.MsgExecLegacyContent	undefined/111222	harness-gap	harness: Nested in MsgSubmitProposal with content omitted: GetCachedValue on nil Any panics (types/v1/content.go:32) in submit pre-exec; recovered by runTx.
+/cosmos.gov.v1.MsgExecLegacyContent	undefined/111222	harness-gap	harness: the enclosing MsgSubmitProposal outcome is observed; the harness attributes submit-time pre-execution of the nested message to MsgSubmitProposal, not to MsgExecLegacyContent. Nested in MsgSubmitProposal with content omitted: GetCachedValue on nil Any panics (types/v1/content.go:32) in submit pre-exec; recovered by runTx.
 /cosmos.gov.v1.MsgSubmitProposal	gov/10	observed	-
 /cosmos.gov.v1.MsgSubmitProposal	gov/11	validated-earlier	No messages (msg_server.go:45-47) is rejected first by the ante param filter with sdk/18 (app:app/ante/params.go:66-68).
 /cosmos.gov.v1.MsgSubmitProposal	gov/12	observed	-
@@ -390,8 +390,8 @@ type	outcome	class	reason
 /cosmos.gov.v1beta1.MsgDeposit	sdk/7	validated-earlier	depositor is the signer; ante GetSigners decodes it first (msg_server.go:242-245).
 /cosmos.gov.v1beta1.MsgDeposit	undefined/1	observed	-
 /cosmos.gov.v1beta1.MsgDeposit	undefined/111222	observed-ante	-
-/cosmos.gov.v1beta1.MsgSubmitProposal	client/27	harness-gap	harness: ClientUpdateProposal subject == substitute (ibc:02-client/types/legacy_proposal.go:66-68).
-/cosmos.gov.v1beta1.MsgSubmitProposal	client/28	harness-gap	harness: IBC UpgradeProposal with nil or non-zeroed upgraded_client_state (legacy_proposal.go:119-130).
+/cosmos.gov.v1beta1.MsgSubmitProposal	client/27	observed	-
+/cosmos.gov.v1beta1.MsgSubmitProposal	client/28	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/15	validated-earlier	Title capped at 140 by ValidateAbstract (v1beta1/proposal.go:156,201-203) below 255 limit (proposal.go:33-36); metadata is empty.
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/16	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/22	validated-earlier	Description capped at 10000 by ValidateAbstract (v1beta1/proposal.go:155,209-211), below the 10200 summary limit (proposal.go:27-30).
@@ -399,7 +399,7 @@ type	outcome	class	reason
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/5	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/6	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/9	observed	-
-/cosmos.gov.v1beta1.MsgSubmitProposal	host/2	harness-gap	harness: ClientUpdateProposal client id not {type}-{N} (ibc:modules/core/02-client/types/keys.go:64-74).
+/cosmos.gov.v1beta1.MsgSubmitProposal	host/2	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	ok	go-disabled	Content is wrapped in MsgExecLegacyContent and pre-executed; empty legacy router (app:app/app.go:372) makes every submission fail gov/9 (proposal.go:77-82).
 /cosmos.gov.v1beta1.MsgSubmitProposal	params/4	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	params/5	observed	-
@@ -445,7 +445,7 @@ type	outcome	class	reason
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/24	validated-earlier	Shares capped at delegation shares (delegation.go:1383-1385), so Unbond LT (990-992) cannot fire.
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/29	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/3	observed	-
-/cosmos.staking.v1beta1.MsgBeginRedelegate	staking/30	harness-gap	harness: Unbond returns 0 tokens (delegation.go:1262-1264); needs exchange rate != 1, i.e. a prior slash (downtime slash fraction raised by passed proposal).
+/cosmos.staking.v1beta1.MsgBeginRedelegate	staking/30	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/31	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/32	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/33	observed	-
@@ -587,25 +587,25 @@ type	outcome	class	reason
 /hyperlane.core.post_dispatch.v1.MsgPayForGas	ok	observed	-
 /hyperlane.core.post_dispatch.v1.MsgPayForGas	sdk/5	observed	-
 /hyperlane.core.post_dispatch.v1.MsgPayForGas	undefined/1	observed	-
-/hyperlane.core.post_dispatch.v1.MsgPayForGas	undefined/111222	harness-gap	harness: panic: nil amount/gas_limit (Int.IsZero/Add), invalid amount denom or negative amount in sdk.NewCoins (msg_igp.go:98), or Int overflow in quote
+/hyperlane.core.post_dispatch.v1.MsgPayForGas	undefined/111222	observed-ante	-
 /hyperlane.core.post_dispatch.v1.MsgSetDestinationGasConfig	ok	observed	-
 /hyperlane.core.post_dispatch.v1.MsgSetDestinationGasConfig	undefined/1	observed	-
-/hyperlane.core.post_dispatch.v1.MsgSetDestinationGasConfig	undefined/111222	harness-gap	harness: destination_gas_config omitted (nil pointer) -> nil dereference at logic_gas_payment.go:69 after the owner check
+/hyperlane.core.post_dispatch.v1.MsgSetDestinationGasConfig	undefined/111222	observed-ante	-
 /hyperlane.core.post_dispatch.v1.MsgSetIgpOwner	ok	observed	-
 /hyperlane.core.post_dispatch.v1.MsgSetIgpOwner	post_dispatch/5	observed	-
 /hyperlane.core.post_dispatch.v1.MsgSetIgpOwner	undefined/1	observed	-
 /hyperlane.core.v1.MsgCreateMailbox	ok	observed	-
 /hyperlane.core.v1.MsgCreateMailbox	undefined/1	observed	-
 /hyperlane.core.v1.MsgProcessMessage	hyperlane/4	validated-earlier	hyperlane-cosmos@v1.3.3/x/core/keeper/keeper.go:160-164: needs meter limit MaxUint64; tx gas is capped at 2^63-1 (types/tx/types.go:60) so a cycle hits out-of-gas first; only gov EndBlock
-/hyperlane.core.v1.MsgProcessMessage	ism/1	harness-gap	harness: default/token ISM id with type 0/4/5 but internal id of a routing ISM: keeper Verify calls RoutingISM.Verify (types/routing_ism.go:27)
-/hyperlane.core.v1.MsgProcessMessage	ism/6	harness-gap	harness: ISM id with routing type 1 but internal id of a non-routing ISM: Route type assertion fails (routing_ism_handler.go:40-43)
-/hyperlane.core.v1.MsgProcessMessage	ism/8	harness-gap	harness: routing ISM has no route for message origin
+/hyperlane.core.v1.MsgProcessMessage	ism/1	observed	-
+/hyperlane.core.v1.MsgProcessMessage	ism/6	observed	-
+/hyperlane.core.v1.MsgProcessMessage	ism/8	observed	-
 /hyperlane.core.v1.MsgProcessMessage	ok	observed	-
-/hyperlane.core.v1.MsgProcessMessage	sdk/4	harness-gap	harness: warp payload recipient is a blocked module account (bank keeper.go:268) on collateral or synthetic receive
+/hyperlane.core.v1.MsgProcessMessage	sdk/4	observed	-
 /hyperlane.core.v1.MsgProcessMessage	sdk/5	defensive	hyperlane-cosmos@v1.3.3/x/warp/keeper/logic_collateral.go:90-105: per-token collateral_balance check (warp/1) keeps the warp module balance sufficient
 /hyperlane.core.v1.MsgProcessMessage	undefined/1	observed	-
-/hyperlane.core.v1.MsgProcessMessage	undefined/111222	harness-gap	harness: panic: synthetic mint pushes supply/balance over 256 bits (repeat 2^256-1 amounts), or native synthetic token with invalid origin_denom in sdk.NewCoin
-/hyperlane.core.v1.MsgProcessMessage	warp/1	harness-gap	harness: collateral token receive amount > collateral_balance
+/hyperlane.core.v1.MsgProcessMessage	undefined/111222	observed-ante	-
+/hyperlane.core.v1.MsgProcessMessage	warp/1	observed	-
 /hyperlane.core.v1.MsgProcessMessage	warp/2	observed	-
 /hyperlane.core.v1.MsgProcessMessage	zkism/2	state-invariant	celestia-app x/zkism/keeper/keeper.go:69-72: zk ISM ids are existence-checked when referenced and ISMs are never deleted
 /hyperlane.core.v1.MsgSetMailbox	ok	observed	-
@@ -618,14 +618,14 @@ type	outcome	class	reason
 /hyperlane.warp.v1.MsgCreateSyntheticToken	undefined/1	observed	-
 /hyperlane.warp.v1.MsgEnrollRemoteRouter	ok	observed	-
 /hyperlane.warp.v1.MsgEnrollRemoteRouter	undefined/1	observed	-
-/hyperlane.warp.v1.MsgRemoteTransfer	hyperlane/2	harness-gap	harness: token's mailbox created without required_hook (logic_message.go:123-125)
-/hyperlane.warp.v1.MsgRemoteTransfer	hyperlane/3	harness-gap	harness: mailbox has required_hook but no default_hook and no custom_hook_id (logic_message.go:126-128)
+/hyperlane.warp.v1.MsgRemoteTransfer	hyperlane/2	observed	-
+/hyperlane.warp.v1.MsgRemoteTransfer	hyperlane/3	observed	-
 /hyperlane.warp.v1.MsgRemoteTransfer	ok	observed	-
 /hyperlane.warp.v1.MsgRemoteTransfer	post_dispatch/2	observed	-
-/hyperlane.warp.v1.MsgRemoteTransfer	post_dispatch/3	harness-gap	harness: custom_hook_id of noop type (0) with no stored noop hook
+/hyperlane.warp.v1.MsgRemoteTransfer	post_dispatch/3	observed	-
 /hyperlane.warp.v1.MsgRemoteTransfer	sdk/5	observed	-
 /hyperlane.warp.v1.MsgRemoteTransfer	undefined/1	observed	-
-/hyperlane.warp.v1.MsgRemoteTransfer	undefined/111222	harness-gap	harness: panic: negative or nil amount in sdk.NewCoin, nil gas_limit, invalid/negative max_fee in sdk.NewCoins, or native synthetic token with invalid denom
+/hyperlane.warp.v1.MsgRemoteTransfer	undefined/111222	observed-ante	-
 /hyperlane.warp.v1.MsgSetToken	ok	observed	-
 /hyperlane.warp.v1.MsgSetToken	undefined/1	observed	-
 /hyperlane.warp.v1.MsgSetTokenResponse	ok	go-disabled	hyperlane-cosmos@v1.3.3/x/warp/types/codec.go:14 registers it as sdk.Msg but it is no Msg service method (no route) and has no signer option, so GetSigners fails (x/tx signing/context.go:136)

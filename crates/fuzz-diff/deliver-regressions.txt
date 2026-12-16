@@ -293,9 +293,15 @@ v9-ibc 360 0 8086 DELIVER_IBC=1 DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE=1
 # Non-IBC circuit-breaker and handler error outcomes (script_fixtures.rs): each
 # scripted tx's codespace, code and log are pinned against Go. The app-version 11
 # variants run from coverage.sh (the upgrade scenario needs the v11 binary).
-gov 12 0 17392 DELIVER_GOVPASS=1 DELIVER_SCRIPT_AT=4 DELIVER_TIME_JUMP_AT=5 DELIVER_TIME_JUMP_SECONDS=3600 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/circuit-breaker-boundaries.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/circuit-breaker-boundaries.expected.json
+gov 13 0 17392 DELIVER_GOVPASS=1 DELIVER_SCRIPT_AT=4 DELIVER_TIME_JUMP_AT=5 DELIVER_TIME_JUMP_SECONDS=3600 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/circuit-breaker-boundaries.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/circuit-breaker-boundaries.expected.json
 authz-feegrant 12 0 17391 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/handler-boundaries.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/handler-boundaries.expected.json
 # Proposal-only errors (Go reports them only in proposal_log), send-disabled
 # denoms, slashed and zero-ex-rate validators, legacy content and recovered
 # panics (governed_fixtures.rs; docs/security.md row 135).
 gov 12 0 17393 DELIVER_GOVPASS=1 DELIVER_SCRIPT_AT=4 DELIVER_TIME_JUMP_AT=5 DELIVER_TIME_JUMP_SECONDS=90000 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/governed-boundaries.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/governed-boundaries.expected.json
+# Voting power held by a fuzz validator, a partial double-sign slash, expired
+# grants left after BeginBlock's pruning and a scripted vesting account
+# (power_fixtures.rs); a scripted Hyperlane layout and non-utia fibre escrows
+# (hyperlane_fixtures.rs).
+gov 12 0 17393 DELIVER_GOVPASS=1 DELIVER_SCRIPT_AT=1 DELIVER_TIME_JUMP_AT=2 DELIVER_TIME_JUMP_SECONDS=90000 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/power-boundaries.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/power-boundaries.expected.json
+gov 12 0 17393 DELIVER_SCRIPT_AT=1 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/hyperlane-boundaries.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/hyperlane-boundaries.expected.json

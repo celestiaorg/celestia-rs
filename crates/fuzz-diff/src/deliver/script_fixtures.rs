@@ -47,6 +47,17 @@ const NOT_ALLOWED: &str = "circuit breaker disables execution of this message";
 
 /// One scripted line: a transaction and its required Go outcome, a
 /// generated vote, or a directive.
+/// Signer indexes from `FRESH` on are the script's fresh accounts
+/// (`fresh<k>`, [`super::script_fresh_account`]).
+pub(super) const FRESH: usize = 1000;
+
+fn signer_token(signer: usize) -> String {
+    match signer.checked_sub(FRESH) {
+        Some(k) => format!("fresh{k}"),
+        None => signer.to_string(),
+    }
+}
+
 pub(super) struct Tx {
     pub signer: usize,
     pub msg: Option<Any>,
@@ -224,6 +235,19 @@ fn tripped_message(type_url: &str, acc: &str, val: &str) -> Any {
             public_values: vec![1],
             signer: acc.into(),
         }),
+        "/celestia.zkism.v1.MsgCreateInterchainSecurityModule" => {
+            Any::pack(&zkism::MsgCreateInterchainSecurityModule {
+                creator: acc.into(),
+                state: vec![1; 32],
+                merkle_tree_address: vec![2; 32],
+                groth16_vkey: include_bytes!(
+                    "../../../tier-3-app-modules/x/zkism/testdata/groth16_vk.bin"
+                )
+                .to_vec(),
+                state_transition_vkey: vec![3; 32],
+                state_membership_vkey: vec![4; 32],
+            })
+        }
         "/celestia.zkism.v1.MsgUpdateInterchainSecurityModule" => {
             Any::pack(&zkism::MsgUpdateInterchainSecurityModule {
                 id: HEX_ID.into(),
@@ -466,6 +490,7 @@ fn tripped_message(type_url: &str, acc: &str, val: &str) -> Any {
                 mailbox_id: HEX_ID.into(),
             })
         }
+        "/celestia.blob.v1.MsgPayForBlobs" => super::zero_blob_pfb(acc, *b"circuitpfb", 1),
         other => panic!("no circuit fixture message for {other}"),
     };
     assert_eq!(msg.type_url, type_url);
@@ -473,9 +498,12 @@ fn tripped_message(type_url: &str, acc: &str, val: &str) -> Any {
 }
 
 /// The tripped types, in trip batches. `MsgSoftwareUpgrade` is in a batch
-/// after its genesis breaker is reset; `MsgAuthorizeCircuitBreaker` is last
-/// because the admin needs it until then.
-pub(super) const TRIP_BATCHES: [&[&str]; 4] = [
+/// after its genesis breaker is reset; `MsgAuthorizeCircuitBreaker` is in
+/// the fourth batch because the admin needs it until then. The last batch
+/// trips zkISM creation (with the zkism crate's test verifying key, which
+/// `ValidateBasic` parses) and `MsgPayForBlobs`, sent as a blob tx, which
+/// `PrepareProposal` puts after the other transactions.
+pub(super) const TRIP_BATCHES: [&[&str]; 5] = [
     &[
         "/celestia.blob.v1.MsgUpdateBlobParams",
         "/celestia.fibre.v1.MsgDepositToEscrow",
@@ -527,6 +555,10 @@ pub(super) const TRIP_BATCHES: [&[&str]; 4] = [
         "/hyperlane.core.interchain_security.v1.MsgUpdateRoutingIsmOwner",
         "/hyperlane.core.post_dispatch.v1.MsgCreateMerkleTreeHook",
         "/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker",
+    ],
+    &[
+        "/celestia.zkism.v1.MsgCreateInterchainSecurityModule",
+        "/celestia.blob.v1.MsgPayForBlobs",
     ],
 ];
 
@@ -1334,6 +1366,8 @@ pub(super) fn fixtures() -> Vec<Fixture> {
         });
     }
     out.extend(super::governed_fixtures::fixtures());
+    out.extend(super::power_fixtures::fixtures());
+    out.extend(super::hyperlane_fixtures::fixtures());
     out
 }
 
@@ -1357,13 +1391,13 @@ pub(super) fn render(header: &str, blocks: Vec<(&'static str, Vec<Tx>)>) -> (Str
                     let _ = writeln!(
                         script,
                         "{} {} {}",
-                        tx.signer,
+                        signer_token(tx.signer),
                         msg.type_url,
                         hex::encode(&msg.value)
                     );
                 }
                 None => {
-                    let _ = writeln!(script, "{} {}", tx.line, tx.signer);
+                    let _ = writeln!(script, "{} {}", tx.line, signer_token(tx.signer));
                 }
             }
             if tx.line == "doublesign" {
@@ -1420,7 +1454,7 @@ mod tests {
                 );
             }
             // The deliver driver accepts both files.
-            let parsed = read_script(&f.script, ACCOUNTS).unwrap();
+            let parsed = read_script(&f.script, accounts(0).len()).unwrap();
             let outcomes = script_expectations(&f.expected).unwrap();
             assert_eq!(script_tx_count(&parsed), outcomes.len());
         }
