@@ -29,14 +29,22 @@ TLS_CONFIG = {
 # The reviewed capture programs name no release and run unchanged on the target.
 REVIEWED = "conformance/mainnet-rpc/proxy-tls-framing/v10.5.0"
 PROGRAMS = ("capture-source.py", "config-probe-source.py", "observe-local-source.py", "aggregate-source.py")
+# Outcomes with no HTTP bytes: a refused TLS name and TLS sent to plaintext.
+NO_RAW_RECORD = {"tls-certificate-name-mismatch", "tls-on-plaintext-port"}
+FRAMING_RESPONSES = {"framing-transfer-length-keepalive": 2, "framing-conflicting-length-closes": 1,
+                     "framing-invalid-chunk-closes": 1}
 NODES = {"cert_only": ("cert-only", "http://127.0.0.1:6340"), "relative": ("relative", "https://localhost:6350")}
 
 
-def oracle_module():
-    spec = importlib.util.spec_from_file_location("proxy_tls_oracle", HERE.parent / "oracle.py")
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def oracle_module():
+    return load_module("proxy_tls_oracle", HERE.parent / "oracle.py")
 
 
 def check_identity(identity, name, target):
@@ -54,6 +62,47 @@ def check_identity(identity, name, target):
     if (identity["app_version"], identity["abci_app_version"], identity["protocol_app"]) != (target["api_identity"], app, app) \
             or (info["version"], str(info["app_version"])) != (target["api_identity"], app):
         raise ValueError(f"{name} identity is not {target['celestia_app']}")
+
+
+def check_answers(cases):
+    """Every case holds a real answer: raw records that hash, and the reviewed outcomes."""
+    retained = load_module("proxy_tls_retained_verify", HERE.parent.parent.parent / REVIEWED / "verify.py")
+    for name, case in cases.items():
+        if name not in NO_RAW_RECORD and not has_raw_record(case):
+            raise ValueError(f"{name}: no raw answer was recorded")
+        retained.verify_raw_records(case, name)
+    h1, h2 = cases["tls-health-http1"]["response"], cases["tls-health-http2"]["response"]
+    if (h1["http_version"], h2["http_version"]) != ("HTTP/1.1", "HTTP/2") or not \
+            h1["status"] == h2["status"] == 200 or h1["body_text"] != h2["body_text"]:
+        raise ValueError("TLS health was not served the same over HTTP/1.1 and HTTP/2")
+    wss = cases["tls-wss-jsonrpc-clean-close"]
+    if wss["handshake_response"]["status"] != 101 or wss["outcome"] != "clean-eof" or \
+            json.loads(wss["response_frame"]["payload_text"]) != {"jsonrpc": "2.0", "id": 1, "result": {}} or \
+            wss["close_response"]["code"] != 1000:
+        raise ValueError("WSS health and clean close were not recorded")
+    rest = cases["tls-node-rest-get-latest-block"]["response"]
+    if rest["status"] != 200 or not json.loads(rest["body_text"])["block"]["header"]["height"]:
+        raise ValueError("TLS node SDK query was not answered")
+    internal, public = (cases[name]["response"]["body_text"] for name in ("proxy-root-internal-host", "proxy-root-public-host"))
+    if internal != cases["proxy-forwarded-headers-inert"]["response"]["body_text"] or \
+            public != cases["proxy-absolute-form-target"]["response"]["body_text"] or \
+            "//backend.internal/" not in internal or "//rpc.provider.example/" not in public:
+        raise ValueError("proxy Host and forwarded-header answers differ from the reviewed outcomes")
+    if cases["plaintext-on-tls-port"]["response"]["body_text"] != "Client sent an HTTP request to an HTTPS server.\n":
+        raise ValueError("plaintext-to-TLS diagnostic was not recorded")
+    if cases["tls-certificate-name-mismatch"].get("outcome") != "certificate-name-mismatch":
+        raise ValueError("certificate name mismatch was not rejected")
+    for name, count in FRAMING_RESPONSES.items():
+        if len(cases[name]["responses"]) != count:
+            raise ValueError(f"{name}: keep-alive or close outcome differs ({count} responses expected)")
+
+
+def has_raw_record(value):
+    if isinstance(value, dict):
+        return "raw_sha256" in value or any(has_raw_record(child) for child in value.values())
+    if isinstance(value, list):
+        return any(has_raw_record(child) for child in value)
+    return False
 
 
 def verify_target(directory):
@@ -78,9 +127,7 @@ def verify_target(directory):
             raise ValueError(f"{name}: TLS configuration did not {'fail closed' if transport == 'unavailable' else 'match'}")
         if transport == "unavailable" and not case.get("tls_start_error"):
             raise ValueError(f"{name}: the oracle TLS startup failure was not recorded (fail closed)")
-    http2 = cases["tls-health-http2"]["response"]
-    if http2.get("http_version") != "HTTP/2" or http2.get("status") != 200:
-        raise ValueError("TLS health was not served over HTTP/2")
+    check_answers(cases)
     for name in NODES:
         check_identity(json.loads((directory / f"{name}-identity.json").read_text()), name, target)
 

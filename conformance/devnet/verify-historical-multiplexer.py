@@ -6,7 +6,12 @@ usage: verify-historical-multiplexer.py <capture dir>
 The capture must come from the official release archive of the target
 (conformance/mainnet-rpc/oracle.py) whose SHA-256 the release publishes, start
 at the previous app version under that multiplexer, upgrade to the target and
-hold a Go/Rust pair for each selected height on both sides of the upgrade.
+hold a complete, matching Go/Rust pair for each selected height on both
+sides of the upgrade. The pairs are checked with the comet() and api() checks
+of persistence/verify_closure.py: every Comet case and every gRPC/REST height
+and error branch is present, Go equals Rust, each query root is the app hash
+of the next block in blocks.bin.gz, and every pair is bound to its height, the
+chain tip and the genesis chain.
 The retained v10.5.0 capture is checked by persistence/verify_closure.py.
 """
 from datetime import datetime, timedelta
@@ -20,11 +25,38 @@ ROOT = Path(__file__).resolve().parents[2]
 ASSET = "celestia-app_Linux_x86_64.tar.gz"
 
 
-def oracle_module():
-    spec = importlib.util.spec_from_file_location("historical_mux_oracle", ROOT / "conformance/mainnet-rpc/oracle.py")
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def oracle_module():
+    return load_module("historical_mux_oracle", ROOT / "conformance/mainnet-rpc/oracle.py")
+
+
+def verify_pairs(directory, selection):
+    """Every selected height: a complete Go/Rust Comet and gRPC/REST pair."""
+    closure = load_module("historical_mux_closure", ROOT / "conformance/mainnet-rpc/persistence/verify_closure.py")
+    parser = load_module("historical_mux_blocks", ROOT / "conformance/mainnet-rpc/populated-governance/verify.py")
+    capture = load_module("historical_mux_comet", ROOT / "conformance/mainnet-rpc/persistence/capture.py")
+    chain = json.loads((directory / "genesis.json").read_text())["chain_id"]
+    headers = closure.archive(parser, directory / "blocks.bin.gz")
+    tip = selection["tip"]
+    if sorted(headers) != list(range(1, len(headers) + 1)) or len(headers) < tip or \
+            any(header["chain_id"] != chain for header in headers.values()):
+        raise ValueError("the block archive does not cover the genesis chain to the tip")
+    for height in selection["heights"]:
+        for kind in ("comet", "api"):
+            if not (directory / f"height-{height}-{kind}.json").is_file():
+                raise ValueError(f"missing Go/Rust pair height-{height}-{kind}.json")
+        result = json.loads((directory / f"height-{height}-comet.json").read_text())
+        if result["height"] != height or result["chain_id"] != chain:
+            raise ValueError(f"height-{height}-comet.json is not bound to height {height} of the genesis chain")
+        if closure.comet(capture, result, headers) != tip:
+            raise ValueError(f"height-{height}-comet.json: provider tip height is not the selected tip")
+        closure.api(json.loads((directory / f"height-{height}-api.json").read_text()), tip, height)
 
 
 def verify(directory):
@@ -75,12 +107,7 @@ def verify(directory):
         raise ValueError(f"block app versions are not {before} then {after} from height {upgrade + 1}")
     if selection["heights"] != sorted({1, upgrade - 1, upgrade, upgrade + 1, tip - 1}):
         raise ValueError("selected heights differ from both sides of the upgrade")
-    for height in selection["heights"]:
-        for kind in ("comet", "api"):
-            pair = directory / f"height-{height}-{kind}.json"
-            if not pair.is_file():
-                raise ValueError(f"missing Go/Rust pair {pair.name}")
-            json.loads(pair.read_text())
+    verify_pairs(directory, selection)
     return selection
 
 

@@ -4,7 +4,9 @@
 usage: verify_target.py <package dir>
 
 It checks the target identity, the observation window and every hash
-(oracle.py check-package), then the case inventory of the reviewed capture,
+(oracle.py check-package), then the case checks of the retained verifier
+(exact inventory, raw request and response bytes, per-case semantics), the
+case inventory of the reviewed capture,
 the header-size cutoff, the bound capture source and both local node
 identities. The retained capture is checked by v10.5.0/verify.py.
 """
@@ -21,11 +23,15 @@ NODES = {"zero": 6320, "custom": 6330}
 SEARCH = "header-boundary-search"
 
 
-def oracle_module():
-    spec = importlib.util.spec_from_file_location("comet_http_oracle", HERE.parent / "oracle.py")
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def oracle_module():
+    return load_module("comet_http_oracle", HERE.parent / "oracle.py")
 
 
 def inventory(capture):
@@ -59,6 +65,10 @@ def verify_target(directory):
     receipt = oracle.check_package(directory, target, package=PACKAGE)
     capture = json.loads((directory / "comet-http-boundaries.json").read_text())
     frozen = json.loads((HERE / "v10.5.0/comet-http-boundaries.json").read_text())
+    # Exact inventory, raw request/response bytes and per-case semantics: the
+    # case checks of the retained verifier, which name no release.
+    retained = load_module("comet_http_retained_verify", HERE / "v10.5.0/verify.py")
+    retained.verify_cases(capture)
     if inventory(capture) != inventory(frozen):
         raise ValueError("Comet HTTP case inventory differs from the reviewed capture")
     search = capture["header_search"]

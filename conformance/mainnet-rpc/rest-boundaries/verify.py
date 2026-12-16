@@ -53,6 +53,14 @@ def verify_target(directory: pathlib.Path) -> None:
         raise ValueError(f"captured state is not {target['celestia_app']}")
     height = str(state["height"])
     for case in capture["cases"]:
+        if not isinstance(case["status"], int) or not 100 <= case["status"] < 600 or not case["body"] \
+                or not isinstance(case["headers"], list):
+            raise ValueError(f"{case['name']}: no HTTP answer was recorded")
+        try:
+            json.loads(case["body"])
+        except ValueError:
+            if case["status"] == 200:
+                raise ValueError(f"{case['name']}: a successful answer is not JSON") from None
         # gRPC code 14 is the gateway failing to reach its own app, not an answer.
         if case["status"] == 503 or '"code":14,' in case["body"].replace(" ", ""):
             raise ValueError(f"{case['name']}: the oracle gRPC server was unavailable")

@@ -130,6 +130,21 @@ class RestHeights(TargetPackage):
         with self.assertRaisesRegex(ValueError, "unavailable"):
             self.verify.verify_target(self.out)
 
+    def test_every_case_holds_an_answer(self):
+        self.bind()
+        self.capture["cases"][3] = dict(self.capture["cases"][3], status=0, body="")
+        self.rewrite("rest-heights.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "answer"):
+            self.verify.verify_target(self.out)
+
+    def test_successful_answers_are_json(self):
+        self.bind()
+        case = next(case for case in self.capture["cases"] if case["status"] == 200)
+        case["body"] = "<html>"
+        self.rewrite("rest-heights.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "answer"):
+            self.verify.verify_target(self.out)
+
     def test_state_is_the_target_release(self):
         self.bind()
         self.rewrite("go-state.json", {"version": "10.5.0", "app_version": "10", "height": "20",
@@ -356,6 +371,14 @@ class CometHttp(TargetPackage):
         with self.assertRaisesRegex(ValueError, "source"):
             self.verify.verify_target(self.out)
 
+    def test_responses_are_real_raw_records(self):
+        self.bind()
+        case = next(case for case in self.capture["cases"] if "response" in case)
+        case["response"]["raw_sha256"] = "0" * 64
+        self.rewrite("comet-http-boundaries.json", self.capture)
+        with self.assertRaises(ValueError):
+            self.verify.verify_target(self.out)
+
     def test_local_identity_is_the_target_release(self):
         self.bind()
         self.rewrite("zero-identity.json", dict(identity(self.target, "zero", 6320), app_version="10.5.0"))
@@ -376,7 +399,7 @@ class ProxyTlsFraming(TargetPackage):
     def setUp(self):
         super().setUp()
         self.verify = load(PROXY / "verify_target.py", "proxy_tls_target_test")
-        self.capture = json.loads((PROXY / "v10.5.0/proxy-tls-framing.json").read_text())
+        self.capture = json.loads((HERE / "v11.0.0/proxy-tls-framing/proxy-tls-framing.json").read_text())
         (self.out / "proxy-tls-framing.json").write_text(json.dumps(self.capture))
         for name, node, endpoint in (("cert_only", "cert-only", "http://127.0.0.1:6340"),
                                      ("relative", "relative", "https://localhost:6350")):
@@ -414,6 +437,32 @@ class ProxyTlsFraming(TargetPackage):
         with self.assertRaisesRegex(ValueError, "fail closed"):
             self.verify.verify_target(self.out)
 
+    def case(self, name):
+        return next(case for case in self.capture["cases"] if case["name"] == name)
+
+    def test_responses_are_real_raw_records(self):
+        self.bind()
+        response = self.case("framing-nul-header-value")["response"]
+        response["raw_sha256"] = "0" * 64
+        self.rewrite("proxy-tls-framing.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "raw hash"):
+            self.verify.verify_target(self.out)
+
+    def test_a_case_without_an_answer_is_refused(self):
+        self.bind()
+        self.case("proxy-root-public-host").pop("response")
+        self.rewrite("proxy-tls-framing.json", self.capture)
+        with self.assertRaises((KeyError, ValueError)):
+            self.verify.verify_target(self.out)
+
+    def test_framing_connection_outcomes_are_checked(self):
+        self.bind()
+        case = self.case("framing-conflicting-length-closes")
+        case["responses"] = case["responses"] * 2
+        self.rewrite("proxy-tls-framing.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "close"):
+            self.verify.verify_target(self.out)
+
     def test_local_identity_is_the_target_release(self):
         self.bind()
         row = json.loads((self.out / "relative-identity.json").read_text())
@@ -421,6 +470,9 @@ class ProxyTlsFraming(TargetPackage):
         self.rewrite("relative-identity.json", row)
         with self.assertRaisesRegex(ValueError, "identity"):
             self.verify.verify_target(self.out)
+
+
+MUX_RETAINED = HERE / "persistence/closure-evidence/historical"
 
 
 class HistoricalMultiplexer(unittest.TestCase):
@@ -456,9 +508,11 @@ class HistoricalMultiplexer(unittest.TestCase):
                           "info": {"version": self.target["api_identity"], "app_version": str(after)},
                           "versions": versions}
         (self.out / "selection.json").write_text(json.dumps(self.selection))
-        for height in self.selection["heights"]:
-            for kind in ("comet", "api"):
-                (self.out / f"height-{height}-{kind}.json").write_text("{}")
+        # A real minimal Go/Rust capture: the retained pairs, their block
+        # archive and genesis (the same heights, tip and upgrade height).
+        for name in [f"height-{h}-{kind}.json" for h in self.selection["heights"] for kind in ("comet", "api")] + \
+                ["blocks.bin.gz", "genesis.json"]:
+            shutil.copyfile(MUX_RETAINED / name, self.out / name)
         (self.out / "capture-source.sh").write_text((ROOT / "conformance/devnet/historical-multiplexer.sh").read_text())
 
     def tearDown(self):
@@ -497,6 +551,57 @@ class HistoricalMultiplexer(unittest.TestCase):
     def test_every_selected_height_has_its_pairs(self):
         (self.out / "height-13-api.json").unlink()
         with self.assertRaisesRegex(ValueError, "height-13-api"):
+            self.verify.verify(self.out)
+
+    def edit(self, name, change):
+        value = json.loads((self.out / name).read_text())
+        change(value)
+        (self.out / name).write_text(json.dumps(value))
+
+    def test_empty_pairs_are_not_evidence(self):
+        (self.out / "height-13-comet.json").write_text("{}")
+        with self.assertRaises((KeyError, ValueError)):
+            self.verify.verify(self.out)
+        shutil.copyfile(MUX_RETAINED / "height-13-comet.json", self.out / "height-13-comet.json")
+        (self.out / "height-13-api.json").write_text("{}")
+        with self.assertRaises((KeyError, ValueError)):
+            self.verify.verify(self.out)
+
+    def test_every_comet_case_is_present(self):
+        self.edit("height-14-comet.json", lambda value: value["cases"].pop())
+        with self.assertRaisesRegex(ValueError, "incomplete Comet"):
+            self.verify.verify(self.out)
+
+    def test_every_api_case_is_present(self):
+        self.edit("height-14-api.json", lambda value: value["pairs"].pop())
+        with self.assertRaisesRegex(ValueError, "incomplete API"):
+            self.verify.verify(self.out)
+
+    def test_go_and_rust_must_agree(self):
+        def change(value):
+            pair = value["pairs"][0]
+            pair["RS"] = dict(pair["RS"], code=pair["Go"]["code"] + 1)
+        self.edit("height-15-api.json", change)
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            self.verify.verify(self.out)
+
+    def test_query_root_is_bound_to_the_block_archive(self):
+        self.edit("height-1-comet.json", lambda value: value.update(matched_app_hash="00" * 32))
+        with self.assertRaisesRegex(ValueError, "root"):
+            self.verify.verify(self.out)
+
+    def test_pair_heights_are_bound(self):
+        self.edit("height-29-api.json", lambda value: value.update(historical_height=28))
+        with self.assertRaisesRegex(ValueError, "height"):
+            self.verify.verify(self.out)
+        shutil.copyfile(MUX_RETAINED / "height-29-api.json", self.out / "height-29-api.json")
+        self.edit("height-29-comet.json", lambda value: value.update(height=28))
+        with self.assertRaisesRegex(ValueError, "height"):
+            self.verify.verify(self.out)
+
+    def test_pairs_are_on_the_genesis_chain(self):
+        self.edit("genesis.json", lambda value: value.update(chain_id="other"))
+        with self.assertRaisesRegex(ValueError, "chain"):
             self.verify.verify(self.out)
 
 
