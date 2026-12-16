@@ -202,5 +202,41 @@
     "codespace": "undefined",
     "log_contains": "panic",
     "type_url": "/hyperlane.warp.v1.MsgRemoteTransfer"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.bank.v1beta1.MsgSend"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/celestia.fibre.v1.MsgDepositToEscrow"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/celestia.fibre.v1.MsgDepositToEscrow"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/celestia.fibre.v1.MsgDepositToEscrow"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/celestia.fibre.v1.MsgPaymentPromiseTimeout"
+  },
+  {
+    "code": 8,
+    "codespace": "sdk",
+    "log_contains": "signer public key must be 33 bytes, got 32: invalid pubkey",
+    "type_url": "/celestia.fibre.v1.MsgPaymentPromiseTimeout"
   }
 ]

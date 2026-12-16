@@ -95,7 +95,7 @@ fn amount(n: u8) -> [u8; 32] {
 }
 
 #[allow(clippy::too_many_lines)]
-fn blocks() -> Vec<(&'static str, Vec<Tx>)> {
+fn blocks(chain: &Chain) -> Vec<(&'static str, Vec<Tx>)> {
     use celestia_proto::hyperlane::core::interchain_security::v1 as isms;
     use celestia_proto::hyperlane::core::post_dispatch::v1 as pd;
     use celestia_proto::hyperlane::core::v1 as core;
@@ -345,6 +345,103 @@ fn blocks() -> Vec<(&'static str, Vec<Tx>)> {
     vec![
         ("ISMs, hooks, mailboxes, tokens and remote routers", setup),
         ("incoming messages and remote transfers that fail", incoming),
+        (
+            "fibre escrows in the synthetic token's denom",
+            fibre_escrows(chain, &me, &tokens[1].0),
+        ),
+    ]
+}
+
+/// The recorded scenario: its chain id and a time shortly before block 0.
+struct Chain {
+    id: &'static str,
+    time: i64,
+}
+
+/// Signs payment promises and holds an escrow in the synthetic denom.
+const PROMISER: usize = 5;
+
+/// Fibre escrow outcomes in a non-utia denom: the minted synthetic token
+/// backs a deposit into a utia escrow (`Coin.Add` panics) and a new escrow
+/// whose promises panic in `IsGTE` against the utia payment.
+fn fibre_escrows(chain: &Chain, owner: &str, synthetic: &str) -> Vec<Tx> {
+    use celestia_proto::celestia::fibre::v1 as fibre;
+    use celestia_proto::cosmos::bank::v1beta1 as bank;
+    use celestia_proto::cosmos::base::v1beta1::Coin;
+    let accts = accounts(0);
+    let denom = format!("hyperlane/{synthetic}");
+    let coin = |amount: &str| Coin {
+        denom: denom.clone(),
+        amount: amount.into(),
+    };
+    let deposit = |signer: &str, amount: Coin| {
+        Any::pack(&fibre::MsgDepositToEscrow {
+            signer: signer.into(),
+            amount: Some(amount),
+        })
+    };
+    let promiser = &accts[PROMISER];
+    // Version 0, 18 zero bytes, then a 10-byte user ID.
+    let mut namespace = vec![0u8; 19];
+    namespace.extend_from_slice(b"hyperlane0");
+    let mut promise = fibre::PaymentPromise {
+        chain_id: chain.id.into(),
+        height: 1,
+        namespace,
+        blob_size: 1,
+        blob_version: 0,
+        commitment: vec![1; 32],
+        creation_timestamp: Some(protobuf_wkt::Timestamp {
+            seconds: chain.time,
+            nanos: 0,
+        }),
+        signer_public_key: Some(celestia_proto::cosmos::crypto::secp256k1::PubKey {
+            key: promiser.key.pub_key.to_vec(),
+        }),
+        signature: Vec::new(),
+    };
+    let sign_bytes = x_fibre::promise::sign_bytes(&promise).unwrap_or_default();
+    promise.signature = promiser
+        .key
+        .secret
+        .and_then(|secret| crypto::secp256k1::sign(&secret, &sign_bytes).ok())
+        .map(|sig| sig.to_vec())
+        .unwrap_or_default();
+    let mut short_key = promise.clone();
+    short_key.signer_public_key =
+        Some(celestia_proto::cosmos::crypto::secp256k1::PubKey { key: vec![2; 32] });
+    let timeout = |payment_promise| {
+        Any::pack(&fibre::MsgPaymentPromiseTimeout {
+            signer: promiser.acc.clone(),
+            payment_promise: Some(payment_promise),
+        })
+    };
+    vec![
+        ok(
+            OWNER,
+            Any::pack(&bank::MsgSend {
+                from_address: owner.into(),
+                to_address: promiser.acc.clone(),
+                amount: vec![coin("10")],
+            }),
+        ),
+        ok(OWNER, deposit(owner, utia("1000"))),
+        fail(
+            OWNER,
+            deposit(owner, coin("1")),
+            "undefined",
+            111_222,
+            "panic",
+        ),
+        ok(PROMISER, deposit(&promiser.acc, coin("5"))),
+        fail(PROMISER, timeout(promise), "undefined", 111_222, "panic"),
+        fail(
+            PROMISER,
+            timeout(short_key),
+            "sdk",
+            8,
+            "signer public key must be 33 bytes, got 32: invalid pubkey",
+        ),
     ]
 }
 
@@ -358,14 +455,25 @@ pub(super) fn fixtures() -> Vec<Fixture> {
         )
     };
     let mut out = Vec::new();
-    for (name, scenario) in [
-        ("hyperlane-boundaries", "Scenario `gov` (app version 10)."),
+    for (name, scenario, chain) in [
+        (
+            "hyperlane-boundaries",
+            "Scenario `gov` (app version 10).",
+            Chain {
+                id: "rs-devnet-1",
+                time: 1_791_965_200,
+            },
+        ),
         (
             "hyperlane-boundaries-v11",
             "Scenario `upgrade` at app version 11.",
+            Chain {
+                id: "test",
+                time: 1_791_967_000,
+            },
         ),
     ] {
-        let (script, expected) = render(&header(scenario), blocks());
+        let (script, expected) = render(&header(scenario), blocks(&chain));
         out.push(Fixture {
             name,
             script,
