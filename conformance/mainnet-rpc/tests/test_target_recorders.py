@@ -5,6 +5,7 @@ Each recorder takes the target from oracle.py. Each package verifier has a
 identity (oracle.py check-package) and the package semantics, never against
 the retained historical package. The historical verification stays unchanged.
 """
+import base64
 from datetime import datetime, timedelta, timezone
 import gzip
 import hashlib
@@ -472,6 +473,112 @@ class ProxyTlsFraming(TargetPackage):
             self.verify.verify_target(self.out)
 
 
+class CommittedPackage(unittest.TestCase):
+    """Mutate a copy of a committed target package; keep its receipt hashes consistent."""
+
+    committed = None
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.out = Path(self.directory.name) / "package"
+        shutil.copytree(self.committed, self.out)
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def read(self, name):
+        return json.loads((self.out / name).read_text())
+
+    def rewrite(self, name, value):
+        path = self.out / name
+        path.write_text(value if isinstance(value, str) else json.dumps(value, indent=2) + "\n")
+        receipt = json.loads((self.out / "receipt.json").read_text())
+        receipt["artifacts"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        (self.out / "receipt.json").write_text(json.dumps(receipt))
+
+
+class NodeMetadata(CommittedPackage):
+    """node-metadata/verify.py --target: runtime identity on the target oracle."""
+
+    committed = HERE / "v11.0.0/node-metadata"
+
+    def setUp(self):
+        super().setUp()
+        self.verify = load(ROOT / "conformance/node-metadata/verify.py", "node_metadata_target_test")
+        self.capture = self.read("consensus.json")
+
+    def body(self, route):
+        return json.loads(self.capture["responses"][route]["body"])
+
+    def set_body(self, route, value):
+        self.capture["responses"][route]["body"] = json.dumps(value)
+        self.rewrite("consensus.json", self.capture)
+
+    def test_committed_target_capture_verifies(self):
+        self.verify.verify_target(self.committed)
+
+    def test_retained_capture_is_not_a_target_package(self):
+        with self.assertRaises((OSError, ValueError)):
+            self.verify.verify_target(ROOT / "conformance/node-metadata/v10.5.0")
+
+    def test_every_route_is_recorded(self):
+        del self.capture["responses"]["dump_consensus_state"]
+        self.rewrite("consensus.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "route"):
+            self.verify.verify_target(self.out)
+
+    def test_failed_answers_are_refused(self):
+        self.set_body("consensus_state", {"jsonrpc": "2.0", "id": -1, "error": {"code": -32603}})
+        with self.assertRaisesRegex(ValueError, "answer"):
+            self.verify.verify_target(self.out)
+
+    def test_identity_is_the_target_release(self):
+        info = self.body("abci_info")
+        info["result"]["response"]["version"] = "10.5.0"
+        self.set_body("abci_info", info)
+        with self.assertRaisesRegex(ValueError, "identity"):
+            self.verify.verify_target(self.out)
+
+    def test_app_version_query_is_the_target_identity(self):
+        query = self.body("app_version")
+        query["result"]["response"]["value"] = base64.b64encode(b"10.5.0").decode()
+        self.set_body("app_version", query)
+        with self.assertRaisesRegex(ValueError, "identity"):
+            self.verify.verify_target(self.out)
+
+    def test_status_reports_the_target_app_version(self):
+        status = self.body("status")
+        status["result"]["node_info"]["protocol_version"]["app"] = "10"
+        self.set_body("status", status)
+        with self.assertRaisesRegex(ValueError, "identity"):
+            self.verify.verify_target(self.out)
+
+    def test_a_peer_is_recorded(self):
+        net = self.body("net_info")
+        net["result"].update(n_peers="0", peers=[])
+        self.set_body("net_info", net)
+        with self.assertRaisesRegex(ValueError, "peer"):
+            self.verify.verify_target(self.out)
+
+    def test_provenance_is_bound_to_the_receipt(self):
+        self.capture["provenance"]["binary_sha256"] = "0" * 64
+        self.rewrite("consensus.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "provenance"):
+            self.verify.verify_target(self.out)
+        self.capture = self.read("consensus.json")
+        self.capture["provenance"]["recorder_sha256"] = "0" * 64
+        self.rewrite("consensus.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "provenance"):
+            self.verify.verify_target(self.out)
+
+    def test_answers_come_from_the_genesis_chain(self):
+        genesis = self.read("genesis.json")
+        genesis["chain_id"] = "other-1"
+        self.rewrite("genesis.json", genesis)
+        with self.assertRaisesRegex(ValueError, "genesis"):
+            self.verify.verify_target(self.out)
+
+
 MUX_RETAINED = HERE / "persistence/closure-evidence/historical"
 
 
@@ -614,6 +721,7 @@ RECORDERS = [
     "conformance/mainnet-rpc/comet-http-boundaries/record.sh",
     "conformance/mainnet-rpc/proxy-tls-framing/record.sh",
     "conformance/mainnet-rpc/rest-post-boundaries/record.sh",
+    "conformance/node-metadata/record.sh",
     "conformance/devnet/historical-multiplexer.sh",
     "conformance/devnet/workloads/signal-upgrade.sh",
 ]
@@ -644,7 +752,7 @@ class Recorders(unittest.TestCase):
                 self.assertNotIn(literal, text, f"{name} repeats {literal}")
 
     def test_recorders_bind_and_check_their_package(self):
-        for name in RECORDERS[1:6]:
+        for name in RECORDERS[1:7]:
             text = (ROOT / name).read_text()
             self.assertIn("target_finish", text, name)
             self.assertRegex(text, r'verify(_target)?\.py"( --target)? "\$OUT"', name)
