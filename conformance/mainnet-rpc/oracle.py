@@ -12,6 +12,8 @@ Commands (no network access):
     oracle.py check-observation <file>   fresh observe-mainnet.py output
     oracle.py check-builds <dir>         build-bins.sh receipts in DEVNET_BIN
     oracle.py check-app-build <binary>   one celestia-appd and its .build.json
+    oracle.py check-capture <observation> <app build.json> <core build.json>
+                                         receipts copied into a new capture
 """
 from __future__ import annotations
 
@@ -165,6 +167,24 @@ def check_app_build(binary, oracle):
         raise ValueError("celestia-appd must use the release recipe's ledger build tag")
 
 
+def check_capture(observation, app_build, core_build, oracle):
+    """The observation and build receipts a recorder copied into a new capture.
+
+    The package verifiers check the retained historical capture; this checks
+    that a new capture was made against `oracle`. The 24-hour window was
+    checked before the capture started.
+    """
+    check_observation(json.loads(Path(observation).read_text()), oracle, max_age=None)
+    for name, path, module, commit in (
+            ("celestia-appd", app_build, oracle["build_stamp"], oracle["celestia_app_commit"]),
+            ("cometbft", core_build, oracle["core_stamp"], oracle["celestia_core_commit"])):
+        receipt = json.loads(Path(path).read_text())
+        if receipt["module"] != module or receipt["source_commit"] != commit:
+            raise ValueError(f"{name} receipt is not {module} ({commit})")
+        if name == "celestia-appd" and receipt["build_tags"] != ["ledger"]:
+            raise ValueError("celestia-appd must use the release recipe's ledger build tag")
+
+
 def check_builds(bin_dir, oracle):
     """build-bins.sh receipts of celestia-appd and cometbft for `oracle`."""
     bin_dir = Path(bin_dir)
@@ -209,6 +229,10 @@ def main():
     builds.add_argument("bin_dir", type=Path)
     app_build = commands.add_parser("check-app-build")
     app_build.add_argument("binary", type=Path)
+    capture = commands.add_parser("check-capture")
+    capture.add_argument("observation", type=Path)
+    capture.add_argument("app_build", type=Path)
+    capture.add_argument("core_build", type=Path)
     args = parser.parse_args()
     try:
         oracle = target()
@@ -216,6 +240,8 @@ def main():
             sys.stdout.write(shell(oracle))
         elif args.command == "check-observation":
             check_observation(json.loads(args.observation.read_text()), oracle)
+        elif args.command == "check-capture":
+            check_capture(args.observation, args.app_build, args.core_build, oracle)
         elif args.command == "check-builds":
             check_builds(args.bin_dir, oracle)
         else:

@@ -113,6 +113,14 @@ class Target(unittest.TestCase):
         self.assertEqual(values["ORACLE_LABEL"], "v110")
         self.assertEqual(values["ORACLE_GO_TOOLCHAIN"], "go1.26.10")
 
+    def test_recorders_do_not_verify_the_historical_package_as_the_new_capture(self):
+        # The package verifiers check the retained v105 capture. A target
+        # recorder checks its own new capture against the target instead.
+        for name in ("populated-authz", "populated-governance"):
+            text = (HERE / name / "record.sh").read_text()
+            self.assertNotIn(f'python3 "$ROOT/conformance/mainnet-rpc/{name}/verify.py"', text, name)
+            self.assertIn("oracle.py\" check-capture", text, name)
+
     def test_capture_tooling_takes_the_version_from_one_place(self):
         for name in RETARGETED:
             text = (ROOT / name).read_text()
@@ -185,6 +193,44 @@ class Builds(unittest.TestCase):
         (self.bin / "celestia-appd").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             oracle.check_builds(self.bin, self.target)
+
+
+class Capture(unittest.TestCase):
+    """check-capture: the receipts a recorder copied into its new capture."""
+
+    def setUp(self):
+        self.target = oracle.target(json.loads((HERE / "policy.json").read_text()))
+        self.directory = tempfile.TemporaryDirectory()
+        self.dir = Path(self.directory.name)
+        (self.dir / "obs.json").write_text(json.dumps(observation()))
+        self.write("app.json", self.target["build_stamp"], self.target["celestia_app_commit"], ["ledger"])
+        self.write("core.json", self.target["core_stamp"], self.target["celestia_core_commit"], [])
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def write(self, name, module, commit, tags):
+        (self.dir / name).write_text(json.dumps({"module": module, "source_commit": commit, "build_tags": tags}))
+
+    def check(self):
+        oracle.check_capture(self.dir / "obs.json", self.dir / "app.json", self.dir / "core.json", self.target)
+
+    def test_target_capture_passes(self):
+        self.check()
+
+    def test_historical_receipt_is_refused(self):
+        self.write("app.json", "github.com/celestiaorg/celestia-app/v10@v10.5.0", V10_5["celestia_app_commit"], ["ledger"])
+        with self.assertRaisesRegex(ValueError, "celestia-appd"):
+            self.check()
+        self.write("app.json", self.target["build_stamp"], self.target["celestia_app_commit"], ["ledger"])
+        self.write("core.json", "github.com/celestiaorg/celestia-core@v0.42.3", V10_5["celestia_core_commit"], [])
+        with self.assertRaisesRegex(ValueError, "cometbft"):
+            self.check()
+
+    def test_historical_observation_is_refused(self):
+        (self.dir / "obs.json").write_text(json.dumps(observation(version="10.5.0", app_version="10")))
+        with self.assertRaisesRegex(ValueError, "version"):
+            self.check()
 
 
 class Deltas(unittest.TestCase):

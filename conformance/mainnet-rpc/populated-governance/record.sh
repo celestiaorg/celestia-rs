@@ -103,5 +103,10 @@ metadata={
  'regenerate':'MAINNET_OBSERVATION=<fresh observation.json> conformance/mainnet-rpc/populated-governance/record.sh'}
 (cap/'metadata.json').write_text(json.dumps(metadata,indent=2)+'\n')
 PY
-python3 "$ROOT/conformance/mainnet-rpc/populated-governance/verify.py"
+# verify.py checks the retained historical package, not this capture.
+# Check that the new capture's own receipts are of the target oracle.
+python3 "$ROOT/conformance/mainnet-rpc/oracle.py" check-capture \
+  "$OUT/capture/mainnet-observation.json" \
+  "$OUT/capture/app-build.json" \
+  "$OUT/capture/core-build.json"
 echo "wrote $OUT"

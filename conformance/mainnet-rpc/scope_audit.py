@@ -35,6 +35,11 @@ CONTRACTS = {
     "comet-http": (191, "normalized-runtime-comparison", "conformance/mainnet-rpc/comet-http-boundaries/v10.5.0/provenance.json", "conformance/mainnet-rpc/comet-http-boundaries/v10.5.0/README.md", "conformance/mainnet-rpc/comet-http-boundaries/v10.5.0/verify.py"),
     "proxy-tls-framing": (191, "normalized-runtime-comparison", "conformance/mainnet-rpc/proxy-tls-framing/v10.5.0/provenance.json", "conformance/mainnet-rpc/proxy-tls-framing/v10.5.0/README.md", "conformance/mainnet-rpc/proxy-tls-framing/v10.5.0/verify.py"),
 }
+# The oracle each package was captured against, fixed in code like the receipt
+# class above. scope-audit.json and readiness.json name one oracle for the whole
+# set; editing that data alone cannot relabel these captures. A regenerated
+# package is registered here with the oracle its receipts record.
+PACKAGE_ORACLES = {name: "v10.5.0" for name in CONTRACTS}
 RUNTIME_CONTRACTS = {
     'module-closure': (('crates/devnet-conformance/tests/populated_module_matrix.rs', 'populated_module_matrix_matches_real_transports_and_proofs'), ('crates/tier-4-runtime/grpc-transport/tests/query_headers.rs', 'sdk_error_preserves_initial_height_and_sends_status_in_trailers'), ('crates/tier-4-runtime/grpc-transport/tests/query_headers.rs', 'pre_dispatch_error_remains_trailers_only_without_a_height')),
     'persistent-provider-closure': (),
@@ -129,7 +134,11 @@ def validate(audit, root=ROOT):
         raise ValueError("unknown scoped audit fields")
     # The release every package below was captured against. It is the target
     # or a historical identity in policy.json; old evidence is never relabelled.
-    oracles().lookup(None, audit["oracle"])
+    module = oracles()
+    module.lookup(None, audit["oracle"])
+    policy = module.load_policy()
+    known = {policy["oracle"]["celestia_app"]: policy["oracle"]["celestia_app_commit"]}
+    known.update({name: value["celestia_app_commit"] for name, value in policy.get("historical_oracles", {}).items()})
     if audit["schema_version"] != 1 or audit["provider_ready"] is not False:
         raise ValueError("scoped evidence cannot establish provider readiness")
     if not re.fullmatch(r"[0-9a-f]{40}", audit["audited_main"]):
@@ -145,7 +154,13 @@ def validate(audit, root=ROOT):
             raise ValueError("scoped package changed issue or comparison class")
         if row["receipt"]["path"] != receipt or row["documentation"]["path"] != documentation:
             raise ValueError("scoped receipt/documentation class changed")
-        artifact(root, row["receipt"])
+        receipt_path = artifact(root, row["receipt"])
+        if PACKAGE_ORACLES[row["id"]] != audit["oracle"]:
+            raise ValueError(f"{row['id']} was captured against {PACKAGE_ORACLES[row['id']]}, not {audit['oracle']}")
+        receipt_bytes = receipt_path.read_bytes()
+        for name, commit in known.items():
+            if name != audit["oracle"] and commit.encode() in receipt_bytes:
+                raise ValueError(f"{row['id']} receipt names {name} ({commit}), not {audit['oracle']}")
         living(root, row["documentation"])
         if (row["verifier"] is None) != (verifier is None):
             raise ValueError("scoped verifier cannot be added or omitted without review")

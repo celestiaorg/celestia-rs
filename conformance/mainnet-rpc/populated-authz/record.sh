@@ -26,4 +26,9 @@ SAVE_BLOCKS=1 DEVNET_TX_INDEX=kv DEVNET_PORT_OFFSET=${DEVNET_PORT_OFFSET:-6000} 
 bash "$ROOT/conformance/querycorpus/record.sh" "$ORACLE_LABEL-authz-feegrant"
 python3 "$ROOT/conformance/mainnet-rpc/populated-authz/receipt.py" \
   --observation "$MAINNET_OBSERVATION" --bin "$DEVNET_BIN"
-python3 "$ROOT/conformance/mainnet-rpc/populated-authz/verify.py"
+# verify.py checks the retained historical package, not this capture.
+# Check that the new capture's own receipts are of the target oracle.
+python3 "$ROOT/conformance/mainnet-rpc/oracle.py" check-capture \
+  "$ROOT/conformance/fixtures/devnet/$ORACLE_LABEL-authz-feegrant/capture/mainnet-observation.json" \
+  "$ROOT/conformance/fixtures/devnet/$ORACLE_LABEL-authz-feegrant/capture/celestia-appd.build.json" \
+  "$ROOT/conformance/fixtures/devnet/$ORACLE_LABEL-authz-feegrant/capture/cometbft.build.json"
