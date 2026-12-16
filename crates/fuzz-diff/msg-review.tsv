@@ -853,7 +853,7 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgChannelOpenTry	commitment/4	harness-gap	harness: ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
 /ibc.core.channel.v1.MsgChannelOpenTry	connection/3	harness-gap	harness: connection hop does not exist (core/04-channel/keeper/handshake.go:129-132)
 /ibc.core.channel.v1.MsgChannelOpenTry	connection/6	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): connection not OPEN (core/04-channel/keeper/handshake.go:134-139)
-/ibc.core.channel.v1.MsgChannelOpenTry	connection/8	harness-gap	harness: icahost metadata controller/host connection IDs do not match (types/metadata.go validateConnectionParams)
+/ibc.core.channel.v1.MsgChannelOpenTry	connection/8	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): ica_try_wrong_controller_conn/ica_try_wrong_host_conn: icahost metadata controller/host connection IDs do not match (types/metadata.go validateConnectionParams)
 /ibc.core.channel.v1.MsgChannelOpenTry	connection/9	harness-gap	harness: connection version lacks ordering feature (core/04-channel/keeper/handshake.go:150-156); len(versions)!=1 (:142-148) is state-invariant
 /ibc.core.channel.v1.MsgChannelOpenTry	host/2	observed-ante	-
 /ibc.core.channel.v1.MsgChannelOpenTry	host/3	state-invariant	ICS-24 paths always have prefix + one key, so 06-solomachine/client_state.go:132-140 cannot fail
@@ -862,12 +862,12 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgChannelOpenTry	ibc/9	harness-gap	harness: tendermint proof height above client latest height (07-tendermint/client_state.go:220-224)
 /ibc.core.channel.v1.MsgChannelOpenTry	icahost/2	harness-gap	harness: icahost port while host params HostEnabled=false (host/ibc_module.go:63-65)
 /ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/10	observed	-
-/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/12	harness-gap	harness: icahost metadata version != ics27-1 (types/metadata.go ValidateHostMetadata)
-/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/13	harness-gap	harness: icahost metadata address non-alphanumeric or too long (types/account.go ValidateAccountAddress)
+/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/12	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): ica_try_version_other: icahost metadata version != ics27-1 (types/metadata.go ValidateHostMetadata)
+/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/13	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): ica_try_bad_address/ica_try_long_address: icahost metadata address non-alphanumeric or too long (types/account.go ValidateAccountAddress)
 /ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/16	state-invariant	icahost route is reached only for port icahost (host/keeper/handshake.go:33-35)
-/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/18	harness-gap	harness: icahost metadata with unsupported encoding (27-interchain-accounts/types/metadata.go ValidateHostMetadata)
+/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/18	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): ica_try_encoding_json: icahost metadata with unsupported encoding (27-interchain-accounts/types/metadata.go ValidateHostMetadata)
 /ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/19	state-invariant	registered ICA address always holds an InterchainAccount (host/keeper/handshake.go:80-84)
-/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/2	harness-gap	harness: icahost metadata with unsupported tx_type (types/metadata.go ValidateHostMetadata); unparsable version falls back to default metadata
+/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/2	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): ica_try_tx_type_other: icahost metadata with unsupported tx_type (types/metadata.go ValidateHostMetadata)
 /ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/3	harness-gap	harness: derived ICA address already has an account, e.g. funded by a prior bank send (host/keeper/account.go createInterchainAccount)
 /ibc.core.channel.v1.MsgChannelOpenTry	ok	observed	-
 /ibc.core.channel.v1.MsgChannelOpenTry	port/4	state-invariant	port capability from the same lookup (core/04-channel/keeper/handshake.go:125-127); transfer/icahost port checks also always pass
@@ -1293,8 +1293,8 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgUpgradeClient	ibc/5	harness-gap	harness: signer is not bech32 (02-client/types/msgs.go:200)
 /ibc.core.client.v1.MsgUpgradeClient	ibc/9	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): upgraded latest height not greater than current latest height (07-tendermint/upgrade.go:43)
 /ibc.core.client.v1.MsgUpgradeClient	ok	observed	-
-/ibc.core.connection.v1.MsgConnectionOpenAck	06-solomachine/5	harness-gap	harness: solomachine proof signature fails or sig data type mismatch (06-solomachine/proof.go:21,35,39)
-/ibc.core.connection.v1.MsgConnectionOpenAck	06-solomachine/6	harness-gap	harness: solomachine proof with empty signature data or timestamp below consensus timestamp (06-solomachine/client_state.go:241,250)
+/ibc.core.connection.v1.MsgConnectionOpenAck	06-solomachine/5	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): sm_conn_ack_bad_proof: solo machine connection proof whose signature fails (06-solomachine/proof.go:21,35,39)
+/ibc.core.connection.v1.MsgConnectionOpenAck	06-solomachine/6	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): sm_conn_ack_empty_proof: solo machine connection proof with empty signature data (06-solomachine/client_state.go:241)
 /ibc.core.connection.v1.MsgConnectionOpenAck	client/29	harness-gap	harness: connection's client frozen/expired, or its type removed from AllowedClients (03-connection/keeper/verify.go:120)
 /ibc.core.connection.v1.MsgConnectionOpenAck	client/4	state-invariant	stored connection's client always exists: Init checks it (handshake.go:38) and clients are never deleted (verify.go:473)
 /ibc.core.connection.v1.MsgConnectionOpenAck	client/7	harness-gap	harness: tm client has no consensus state at proof_height (07-tendermint/client_state.go:243)

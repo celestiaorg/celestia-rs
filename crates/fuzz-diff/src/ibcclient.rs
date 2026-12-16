@@ -337,6 +337,10 @@ pub enum Edit {
     ValidatorsHashEmpty,
     /// Commit block ID with an empty hash and part set total 1.
     CommitBlockIdEmptyHash,
+    /// The commit block ID has only a part-set-header hash (not zero).
+    CommitBlockIdPshHashOnly,
+    /// The commit block ID is zero (a nil block).
+    CommitBlockIdZero,
     /// The commit signature names another 20-byte address.
     SigOtherAddress,
     /// Header validator set above the maximum total voting power.
@@ -508,6 +512,9 @@ pub enum SmCreate {
     SequenceZero,
     /// The message consensus state differs from the client state's.
     ConsensusMismatch,
+    /// A multisig key with a sub-key `Any` of empty type URL: Go's amino
+    /// marshal panics in `ValidateBasic`, so CheckTx rejects it.
+    EmptySubKey,
 }
 
 /// A solo machine header in `MsgUpdateClient`.
@@ -521,6 +528,8 @@ pub enum SmHeader {
     MultiSig,
     /// Single signature data (for a multisig key).
     SingleSig,
+    /// Multi signature data of the first key of the multisig key, valid.
+    MultiValid,
 }
 
 /// Solo machine misbehaviour in `MsgUpdateClient`.
@@ -543,6 +552,64 @@ pub enum SmMb {
     EmptyPath,
     /// Signature one has timestamp 0.
     TimestampZero,
+    /// Other paths and the same data: passes basic validation, the
+    /// signatures do not verify.
+    OtherPath,
+}
+
+/// Counterparty ICS-27 metadata of a host `MsgChannelOpenTry` (the
+/// driver proves a counterparty INIT channel with it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IcaMeta {
+    /// Encoding `json`.
+    EncodingJson,
+    /// Transaction type `other`.
+    TxTypeOther,
+    /// Version `ics27-2`.
+    VersionOther,
+    /// Address `bad-addr` (not alphanumeric).
+    BadAddress,
+    /// A 129-character address.
+    LongAddress,
+    /// Another controller connection.
+    WrongControllerConn,
+    /// Another host connection.
+    WrongHostConn,
+    /// No `address` key.
+    NoAddressKey,
+}
+
+/// The metadata JSON of `kind` for a host connection and the
+/// counterparty (controller) connection.
+#[must_use]
+pub fn ica_metadata(kind: IcaMeta, host_conn: &str, controller_conn: &str) -> String {
+    let long = "a".repeat(129);
+    let (mut version, mut controller, mut host, mut address, mut encoding, mut tx_type) = (
+        "ics27-1",
+        controller_conn,
+        host_conn,
+        "",
+        "proto3",
+        "sdk_multi_msg",
+    );
+    match kind {
+        IcaMeta::EncodingJson => encoding = "json",
+        IcaMeta::TxTypeOther => tx_type = "other",
+        IcaMeta::VersionOther => version = "ics27-2",
+        IcaMeta::BadAddress => address = "bad-addr",
+        IcaMeta::LongAddress => address = &long,
+        IcaMeta::WrongControllerConn => controller = "connection-7",
+        IcaMeta::WrongHostConn => host = "connection-7",
+        IcaMeta::NoAddressKey => {}
+    }
+    let address = if kind == IcaMeta::NoAddressKey {
+        String::new()
+    } else {
+        format!(r#""address":"{address}","#)
+    };
+    format!(
+        r#"{{"version":"{version}","controller_connection_id":"{controller}","host_connection_id":"{host}",{address}"encoding":"{encoding}","tx_type":"{tx_type}"}}"#
+    )
 }
 
 /// A connection version: identifier and features.
@@ -609,6 +676,13 @@ pub enum Op {
         /// The selected version.
         version: Ver,
     },
+    /// `MsgConnectionOpenAck` of a named INIT connection on a solo machine
+    /// client with a `TimestampedSignatureData` proof (empty signature data
+    /// if the flag is set, else a signature that does not verify).
+    ConnAckSmProof(&'static str, bool),
+    /// ICS-27 host `MsgChannelOpenTry` with this counterparty metadata,
+    /// built by the driver (it proves the counterparty channel).
+    IcaTry(IcaMeta),
     /// transfer `MsgChannelOpenInit` over a named connection.
     ChanInit {
         /// The connection.
@@ -700,6 +774,11 @@ pub fn catalogue() -> Vec<Case> {
         ),
         hdr("hdr_validators_hash_empty", E::ValidatorsHashEmpty),
         hdr("hdr_commit_block_id_empty_hash", E::CommitBlockIdEmptyHash),
+        hdr(
+            "hdr_commit_block_id_psh_hash_only",
+            E::CommitBlockIdPshHashOnly,
+        ),
+        hdr("hdr_commit_block_id_zero", E::CommitBlockIdZero),
         hdr("hdr_sig_other_address", E::SigOtherAddress),
         hdr("hdr_power_overflow", E::PowerOverflow),
         hdr("hdr_proposer_not_in_set", E::ProposerNotInSet),
@@ -1065,6 +1144,35 @@ pub fn catalogue() -> Vec<Case> {
             Op::Params(&["*", "07-tendermint"]),
             F,
         ),
+        // ICS-27 host channel opens with metadata the host rejects.
+        case(
+            "ica_try_encoding_json",
+            Op::IcaTry(IcaMeta::EncodingJson),
+            F,
+        ),
+        case("ica_try_tx_type_other", Op::IcaTry(IcaMeta::TxTypeOther), F),
+        case(
+            "ica_try_version_other",
+            Op::IcaTry(IcaMeta::VersionOther),
+            F,
+        ),
+        case("ica_try_bad_address", Op::IcaTry(IcaMeta::BadAddress), F),
+        case("ica_try_long_address", Op::IcaTry(IcaMeta::LongAddress), F),
+        case(
+            "ica_try_wrong_controller_connection",
+            Op::IcaTry(IcaMeta::WrongControllerConn),
+            F,
+        ),
+        case(
+            "ica_try_wrong_host_connection",
+            Op::IcaTry(IcaMeta::WrongHostConn),
+            F,
+        ),
+        case(
+            "ica_try_no_address_key",
+            Op::IcaTry(IcaMeta::NoAddressKey),
+            A,
+        ),
         case(
             "conn_init_localhost",
             Op::ConnInit {
@@ -1127,6 +1235,12 @@ pub fn catalogue() -> Vec<Case> {
             Op::SmCreate("", SmCreate::SpaceDiversifier),
             F,
         ),
+        case(
+            "sm_create_empty_sub_key",
+            Op::SmCreate("", SmCreate::EmptySubKey),
+            // Go's tx decoder cannot unpack the sub-key's empty type URL.
+            Expect::Dropped("unable to resolve type URL : tx parse error"),
+        ),
         case("sm_create_no_key", Op::SmCreate("", SmCreate::NoKey), F),
         case(
             "sm_create_empty_key",
@@ -1156,6 +1270,35 @@ pub fn catalogue() -> Vec<Case> {
         case(
             "sm_header_single_sig",
             Op::SmUpdate("smm", SmHeader::SingleSig),
+            F,
+        ),
+        case(
+            "sm_header_multi_valid",
+            Op::SmUpdate("smm", SmHeader::MultiValid),
+            O,
+        ),
+        case(
+            "sm_mb_other_path",
+            Op::SmMisbehaviour("sm", SmMb::OtherPath),
+            F,
+        ),
+        case(
+            "sm_conn_init",
+            Op::ConnInit {
+                name: "smconn",
+                client: "sm",
+                version: None,
+            },
+            O,
+        ),
+        case(
+            "sm_conn_ack_empty_proof",
+            Op::ConnAckSmProof("smconn", true),
+            F,
+        ),
+        case(
+            "sm_conn_ack_bad_proof",
+            Op::ConnAckSmProof("smconn", false),
             F,
         ),
         case(
@@ -1223,6 +1366,11 @@ pub fn catalogue() -> Vec<Case> {
         case(
             "short_expired_update",
             update("short", 30, CREATED, Time::Fresh, E::None),
+            Expect::FailWith("old header has expired"),
+        ),
+        case(
+            "short_expired_adjacent",
+            update("short", 11, CREATED, Time::Fresh, E::None),
             Expect::FailWith("old header has expired"),
         ),
         case(
@@ -1316,6 +1464,9 @@ pub fn sm_create(kind: SmCreate) -> solo::ClientState {
     let mut cons = sm_consensus(5);
     match kind {
         SmCreate::Single | SmCreate::SequenceZero | SmCreate::ConsensusMismatch => {}
+        SmCreate::EmptySubKey => {
+            cons.public_key = Some(multisig_any(vec![Any::default(), sm_key()]));
+        }
         SmCreate::Multi => {
             cons.public_key = Some(multisig_any(vec![sm_key(), secp_any(Key::Secp(10))]));
         }
@@ -1345,6 +1496,10 @@ fn single_sig(signature: Vec<u8>) -> Vec<u8> {
 }
 
 fn multi_sig() -> Vec<u8> {
+    multi_sig_of(vec![1; 64])
+}
+
+fn multi_sig_of(signature: Vec<u8>) -> Vec<u8> {
     use celestia_proto::cosmos::tx::signing::v1beta1::signature_descriptor::{Data, data};
     Data {
         sum: Some(data::Sum::Multi(data::Multi {
@@ -1355,10 +1510,7 @@ fn multi_sig() -> Vec<u8> {
                 },
             ),
             signatures: vec![Data {
-                sum: Some(data::Sum::Single(data::Single {
-                    mode: 1,
-                    signature: vec![1; 64],
-                })),
+                sum: Some(data::Sum::Single(data::Single { mode: 1, signature })),
             }],
         })),
     }
@@ -1387,6 +1539,7 @@ pub fn sm_header(kind: SmHeader) -> solo::Header {
         SmHeader::EmptySignature => Vec::new(),
         SmHeader::MultiSig => multi_sig(),
         SmHeader::SingleSig => single_sig(vec![1; 64]),
+        SmHeader::MultiValid => multi_sig_of(Key::Secp(9).sign(&sign_bytes)),
     };
     solo::Header {
         timestamp: 6,
@@ -1419,6 +1572,13 @@ pub fn sm_misbehaviour(kind: SmMb) -> solo::Misbehaviour {
         SmMb::EmptyData => one.data = Vec::new(),
         SmMb::EmptyPath => one.path = Vec::new(),
         SmMb::TimestampZero => one.timestamp = 0,
+        SmMb::OtherPath => {
+            two.data.clone_from(&one.data);
+            two.path = celestia_proto::ibc::core::commitment::v1::MerklePath {
+                key_path: vec!["ibc".into(), "clients/y/clientState".into()],
+            }
+            .encode_to_vec();
+        }
     }
     solo::Misbehaviour {
         sequence: u64::from(kind != SmMb::SequenceZero),
@@ -1459,6 +1619,17 @@ pub fn update_header(chain: &Chain, h: i64, trusted: i64, secs: i64, edit: Edit)
             (Edit::CommitBlockIdEmptyHash, _) => {
                 if let Some(b) = c.block_id.as_mut() {
                     b.hash.clear();
+                }
+            }
+            (Edit::CommitBlockIdPshHashOnly | Edit::CommitBlockIdZero, _) => {
+                if let Some(b) = c.block_id.as_mut() {
+                    b.hash.clear();
+                    if let Some(p) = b.part_set_header.as_mut() {
+                        p.total = 0;
+                        if edit == Edit::CommitBlockIdZero {
+                            p.hash.clear();
+                        }
+                    }
                 }
             }
             (Edit::SigOtherAddress, Some(s)) => s.validator_address = vec![9; 20],
@@ -1925,6 +2096,8 @@ impl Clients {
             } => Any::pack(&conn::MsgConnectionOpenInit {
                 client_id: if client == "09-localhost" {
                     client.to_owned()
+                } else if let Ok(id) = self.id(client) {
+                    id
                 } else {
                     self.get(client)?.1
                 },
@@ -1964,6 +2137,31 @@ impl Clients {
                 signer,
                 host_consensus_state_proof: Vec::new(),
             }),
+            Op::ConnAckSmProof(conn, empty) => Any::pack(&conn::MsgConnectionOpenAck {
+                connection_id: self.id(conn)?,
+                counterparty_connection_id: "connection-0".into(),
+                version: Some(ver(DEFAULT_VERSION)),
+                client_state: None,
+                proof_height: Some(cl::Height {
+                    revision_number: 0,
+                    revision_height: 1,
+                }),
+                proof_try: solo::TimestampedSignatureData {
+                    signature_data: if empty {
+                        Vec::new()
+                    } else {
+                        single_sig(vec![1; 64])
+                    },
+                    timestamp: 6,
+                }
+                .encode_to_vec(),
+                proof_client: Vec::new(),
+                proof_consensus: Vec::new(),
+                consensus_height: None,
+                signer,
+                host_consensus_state_proof: Vec::new(),
+            }),
+            Op::IcaTry(_) => return Err("built by the driver".into()),
             Op::ChanInit { conn, ordered } => Any::pack(&ch::MsgChannelOpenInit {
                 port_id: "transfer".into(),
                 channel: Some(transfer_channel(
@@ -2194,6 +2392,9 @@ mod tests {
         let single = sm_create(SmCreate::Single);
         let multi = sm_create(SmCreate::Multi);
         verify(&single, SmHeader::Valid).unwrap_or_else(|e| panic!("valid header: {e}"));
+        verify(&multi, SmHeader::MultiValid).unwrap_or_else(|e| panic!("multisig header: {e}"));
+        let m = sm_misbehaviour(SmMb::OtherPath);
+        smc::validate_misbehaviour(&m).unwrap_or_else(|e| panic!("other path: {}", e.log));
         assert!(smc::validate_header(&sm_header(SmHeader::EmptySignature)).is_err());
         for (cs, k, want) in [
             (&single, SmHeader::MultiSig, "SingleSignatureData"),
@@ -2319,6 +2520,9 @@ mod tests {
         };
         for (i, c) in cases.iter().enumerate() {
             let now = NOW + 100 * i64::try_from(i).unwrap_or(0);
+            if let Op::IcaTry(_) = c.op {
+                continue;
+            }
             let built = clients.build(c, &Env { now, ..env });
             assert!(built.is_ok(), "{}: {built:?}", c.name);
             assert!(built.unwrap_or_default().is_some(), "{} is sent", c.name);

@@ -7723,6 +7723,9 @@ pub fn run(
             }
             let response::Value::CheckTx(g) = g else {
                 // Go's CheckTx returned an error (undecodable tx, ...).
+                if let (Some(driver), response::Value::Exception(e)) = (ibc.as_mut(), &g) {
+                    driver.observe_proof_check_exception(t, &e.error);
+                }
                 check_rejected.push(true);
                 if let Ok(o) = &o {
                     stats.mismatches.push(format!(
@@ -7750,6 +7753,7 @@ pub fn run(
             }
             if let Some(driver) = ibc.as_mut() {
                 driver.observe_upgrade_timeout_check(t, &g);
+                driver.observe_proof_check(t, &g);
             }
             if let Some(fixture) = direct_aux_fixture.as_mut() {
                 if t == &fixture.bad {
