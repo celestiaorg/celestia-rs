@@ -109,6 +109,59 @@ jobs:
           path: ${{ runner.temp }}/devnet
           retention-days: 7
 
+  # Stall checks on Rust validators (#1027). Each script writes its stall
+  # count to the step summary every night.
+  # - latency-stall.sh: a Rust validator (node 3) behind 1.5 s of latency,
+  #   then healed, must catch up (#986, fixed by #988). Strict.
+  # - crash-restart.sh: every validator SIGKILLed in the prevote step and
+  #   restarted. It still stalls until #1027 items 6 and 7 land, so
+  #   continue-on-error is TEMPORARY: the PR that closes the stall removes
+  #   it (https://github.com/celestiaorg/celestia-rs/issues/1027).
+  devnet-stalls:
+    needs: devnet-bins
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: latency-stall
+            script: latency-stall.sh
+            strict: true
+          - name: crash-restart
+            script: crash-restart.sh
+            strict: false
+    name: devnet-stalls (${{ matrix.name }})
+    # TEMPORARY for crash-restart only, see #1027.
+    continue-on-error: ${{ !matrix.strict }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
+        with:
+          name: devnet-bin
+          path: target/devnet-bin
+      - run: chmod -R +x target/devnet-bin
+      - name: Run ${{ matrix.script }}
+        env:
+          DEVNET_BIN: ${{ github.workspace }}/target/devnet-bin
+          DEVNET_PORT_OFFSET: "16000"
+          TMPDIR: ${{ runner.temp }}/devnet
+          FAIL_ON_STALL: "1"
+          LAT_KINDS: go go go rs
+          CRASH_KINDS: rs rs rs rs
+          ATTEMPTS: "5"
+        run: |
+          mkdir -p "$TMPDIR"
+          bash "conformance/devnet/${{ matrix.script }}"
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: stall-logs-${{ matrix.name }}
+          path: ${{ runner.temp }}/devnet
+          retention-days: 7
+
   # Mixed Go / Rust network under load with chaos (kills, partitions,
   # latency, state-sync restarts, validator set changes).
   soak:

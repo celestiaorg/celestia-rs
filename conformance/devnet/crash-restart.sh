@@ -14,7 +14,10 @@
 # prevote step, with their own nil prevote refused by the privval (they
 # prevoted the block before the crash).
 #
-# usage: [CRASH_KINDS="go go go go"] [ATTEMPTS=3] [WAIT_S=90]
+# With FAIL_ON_STALL=1 the script exits 1 when the chain stalled. The
+# count also goes to $GITHUB_STEP_SUMMARY when that is set.
+#
+# usage: [CRASH_KINDS="go go go go"] [ATTEMPTS=3] [WAIT_S=90] [FAIL_ON_STALL=1]
 #        [DEVNET_PORT_OFFSET=19000] [DEVNET_BIN=dir] [CELESTIA_RS=path]
 #        conformance/devnet/crash-restart.sh
 set -euo pipefail
@@ -87,3 +90,9 @@ PY
 done
 cleanup
 echo "stalls: $stalls"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  echo "crash-restart.sh (kinds: $KINDS): $stalls stall(s), attempts up to ${ATTEMPTS:-3}" >>"$GITHUB_STEP_SUMMARY"
+fi
+if [ "${FAIL_ON_STALL:-0}" = 1 ] && [ "$stalls" -gt 0 ]; then
+  exit 1
+fi
