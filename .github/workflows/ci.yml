@@ -351,13 +351,19 @@ jobs:
       - uses: actions/checkout@v7.0.1
       # cargo-deny >= 0.18 parses CVSS 4.0 advisories; accepted advisories
       # are listed with reasons in deny.toml and docs/security.md.
-      # A prebuilt release binary, not EmbarkStudios/cargo-deny-action: that
+      # Installed from crates.io, not EmbarkStudios/cargo-deny-action: that
       # action builds a Docker image from Docker Hub on every run, and Docker
       # Hub rate limits (HTTP 429) failed the job. Keep nightly.yml on the
       # same cargo-deny version.
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      # Built from crates.io (checksums from the index, cargo-deny's own
+      # lockfile) and cached by version: no unverified binary download.
+      - id: cargo-deny
+        uses: actions/cache@v6
         with:
-          tool: cargo-deny@0.22.1
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-0.22.1-${{ runner.os }}
+      - if: steps.cargo-deny.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-deny@0.22.1
       - run: cargo deny --all-features check
 
   # Every Go conformance module (fixture generators, oracles, recorders)

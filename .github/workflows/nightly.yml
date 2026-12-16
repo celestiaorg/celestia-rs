@@ -29,9 +29,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       # Same cargo-deny version as ci.yml's `deny` job (see there).
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      # Built from crates.io (checksums from the index, cargo-deny's own
+      # lockfile) and cached by version: no unverified binary download.
+      - id: cargo-deny
+        uses: actions/cache@v6
         with:
-          tool: cargo-deny@0.22.1
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-0.22.1-${{ runner.os }}
+      - if: steps.cargo-deny.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-deny@0.22.1
       - run: cargo deny --all-features check advisories
 
   # Go binaries for the existing live devnet scripts (celestia-app v10.5.0 /
