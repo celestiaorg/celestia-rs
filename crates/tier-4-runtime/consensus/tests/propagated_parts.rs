@@ -187,7 +187,6 @@ impl Wal for RecordingWal {
 struct HeldParts {
     proposed: Mutex<Option<(Proposal, PartSet)>>,
     held: Mutex<Option<(Proposal, PartSet)>>,
-    /// Every `add_commitment` call: (height, round, part-set header).
     commitments: Mutex<Vec<(i64, i32, PartSetHeader)>>,
 }
 
@@ -418,6 +417,80 @@ fn parts_held_on_a_step_change_are_written_to_the_wal() {
     assert_eq!(obs.wal_block_parts(), (0, total));
 }
 
+/// The proposer's precommit for its height-1 block.
+fn proposer_precommit() -> (Proposal, PartSet, ctypes::Vote) {
+    let txs: Vec<Vec<u8>> = (0..3u8).map(|i| vec![i; 30_000]).collect();
+    let mut proposer = boot(true, true, &txs);
+    proposer.tick_until(|cs| cs.round_state().height == 2);
+    let (proposal, parts) = proposer
+        .propagator
+        .proposed
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap();
+    let vote = proposer
+        .wal
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|(r, _)| match &r.msg {
+            WalMessage::MsgInfo {
+                msg: ConsensusMessage::Vote(v),
+                ..
+            } if v.vote_type == ctypes::vote::PRECOMMIT_TYPE => Some(v.clone()),
+            _ => None,
+        })
+        .expect("the proposer precommitted");
+    (proposal, parts, vote)
+}
+
+/// A node that recovered a proposal and some of its parts from its WAL
+/// (killed mid-block, #1024) has a propagator that knows nothing of them.
+/// When +2/3 precommit the block, consensus asks the propagator to fetch
+/// it; otherwise the missing parts are never requested and the node stays
+/// in the commit step for good.
+#[test]
+fn commit_for_a_partly_received_proposal_fetches_the_block() {
+    let (proposal, parts, precommit) = proposer_precommit();
+    assert!(parts.total() > 1);
+    let mut obs = observer(true);
+    obs.cs
+        .receive_peer(ConsensusMessage::Proposal(proposal.clone()), "peer");
+    obs.cs.receive_peer(
+        ConsensusMessage::BlockPart {
+            height: 1,
+            round: 0,
+            part: parts.get_part(0).unwrap(),
+        },
+        "peer",
+    );
+    assert!(!has_block(&obs.cs));
+    obs.cs
+        .receive_peer(ConsensusMessage::Vote(precommit), "peer");
+    assert_eq!(obs.cs.failure(), None);
+    assert_eq!(obs.cs.round_state().step, RoundStep::Commit);
+    assert_eq!(
+        *obs.propagator.commitments.lock().unwrap(),
+        vec![(1, 0, parts.header())]
+    );
+}
+
+/// When the propagator already holds the proposal, the commit asks for
+/// nothing more (Go's `enterCommit`).
+#[test]
+fn commit_for_a_proposal_the_propagator_holds_adds_no_commitment() {
+    let (proposal, parts, precommit) = proposer_precommit();
+    let mut obs = observer(true);
+    obs.cs
+        .receive_peer(ConsensusMessage::Proposal(proposal.clone()), "peer");
+    *obs.propagator.held.lock().unwrap() = Some((proposal, parts.clone()));
+    obs.cs
+        .receive_peer(ConsensusMessage::Vote(precommit), "peer");
+    assert_eq!(obs.cs.failure(), None);
+    assert!(obs.propagator.commitments.lock().unwrap().is_empty());
+}
+
 /// A precommit at the largest height is checked against the previous
 /// height without overflowing, and is rejected as for another height.
 #[test]
@@ -431,50 +504,4 @@ fn vote_at_the_largest_height_does_not_overflow() {
     obs.cs.receive_peer(ConsensusMessage::Vote(vote), "peer");
     assert_eq!(obs.cs.failure(), None);
     assert_eq!(obs.cs.round_state().height, 1);
-}
-
-/// The validator's precommit for `proposal`'s block.
-fn precommit(proposal: &Proposal) -> ctypes::Vote {
-    let key = crypto::ed25519::private_key_from_seed(&SEED);
-    let address =
-        PubKey::Ed25519(crypto::ed25519::public_key_from_private_key(&key).unwrap()).address();
-    let mut vote = ctypes::Vote {
-        vote_type: ctypes::vote::PRECOMMIT_TYPE,
-        height: proposal.height,
-        round: proposal.round,
-        block_id: proposal.block_id.clone(),
-        timestamp: Time::from_unix(START + 1, 0),
-        validator_address: address,
-        validator_index: 0,
-        ..ctypes::Vote::default()
-    };
-    let bytes = ctypes::canonical::vote_sign_bytes(&genesis().chain_id, &vote.to_proto()).unwrap();
-    vote.signature = crypto::ed25519::sign(&key, &bytes).unwrap().to_vec();
-    vote
-}
-
-/// #1025: a validator killed after it got the proposal, but before it got
-/// all the parts, has the proposal (and so the part-set header) again
-/// after its WAL replay, while its propagator holds nothing for it. When
-/// the commit comes, consensus must hand it to the propagator, which then
-/// fetches the parts (celestia-core v0.43 `enterCommit`: "Always register
-/// the commit"). Before, it did so only for a part-set header it did not
-/// know, and the node waited for parts that nothing asked for.
-#[test]
-fn a_commit_for_a_proposal_without_its_parts_is_given_to_the_propagator() {
-    let (proposal, parts) = proposed_block();
-    let mut obs = observer(true);
-    obs.cs
-        .receive_peer(ConsensusMessage::Proposal(proposal.clone()), "");
-    assert!(!has_block(&obs.cs));
-    assert!(obs.propagator.commitments.lock().unwrap().is_empty());
-    obs.cs
-        .receive_peer(ConsensusMessage::Vote(precommit(&proposal)), "peer");
-    assert_eq!(obs.cs.failure(), None);
-    assert_eq!(obs.cs.round_state().step, RoundStep::Commit);
-    assert!(!has_block(&obs.cs));
-    assert_eq!(
-        *obs.propagator.commitments.lock().unwrap(),
-        vec![(1, 0, parts.header())]
-    );
 }

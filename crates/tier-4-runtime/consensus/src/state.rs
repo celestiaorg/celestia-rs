@@ -1489,19 +1489,10 @@ impl ConsensusState {
             &block_id,
         ) {
             self.rs.proposal_block = None;
-            if parts_has_header(
+            if !parts_has_header(
                 self.rs.proposal_block_parts.as_ref(),
                 &block_id.part_set_header,
             ) {
-                // celestia-core v0.43: always register the commit. A WAL
-                // replay can restore the header while the propagator
-                // holds no entry for it (#1025), and an incomplete entry
-                // is only fetched as catch-up once it is marked. For an
-                // entry that is complete or already marked, the call
-                // changes nothing.
-                let psh = block_id.part_set_header.clone();
-                self.propagator.add_commitment(height, commit_round, &psh);
-            } else {
                 self.rs.proposal_block_parts = Some(PartSet::from_header(
                     &block_id.part_set_header,
                     BLOCK_PART_SIZE_BYTES,
@@ -1515,6 +1506,22 @@ impl ConsensusState {
                     is_commit: true,
                     block_parts: self.proposal_parts_bits(),
                 });
+            } else if self
+                .rs
+                .proposal_block_parts
+                .as_ref()
+                .is_some_and(|p| !p.is_complete())
+                && self.propagator.get_proposal(height, commit_round).is_none()
+            {
+                // Departs from Go (#1024): the part set is the committed one
+                // but incomplete, and the propagator does not hold it. This
+                // is the state after a restart replays a proposal and some of
+                // its parts from the WAL: the propagator's cache was lost, so
+                // nothing requests the missing parts and, without block
+                // sync, the node never leaves the commit step. Go
+                // (v0.42.3) adds the commitment only for an unknown part set.
+                let psh = block_id.part_set_header.clone();
+                self.propagator.add_commitment(height, commit_round, &psh);
             }
         }
         // Done enterCommit.
