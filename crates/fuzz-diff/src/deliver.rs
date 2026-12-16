@@ -169,6 +169,11 @@ pub struct Stats {
     pub mainnet: Option<String>,
     /// `DELIVER_UPGRADE_SWITCH_REQUIRE`: the run must switch Go binaries.
     pub upgrade_switch_required: Option<()>,
+    /// The height after whose `Commit` Go switched binaries.
+    pub upgrade_switch_height: Option<i64>,
+    /// Generated blocks after the switch that both apps finalized with
+    /// equal results and committed.
+    pub upgrade_post_switch_blocks: u64,
     /// Generated blocks finalized.
     pub blocks: u64,
     /// Generated txs sent to `CheckTx`.
@@ -2125,15 +2130,24 @@ impl Stats {
     }
 
     /// `DELIVER_UPGRADE_SWITCH_REQUIRE=1`: an upgrade run passes only if the
-    /// upgrade happened (Go switched binaries) and both apps agreed after it.
+    /// upgrade happened (Go switched binaries) and both apps then finalized
+    /// and committed at least one block with equal results.
     pub fn require_upgrade_switch(&self) -> anyhow::Result<()> {
+        if self.upgrade_switch_required.is_none() {
+            return Ok(());
+        }
         anyhow::ensure!(
-            self.upgrade_switch_required.is_none()
-                || self
+            self.upgrade_switch_height.is_some()
+                && self
                     .upgrade
                     .iter()
                     .any(|l| l.contains("Go switched binaries")),
             "incomplete DELIVER_UPGRADE_SWITCH_REQUIRE: the upgrade never happened (no Go binary switch)"
+        );
+        anyhow::ensure!(
+            self.upgrade_post_switch_blocks > 0,
+            "incomplete DELIVER_UPGRADE_SWITCH_REQUIRE: Go switched binaries after h={}, but no later block was compared and committed",
+            self.upgrade_switch_height.unwrap_or_default()
         );
         Ok(())
     }
@@ -6140,10 +6154,11 @@ pub fn run(
                 rust.commit().map_err(|e| anyhow::anyhow!("{e}"))?;
                 if let Some((from, to)) = switch_to.take() {
                     upgrade::switch_go(&mut go, from, to)?;
+                    let switched = last_fb.as_ref().map_or(0, |f| f.height);
                     stats.upgrade.push(format!(
-                        "replay h={}: Go switched binaries, app version {from} -> {to}",
-                        last_fb.as_ref().map_or(0, |f| f.height)
+                        "replay h={switched}: Go switched binaries, app version {from} -> {to}"
                     ));
+                    stats.upgrade_switch_height = Some(switched);
                 }
             }
             (Some(request::Value::CheckTx(ct)), response::Value::CheckTx(g)) => {
@@ -8260,6 +8275,11 @@ pub fn run(
             return Ok(stats);
         }
         rust.commit().map_err(|e| anyhow::anyhow!("{e}"))?;
+        // A block after the switch that both apps finalized with equal
+        // results (a mismatch above returns or is recorded) and committed.
+        if stats.upgrade_switch_height.is_some_and(|h| height > h) && c.is_empty() {
+            stats.upgrade_post_switch_blocks += 1;
+        }
         if let Some(block) = hl_recovery_id_block.take() {
             match require_hl_recovery_id_block(
                 &block,
@@ -8786,6 +8806,7 @@ pub fn run(
                 "h={height}: Go switched binaries, app version {app_version} -> {}",
                 v.app
             ));
+            stats.upgrade_switch_height = Some(height);
             app_version = v.app;
             gn.app_version = v.app;
             gn.types = types_for(app_version, upg.on);
@@ -17171,6 +17192,11 @@ mod tests {
         assert!(st.require_upgrade_switch().is_err());
         st.upgrade
             .push("h=33: Go switched binaries, app version 9 -> 10".into());
+        st.upgrade_switch_height = Some(33);
+        // The budget ended on the switch height, or both apps halted on the
+        // next block: the new Go binary compared and committed no block.
+        assert!(st.require_upgrade_switch().is_err());
+        st.upgrade_post_switch_blocks = 1;
         assert!(st.require_upgrade_switch().is_ok());
     }
 }
