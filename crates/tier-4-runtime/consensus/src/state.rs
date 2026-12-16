@@ -29,7 +29,7 @@ use crate::height_vote_set::HeightVoteSet;
 use crate::ticker::{Clock, TimeoutTicker};
 use crate::types::{ConsensusMessage, RoundState, RoundStep, TimeoutInfo};
 use crate::vote_set::{BitArray, VoteError, VoteSet};
-use crate::wal::{TimedWalMessage, Wal, WalError, WalMessage};
+use crate::wal::{LockInfo, TimedWalMessage, Wal, WalError, WalMessage};
 
 /// `cfg.ConsensusConfig` (durations in Go nanoseconds). The `timeout_*`
 /// values are fallbacks for zero app-provided timeouts.
@@ -285,6 +285,8 @@ impl ConsensusState {
             proposal_block: None,
             proposal_block_parts: None,
             locked_round: -1,
+            locked_block_id: BlockId::default(),
+            locked_block_time: Time::ZERO,
             locked_block: None,
             locked_block_parts: None,
             valid_round: -1,
@@ -526,6 +528,7 @@ impl ConsensusState {
         for m in msgs {
             match m.msg {
                 WalMessage::EndHeight(_) | WalMessage::RoundState { .. } => {}
+                WalMessage::LockInfo(li) => self.apply_lock_info(&li),
                 WalMessage::MsgInfo { msg, peer_id } => {
                     self.handle_msg(MsgInfo { msg, peer_id });
                 }
@@ -604,6 +607,132 @@ impl ConsensusState {
                     .add_proposed_block(self.rs.height, round, &parts);
             }
         }
+    }
+
+    /// `IsLocked`: the lock is the locked round and block ID; the locked
+    /// block's bytes may be missing (a lock restored from the WAL).
+    fn is_locked(&self) -> bool {
+        self.rs.locked_round >= 0
+    }
+
+    /// `lockOn`: locks on `block_id`. The caller writes the lock to the WAL
+    /// with [`Self::write_lock_info`] once the precommit is signed.
+    fn lock_on(
+        &mut self,
+        round: i32,
+        block_id: BlockId,
+        block_time: Time,
+        block: Option<Block>,
+        parts: Option<PartSet>,
+    ) {
+        self.rs.locked_round = round;
+        self.rs.locked_block_id = block_id;
+        self.rs.locked_block_time = block_time;
+        self.rs.locked_block = block;
+        self.rs.locked_block_parts = parts;
+    }
+
+    /// `unlock`: releases the lock and reports whether one was held. The
+    /// caller writes the release to the WAL.
+    fn unlock(&mut self) -> bool {
+        if !self.is_locked() {
+            return false;
+        }
+        self.clear_lock();
+        true
+    }
+
+    /// `clearLock`.
+    fn clear_lock(&mut self) {
+        self.rs.locked_round = -1;
+        self.rs.locked_block_id = BlockId::default();
+        self.rs.locked_block_time = Time::ZERO;
+        self.rs.locked_block = None;
+        self.rs.locked_block_parts = None;
+    }
+
+    /// `writeLockInfo`: writes the current lock to the WAL, buffered.
+    /// Called after the precommit is signed: the record reaches disk with
+    /// the precommit's synced write, before the vote is handled or
+    /// gossiped, so after a crash either both are on disk or neither is.
+    /// Not in replay mode: the replay re-derives the lock from the WAL, and
+    /// writing it again would append stale records that the next replay
+    /// reads back.
+    fn write_lock_info(&mut self) {
+        if self.replay_mode || self.failure.is_some() {
+            return;
+        }
+        let rec = self.timed(WalMessage::LockInfo(LockInfo {
+            height: self.rs.height,
+            round: self.rs.locked_round,
+            block_id: self.rs.locked_block_id.clone(),
+            block_time: self.rs.locked_block_time,
+        }));
+        if let Err(e) = self.wal.write(&rec) {
+            fail!(
+                self,
+                "failed to write {:?} msg to consensus WAL due to {e}; check your file system and restart the node",
+                rec.msg
+            );
+        }
+    }
+
+    /// `applyLockInfo`: restores the lock that [`Self::write_lock_info`]
+    /// wrote; the last record of the height wins. The locked block's
+    /// bytes come back only if consensus holds them: the locked block (a
+    /// relock) or the replayed proposal block. Without them the node
+    /// prevotes the locked ID, but cannot propose the block.
+    fn apply_lock_info(&mut self, li: &LockInfo) {
+        if li.height != self.rs.height {
+            tracing::error!(
+                height = self.rs.height,
+                lock_height = li.height,
+                "Replay: lock for another height"
+            );
+            return;
+        }
+        if li.is_unlock() {
+            self.clear_lock();
+            return;
+        }
+        let (block, parts) = if block_matches(
+            self.rs.locked_block.as_ref(),
+            self.rs.locked_block_parts.as_ref(),
+            &li.block_id,
+        ) {
+            (
+                self.rs.locked_block.clone(),
+                self.rs.locked_block_parts.clone(),
+            )
+        } else if block_matches(
+            self.rs.proposal_block.as_ref(),
+            self.rs.proposal_block_parts.as_ref(),
+            &li.block_id,
+        ) {
+            (
+                self.rs.proposal_block.clone(),
+                self.rs.proposal_block_parts.clone(),
+            )
+        } else {
+            (None, None)
+        };
+        self.lock_on(li.round, li.block_id.clone(), li.block_time, None, None);
+        if let (Some(block), Some(parts)) = (block, parts) {
+            self.fill_lock_bytes(block, parts);
+        }
+    }
+
+    /// `fillLockBytes`: gives a lock held by ID its block. The valid block
+    /// follows, so that as proposer the node proposes the locked block.
+    fn fill_lock_bytes(&mut self, block: Block, parts: PartSet) {
+        if self.rs.valid_round < self.rs.locked_round {
+            self.rs.valid_round = self.rs.locked_round;
+            self.rs.valid_block = Some(block.clone());
+            self.rs.valid_block_parts = Some(parts.clone());
+        }
+        self.share_block(self.rs.locked_round, Some(&parts));
+        self.rs.locked_block = Some(block);
+        self.rs.locked_block_parts = Some(parts);
     }
 
     /// `shareBlock`: gives the propagator a block with a polka or commit
@@ -995,9 +1124,7 @@ impl ConsensusState {
         self.rs.proposal = None;
         self.rs.proposal_block = None;
         self.rs.proposal_block_parts = None;
-        self.rs.locked_round = -1;
-        self.rs.locked_block = None;
-        self.rs.locked_block_parts = None;
+        self.clear_lock();
         self.rs.valid_round = -1;
         self.rs.valid_block = None;
         self.rs.valid_block_parts = None;
@@ -1413,10 +1540,11 @@ impl ConsensusState {
 
     /// `defaultDoPrevote`.
     fn do_prevote(&mut self, _height: i64, _round: i32) {
-        if let (Some(b), Some(p)) = (&self.rs.locked_block, &self.rs.locked_block_parts) {
-            let hash = b.header.hash().unwrap_or_default();
-            let h = p.header();
-            self.sign_add_vote(PREVOTE_TYPE, hash, h, None);
+        // Locked: prevote the locked block, by ID (its bytes may be
+        // missing after a restart).
+        if self.is_locked() {
+            let id = self.rs.locked_block_id.clone();
+            self.sign_add_vote(PREVOTE_TYPE, id.hash, id.part_set_header, None);
             return;
         }
         let Some(block) = self.rs.proposal_block.clone() else {
@@ -1538,26 +1666,31 @@ impl ConsensusState {
         if pol_round < round {
             fail!(self, "this POLRound should be {round} but got {pol_round}");
         }
-        if block_id.hash.is_empty() {
-            if self.rs.locked_block.is_some() {
-                self.rs.locked_round = -1;
-                self.rs.locked_block = None;
-                self.rs.locked_block_parts = None;
-            }
+        if self.is_locked() && round < self.rs.locked_round {
+            // celestia-core v0.43: replay can resume below a restored
+            // lock's round; an older polka must not move the lock.
             self.sign_add_vote(PRECOMMIT_TYPE, Vec::new(), PartSetHeader::default(), None);
-        } else if block_matches(
-            self.rs.locked_block.as_ref(),
-            self.rs.locked_block_parts.as_ref(),
-            &block_id,
-        ) {
-            self.rs.locked_round = round;
-            let b = self.rs.locked_block.clone();
+        } else if block_id.hash.is_empty() {
+            let unlocked = self.unlock();
+            self.sign_add_vote(PRECOMMIT_TYPE, Vec::new(), PartSetHeader::default(), None);
+            if unlocked {
+                self.write_lock_info();
+            }
+        } else if self.is_locked() && self.rs.locked_block_id == block_id {
+            // Relock, by ID: the locked block's bytes may be missing.
+            let (time, b, parts) = (
+                self.rs.locked_block_time,
+                self.rs.locked_block.clone(),
+                self.rs.locked_block_parts.clone(),
+            );
+            self.lock_on(round, block_id.clone(), time, b.clone(), parts);
             self.sign_add_vote(
                 PRECOMMIT_TYPE,
                 block_id.hash.clone(),
                 block_id.part_set_header.clone(),
                 b,
             );
+            self.write_lock_info();
         } else if block_matches(
             self.rs.proposal_block.as_ref(),
             self.rs.proposal_block_parts.as_ref(),
@@ -1572,23 +1705,21 @@ impl ConsensusState {
                     "precommit step; +2/3 prevoted for an invalid block: {e}"
                 );
             }
-            self.rs.locked_round = round;
-            self.rs.locked_block.clone_from(&self.rs.proposal_block);
-            self.rs
-                .locked_block_parts
-                .clone_from(&self.rs.proposal_block_parts);
-            let b = self.rs.proposal_block.clone();
+            let (pb, parts) = (
+                self.rs.proposal_block.clone(),
+                self.rs.proposal_block_parts.clone(),
+            );
+            self.lock_on(round, block_id.clone(), b.header.time, pb.clone(), parts);
             self.sign_add_vote(
                 PRECOMMIT_TYPE,
                 block_id.hash.clone(),
                 block_id.part_set_header.clone(),
-                b,
+                pb,
             );
+            self.write_lock_info();
         } else {
             // A polka for a block we do not have: unlock, fetch, precommit nil.
-            self.rs.locked_round = -1;
-            self.rs.locked_block = None;
-            self.rs.locked_block_parts = None;
+            let unlocked = self.unlock();
             if parts_has_header(
                 self.rs.proposal_block_parts.as_ref(),
                 &block_id.part_set_header,
@@ -1607,6 +1738,9 @@ impl ConsensusState {
                     .add_commitment(height, round, &block_id.part_set_header);
             }
             self.sign_add_vote(PRECOMMIT_TYPE, Vec::new(), PartSetHeader::default(), None);
+            if unlocked {
+                self.write_lock_info();
+            }
         }
         self.update_round_step(round, RoundStep::Precommit);
         self.new_step();
@@ -2126,18 +2260,13 @@ impl ConsensusState {
         let two_thirds_any = prevotes.has_two_thirds_any();
         if let Some(block_id) = &maj {
             // Unlock if `locked_round < vote.round <= round` for another block.
-            if self.rs.locked_block.is_some()
+            if self.is_locked()
                 && self.rs.locked_round < vote_round
                 && vote_round <= self.rs.round
-                && !block_matches(
-                    self.rs.locked_block.as_ref(),
-                    self.rs.locked_block_parts.as_ref(),
-                    block_id,
-                )
+                && self.rs.locked_block_id != *block_id
             {
-                self.rs.locked_round = -1;
-                self.rs.locked_block = None;
-                self.rs.locked_block_parts = None;
+                self.unlock();
+                self.write_lock_info();
             }
             // Update Valid*.
             if !block_id.hash.is_empty()
@@ -2233,8 +2362,8 @@ impl ConsensusState {
     /// `voteTime`: BFT time (strictly after the block being voted on).
     fn vote_time(&self) -> Time {
         let now = self.now();
-        let min = if let Some(b) = &self.rs.locked_block {
-            add_duration(b.header.time, MS)
+        let min = if self.is_locked() {
+            add_duration(self.rs.locked_block_time, MS)
         } else if let Some(b) = &self.rs.proposal_block {
             add_duration(b.header.time, MS)
         } else {

@@ -11,6 +11,16 @@
 
 ### Changed
 
+- A validator keeps its consensus lock across a restart (#1028), as
+  celestia-core v0.43.2 does. The consensus WAL gets a new record type,
+  `LockInfo`, written after each precommit that locks, relocks or unlocks,
+  and replay restores the lock from it. Before, a validator restarted after
+  it precommitted a block came back unlocked and could prevote another
+  block in a later round. Builds before the one that skips unknown WAL
+  records cut the WAL of the current height at the first `LockInfo`
+  record: move back to them only at a height boundary (operator guide,
+  "Consensus WAL").
+
 - On replay, a consensus WAL record of a type this build does not know (one
   a newer build added) is skipped with a warning. Before, it was treated as
   corruption: the WAL of the current height was cut at that record. This

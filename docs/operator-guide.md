@@ -759,6 +759,16 @@ fsynced every 2 s. On start the node replays the records after the last
 builds before rotation (a lone `data/cs.wal/wal`) is read as is: it
 becomes `wal.000` at the first rotation.
 
+A validator keeps its consensus lock across a restart, as celestia-core
+v0.43 does. After each precommit that locks on a block, relocks or
+unlocks, it writes a `LockInfo` record (the height, round, block ID and
+block time), which reaches disk with the precommit. On replay the last
+`LockInfo` record of the height restores the lock, so a validator restarted
+after it precommitted a block prevotes that block again in later rounds
+instead of a new proposal. A WAL written by an older build has no such
+records and replays as before, without a lock. Go v0.43 nodes write the same
+records in the same format.
+
 A record of a type the running build does not know (one a newer build
 added) is skipped on replay, with a warning. Builds before this rule
 treat such a record as corruption: they cut the WAL of the current

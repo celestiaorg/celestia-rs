@@ -1,0 +1,615 @@
+//! The consensus lock across a restart (#1028): ports of celestia-core
+//! v0.43.2 `consensus/replay_lock_test.go`.
+//!
+//! A validator that precommits a block locks on it. celestia-core v0.43
+//! writes a `LockInfo` WAL record after each precommit that locks, relocks
+//! or unlocks, and WAL replay restores the lock from the last record of the
+//! height. Without it, a validator restarted after it locked comes back
+//! unlocked and may prevote another block in a later round.
+//!
+//! The fixture is a 4-validator height 1. Our node is neither the round 0
+//! nor the round 1 proposer, so with `only_internal_wal` its WAL never holds
+//! the locked block's bytes: the lock comes back by ID only.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod common;
+
+use std::sync::{Arc, Mutex};
+
+use common::{AcceptAll, App, HeldParts, RecordingWal, START, TestClock};
+use consensus::wal::{MemWalDisk, TimedWalMessage, WalMessage};
+use consensus::{ConsensusConfig, ConsensusMessage, ConsensusState, MemWal, RoundStep, Wal};
+use ctypes::vote::{PRECOMMIT_TYPE, PREVOTE_TYPE};
+use ctypes::{BlockId, PartSet, PartSetHeader, Proposal, PubKey, Time, ValidatorSet};
+use kvdb::MemBackend;
+use nodestore::genesis::GenesisValidator;
+use nodestore::{BlockExecutor, BlockStore, GenesisDoc, Handshaker, MemEvidencePool, StateStore};
+use privval::{FilePv, PrivValidator};
+
+fn seed(i: usize) -> [u8; 32] {
+    [u8::try_from(i).unwrap() + 1; 32]
+}
+
+fn pub_key(i: usize) -> PubKey {
+    PubKey::Ed25519(
+        crypto::ed25519::public_key_from_private_key(&crypto::ed25519::private_key_from_seed(
+            &seed(i),
+        ))
+        .unwrap(),
+    )
+}
+
+fn genesis() -> GenesisDoc {
+    let mut g = GenesisDoc {
+        genesis_time: Time::from_unix(START, 0),
+        chain_id: "lock-chain".into(),
+        initial_height: 1,
+        consensus_params: ctypes::ConsensusParams::default_params(),
+        validators: (0..4)
+            .map(|i| GenesisValidator {
+                address: Vec::new(),
+                pub_key: pub_key(i),
+                power: 10,
+                name: format!("v{i}"),
+            })
+            .collect(),
+        app_hash: Vec::new(),
+        app_state: b"{}".to_vec(),
+    };
+    g.validate_and_complete(Time::ZERO).unwrap();
+    g
+}
+
+fn validators() -> ValidatorSet {
+    let ss = StateStore::new(Arc::new(MemBackend::new()));
+    ss.load_from_db_or_genesis(&genesis()).unwrap().validators
+}
+
+/// The key index of the proposer of height 1, `round`.
+fn proposer(round: i32) -> usize {
+    let mut vals = validators();
+    if round > 0 {
+        vals = vals.copy_increment_proposer_priority(round).unwrap();
+    }
+    let addr = vals.get_proposer().unwrap().address;
+    (0..4).find(|&i| pub_key(i).address() == addr).unwrap()
+}
+
+/// A key that keeps its last-sign state across restarts, as `FilePV`'s
+/// state file does.
+#[derive(Clone)]
+struct SharedPv(Arc<Mutex<FilePv>>);
+
+impl SharedPv {
+    fn new(i: usize) -> Self {
+        let key =
+            privval::FilePvKey::from_priv_key(crypto::ed25519::private_key_from_seed(&seed(i)))
+                .unwrap();
+        Self(Arc::new(Mutex::new(FilePv::new(key, None, None))))
+    }
+}
+
+impl PrivValidator for SharedPv {
+    fn pub_key(&self) -> privval::Result<PubKey> {
+        self.0.lock().unwrap().pub_key()
+    }
+    fn sign_vote(
+        &mut self,
+        chain_id: &str,
+        vote: &mut ctypes::proto::types::Vote,
+    ) -> privval::Result<()> {
+        self.0.lock().unwrap().sign_vote(chain_id, vote)
+    }
+    fn sign_proposal(
+        &mut self,
+        chain_id: &str,
+        proposal: &mut ctypes::proto::types::Proposal,
+    ) -> privval::Result<()> {
+        self.0.lock().unwrap().sign_proposal(chain_id, proposal)
+    }
+    fn sign_raw_bytes(
+        &self,
+        chain_id: &str,
+        unique_id: &str,
+        raw_bytes: &[u8],
+    ) -> privval::Result<Vec<u8>> {
+        self.0
+            .lock()
+            .unwrap()
+            .sign_raw_bytes(chain_id, unique_id, raw_bytes)
+    }
+}
+
+struct Node {
+    cs: ConsensusState,
+    clock: Arc<Mutex<Time>>,
+    wal: Arc<Mutex<Vec<(TimedWalMessage, bool)>>>,
+    propagator: Arc<HeldParts>,
+}
+
+/// A node with key `i` (a validator) and its WAL on `disk`, started at
+/// height 1 as a restart would: the stores are empty until a block is
+/// committed, so only the WAL and the key's sign state carry over.
+fn boot(pv: SharedPv, disk: MemWalDisk, only_internal_wal: bool) -> Node {
+    let genesis = genesis();
+    let bs = BlockStore::new(Arc::new(MemBackend::new())).unwrap();
+    let ss = StateStore::new(Arc::new(MemBackend::new()));
+    let state = ss.load_from_db_or_genesis(&genesis).unwrap();
+    let pool = Arc::new(mempool::TxPool::new(
+        mempool::MempoolConfig::celestia_app(),
+        Arc::new(AcceptAll),
+        0,
+    ));
+    let mut exec = BlockExecutor::new(
+        ss.clone(),
+        bs.clone(),
+        Box::new(App::default()),
+        pool,
+        Box::new(MemEvidencePool::new(ss.clone(), bs.clone())),
+    );
+    let now = Time::from_unix(START, 0);
+    let state = Handshaker::new(ss, state, bs, &genesis, now)
+        .handshake(&mut exec)
+        .unwrap();
+    let written = Arc::new(Mutex::new(Vec::new()));
+    let wal = RecordingWal {
+        inner: MemWal::open(disk, now).unwrap(),
+        written: written.clone(),
+    };
+    let clock = Arc::new(Mutex::new(now));
+    let config = ConsensusConfig {
+        only_internal_wal,
+        ..ConsensusConfig::default()
+    };
+    let mut cs = ConsensusState::new(
+        config,
+        state,
+        exec,
+        Box::new(wal) as Box<dyn Wal>,
+        Box::new(TestClock(clock.clone())),
+        Some(Box::new(pv)),
+    )
+    .unwrap();
+    let propagator = Arc::new(HeldParts::default());
+    cs.set_propagator(propagator.clone());
+    cs.start().unwrap();
+    assert_eq!(cs.failure(), None);
+    Node {
+        cs,
+        clock,
+        wal: written,
+        propagator,
+    }
+}
+
+impl Node {
+    /// Fires timeouts until `done` holds.
+    fn tick_until(&mut self, done: impl Fn(&ConsensusState) -> bool) {
+        for _ in 0..20 {
+            if done(&self.cs) {
+                return;
+            }
+            let t = self.cs.next_timeout().expect("a timeout is scheduled");
+            *self.clock.lock().unwrap() = t;
+            self.cs.tick();
+            assert_eq!(self.cs.failure(), None);
+        }
+        panic!("condition not reached: {:?}", self.cs.round_state().step);
+    }
+
+    fn deliver(&mut self, msg: ConsensusMessage) {
+        self.cs.receive_peer(msg, "peer");
+        assert_eq!(self.cs.failure(), None);
+    }
+
+    /// A proposal whose parts the propagator holds: the block completes.
+    fn propose(&mut self, (proposal, parts): &(Proposal, PartSet)) {
+        *self.propagator.held.lock().unwrap() = Some((proposal.clone(), parts.clone()));
+        self.deliver(ConsensusMessage::Proposal(proposal.clone()));
+    }
+
+    /// `signAddVotes` from every validator but `except`.
+    fn votes(&mut self, except: usize, vote_type: i32, round: i32, block_id: &BlockId) {
+        for i in (0..4).filter(|&i| i != except) {
+            self.deliver(ConsensusMessage::Vote(vote(
+                i,
+                vote_type,
+                round,
+                block_id.clone(),
+            )));
+        }
+    }
+
+    /// Our vote of `vote_type` at `round`.
+    fn our_vote(&self, vote_type: i32, round: i32) -> Option<BlockId> {
+        let votes = &self.cs.round_state().votes;
+        let set = if vote_type == PREVOTE_TYPE {
+            votes.prevotes(round)
+        } else {
+            votes.precommits(round)
+        }?;
+        set.get_by_address(&pub_key(ours()).address())
+            .map(|v| v.block_id.clone())
+    }
+
+    fn lock_records(&self) -> Vec<(TimedWalMessage, bool)> {
+        self.wal
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(r, _)| matches!(r.msg, WalMessage::LockInfo(_)))
+            .cloned()
+            .collect()
+    }
+}
+
+/// Validator `i`'s vote at height 1.
+fn vote(i: usize, vote_type: i32, round: i32, block_id: BlockId) -> ctypes::Vote {
+    let address = pub_key(i).address();
+    let (index, _) = validators().get_by_address(&address).unwrap();
+    let mut vote = ctypes::Vote {
+        vote_type,
+        height: 1,
+        round,
+        block_id,
+        timestamp: Time::from_unix(START + 1, 0),
+        validator_address: address,
+        validator_index: index,
+        ..ctypes::Vote::default()
+    };
+    let bytes = ctypes::canonical::vote_sign_bytes(&genesis().chain_id, &vote.to_proto()).unwrap();
+    let key = crypto::ed25519::private_key_from_seed(&seed(i));
+    vote.signature = crypto::ed25519::sign(&key, &bytes).unwrap().to_vec();
+    vote
+}
+
+/// Our node's key: neither the round 0 nor the round 1 proposer.
+fn ours() -> usize {
+    (0..4)
+        .find(|&i| i != proposer(0) && i != proposer(1))
+        .unwrap()
+}
+
+fn block_id((proposal, _): &(Proposal, PartSet)) -> BlockId {
+    proposal.block_id.clone()
+}
+
+/// The round 0 proposer's block X.
+fn block_x() -> (Proposal, PartSet) {
+    let mut p0 = boot(
+        SharedPv::new(proposer(0)),
+        Arc::new(Mutex::new(Vec::new())),
+        true,
+    );
+    let propagator = p0.propagator.clone();
+    p0.tick_until(|_| propagator.proposed.lock().unwrap().is_some());
+    let x = propagator.proposed.lock().unwrap().clone().unwrap();
+    assert_eq!((x.0.height, x.0.round), (1, 0));
+    x
+}
+
+/// The round 1 proposer's fresh block Y (no POL), after round 0 ends with
+/// nil precommits.
+fn block_y() -> (Proposal, PartSet) {
+    let p1i = proposer(1);
+    let mut p1 = boot(SharedPv::new(p1i), Arc::new(Mutex::new(Vec::new())), true);
+    p1.tick_until(|cs| cs.round_state().step == RoundStep::Propose);
+    p1.votes(p1i, PRECOMMIT_TYPE, 0, &BlockId::default());
+    let propagator = p1.propagator.clone();
+    p1.tick_until(|_| propagator.proposed.lock().unwrap().is_some());
+    let y = propagator.proposed.lock().unwrap().clone().unwrap();
+    assert_eq!((y.0.height, y.0.round, y.0.pol_round), (1, 1, -1));
+    y
+}
+
+struct Fixture {
+    pv: SharedPv,
+    disk: MemWalDisk,
+    only_internal_wal: bool,
+    x: (Proposal, PartSet),
+}
+
+impl Fixture {
+    fn new(only_internal_wal: bool) -> Self {
+        Self {
+            pv: SharedPv::new(ours()),
+            disk: Arc::new(Mutex::new(Vec::new())),
+            only_internal_wal,
+            x: block_x(),
+        }
+    }
+
+    /// Our node, started (or restarted) on the fixture's WAL and key.
+    fn node(&self) -> Node {
+        boot(self.pv.clone(), self.disk.clone(), self.only_internal_wal)
+    }
+
+    /// `lockOnX`: drives a started node to prevote X and receive a polka for
+    /// it, which makes it lock and precommit X at 1/0.
+    fn lock_on_x(&self, n: &mut Node) {
+        n.tick_until(|cs| cs.round_state().step == RoundStep::Propose);
+        n.propose(&self.x);
+        assert_eq!(n.our_vote(PREVOTE_TYPE, 0), Some(block_id(&self.x)));
+        n.votes(ours(), PREVOTE_TYPE, 0, &block_id(&self.x));
+        assert_eq!(n.our_vote(PRECOMMIT_TYPE, 0), Some(block_id(&self.x)));
+        assert_eq!(n.cs.round_state().locked_round, 0);
+    }
+
+    /// `lockAndStop`: a fresh node locks on X at 1/0 and stops.
+    fn lock_and_stop(&self) {
+        let mut n = self.node();
+        self.lock_on_x(&mut n);
+    }
+
+    /// `moveToRound1`: the other validators precommit nil at round 0.
+    fn move_to_round_1(n: &mut Node) {
+        n.votes(ours(), PRECOMMIT_TYPE, 0, &BlockId::default());
+        n.tick_until(|cs| cs.round_state().round == 1);
+        assert_eq!(n.cs.round_state().step, RoundStep::Propose);
+    }
+}
+
+/// `TestLockSurvivesRestart`: a node locked on X at round 0 restarts; in
+/// round 1 a fresh block Y is proposed with no POL. The node must still
+/// prevote X.
+#[test]
+fn the_lock_survives_a_restart() {
+    for only_internal_wal in [true, false] {
+        let f = Fixture::new(only_internal_wal);
+        f.lock_and_stop();
+
+        let mut n = f.node();
+        let rs = n.cs.round_state();
+        assert_eq!(rs.locked_round, 0, "lock lost across the restart");
+        assert_eq!(rs.locked_block_id, block_id(&f.x));
+        if only_internal_wal {
+            assert!(
+                rs.locked_block.is_none(),
+                "a peer's block is not in the internal WAL"
+            );
+        }
+
+        Fixture::move_to_round_1(&mut n);
+        let y = block_y();
+        assert_ne!(block_id(&y), block_id(&f.x));
+        n.propose(&y);
+        assert_eq!(
+            n.our_vote(PREVOTE_TYPE, 1),
+            Some(block_id(&f.x)),
+            "must prevote the locked block, not the fresh proposal (only_internal_wal {only_internal_wal})"
+        );
+    }
+}
+
+/// `TestLockByIDReleasedByLaterPolka`: a restored lock is released by a
+/// polka for another block at a later round.
+#[test]
+fn a_restored_lock_is_released_by_a_later_polka() {
+    let f = Fixture::new(true);
+    f.lock_and_stop();
+
+    let mut n = f.node();
+    Fixture::move_to_round_1(&mut n);
+    let y = block_y();
+    n.propose(&y);
+    assert_eq!(n.our_vote(PREVOTE_TYPE, 1), Some(block_id(&f.x)));
+
+    n.votes(ours(), PREVOTE_TYPE, 1, &block_id(&y));
+    assert_eq!(n.our_vote(PRECOMMIT_TYPE, 1), Some(block_id(&y)));
+    let rs = n.cs.round_state();
+    assert_eq!(rs.locked_round, 1);
+    assert_eq!(rs.locked_block_id, block_id(&y));
+}
+
+/// `TestUnlockSurvivesRestart`: a later nil polka releases a lock held by
+/// ID only, and the release survives a restart.
+#[test]
+fn an_unlock_survives_a_restart() {
+    let f = Fixture::new(true);
+    f.lock_and_stop();
+
+    let mut n = f.node();
+    Fixture::move_to_round_1(&mut n);
+    n.votes(ours(), PREVOTE_TYPE, 1, &BlockId::default());
+    let y = block_y();
+    n.propose(&y);
+    assert_eq!(
+        n.our_vote(PREVOTE_TYPE, 1),
+        Some(block_id(&y)),
+        "the nil polka must release the lock before we prevote"
+    );
+    assert_eq!(n.our_vote(PRECOMMIT_TYPE, 1), Some(BlockId::default()));
+    drop(n);
+
+    let n = f.node();
+    assert_eq!(
+        n.cs.round_state().locked_round,
+        -1,
+        "unlock lost across the restart"
+    );
+}
+
+/// `TestRelockSurvivesRestart`: a relock at a later round survives a
+/// restart: a stale locked round would let an older polka for another
+/// block release it.
+#[test]
+fn a_relock_survives_a_restart() {
+    let f = Fixture::new(true);
+    let mut n = f.node();
+    f.lock_on_x(&mut n);
+    Fixture::move_to_round_1(&mut n);
+    n.votes(ours(), PREVOTE_TYPE, 1, &block_id(&f.x));
+    n.votes(ours(), PRECOMMIT_TYPE, 1, &BlockId::default());
+    assert_eq!(n.our_vote(PRECOMMIT_TYPE, 1), Some(block_id(&f.x)));
+    assert_eq!(n.cs.round_state().locked_round, 1);
+    drop(n);
+
+    let n = f.node();
+    assert_eq!(
+        n.cs.round_state().locked_round,
+        1,
+        "relock lost across the restart"
+    );
+}
+
+/// A polka for a block nobody proposed: one part, random hashes.
+fn unknown_block() -> BlockId {
+    BlockId {
+        hash: vec![0x5a; 32],
+        part_set_header: PartSetHeader {
+            total: 1,
+            hash: vec![0xa5; 32],
+        },
+    }
+}
+
+/// `TestPrecommitUnlockSurvivesRestart`: a polka seen only in
+/// `enterPrecommit` (a round skip) for nil or for a block we do not have
+/// releases the lock there; the release survives a restart.
+#[test]
+fn a_precommit_unlock_survives_a_restart() {
+    for polka in [BlockId::default(), unknown_block()] {
+        let f = Fixture::new(true);
+        f.lock_and_stop();
+
+        let mut n = f.node();
+        assert_eq!(n.cs.round_state().locked_round, 0);
+        n.votes(ours(), PREVOTE_TYPE, 2, &polka);
+        n.votes(ours(), PRECOMMIT_TYPE, 2, &BlockId::default());
+        assert_eq!(n.our_vote(PRECOMMIT_TYPE, 2), Some(BlockId::default()));
+        assert_eq!(n.cs.round_state().locked_round, -1, "{polka:?}");
+        drop(n);
+
+        let n = f.node();
+        assert_eq!(
+            n.cs.round_state().locked_round,
+            -1,
+            "unlock lost across the restart ({polka:?})"
+        );
+    }
+}
+
+/// `TestStalePolkaKeepsRestoredLock`: a peer-driven round skip is not
+/// written to the WAL, so replay resumes below the lock round; a polka of
+/// that older round must neither release nor lower the lock.
+#[test]
+fn a_stale_polka_keeps_the_restored_lock() {
+    let y = block_y();
+    for stale in [BlockId::default(), block_id(&y), unknown_block()] {
+        let f = Fixture::new(true);
+        let mut n = f.node();
+        n.tick_until(|cs| cs.round_state().step == RoundStep::Prevote);
+        assert_eq!(n.our_vote(PREVOTE_TYPE, 0), Some(BlockId::default()));
+        // A polka for Y at round 1 makes the node skip to round 1.
+        n.votes(ours(), PREVOTE_TYPE, 1, &block_id(&y));
+        assert_eq!(n.cs.round_state().round, 1);
+        n.propose(&y);
+        assert_eq!(n.our_vote(PRECOMMIT_TYPE, 1), Some(block_id(&y)));
+        drop(n);
+
+        let mut n = f.node();
+        let rs = n.cs.round_state();
+        assert_eq!(rs.round, 0, "replay should resume below the lock round");
+        assert_eq!(rs.locked_round, 1);
+
+        n.votes(ours(), PREVOTE_TYPE, 0, &stale);
+        // A polka for a block without a complete proposal waits out the
+        // prevote timeout (Go's test waits with `require.Eventually`).
+        n.tick_until(|cs| cs.round_state().step == RoundStep::Precommit);
+        let rs = n.cs.round_state();
+        // No precommit at round 0: the key signed at round 1 already and
+        // refuses the lower round, as Go's does.
+        assert_eq!(rs.round, 0);
+        assert_eq!(
+            rs.locked_round, 1,
+            "lock moved by a stale polka ({stale:?})"
+        );
+        assert_eq!(rs.locked_block_id, block_id(&y));
+        drop(n);
+
+        let n = f.node();
+        let rs = n.cs.round_state();
+        assert_eq!(
+            rs.locked_round, 1,
+            "lock record moved by a stale polka ({stale:?})"
+        );
+        assert_eq!(rs.locked_block_id, block_id(&y));
+    }
+}
+
+/// `writeLockInfo`: the record is buffered right after the precommit is
+/// signed and reaches disk with the precommit's synced write, so after a
+/// crash either both are on disk or neither is.
+#[test]
+fn the_lock_record_rides_the_precommit_sync() {
+    let f = Fixture::new(true);
+    let mut n = f.node();
+    f.lock_on_x(&mut n);
+    let written = n.wal.lock().unwrap().clone();
+    let lock = written
+        .iter()
+        .position(|(r, _)| matches!(r.msg, WalMessage::LockInfo(_)))
+        .expect("a lock record");
+    assert!(!written[lock].1, "the lock record is buffered");
+    let WalMessage::LockInfo(li) = &written[lock].0.msg else {
+        unreachable!()
+    };
+    assert_eq!((li.height, li.round), (1, 0));
+    assert_eq!(li.block_id, block_id(&f.x));
+    // Height 1's block time is the genesis time.
+    assert_eq!(li.block_time, Time::from_unix(START, 0));
+    // The first synced write after it (the buffered round-step record may
+    // come between, as in Go) is our precommit.
+    let (next, _) = written[lock + 1..]
+        .iter()
+        .find(|(_, synced)| *synced)
+        .expect("a synced write after the lock record");
+    assert!(
+        matches!(&next.msg, WalMessage::MsgInfo { msg: ConsensusMessage::Vote(v), peer_id }
+            if peer_id.is_empty() && v.vote_type == PRECOMMIT_TYPE && v.block_id == block_id(&f.x)),
+        "{next:?}"
+    );
+}
+
+/// `TestReplayDoesNotRewriteLockRecords`: replay re-derives the lock from
+/// the WAL; writing it again would append stale records that the next
+/// replay reads back.
+#[test]
+fn replay_does_not_write_lock_records() {
+    let f = Fixture::new(true);
+    f.lock_and_stop();
+    let n = f.node();
+    assert_eq!(n.cs.round_state().locked_round, 0);
+    assert_eq!(n.lock_records(), Vec::new());
+}
+
+/// `TestReplayWALWithoutLockRecords`: a WAL written before this change has
+/// no lock records; it replays as before, without a lock.
+#[test]
+fn a_wal_without_lock_records_replays_as_before() {
+    let f = Fixture::new(true);
+    f.lock_and_stop();
+    {
+        let mut disk = f.disk.lock().unwrap();
+        let (msgs, n, err) = consensus::wal::decode_all(&disk);
+        assert_eq!((n, err), (disk.len(), None));
+        let kept: Vec<_> = msgs
+            .into_iter()
+            .filter(|m| !matches!(m.msg, WalMessage::LockInfo(_)))
+            .collect();
+        let mut bytes = Vec::new();
+        for m in &kept {
+            bytes.extend(consensus::wal::encode(m).unwrap());
+        }
+        assert!(bytes.len() < disk.len(), "the WAL had a lock record");
+        *disk = bytes;
+    }
+    let mut n = f.node();
+    assert_eq!(n.cs.round_state().locked_round, -1);
+    // Unlocked, the node prevotes a fresh proposal in round 1.
+    Fixture::move_to_round_1(&mut n);
+    let y = block_y();
+    n.propose(&y);
+    assert_eq!(n.our_vote(PREVOTE_TYPE, 1), Some(block_id(&y)));
+}

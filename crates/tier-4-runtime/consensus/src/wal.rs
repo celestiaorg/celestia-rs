@@ -75,6 +75,30 @@ pub enum WalMessage {
     Timeout(TimeoutInfo),
     /// `EndHeightMessage`.
     EndHeight(i64),
+    /// `LockInfo` (celestia-core v0.43.2, #1028).
+    LockInfo(LockInfo),
+}
+
+/// `LockInfo`: the lock held when a precommit is signed, written so that a
+/// restarted node keeps it (celestia-core v0.43.2). Round -1 is an unlock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockInfo {
+    /// Height.
+    pub height: i64,
+    /// Locked round, or -1 for an unlock.
+    pub round: i32,
+    /// Locked block (zero for an unlock).
+    pub block_id: ctypes::BlockId,
+    /// Locked block's time (Go's zero time for an unlock).
+    pub block_time: Time,
+}
+
+impl LockInfo {
+    /// `IsUnlock`: whether the record releases the lock (round -1).
+    #[must_use]
+    pub fn is_unlock(&self) -> bool {
+        self.round < 0
+    }
 }
 
 /// `TimedWALMessage`.
@@ -127,6 +151,12 @@ impl TimedWalMessage {
             }),
             WalMessage::Timeout(ti) => Sum::TimeoutInfo(ti.to_proto()),
             WalMessage::EndHeight(h) => Sum::EndHeight(pbc::EndHeight { height: *h }),
+            WalMessage::LockInfo(li) => Sum::LockInfo(pbc::LockInfo {
+                height: li.height,
+                round: li.round,
+                block_id: Some(li.block_id.to_proto()),
+                block_time: Some(li.block_time.to_proto()),
+            }),
         };
         pbc::TimedWalMessage {
             time: Some(self.time.to_proto()),
@@ -157,6 +187,13 @@ impl TimedWalMessage {
                 WalMessage::Timeout(TimeoutInfo::from_proto(t).ok_or("invalid timeout info")?)
             }
             Sum::EndHeight(e) => WalMessage::EndHeight(e.height),
+            Sum::LockInfo(li) => WalMessage::LockInfo(LockInfo {
+                height: li.height,
+                round: li.round,
+                block_id: ctypes::BlockId::from_proto(&li.block_id.clone().unwrap_or_default())
+                    .map_err(|e| format!("lockInfo from proto error: {e}"))?,
+                block_time: Time::from_proto(li.block_time.as_ref()).map_err(|e| e.to_string())?,
+            }),
         };
         Ok(Self { time, msg })
     }
@@ -361,7 +398,7 @@ impl WalDecoder<'_> {
     ///
     /// Unlike Go, a record of a type this build does not know is skipped,
     /// not corruption: a newer build may write record types this one does
-    /// not have (celestia-core v0.43's `lock_info`, #1028), and a node
+    /// not have (as celestia-core v0.43's `lock_info` was, #1028), and a node
     /// moved back to this build must still replay the rest of its WAL.
     fn decode(&mut self) -> Result<Option<TimedWalMessage>, WalError> {
         loop {

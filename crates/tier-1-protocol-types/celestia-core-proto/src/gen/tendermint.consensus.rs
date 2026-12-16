@@ -272,8 +272,29 @@ impl ::prost::Name for EndHeight {
     }
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
+pub struct LockInfo {
+    #[prost(int64, tag = "1")]
+    pub height: i64,
+    #[prost(int32, tag = "2")]
+    pub round: i32,
+    #[prost(message, optional, tag = "3")]
+    pub block_id: ::core::option::Option<super::types::BlockId>,
+    #[prost(message, optional, tag = "4")]
+    pub block_time: ::core::option::Option<::protobuf_wkt::Timestamp>,
+}
+impl ::prost::Name for LockInfo {
+    const NAME: &'static str = "LockInfo";
+    const PACKAGE: &'static str = "tendermint.consensus";
+    fn full_name() -> ::prost::alloc::string::String {
+        "tendermint.consensus.LockInfo".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/tendermint.consensus.LockInfo".into()
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct WalMessage {
-    #[prost(oneof = "::prost::GogoOneof::<wal_message::Sum>", tags = "1, 2, 3, 4")]
+    #[prost(oneof = "::prost::GogoOneof::<wal_message::Sum>", tags = "1, 2, 3, 4, 5")]
     pub sum: ::core::option::Option<wal_message::Sum>,
 }
 /// Nested message and enum types in `WALMessage`.
@@ -289,6 +310,8 @@ pub mod wal_message {
         TimeoutInfo(super::TimeoutInfo),
         #[prost(message, tag = "4")]
         EndHeight(super::EndHeight),
+        #[prost(message, tag = "5")]
+        LockInfo(super::LockInfo),
     }
 }
 impl ::prost::Name for WalMessage {

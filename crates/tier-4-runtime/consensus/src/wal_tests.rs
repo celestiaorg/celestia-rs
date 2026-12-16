@@ -1228,10 +1228,11 @@ fn framed_record(ms: i64, msg_fields: &[u8]) -> Vec<u8> {
 }
 
 /// A record of a type this build does not know, as a newer build writes
-/// it: celestia-core v0.43's `lock_info = 5` `{height: 7, round: 1}`.
-fn lock_info_record(ms: i64) -> Vec<u8> {
-    // field 5, length-delimited, 4 bytes: height (1) = 7, round (2) = 1
-    framed_record(ms, &[0x2a, 0x04, 0x08, 0x07, 0x10, 0x01])
+/// it: a `WALMessage` field 6 (no build uses it yet) `{1: 7, 2: 1}`.
+/// Field 5, `lock_info`, is known since #1028.
+fn unknown_record(ms: i64) -> Vec<u8> {
+    // field 6, length-delimited, 4 bytes: 1 = 7, 2 = 1
+    framed_record(ms, &[0x32, 0x04, 0x08, 0x07, 0x10, 0x01])
 }
 
 /// #1028: a WAL record of a type a newer build added is skipped, before and
@@ -1249,13 +1250,13 @@ fn records_of_an_unknown_type_are_skipped() {
         bytes.extend(encode(&m).unwrap());
         stream.push(m);
     }
-    bytes.extend(lock_info_record(61));
+    bytes.extend(unknown_record(61));
     bytes.extend(encode(&end(6)).unwrap());
     stream.push(end(6));
     let h7 = height_records(7);
     bytes.extend(encode(&h7[0]).unwrap());
     stream.push(h7[0].clone());
-    bytes.extend(lock_info_record(71));
+    bytes.extend(unknown_record(71));
     for m in &h7[1..] {
         bytes.extend(encode(m).unwrap());
         stream.push(m.clone());
@@ -1298,7 +1299,7 @@ fn repair_keeps_records_of_an_unknown_type() {
     let h7 = height_records(7);
     let mut bytes = encode(&end(6)).unwrap();
     bytes.extend(encode(&h7[0]).unwrap());
-    bytes.extend(lock_info_record(71));
+    bytes.extend(unknown_record(71));
     for m in &h7[1..] {
         bytes.extend(encode(m).unwrap());
     }
@@ -1323,7 +1324,7 @@ fn repair_keeps_records_of_an_unknown_type() {
 #[test]
 fn decode_all_skips_records_of_an_unknown_type() {
     let mut bytes = encode(&end(6)).unwrap();
-    bytes.extend(lock_info_record(61));
+    bytes.extend(unknown_record(61));
     bytes.extend(encode(&end(7)).unwrap());
     let (msgs, good, err) = decode_all(&bytes);
     assert_eq!(msgs, vec![end(6), end(7)]);
@@ -1353,4 +1354,125 @@ fn msg_field_len_reads_every_wire_type() {
     assert_eq!(msg_field_len(&[0x12, 0x05, 0x00]), None);
     // a truncated varint
     assert_eq!(msg_field_len(&[0x18, 0x96]), None);
+}
+
+/// celestia-core v0.43.2 `LockInfo` records, as its `WALEncoder` writes them
+/// (`TimedWALMessage` at 1800000061 s): a lock at 7/1 and an unlock at 7.
+/// Made with a Go program that calls `consensus.NewWALEncoder` on
+/// `consensus.LockInfo` values.
+const GO_LOCK_RECORD: &str = "33d404cd000000670a0608bda4a7da06125d2a5b080710011a480a20abababababababababababababababababababababababababababababababab122408031220cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd220b08b2a4a7da0610c0a9d33a";
+const GO_UNLOCK_RECORD: &str = "ff82ef560000002a0a0608bda4a7da0612202a1e080710ffffffffffffffffff011a021200220b088092b8c398feffffff01";
+
+fn go_lock_records() -> [(TimedWalMessage, &'static str); 2] {
+    let time = Time::from_unix(1_800_000_061, 0);
+    let lock = LockInfo {
+        height: 7,
+        round: 1,
+        block_id: ctypes::BlockId {
+            hash: vec![0xab; 32],
+            part_set_header: ctypes::PartSetHeader {
+                total: 3,
+                hash: vec![0xcd; 32],
+            },
+        },
+        block_time: Time::from_unix(1_800_000_050, 123_000_000),
+    };
+    let unlock = LockInfo {
+        height: 7,
+        round: -1,
+        block_id: ctypes::BlockId::default(),
+        block_time: Time::ZERO,
+    };
+    [
+        (
+            TimedWalMessage {
+                time,
+                msg: WalMessage::LockInfo(lock),
+            },
+            GO_LOCK_RECORD,
+        ),
+        (
+            TimedWalMessage {
+                time,
+                msg: WalMessage::LockInfo(unlock),
+            },
+            GO_UNLOCK_RECORD,
+        ),
+    ]
+}
+
+/// #1028: `LockInfo` records are byte-for-byte celestia-core v0.43.2's, so a
+/// Go node and a Rust node can read each other's WAL.
+#[test]
+fn lock_info_records_match_celestia_core_v0_43() {
+    for (msg, go) in go_lock_records() {
+        let go = hex::decode(go).unwrap();
+        assert_eq!(encode(&msg).unwrap(), go, "{msg:?}");
+        assert_eq!(decode_all(&go), (vec![msg], go.len(), None));
+    }
+}
+
+/// #1028: `LockInfo::is_unlock` is round -1, as Go's `IsUnlock`.
+#[test]
+fn a_lock_info_with_round_minus_one_is_an_unlock() {
+    let [(lock, _), (unlock, _)] = go_lock_records();
+    let is_unlock = |m: TimedWalMessage| match m.msg {
+        WalMessage::LockInfo(li) => li.is_unlock(),
+        _ => unreachable!(),
+    };
+    assert!(!is_unlock(lock));
+    assert!(is_unlock(unlock));
+}
+
+/// #1028: a `LockInfo` whose block ID or block time does not convert is
+/// corruption, as for any record that does not convert (Go's `WALFromProto`
+/// error).
+#[test]
+fn a_lock_info_that_does_not_convert_is_corruption() {
+    use prost::Message as _;
+    let good = || pbc::LockInfo {
+        height: 7,
+        round: 1,
+        block_id: Some(ctypes::BlockId::default().to_proto()),
+        block_time: Some(t(1).to_proto()),
+    };
+    let short_hash = pbc::LockInfo {
+        block_id: Some(pb::BlockId {
+            hash: vec![0xab; 5],
+            part_set_header: None,
+        }),
+        ..good()
+    };
+    let bad_time = pbc::LockInfo {
+        // After 10000-01-01: decodes, but is not a Go time.
+        block_time: Some(protobuf_wkt::Timestamp {
+            seconds: 253_402_300_800,
+            nanos: 0,
+        }),
+        ..good()
+    };
+    for (li, why) in [
+        (short_hash, "lockInfo from proto error"),
+        (bad_time, "after 10000-01-01"),
+    ] {
+        let msg = pbc::WalMessage {
+            sum: Some(pbc::wal_message::Sum::LockInfo(li.clone())),
+        }
+        .encode_to_vec();
+        let bytes = framed_record(1, &msg);
+        let (msgs, n, err) = decode_all(&bytes);
+        assert!(msgs.is_empty(), "{li:?}");
+        assert_eq!(n, 0, "{li:?}");
+        assert!(
+            matches!(&err, Some(WalError::Corruption(e)) if e.contains(why)),
+            "{li:?}: {err:?}"
+        );
+    }
+    // The good record decodes.
+    let msg = pbc::WalMessage {
+        sum: Some(pbc::wal_message::Sum::LockInfo(good())),
+    }
+    .encode_to_vec();
+    let (msgs, _, err) = decode_all(&framed_record(1, &msg));
+    assert_eq!((msgs.len(), err), (1, None));
 }
