@@ -298,9 +298,10 @@ response per committed height (`crates/fuzz-diff/determinism.sh`).
 
 ### Differential fuzzing against Go (`crates/fuzz-diff`)
 
-`conformance/fuzzoracle/{v10,v9}` is celestia-app **v10.4.0** / **v9.0.8**
-(their exact module graphs, go-square v4.0.1 / v4.0.0-rc4, celestia-core
-v0.42.3 / v0.40.9) built as a line server: `<op> <hex>` in, one JSON
+`conformance/fuzzoracle/{v11,v10,v9}` is celestia-app **v11.0.0** /
+**v10.6.0** / **v9.0.8** (their exact module graphs, go-square v4.0.1 /
+v4.0.1 / v4.0.0-rc4, celestia-core v0.42.8 / v0.42.8 / v0.40.9; ADR 0012)
+built as a line server: `<op> <hex>` in, one JSON
 outcome out. `fuzz-diff` sends the same inputs to it and to the Rust code
 and compares:
 

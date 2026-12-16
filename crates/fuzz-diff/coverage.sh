@@ -184,6 +184,24 @@ for scen in authz-feegrant v9-authz-feegrant; do
     DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/authz-grant-validation.expected.json -- \
     crates/fuzz-diff/deliver-diff.sh "$scen" 5 1 9173
 done
+# Non-IBC circuit-breaker and handler error outcomes (script_fixtures.rs),
+# at app version 10 and, through the upgrade scenario, at app version 11.
+F=crates/fuzz-diff/fixtures
+for v in v10 v11; do
+  case $v in
+    v10) C=(GO_APPD="$V10"); CS=gov; HS=authz-feegrant; SUF= ;;
+    v11) C=(GO_APPD="$V10" GO_APPD_NEXT="$V11"); CS=upgrade; HS=upgrade; SUF=-v11 ;;
+  esac
+  run "circuit-breaker-boundaries-$v" "${C[@]}" DELIVER_GOVPASS=1 DELIVER_SCRIPT_AT=4 \
+    DELIVER_TIME_JUMP_AT=5 DELIVER_TIME_JUMP_SECONDS=3600 \
+    DELIVER_SCRIPT="$F/circuit-breaker-boundaries$SUF.script" \
+    DELIVER_SCRIPT_REQUIRE="$F/circuit-breaker-boundaries$SUF.expected.json" -- \
+    crates/fuzz-diff/deliver-diff.sh "$CS" 12 0 17392
+  run "handler-boundaries-$v" "${C[@]}" \
+    DELIVER_SCRIPT="$F/handler-boundaries$SUF.script" \
+    DELIVER_SCRIPT_REQUIRE="$F/handler-boundaries$SUF.expected.json" -- \
+    crates/fuzz-diff/deliver-diff.sh "$HS" 12 0 17391
+done
 for scen in authz-feegrant v9-authz-feegrant; do
   case $scen in
     v9-*) A=$V9; SCRIPT=crates/fuzz-diff/fixtures/stake-authz-boundaries-v9.script ;;

@@ -1,0 +1,332 @@
+[
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 22,
+    "codespace": "gov",
+    "log_contains": "summary too long",
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 5,
+    "codespace": "sdk",
+    "log_contains": "insufficient funds",
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 9,
+    "codespace": "sdk",
+    "log_contains": "addresses cannot be empty",
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 13,
+    "codespace": "gov",
+    "log_contains": "expected gov account as only signer",
+    "type_url": "/cosmos.gov.v1.MsgUpdateParams"
+  },
+  {
+    "code": 5,
+    "codespace": "sdk",
+    "log_contains": "insufficient funds",
+    "type_url": "/cosmos.bank.v1beta1.MsgMultiSend"
+  },
+  {
+    "code": 5,
+    "codespace": "sdk",
+    "log_contains": "insufficient funds",
+    "type_url": "/cosmos.staking.v1beta1.MsgCreateValidator"
+  },
+  {
+    "code": 13,
+    "codespace": "staking",
+    "log_contains": "commission change rate must be positive",
+    "type_url": "/cosmos.staking.v1beta1.MsgCreateValidator"
+  },
+  {
+    "code": 16,
+    "codespace": "staking",
+    "log_contains": "must be greater than their minimum self delegation",
+    "type_url": "/cosmos.staking.v1beta1.MsgCreateValidator"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/cosmos.staking.v1beta1.MsgCreateValidator"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgCreateValidator"
+  },
+  {
+    "code": 15,
+    "codespace": "gov",
+    "log_contains": "metadata too long",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 15,
+    "codespace": "gov",
+    "log_contains": "metadata too long",
+    "type_url": "/cosmos.gov.v1.MsgVoteWeighted"
+  },
+  {
+    "code": 5,
+    "codespace": "sdk",
+    "log_contains": "insufficient funds",
+    "type_url": "/cosmos.gov.v1.MsgDeposit"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/cosmos.gov.v1.MsgDeposit"
+  },
+  {
+    "code": 23,
+    "codespace": "gov",
+    "log_contains": "invalid deposit denom",
+    "type_url": "/cosmos.gov.v1beta1.MsgDeposit"
+  },
+  {
+    "code": 5,
+    "codespace": "sdk",
+    "log_contains": "insufficient funds",
+    "type_url": "/cosmos.gov.v1beta1.MsgDeposit"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/cosmos.gov.v1beta1.MsgDeposit"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/cosmos.distribution.v1beta1.MsgFundCommunityPool"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool"
+  },
+  {
+    "code": 9,
+    "codespace": "sdk",
+    "log_contains": "addresses cannot be empty",
+    "type_url": "/cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "empty address string is not allowed",
+    "type_url": "/cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool"
+  },
+  {
+    "code": 12,
+    "codespace": "staking",
+    "log_contains": "commission cannot be changed more than once in 24h",
+    "type_url": "/cosmos.staking.v1beta1.MsgEditValidator"
+  },
+  {
+    "code": 4,
+    "codespace": "feegrant",
+    "log_contains": "expiration time cannot be negative",
+    "type_url": "/cosmos.feegrant.v1beta1.MsgGrantAllowance"
+  },
+  {
+    "code": 6,
+    "codespace": "feegrant",
+    "log_contains": "allowed messages are empty",
+    "type_url": "/cosmos.feegrant.v1beta1.MsgGrantAllowance"
+  },
+  {
+    "code": 7,
+    "codespace": "sdk",
+    "log_contains": "cannot self-grant fee authorization",
+    "type_url": "/cosmos.feegrant.v1beta1.MsgGrantAllowance"
+  },
+  {
+    "code": 4,
+    "codespace": "sdk",
+    "log_contains": "is not allowed to receive funds",
+    "type_url": "/cosmos.vesting.v1beta1.MsgCreateVestingAccount"
+  },
+  {
+    "code": 3,
+    "codespace": "staking",
+    "log_contains": "validator does not exist",
+    "type_url": "/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation"
+  },
+  {
+    "code": 2,
+    "codespace": "valaddr",
+    "log_contains": "validator not found",
+    "type_url": "/celestia.valaddr.v1.MsgSetFibreProviderInfo"
+  },
+  {
+    "code": 2,
+    "codespace": "zkism",
+    "log_contains": "ism not found",
+    "type_url": "/celestia.zkism.v1.MsgSubmitMessages"
+  },
+  {
+    "code": 2,
+    "codespace": "zkism",
+    "log_contains": "ism not found",
+    "type_url": "/celestia.zkism.v1.MsgUpdateInterchainSecurityModule"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/celestia.fibre.v1.MsgDepositToEscrow"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgDelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgDelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgBeginRedelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgBeginRedelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgBeginRedelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgBeginRedelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgBeginRedelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgBeginRedelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgBeginRedelegate"
+  },
+  {
+    "code": 33,
+    "codespace": "staking",
+    "log_contains": "too many redelegation entries",
+    "type_url": "/cosmos.staking.v1beta1.MsgBeginRedelegate"
+  },
+  {
+    "code": 32,
+    "codespace": "staking",
+    "log_contains": "redelegation to this validator already in progress",
+    "type_url": "/cosmos.staking.v1beta1.MsgBeginRedelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/celestia.fibre.v1.MsgRequestWithdrawal"
+  },
+  {
+    "code": 18,
+    "codespace": "sdk",
+    "log_contains": "withdrawal request already exists",
+    "type_url": "/celestia.fibre.v1.MsgRequestWithdrawal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgUndelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgUndelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgUndelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgUndelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgUndelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgUndelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgUndelegate"
+  },
+  {
+    "code": 27,
+    "codespace": "staking",
+    "log_contains": "too many unbonding delegation entries",
+    "type_url": "/cosmos.staking.v1beta1.MsgUndelegate"
+  },
+  {
+    "code": 38,
+    "codespace": "sdk",
+    "log_contains": "unbonding delegation entry is not found",
+    "type_url": "/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation"
+  }
+]

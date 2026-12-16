@@ -53,6 +53,8 @@ mod gov_coverage;
 mod gov_errors;
 mod gov_params;
 mod hyperlane;
+#[cfg(test)]
+mod script_fixtures;
 mod trace;
 mod upgrade;
 mod upgrade_plan;
