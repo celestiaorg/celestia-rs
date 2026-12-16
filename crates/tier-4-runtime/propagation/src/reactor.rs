@@ -1677,6 +1677,14 @@ impl Propagator for Reactor {
         self.retry_wants_async();
     }
 
+    fn add_block(&self, height: i64, round: i32, parts: &PartSet) {
+        self.add_complete_block(height, round, parts, true);
+    }
+
+    fn add_proposed_block(&self, height: i64, round: i32, parts: &PartSet) {
+        self.add_complete_block(height, round, parts, false);
+    }
+
     fn prune(&self, committed_height: i64) {
         let mut st = lock(&self.state);
         for p in st.peers.values_mut() {
@@ -1851,6 +1859,64 @@ impl Reactor {
         lock(&self.state)
             .cached(height, round)
             .map(|pd| pd.block.bit_array().clone())
+    }
+
+    /// `addBlock`: stores a complete block consensus holds for (height,
+    /// round) and answers the wants peers parked on an incomplete entry.
+    /// With `replace`, an entry for another block is replaced. A complete
+    /// entry is kept. An incomplete entry for the same block keeps its
+    /// compact block and flags.
+    fn add_complete_block(&self, height: i64, round: i32, parts: &PartSet, replace: bool) {
+        if !parts.is_complete() {
+            return;
+        }
+        let psh = parts.header();
+        let mut entry = ProposalData {
+            compact_block: Arc::new(CompactBlock {
+                proposal: Proposal {
+                    height,
+                    round,
+                    ..Proposal::default()
+                },
+                ..CompactBlock::default()
+            }),
+            block: CombinedPartSet::from_original(parts.clone(), true),
+            max_requests: BitArray::new(psh.total as usize * 2),
+            catchup: false,
+            forwarded: false,
+        };
+        let mut st = lock(&self.state);
+        match st.cached(height, round) {
+            None => {}
+            Some(existing) if existing.block.original().header() != psh => {
+                if !replace {
+                    return;
+                }
+                for p in st.peers.values_mut() {
+                    p.delete_round(height, round);
+                }
+            }
+            Some(existing) if existing.block.is_complete() => return,
+            Some(existing) => {
+                entry.compact_block = existing.compact_block.clone();
+                entry.catchup = existing.catchup;
+                entry.forwarded = existing.forwarded;
+            }
+        }
+        st.proposals.entry(height).or_default().insert(round, entry);
+        for i in 0..parts.total() {
+            let Some(part) = parts.get_part(i as usize) else {
+                continue;
+            };
+            let rp = RecoveryPart {
+                height,
+                round,
+                index: part.index,
+                data: part.bytes,
+                proof: None,
+            };
+            Self::clear_wants(&mut st, &rp, &part.proof);
+        }
     }
 
     /// Whether a cached proposal is marked for catch-up.

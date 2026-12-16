@@ -123,6 +123,14 @@ pub trait Propagator: Send + Sync {
     ) -> Result<(), String>;
     /// `AddCommitment`: start fetching the block with this part-set header.
     fn add_commitment(&self, height: i64, round: i32, psh: &PartSetHeader);
+    /// `AddBlock`: a complete block consensus holds for (height, round),
+    /// with a polka or commit there, so peers' wants for it are served. It
+    /// replaces an entry for another block, whose proposal lost that round.
+    fn add_block(&self, height: i64, round: i32, parts: &PartSet);
+    /// `AddProposedBlock`: [`Propagator::add_block`] for this node's own
+    /// proposal. It has no polka or commit, so it never replaces an entry
+    /// for another block.
+    fn add_proposed_block(&self, height: i64, round: i32, parts: &PartSet);
     /// `Prune`: forget everything below a committed height.
     fn prune(&self, committed_height: i64);
     /// `SetConsensusState`: the height, round and proposer compact blocks
@@ -156,6 +164,8 @@ impl Propagator for NoOpPropagator {
         Ok(())
     }
     fn add_commitment(&self, _: i64, _: i32, _: &PartSetHeader) {}
+    fn add_block(&self, _: i64, _: i32, _: &PartSet) {}
+    fn add_proposed_block(&self, _: i64, _: i32, _: &PartSet) {}
     fn prune(&self, _: i64) {}
     fn set_consensus_state(&self, _: i64, _: i32, _: &PubKey) {}
     fn set_block_max_bytes(&self, _: i64) {}
