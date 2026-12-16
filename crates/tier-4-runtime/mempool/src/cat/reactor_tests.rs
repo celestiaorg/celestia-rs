@@ -662,9 +662,11 @@ async fn request_timeout_drops_unresponsive_peer_and_asks_another() {
     pool.peer_has_tx(a_id, key);
     pool.peer_has_tx(b_id, key);
     assert!(r.request_tx(key, &a.as_dyn()));
+    // `request_tx` reserves the request before it sends the want, so wait
+    // for B's want too: seeing the reservation alone can race the send.
     let mut moved = false;
     for _ in 0..200 {
-        if r.requests.for_tx(&key) == b_id {
+        if r.requests.for_tx(&key) == b_id && wants_sent(&b).len() == 1 {
             moved = true;
             break;
         }
