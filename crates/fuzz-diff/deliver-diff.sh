@@ -25,7 +25,8 @@
 # unfinished scripts and unexpected Go outcomes fail even when both apps agree.
 # A successful MsgSubmitProposal entry may add "proposal": {type_url, codespace,
 # code, log_contains}: the proposal must end in the run, and the message it
-# executes must give that outcome in Go's proposal_log. Script lines
+# executes must give that outcome in Go's proposal_log, whose error text must
+# end with log_contains. Script lines
 # "voteall <acct>" (a yes vote on every scripted proposal) and
 # "doublesign <acct>" (duplicate-vote misbehavior of that account's validator,
 # reported in that block's FinalizeBlock) have no expectation entry.

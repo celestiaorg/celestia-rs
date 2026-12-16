@@ -1605,7 +1605,8 @@ pub struct ProposalExpectation {
     pub codespace: String,
     /// Code of the failing message's error; 0 if the proposal passes.
     pub code: u32,
-    /// Required substring of the error text in Go's `proposal_log`.
+    /// Required end of the error text in Go's `proposal_log` (it ends with
+    /// the code's registered description).
     #[serde(default)]
     pub log_contains: String,
 }
@@ -1695,7 +1696,7 @@ fn scripted_proposal_outcome(
         Some((url, error))
             if result == "proposal_failed"
                 && url == expected.type_url
-                && error.contains(&expected.log_contains) =>
+                && error.ends_with(&expected.log_contains) =>
         {
             Ok(format!(
                 "{} {}/{}",
@@ -14793,6 +14794,66 @@ pub fn coverage() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scripted_proposal_outcome_needs_the_message_and_the_error_suffix() {
+        let expected = |code, log: &str| ProposalExpectation {
+            type_url: "/cosmos.bank.v1beta1.MsgSetSendEnabled".into(),
+            codespace: if code == 0 {
+                String::new()
+            } else {
+                "sdk".into()
+            },
+            code,
+            log_contains: log.into(),
+        };
+        let event = |result: &str, log: &str| abci::Event {
+            r#type: "active_proposal".into(),
+            attributes: [("proposal_result", result), ("proposal_log", log)]
+                .into_iter()
+                .map(|(key, value)| abci::EventAttribute {
+                    key: key.into(),
+                    value: value.into(),
+                    index: true,
+                })
+                .collect(),
+        };
+        let failed = "passed, but msg 0 (/cosmos.bank.v1beta1.MsgSetSendEnabled) failed on \
+                      execution: duplicate denom: invalid request";
+        let want = expected(18, "duplicate denom: invalid request");
+        assert_eq!(
+            scripted_proposal_outcome(&want, &event("proposal_failed", failed)),
+            Ok("/cosmos.bank.v1beta1.MsgSetSendEnabled sdk/18".into())
+        );
+        // The required text must end Go's error, where the code's
+        // registered description is.
+        let prefix = expected(18, "duplicate denom");
+        assert!(scripted_proposal_outcome(&prefix, &event("proposal_failed", failed)).is_err());
+        let other = failed.replace("MsgSetSendEnabled", "MsgUpdateParams");
+        assert!(scripted_proposal_outcome(&want, &event("proposal_failed", &other)).is_err());
+        assert!(scripted_proposal_outcome(&want, &event("proposal_passed", "")).is_err());
+        assert_eq!(
+            scripted_proposal_outcome(&expected(0, ""), &event("proposal_passed", "")),
+            Ok("/cosmos.bank.v1beta1.MsgSetSendEnabled ok".into())
+        );
+    }
+
+    #[test]
+    fn time_jumps_take_one_seconds_value_or_one_per_jump() {
+        assert_eq!(time_jumps(None, Some("5")).unwrap(), vec![]);
+        assert_eq!(time_jumps(Some("5"), None).unwrap(), vec![(5, 3600)]);
+        assert_eq!(
+            time_jumps(Some("5, 8"), Some("90000")).unwrap(),
+            vec![(5, 90_000), (8, 90_000)]
+        );
+        assert_eq!(
+            time_jumps(Some("5,8"), Some("10,20")).unwrap(),
+            vec![(5, 10), (8, 20)]
+        );
+        assert!(time_jumps(Some("5,8"), Some("10,20,30")).is_err());
+        assert!(time_jumps(Some("5"), Some("0")).is_err());
+        assert!(time_jumps(Some("x"), None).is_err());
+    }
+
     #[test]
     fn direct_aux_fixture_has_exact_signer_and_fee_payer_shapes() {
         use celestia_proto::cosmos::bank::v1beta1::MsgSend;
