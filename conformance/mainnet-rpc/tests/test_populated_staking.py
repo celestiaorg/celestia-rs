@@ -6,10 +6,14 @@ import gzip
 import hashlib
 import json
 from pathlib import Path
+import importlib.util
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[3]
+_ORACLE_SPEC = importlib.util.spec_from_file_location("rpc_oracle_sources", ROOT / "conformance/mainnet-rpc/oracle.py")
+ORACLE = importlib.util.module_from_spec(_ORACLE_SPEC)
+_ORACLE_SPEC.loader.exec_module(ORACLE)
 FIXTURE = ROOT / "conformance/fixtures/devnet/v105-populated-staking"
 
 
@@ -159,8 +163,7 @@ class PopulatedStakingEvidence(unittest.TestCase):
         for name, expected in self.metadata["source_sha256"].items():
             # Historical captures bind their original builder, before active
             # oracle toolchain selection changed. Never rehash old receipts.
-            source = (ROOT / "conformance/mainnet-rpc/v10.5.0/sources/build-bins.sh"
-                      if name == "conformance/devnet/build-bins.sh" else ROOT / name)
+            source = ORACLE.historical_source(ROOT, name)
             self.assertEqual(digest(source), expected, name)
         for name, expected in self.metadata["artifact_sha256"].items():
             self.assertEqual(digest(FIXTURE / name), expected, name)

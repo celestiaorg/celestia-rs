@@ -47,9 +47,12 @@ set -euo pipefail
 SCENARIO=${1:?scenario}
 BLOCKS=${2:?blocks}
 WORKLOAD=${3:-}
-APP_VERSION=v10.5.0
+# DEVNET_APP_VERSION / DEVNET_CORE_VERSION select another release (the
+# current-release RPC captures take them from conformance/mainnet-rpc/oracle.py).
+GO_APP_VERSION=${DEVNET_APP_VERSION:-v10.5.0}
+APP_VERSION=$GO_APP_VERSION
 [ -n "${APP_V9:-}" ] && APP_VERSION=v9.0.8
-CORE_VERSION=v0.42.3
+CORE_VERSION=${DEVNET_CORE_VERSION:-v0.42.3}
 CHAIN_ID=${CHAIN_ID:-rs-devnet-1}
 # Shift every listening port so concurrent devnets don't collide.
 OFF=${DEVNET_PORT_OFFSET:-0}
@@ -73,7 +76,7 @@ build_go() { # <module@version> <pkg> <name>
   (cd "$WORK/src" && GOFLAGS=-mod=mod go build -buildvcs=false -o "$BIN/$3" "$2")
   printf '%s\n' "$1" >"$BIN/$3.module"
 }
-build_go github.com/celestiaorg/celestia-app/v10@v10.5.0 ./cmd/celestia-appd celestia-appd
+build_go "github.com/celestiaorg/celestia-app/${GO_APP_VERSION%%.*}@$GO_APP_VERSION" ./cmd/celestia-appd celestia-appd
 if [ -n "${APP_V9:-}" ]; then
   mkdir -p "$BIN/v9"
   build_go github.com/celestiaorg/celestia-app/v9@v9.0.8 ./cmd/celestia-appd v9/celestia-appd

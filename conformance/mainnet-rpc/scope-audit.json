@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "audited_main": "8ae137aee7c5ffe827576fdc656bbb1224dfd8b4",
+  "oracle": "v10.5.0",
   "provider_ready": false,
   "packages": [
     {

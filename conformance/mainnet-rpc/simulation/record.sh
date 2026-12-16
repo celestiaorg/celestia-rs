@@ -7,6 +7,9 @@ APPD=${APPD:?set APPD to the selected release-recipe celestia-appd binary}
 APPD=$(realpath "$APPD")
 BUILD=${APP_BUILD_MANIFEST:-$APPD.build.json}
 OBSERVATION=${MAINNET_OBSERVATION:?set MAINNET_OBSERVATION to a fresh read-only mainnet observation JSON}
+# The one target oracle: APP_VERSION, CORE_VERSION, ORACLE_* (oracle.py).
+eval "$(python3 "$ROOT/conformance/mainnet-rpc/oracle.py" shell)"
+python3 "$ROOT/conformance/mainnet-rpc/oracle.py" check-observation "$OBSERVATION"
 ABCI=${SIM_ABCI_PORT:-38658}
 GRPC=${SIM_GRPC_PORT:-12090}
 API=${SIM_REST_PORT:-4317}
@@ -22,11 +25,11 @@ cleanup() {
 }
 trap cleanup EXIT
 python3 - "$APPD" "$BUILD" <<'PY'
-import hashlib,json,pathlib,sys
+import hashlib,json,os,pathlib,sys
 binary,manifest=map(pathlib.Path,sys.argv[1:])
 m=json.loads(manifest.read_text())
-assert m['source_commit']=='6013e758d5dceb75827ad191c8d739d7c43cfa04'
-assert m['module']=='github.com/celestiaorg/celestia-app/v10@v10.5.0'
+assert m['source_commit']==os.environ['ORACLE_APP_COMMIT']
+assert m['module']==os.environ['ORACLE_APP_STAMP']
 assert m['build_tags']==['ledger']
 assert hashlib.sha256(binary.read_bytes()).hexdigest()==m['binary_sha256']
 PY
@@ -65,7 +68,7 @@ cp "$BUILD" "$OUT/oracle-build.json"
 cp "$OBSERVATION" "$OUT/mainnet-observation.json"
 go version -m "$APPD" > "$OUT/go-build-info.txt"
 (cd "$ROOT/conformance/rpccorpus/recorder" && go mod download -json \
- github.com/celestiaorg/celestia-core@v0.42.3 github.com/celestiaorg/cosmos-sdk@v0.52.12) > "$WORK/dependencies.raw"
+ "$ORACLE_CORE_STAMP" "github.com/celestiaorg/cosmos-sdk@$ORACLE_SDK") > "$WORK/dependencies.raw"
 python3 - "$WORK/dependencies.raw" "$OUT/dependencies.json" <<'PYDEP'
 import json,pathlib,sys
 raw=pathlib.Path(sys.argv[1]).read_text();decoder=json.JSONDecoder();deps=[]

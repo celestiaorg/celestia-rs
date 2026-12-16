@@ -20,9 +20,18 @@ fn current_release_fixture_identity() -> anyhow::Result<()> {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let root = repository.join("conformance/mainnet-rpc/simulation");
     let metadata: Metadata = serde_json::from_slice(&std::fs::read(root.join("metadata.json"))?)?;
+    // The recorder now targets the current oracle; the v10.5.0 capture-time
+    // copies of edited sources are retained under `v10.5.0/sources/`.
+    let historical = repository.join("conformance/mainnet-rpc/v10.5.0/sources");
     for (name, expected) in &metadata.source_sha256 {
+        let retained = historical.join(name);
+        let path = if retained.is_file() {
+            retained
+        } else {
+            repository.join(name)
+        };
         assert_eq!(
-            hex::encode(hash::sha256(&std::fs::read(repository.join(name))?)),
+            hex::encode(hash::sha256(&std::fs::read(path)?)),
             *expected,
             "{name}"
         );

@@ -18,29 +18,16 @@ python3 - "$BIN" "$RS" "${MAINNET_OBSERVATION:?set MAINNET_OBSERVATION to a fres
 from datetime import datetime,timezone,timedelta
 import hashlib,json,pathlib,shutil,subprocess,sys
 bin_dir,rs,observation,out,root=map(pathlib.Path,sys.argv[1:])
-obs=json.loads(observation.read_text())
-observed=datetime.fromisoformat(obs['observed_at']);now=datetime.now(timezone.utc)
-assert observed.tzinfo is not None and timedelta(0)<=now-observed<=timedelta(hours=24)
-assert obs['chain_id']=='celestia' and obs['version']=='10.5.0'
-parsed={}
-for route in ('status','abci_info'):
-    raw=obs['responses'][route]['body'].encode()
-    assert hashlib.sha256(raw).hexdigest()==obs['responses'][route]['sha256']
-    parsed[route]=json.loads(raw)['result']
-status=parsed['status'];info=parsed['abci_info']['response']
-assert status['node_info']['network']=='celestia' and not status['sync_info']['catching_up']
-assert info['version']=='10.5.0' and status['node_info']['protocol_version']['app']==info['app_version']=='10'
-assert status['sync_info']['latest_block_height']==info['last_block_height']
+# The one target oracle (conformance/mainnet-rpc/oracle.py, policy.json).
+sys.path.insert(0,str(root/'conformance/mainnet-rpc'))
+import oracle
+target=oracle.target()
+oracle.check_observation(json.loads(observation.read_text()),target)
+oracle.check_builds(bin_dir,target)
 shutil.copyfile(observation,out/'mainnet-observation.json')
-for name,module,commit in (
-    ('celestia-appd','github.com/celestiaorg/celestia-app/v10@v10.5.0','6013e758d5dceb75827ad191c8d739d7c43cfa04'),
-    ('cometbft','github.com/celestiaorg/celestia-core@v0.42.3','a5537d84a008d566abc503d2ea41e30f2301403d')):
-    manifest=json.loads((bin_dir/(name+'.build.json')).read_text())
-    assert manifest['module']==module and manifest['source_commit']==commit
-    assert hashlib.sha256((bin_dir/name).read_bytes()).hexdigest()==manifest['binary_sha256']
-    if name=='celestia-appd': assert manifest['build_tags']==['ledger']
+for name in ('celestia-appd','cometbft'):
     shutil.copyfile(bin_dir/(name+'.build.json'),out/(name+'.build.json'))
-sources=('conformance/devnet/rpc-persistence-closure.sh','conformance/devnet/lib-mixed.sh','conformance/mainnet-rpc/persistence/capture.py','conformance/rpccorpus/recorder/cmd/persistent-api/main.go','conformance/rpccorpus/recorder/cmd/persistent-ws/main.go','conformance/rpccorpus/recorder/go.mod','conformance/rpccorpus/recorder/go.sum','crates/tier-4-runtime/api-server/src/lib.rs','crates/tier-4-runtime/grpc-transport/src/lib.rs')
+sources=('conformance/devnet/rpc-persistence-closure.sh','conformance/devnet/lib-mixed.sh','conformance/mainnet-rpc/oracle.py','conformance/mainnet-rpc/policy.json','conformance/mainnet-rpc/persistence/capture.py','conformance/rpccorpus/recorder/cmd/persistent-api/main.go','conformance/rpccorpus/recorder/cmd/persistent-ws/main.go','conformance/rpccorpus/recorder/go.mod','conformance/rpccorpus/recorder/go.sum','crates/tier-4-runtime/api-server/src/lib.rs','crates/tier-4-runtime/grpc-transport/src/lib.rs')
 receipt={'rs_binary_sha256':hashlib.sha256(rs.read_bytes()).hexdigest(),
          'rs_version':subprocess.check_output([str(rs),'version','--long'],text=True),
          'driver_commit':subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip(),
