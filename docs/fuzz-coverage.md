@@ -1191,9 +1191,70 @@ packet and upgrade states in `channel.rs` (18), the rest of the ICA host
 that need a delayed connection, a recovery proposal or a governance change
 of the allowed clients.
 
+## IBC delayed connections, packets, ICS-27 reopen and channel upgrades (2026-12-16)
+
+The client campaign above now has 211 cases. The 52 new ones are flows:
+each step uses the IDs (connection, channel, packet sequence) that the
+results of earlier steps created on the chain under test.
+
+- A connection with a 160 s delay period, and a transfer channel on it.
+  `MsgRecvPacket` proves the packet at a height the client never stored
+  ("processed time not found"), then before the delay time and before the
+  delay blocks have passed, and at the end after both.
+- A transfer channel that sends a packet and gets acknowledgements with
+  an unknown JSON field, a non-null `response` key, a null `result`, other
+  data and another port, then times out packets (`MsgTimeout` and
+  `MsgTimeoutOnClose`) with a wrong port, wrong data and the right packet.
+- Two ICA host channels from a JSON and a proto3 controller port: open,
+  a second try while the channel is active, packets with a message that is
+  not an SDK `Msg`, a null element, invalid UTF-8, an out-of-order and a
+  redundant sequence, close, and a reopen try on the closed channel.
+- An upgrade of the proto3 ICA host channel to proto3json encoding:
+  `MsgChannelUpgradeTry` with identical fields, an unknown connection and
+  a wrong counterparty hop; `MsgChannelUpgradeConfirm` with another
+  version, ordering or timeout and in the wrong state; and
+  `MsgChannelUpgradeCancel` with an empty proof, a stale and a later
+  error receipt, and a valid one. Celestia has no upgrade route for the
+  transfer module, so only ICA host channels can be upgraded.
+
+During the campaign the block time advances by 5 s per block, and by 200
+s once, before the step that must find the delay time passed but the
+delay blocks not passed.
+
+The three runs (v9.0.8, v10.6.0 and v10.6.0 to v11.0.0; 360 blocks, seed
+8086) finished with zero mismatches. One new log-only difference was
+found and fixed: the acknowledgement decoder now names the JSON kind of a
+non-null `response` key as Go does (`docs/security.md` row 138).
+
+A branch-instrumented profile from a clean `target/cov` covers both arms
+of 31 IBC regions classed `harness-gap`: 10 in `channel.rs`, 5 in
+`tendermint.rs` (`get_processed_time` and `verify_delay_period_passed`),
+13 in `upgrade.rs`, one in `msgs.rs` and two in the ICA host. Their rows
+are removed. Two rows move to a reason:
+
+- the ICA host `on_recv_packet` `e.code == 111_222` row is a second
+  copy of the generic function that no campaign calls; the live copy
+  covers both arms (`instantiation`);
+- `get_processed_height` with no stored value: processed time and height
+  are written and deleted together, and the delay check reads the height
+  only after it found the time (`state-invariant`).
+
+Eight outcome rows are now `observed`: `MsgRecvPacket` with
+`07-tendermint/8`, `/10` and `channel/21`, `MsgTimeoutOnClose` with
+`channel/13`, `MsgChannelUpgradeTry` with `channel/31` and
+`connection/3`, and `MsgChannelUpgradeCancel` with `channel/29` and
+`commitment/2`. The ledgers now hold 402 branch rows and 262 outcome rows
+classed `harness-gap`; 132 and 249 of them are IBC. In the scope of this
+section, the rows left are: upgrade acknowledgement, init and timeout
+paths, which need this chain to start the upgrade (an authority-only
+message); the ICA host parameters, which need a governance proposal;
+`channel.rs` paths for `FLUSHING` acknowledgements, pruning and
+`MsgUpdateParams`; and ICA host packets whose messages fail to decode as
+an SDK `Msg` or whose signer check fails.
+
 ## IBC proof specs, client recovery and allowed clients (2026-12-16)
 
-The client campaign above now has 230 cases and runs 480 blocks. The 71
+The client campaign above now has 282 cases and runs 480 blocks. The 71
 new ones are:
 
 - clients of synthetic chains whose first proof spec is not an SDK spec
@@ -1234,7 +1295,7 @@ The script expectations pin each code and Go's proposal log.
 All six runs (client campaign and fixture at v9.0.8, v10.6.0 and v10.6.0 to
 v11.0.0) finished with zero mismatches. One log-only difference was found
 and fixed: the text of a slice panic in `ics23go.rs` (`docs/security.md`
-finding 138).
+finding 139).
 
 A branch-instrumented profile of the new runs covers both arms of 52
 regions classed `harness-gap`: 35 in `ics23go.rs`, 9 in `client.rs`, 3 in
@@ -1256,14 +1317,13 @@ new row for `slice_bounds` cites the same reasons):
 
 12 outcome rows are now `observed` or `observed-ante`: nine
 `MsgRecoverClient` codes, `MsgCreateClient` with `client/10`, and
-`MsgConnectionOpenInit` and `Try` with `client/10`. The ledgers now hold
-376 branch rows and 257 outcome rows classed `harness-gap`; 106 and 244 of
-them are IBC. The largest IBC groups left are channel upgrades
-(`upgrade.rs` 23), the ICA host (21), packet and upgrade states in
-`channel.rs` (18), and the delayed-connection rows in `tendermint.rs`
-(6). One `ics23go.rs` row is left: `key_for_comparison` without a leaf
-spec needs a channel opened under a spec with a leaf, then a client upgrade
-to a spec without one.
+`MsgConnectionOpenInit` and `Try` with `client/10`. With the section
+above, the ledgers now hold 343 branch rows and 250 outcome rows classed
+`harness-gap`; 73 and 237 of them are IBC. The largest IBC groups left
+are the ICA host (18), channel upgrades (`upgrade.rs` 10), `channel.rs`
+(8) and the transfer relay (8). One `ics23go.rs` row is left:
+`key_for_comparison` without a leaf spec needs a channel opened under a
+spec with a leaf, then a client upgrade to a spec without one.
 
 ## Status against the F1.3 exit
 
@@ -1271,5 +1331,5 @@ Not met yet. Every registered message type has a reviewed outcome list, and
 every uncovered branch arm of a message handler or ante decorator has a
 reason or names the harness change that reaches it (section above). The
 exit also needs every type executed successfully and with each of its error
-codes, so the 257 outcomes (244 of them IBC) and 376 branch rows classed
+codes, so the 250 outcomes (237 of them IBC) and 343 branch rows classed
 `harness-gap` remain open work.

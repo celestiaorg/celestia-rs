@@ -908,14 +908,14 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgChannelUpgradeCancel	06-solomachine/5	harness-gap	harness: solo machine signature over sign bytes does not verify (06-solomachine/proof.go:33-40)
 /ibc.core.channel.v1.MsgChannelUpgradeCancel	06-solomachine/6	harness-gap	harness: solo machine proof with empty signature data or timestamp below consensus timestamp (06-solomachine/client_state.go:240-251)
 /ibc.core.channel.v1.MsgChannelUpgradeCancel	channel/18	observed-ante	-
-/ibc.core.channel.v1.MsgChannelUpgradeCancel	channel/29	harness-gap	harness: error receipt sequence below local, or != local in FLUSHCOMPLETE (core/04-channel/keeper/upgrade.go:679-685)
+/ibc.core.channel.v1.MsgChannelUpgradeCancel	channel/29	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): up_cancel_stale and up_cancel_later: error receipt sequence below the upgrade sequence, or not equal to it in FLUSHCOMPLETE (core/04-channel/keeper/upgrade.go:679-685)
 /ibc.core.channel.v1.MsgChannelUpgradeCancel	channel/3	observed	-
 /ibc.core.channel.v1.MsgChannelUpgradeCancel	channel/30	observed	-
 /ibc.core.channel.v1.MsgChannelUpgradeCancel	client/29	harness-gap	harness: client frozen by misbehaviour or tendermint client expired (03-connection/keeper/verify.go client status check)
 /ibc.core.channel.v1.MsgChannelUpgradeCancel	client/4	state-invariant	connection client always exists (checked at connection open, clients never deleted): 03-connection/keeper/verify.go:471-474
 /ibc.core.channel.v1.MsgChannelUpgradeCancel	client/7	harness-gap	harness: no tendermint consensus state at proof height (07-tendermint/client_state.go:242-244)
 /ibc.core.channel.v1.MsgChannelUpgradeCancel	client/8	state-invariant	solo machine consensus PublicKey validated non-nil at create/update (06-solomachine/consensus_state.go:29-37)
-/ibc.core.channel.v1.MsgChannelUpgradeCancel	commitment/2	harness-gap	harness: empty error receipt proof from a non-authority signer (core/04-channel/keeper/upgrade.go:667-670); also proof verification failure
+/ibc.core.channel.v1.MsgChannelUpgradeCancel	commitment/2	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): up_cancel_empty_proof: empty error receipt proof from a non-authority signer (core/04-channel/keeper/upgrade.go:667-670)
 /ibc.core.channel.v1.MsgChannelUpgradeCancel	commitment/3	state-invariant	counterparty prefix validated non-empty at connection handshake; ApplyPrefix 23-commitment/types/merkle.go:95-97 cannot fail
 /ibc.core.channel.v1.MsgChannelUpgradeCancel	commitment/4	harness-gap	harness: ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
 /ibc.core.channel.v1.MsgChannelUpgradeCancel	connection/3	state-invariant	channel connection always exists (core/04-channel/keeper/upgrade.go:688-691)
@@ -1044,7 +1044,7 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgChannelUpgradeTry	channel/28	observed-ante	-
 /ibc.core.channel.v1.MsgChannelUpgradeTry	channel/29	harness-gap	harness: counterparty_upgrade_sequence 0 (04-channel/types/msgs.go:607-609)
 /ibc.core.channel.v1.MsgChannelUpgradeTry	channel/3	state-invariant	capability exists only for a stored channel (core/04-channel/keeper/upgrade.go:87-90)
-/ibc.core.channel.v1.MsgChannelUpgradeTry	channel/31	harness-gap	harness: counterparty hop is not the counterparty of the proposed connection (core/04-channel/keeper/upgrade.go:920-925); ordering/version mismatch branches are state-invariant
+/ibc.core.channel.v1.MsgChannelUpgradeTry	channel/31	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): up_try_counterparty_hop: counterparty hop is not the counterparty of the proposed connection (core/04-channel/keeper/upgrade.go:920-925)
 /ibc.core.channel.v1.MsgChannelUpgradeTry	channel/5	observed	-
 /ibc.core.channel.v1.MsgChannelUpgradeTry	channel/6	observed-ante	-
 /ibc.core.channel.v1.MsgChannelUpgradeTry	client/29	harness-gap	harness: client frozen by misbehaviour or tendermint client expired (03-connection/keeper/verify.go client status check)
@@ -1055,7 +1055,7 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgChannelUpgradeTry	commitment/3	state-invariant	counterparty prefix validated non-empty at connection handshake; ApplyPrefix 23-commitment/types/merkle.go:95-97 cannot fail
 /ibc.core.channel.v1.MsgChannelUpgradeTry	commitment/4	harness-gap	harness: ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
 /ibc.core.channel.v1.MsgChannelUpgradeTry	connection/11	state-invariant	stored metadata host connection equals the channel connection (host/keeper/handshake.go:192-194)
-/ibc.core.channel.v1.MsgChannelUpgradeTry	connection/3	harness-gap	harness: proposed connection hop unknown (ChanUpgradeInit validateSelfUpgradeFields core/04-channel/keeper/upgrade.go:943-946); own channel connection lookup (:96-99) is state-invariant
+/ibc.core.channel.v1.MsgChannelUpgradeTry	connection/3	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): up_try_unknown_connection: proposed connection hop unknown (core/04-channel/keeper/upgrade.go:943-946)
 /ibc.core.channel.v1.MsgChannelUpgradeTry	connection/6	harness-gap	harness: proposed connection not OPEN (core/04-channel/keeper/upgrade.go:948-953); own connection check (:101-105) is state-invariant
 /ibc.core.channel.v1.MsgChannelUpgradeTry	connection/8	harness-gap	harness: metadata connection IDs mismatch or controller connection changed (types/metadata.go; host/keeper/handshake.go:188-190)
 /ibc.core.channel.v1.MsgChannelUpgradeTry	connection/9	harness-gap	harness: proposed connection version lacks ordering (core/04-channel/keeper/upgrade.go:962-968)
@@ -1084,8 +1084,8 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgPruneAcknowledgements	undefined/1	harness-gap	harness: type URL tripped by gov MsgTripCircuitBreaker: circuit ante (x/circuit ante/circuit_breaker.go:35-37)
 /ibc.core.channel.v1.MsgRecvPacket	06-solomachine/5	harness-gap	harness: solo machine signature over sign bytes does not verify (06-solomachine/proof.go:33-40)
 /ibc.core.channel.v1.MsgRecvPacket	06-solomachine/6	harness-gap	harness: solo machine proof with empty signature data or timestamp below consensus timestamp (06-solomachine/client_state.go:240-251)
-/ibc.core.channel.v1.MsgRecvPacket	07-tendermint/10	harness-gap	harness: connection delay period not yet passed for packet proof (07-tendermint/client_state.go:304-326)
-/ibc.core.channel.v1.MsgRecvPacket	07-tendermint/8	state-invariant	processed time is written with every tendermint consensus state (create/update/upgrade/recover), so lookup at 07-tendermint/client_state.go:296-299 cannot miss
+/ibc.core.channel.v1.MsgRecvPacket	07-tendermint/10	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): delay_recv_early and delay_recv_blocks_left: connection delay period (time, then blocks) not yet passed for the packet proof (07-tendermint/client_state.go:304-326)
+/ibc.core.channel.v1.MsgRecvPacket	07-tendermint/8	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): delay_recv_no_processed_time: proof height whose consensus state the client never stored; the delay check runs before the consensus state lookup (07-tendermint/client_state.go:296-299)
 /ibc.core.channel.v1.MsgRecvPacket	07-tendermint/9	state-invariant	processed height is written with every consensus state, so lookup at 07-tendermint/client_state.go:314-317 cannot miss
 /ibc.core.channel.v1.MsgRecvPacket	capability/2	state-invariant	capability name is a non-empty ICS-24 path (capability/keeper/keeper.go:446-447)
 /ibc.core.channel.v1.MsgRecvPacket	capability/7	observed	-
@@ -1095,7 +1095,7 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgRecvPacket	channel/16	state-invariant	transfer and icahost acks are never nil/empty; PFM returns nil ack which skips the write (core/04-channel/keeper/packet.go:328-335)
 /ibc.core.channel.v1.MsgRecvPacket	channel/17	state-invariant	receipt / ordered sequence replay protection runs first, so an ack cannot already exist (core/04-channel/keeper/packet.go:324-326)
 /ibc.core.channel.v1.MsgRecvPacket	channel/19	harness-gap	harness: sequence below recv start sequence after a completed icahost channel upgrade (core/04-channel/keeper/packet.go:222-225)
-/ibc.core.channel.v1.MsgRecvPacket	channel/21	harness-gap	harness: ORDERED icahost channel, sequence above next receive sequence (core/04-channel/keeper/packet.go:266-272)
+/ibc.core.channel.v1.MsgRecvPacket	channel/21	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): ica_json_recv_out_of_order: ORDERED icahost channel, sequence above the next receive sequence (core/04-channel/keeper/packet.go:266-272)
 /ibc.core.channel.v1.MsgRecvPacket	channel/3	state-invariant	capability exists only for a stored channel (core/04-channel/keeper/packet.go:117-119)
 /ibc.core.channel.v1.MsgRecvPacket	channel/40	observed	-
 /ibc.core.channel.v1.MsgRecvPacket	channel/5	observed	-
@@ -1160,7 +1160,7 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgTimeoutOnClose	capability/2	state-invariant	capability name is a non-empty ICS-24 path (capability/keeper/keeper.go:446-447)
 /ibc.core.channel.v1.MsgTimeoutOnClose	capability/7	harness-gap	harness: no capability for the port/channel, i.e. unknown channel or unbound port (capability keeper LookupModules; core/keeper/msg_server.go:600-604)
 /ibc.core.channel.v1.MsgTimeoutOnClose	capability/8	defensive	capability owners missing for an existing capability (capability/keeper/keeper.go:454-456)
-/ibc.core.channel.v1.MsgTimeoutOnClose	channel/13	harness-gap	harness: packet sequence 0, both timeouts 0 or empty data (packet.go:104-112); also handler: counterparty or commitment mismatch (core/04-channel/keeper/timeout.go:249-284)
+/ibc.core.channel.v1.MsgTimeoutOnClose	channel/13	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): pk_timeout_on_close_other_port and pk_timeout_on_close_other_data: packet does not match the stored commitment (core/04-channel/keeper/timeout.go:249-284)
 /ibc.core.channel.v1.MsgTimeoutOnClose	channel/3	state-invariant	capability exists only for a stored channel (core/04-channel/keeper/timeout.go:236-239)
 /ibc.core.channel.v1.MsgTimeoutOnClose	channel/5	harness-gap	harness: PFM writes the error ack for a forwarded packet on a CLOSED incoming channel (packetforward/keeper/keeper.go:281)
 /ibc.core.channel.v1.MsgTimeoutOnClose	channel/8	state-invariant	capability from the same lookup (core/04-channel/keeper/timeout.go:241-247)

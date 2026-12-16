@@ -6860,7 +6860,11 @@ pub fn run(
                 .as_ref()
                 .is_some_and(crate::ibcmock::Driver::client_campaign_running)
         {
-            time.seconds += 5;
+            // The light-client campaign asks for one jump: a delayed packet
+            // whose delay time passes before its delay in blocks.
+            time.seconds += 5 + ibc
+                .as_ref()
+                .map_or(0, crate::ibcmock::Driver::client_campaign_time_jump);
         } else if gn.m.rng.one_in(40) {
             time.seconds += [3600, 86_400, 90, 700_000, 1_300_000][gn.m.rng.below(5)];
         } else {
