@@ -35,6 +35,10 @@
 # "voteall <acct>" (a yes vote on every scripted proposal) and
 # "doublesign <acct>" (duplicate-vote misbehavior of that account's validator,
 # reported in that block's FinalizeBlock) have no expectation entry.
+# A signer may be "fresh0" or "fresh1": keys with no genesis account, which an
+# earlier scripted transaction creates (the bootstrap delegation skips them).
+# A scripted MsgPayForBlobs goes out as a blob tx carrying zero-byte blobs of
+# its blob sizes (share version 0).
 # DELIVER_TIME_JUMP_AT and DELIVER_TIME_JUMP_SECONDS take comma lists (one
 # seconds value for all jumps, or one per jump).
 # DELIVER_GOV_FAILURE_REQUIRE=<substring> requires that a tracked proposal fail

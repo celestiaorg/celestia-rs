@@ -56,6 +56,10 @@ mod gov_params;
 mod governed_fixtures;
 mod hyperlane;
 #[cfg(test)]
+mod hyperlane_fixtures;
+#[cfg(test)]
+mod power_fixtures;
+#[cfg(test)]
 mod script_fixtures;
 mod trace;
 mod upgrade;
@@ -6687,6 +6691,9 @@ pub fn run(
         Some(path) => read_script(&std::fs::read_to_string(path)?, gn.accts.len())?,
         None => std::collections::VecDeque::new(),
     };
+    for k in 0..script_fresh_accounts(&script, gn.accts.len()) {
+        gn.accts.push(script_fresh_account(k));
+    }
     let mut legacy_upgrade_fixture_submit_tx = None;
     let mut legacy_upgrade_fixture_proposal_id = None;
     let transfer_authz_plan = transfer_authz_required
@@ -6861,9 +6868,15 @@ pub fn run(
                 &rust, plan, height, time, &valsets,
             )?);
         }
-        // Sequences from the committed state.
+        // Sequences from the committed state; account numbers of fresh
+        // script accounts once they exist.
         for a in &mut gn.accts {
             a.seq = rust.query_sequence(&a.addr).sequence;
+            if a.number == u64::MAX
+                && let Some(n) = upgrade::account_number(&mut rust, &a.acc)
+            {
+                a.number = n;
+            }
         }
         let mut txs: Vec<Vec<u8>> = Vec::new();
         // Validators (by operator account) of `doublesign` script lines.
@@ -6949,6 +6962,10 @@ pub fn run(
             if let Some(v) = gn.validators.first().cloned() {
                 for i in 0..gn.accts.len() {
                     if hl_account_setup && i == HL_ACCT {
+                        continue;
+                    }
+                    // Fresh script accounts do not exist yet.
+                    if gn.accts[i].number == u64::MAX {
                         continue;
                     }
                     if (zero_threshold_multisig_required || p256_required)
@@ -7178,9 +7195,19 @@ pub fn run(
                         .context("legacy upgrade fixture dynamic proposal prerequisites")?;
                     msg = Any::pack(&proposal);
                 }
+                // A scripted `MsgPayForBlobs` goes out as a blob tx.
+                let blobs = if extra.is_empty() {
+                    script_blobs(&msg)
+                } else {
+                    None
+                };
                 let mut msgs = vec![msg];
                 msgs.extend(extra);
                 if let Some(t) = sign_simple(&gn, i, msgs, gas) {
+                    let t = match &blobs {
+                        Some(blobs) => txdecode::marshal_blob_tx(&t, blobs),
+                        None => t,
+                    };
                     gn.accts[i].seq += 1;
                     if is_legacy_fixture_submission {
                         legacy_upgrade_fixture_submit_tx = Some(t.clone());
@@ -11826,8 +11853,7 @@ fn read_script(text: &str, accounts: usize) -> anyhow::Result<Script> {
         }
         let f: Vec<&str> = line.split_whitespace().collect();
         if let [kind @ ("vote" | "voteall" | "doublesign"), i] = f.as_slice() {
-            let i: usize = i.parse()?;
-            anyhow::ensure!(i < accounts, "account index {i} out of range");
+            let i = script_signer(i, accounts)?;
             cur.push((
                 i,
                 Any {
@@ -11845,8 +11871,7 @@ fn read_script(text: &str, accounts: usize) -> anyhow::Result<Script> {
         let [i, url, val, rest @ ..] = f.as_slice() else {
             anyhow::bail!("bad script line {line:?}");
         };
-        let i: usize = i.parse()?;
-        anyhow::ensure!(i < accounts, "account index {i} out of range");
+        let i = script_signer(i, accounts)?;
         let gas = rest.first().map_or(Ok(4_000_000), |g| g.parse())?;
         cur.push((
             i,
@@ -11861,6 +11886,86 @@ fn read_script(text: &str, accounts: usize) -> anyhow::Result<Script> {
         out.push_back(cur);
     }
     Ok(out)
+}
+
+/// A `MsgPayForBlobs` for one blob of `size` zero bytes (share version 0)
+/// in the v0 namespace `id`. A script sends it as a blob tx that carries
+/// that blob ([`script_blobs`]).
+#[cfg(test)]
+fn zero_blob_pfb(signer: &str, id: [u8; 10], size: u32) -> Any {
+    let mut msg = celestia_proto::celestia::blob::v1::MsgPayForBlobs {
+        signer: signer.into(),
+        ..Default::default()
+    };
+    if let Ok(ns) = shares::Namespace::new_v0(&id)
+        && let Ok(blob) = shares::Blob::new_v0(ns, vec![0; size as usize])
+        && let Ok(commitment) = square::create_commitment(&blob, merkle::root_from_byte_slices, 64)
+    {
+        msg.namespaces.push(ns.as_bytes().to_vec());
+        msg.blob_sizes.push(size);
+        msg.share_commitments.push(commitment.to_vec());
+        msg.share_versions.push(0);
+    }
+    Any::pack(&msg)
+}
+
+/// The blobs of a scripted `MsgPayForBlobs`: zero bytes of each blob size,
+/// share version 0 ([`zero_blob_pfb`]). `None` for other messages.
+fn script_blobs(msg: &Any) -> Option<Vec<sdk::tx::Blob>> {
+    if msg.type_url != "/celestia.blob.v1.MsgPayForBlobs" {
+        return None;
+    }
+    let pfb =
+        celestia_proto::celestia::blob::v1::MsgPayForBlobs::decode(msg.value.as_slice()).ok()?;
+    pfb.namespaces
+        .iter()
+        .zip(&pfb.blob_sizes)
+        .map(|(ns, size)| {
+            let ns = shares::Namespace::from_slice(ns).ok()?;
+            Some(sdk::tx::Blob {
+                namespace_id: ns.id().to_vec(),
+                namespace_version: 0,
+                share_version: 0,
+                data: vec![0; *size as usize],
+                signer: Vec::new(),
+            })
+        })
+        .collect()
+}
+
+/// Fresh accounts a script may sign with (`fresh<k>`): keys with no
+/// account at genesis, created on chain by an earlier scripted transaction.
+const SCRIPT_FRESH_ACCOUNTS: usize = 2;
+
+/// A script signer: a fuzz account index, or `fresh<k>`, which follows the
+/// `accounts` fuzz accounts.
+fn script_signer(token: &str, accounts: usize) -> anyhow::Result<usize> {
+    if let Some(k) = token.strip_prefix("fresh") {
+        let k: usize = k.parse()?;
+        anyhow::ensure!(k < SCRIPT_FRESH_ACCOUNTS, "fresh account {k} out of range");
+        return Ok(accounts + k);
+    }
+    let i: usize = token.parse()?;
+    anyhow::ensure!(i < accounts, "account index {i} out of range");
+    Ok(i)
+}
+
+/// The number of fresh accounts a script signs with.
+fn script_fresh_accounts(script: &Script, accounts: usize) -> usize {
+    script
+        .iter()
+        .flatten()
+        .map(|(i, _, _)| (i + 1).saturating_sub(accounts))
+        .max()
+        .unwrap_or_default()
+}
+
+/// Fresh script account `k` (its account number is unknown until it
+/// exists on chain).
+fn script_fresh_account(k: usize) -> Acct {
+    let mut a = upgrade::new_acct(&format!("fuzz-diff script fresh {k}"));
+    a.number = u64::MAX;
+    a
 }
 
 /// A `genesis.json` for a scenario recorded without one (the ibctesting
@@ -15002,6 +15107,41 @@ pub fn coverage() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn script_pay_for_blobs_carries_zero_blobs_matching_its_commitments() {
+        let pfb = zero_blob_pfb("celestia1signer", *b"scriptblob", 600);
+        let blobs = script_blobs(&pfb).unwrap();
+        assert_eq!(blobs.len(), 1);
+        assert_eq!(blobs[0].data, vec![0u8; 600]);
+        let ns = shares::Namespace::new_v0(b"scriptblob").unwrap();
+        assert_eq!(blobs[0].namespace_id, ns.id().to_vec());
+        let msg = celestia_proto::celestia::blob::v1::MsgPayForBlobs::decode(pfb.value.as_slice())
+            .unwrap();
+        let blob = shares::Blob::new_v0(ns, blobs[0].data.clone()).unwrap();
+        let commitment =
+            square::create_commitment(&blob, merkle::root_from_byte_slices, 64).unwrap();
+        assert_eq!(msg.share_commitments, vec![commitment.to_vec()]);
+        assert!(
+            script_blobs(&Any::pack(
+                &celestia_proto::cosmos::bank::v1beta1::MsgSend::default()
+            ))
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn script_fresh_signers_follow_the_fuzz_accounts() {
+        let script = read_script("vote fresh0\nfresh1 /x 00 5\n3 /y 01\n", 14).unwrap();
+        let signers: Vec<usize> = script.iter().flatten().map(|(i, _, _)| *i).collect();
+        assert_eq!(signers, [14, 15, 3]);
+        assert_eq!(script_fresh_accounts(&script, 14), 2);
+        assert!(read_script("fresh9 /x 00\n", 14).is_err());
+        assert_eq!(
+            script_fresh_account(0).acc,
+            super::upgrade::new_acct("fuzz-diff script fresh 0").acc
+        );
+    }
+
     #[test]
     fn scripted_proposal_outcome_needs_the_message_and_the_error_suffix() {
         let expected = |code, log: &str| ProposalExpectation {
