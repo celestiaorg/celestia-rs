@@ -435,14 +435,25 @@ fn vote_at_the_largest_height_does_not_overflow() {
 
 /// The validator's precommit for `proposal`'s block.
 fn precommit(proposal: &Proposal) -> ctypes::Vote {
+    vote(
+        ctypes::vote::PRECOMMIT_TYPE,
+        proposal.height,
+        proposal.round,
+        proposal.block_id.clone(),
+    )
+}
+
+/// The validator's vote of `vote_type` at `height` and `round` for
+/// `block_id` (the zero ID is a nil vote).
+fn vote(vote_type: i32, height: i64, round: i32, block_id: ctypes::BlockId) -> ctypes::Vote {
     let key = crypto::ed25519::private_key_from_seed(&SEED);
     let address =
         PubKey::Ed25519(crypto::ed25519::public_key_from_private_key(&key).unwrap()).address();
     let mut vote = ctypes::Vote {
-        vote_type: ctypes::vote::PRECOMMIT_TYPE,
-        height: proposal.height,
-        round: proposal.round,
-        block_id: proposal.block_id.clone(),
+        vote_type,
+        height,
+        round,
+        block_id,
         timestamp: Time::from_unix(START + 1, 0),
         validator_address: address,
         validator_index: 0,
@@ -477,4 +488,127 @@ fn a_commit_for_a_proposal_without_its_parts_is_given_to_the_propagator() {
         *obs.propagator.commitments.lock().unwrap(),
         vec![(1, 0, parts.header())]
     );
+}
+
+/// An observer in round 1 of height 1 that has the commit of `proposal`
+/// (round 0) and none of its parts: the validator precommitted nil in
+/// round 1, then the round 0 precommit for the block came in.
+fn committed_in_an_earlier_round(proposal: &Proposal) -> Node {
+    let mut obs = observer(true);
+    obs.cs
+        .receive_peer(ConsensusMessage::Proposal(proposal.clone()), "");
+    obs.cs.receive_peer(
+        ConsensusMessage::Vote(vote(
+            ctypes::vote::PRECOMMIT_TYPE,
+            1,
+            1,
+            ctypes::BlockId::default(),
+        )),
+        "peer",
+    );
+    assert_eq!(obs.cs.round_state().round, 1);
+    obs.cs
+        .receive_peer(ConsensusMessage::Vote(precommit(proposal)), "peer");
+    assert_eq!(obs.cs.failure(), None);
+    let rs = obs.cs.round_state();
+    assert_eq!(
+        (rs.round, rs.step, rs.commit_round),
+        (1, RoundStep::Commit, 0)
+    );
+    assert!(!has_block(&obs.cs));
+    obs
+}
+
+/// Item 3 of #1027 (celestia-core v0.43 `syncData`, `forCommit`): the
+/// commit is for round 0 while the node is in round 1. The parts that the
+/// propagator gets for the commit round reach consensus, which commits.
+/// Before, only parts of the current round were handed over.
+#[test]
+fn parts_of_an_earlier_commit_round_reach_consensus() {
+    let (proposal, parts) = proposed_block();
+    let mut obs = committed_in_an_earlier_round(&proposal);
+    for i in 0..parts.total() as usize {
+        obs.cs
+            .receive_propagated_part(1, 0, parts.get_part(i).unwrap());
+    }
+    assert_eq!(obs.cs.failure(), None);
+    assert_eq!(obs.cs.round_state().height, 2);
+}
+
+/// Item 3 of #1027 (the `newHeightOrRoundChan` case of `syncData`): parts
+/// the propagator already holds for the commit round are handed over when
+/// the node enters the commit step.
+#[test]
+fn parts_held_for_an_earlier_commit_round_reach_consensus_on_the_commit() {
+    let (proposal, parts) = proposed_block();
+    let mut obs = observer(true);
+    *obs.propagator.held.lock().unwrap() = Some((proposal.clone(), parts));
+    obs.cs.receive_peer(
+        ConsensusMessage::Vote(vote(
+            ctypes::vote::PRECOMMIT_TYPE,
+            1,
+            1,
+            ctypes::BlockId::default(),
+        )),
+        "peer",
+    );
+    assert_eq!(obs.cs.round_state().round, 1);
+    obs.cs
+        .receive_peer(ConsensusMessage::Vote(precommit(&proposal)), "peer");
+    assert_eq!(obs.cs.failure(), None);
+    assert_eq!(obs.cs.round_state().height, 2);
+}
+
+/// Unchanged path: parts of a round that is neither the current round
+/// nor the commit round are still dropped.
+#[test]
+fn parts_of_another_round_do_not_reach_consensus() {
+    let (proposal, parts) = proposed_block();
+    let mut obs = observer(true);
+    obs.cs
+        .receive_peer(ConsensusMessage::Proposal(proposal.clone()), "");
+    for i in 0..parts.total() as usize {
+        obs.cs
+            .receive_propagated_part(1, 1, parts.get_part(i).unwrap());
+    }
+    assert!(!has_block(&obs.cs));
+    for i in 0..parts.total() as usize {
+        obs.cs
+            .receive_propagated_part(1, 0, parts.get_part(i).unwrap());
+    }
+    assert!(has_block(&obs.cs));
+}
+
+/// Item 4 of #1027 (celestia-core v0.43 `enterNewRound`,
+/// `enterPrecommit`, `enterPrecommitWait`): the commit step is final for
+/// the height. +2/3 votes for a later round do not move a node out of the
+/// commit step while it waits for the parts of the committed block.
+#[test]
+fn votes_for_a_later_round_do_not_leave_the_commit_step() {
+    let (proposal, parts) = proposed_block();
+    let mut obs = committed_in_an_earlier_round(&proposal);
+    let nil = ctypes::BlockId::default();
+    // +2/3 prevotes for nil in round 2: enterNewRound, enterPrecommit.
+    obs.cs.receive_peer(
+        ConsensusMessage::Vote(vote(ctypes::vote::PREVOTE_TYPE, 1, 2, nil.clone())),
+        "peer",
+    );
+    // +2/3 precommits for nil in round 3: enterNewRound, enterPrecommitWait.
+    obs.cs.receive_peer(
+        ConsensusMessage::Vote(vote(ctypes::vote::PRECOMMIT_TYPE, 1, 3, nil)),
+        "peer",
+    );
+    assert_eq!(obs.cs.failure(), None);
+    let rs = obs.cs.round_state();
+    assert_eq!(
+        (rs.round, rs.step, rs.commit_round),
+        (1, RoundStep::Commit, 0)
+    );
+    // The block still commits once its parts are there.
+    for i in 0..parts.total() as usize {
+        obs.cs
+            .receive_propagated_part(1, 0, parts.get_part(i).unwrap());
+    }
+    assert_eq!(obs.cs.failure(), None);
+    assert_eq!(obs.cs.round_state().height, 2);
 }

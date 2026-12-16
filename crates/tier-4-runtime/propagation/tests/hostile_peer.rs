@@ -1925,3 +1925,80 @@ async fn a_commit_for_a_complete_proposal_changes_nothing() {
     assert!(asked.is_empty(), "{asked:?}");
     p.stop();
 }
+
+/// The parts of round `round` at height `height` handed to consensus.
+fn parts_of(p: &Pair, height: i64, round: i32) -> Vec<u32> {
+    p.outputs()
+        .into_iter()
+        .filter_map(|o| match o {
+            Output::Part {
+                height: h,
+                round: r,
+                part,
+            } if (h, r) == (height, round) => Some(part.index),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Items 1 and 2 of #1027 (celestia-core v0.43 `unfinishedHeights` and
+/// `handleRecoveryPart`): the node holds round 1's proposal in part and
+/// has moved on to round 2's proposal when the commit for round 1 comes.
+/// The node asks for round 1's missing parts with proofs, and takes the
+/// proven parts that come back although it has left round 1. Before, the
+/// catch-up retry looked only at the latest round of a height, and parts
+/// of a round the node had left were dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_commit_for_an_older_round_fetches_and_takes_its_parts() {
+    const LATER: i32 = ROUND + 1;
+    let (original, _, _) = block();
+    let p = pair().await;
+    let cb = proposal_at_2_with_parts(&p, &[0]).await;
+    let at = cb.proposal.height;
+    // The node moves on to round 2, and gets its proposal.
+    p.reactor
+        .set_consensus_state(at, LATER, &pub_key(&proposer()));
+    let later = compact_block(|cb| {
+        cb.proposal.height = at;
+        cb.proposal.round = LATER;
+    });
+    p.send_block(&later).await;
+    wait_for(|| p.reactor.cached_parts(at, LATER).is_some()).await;
+    p.take_received();
+
+    p.reactor.add_commitment(at, ROUND, &original.header());
+    assert_eq!(p.reactor.cached_is_catchup(at, ROUND), Some(true));
+    // Well before the next retry (every 2.5 s).
+    let asked = wants_within(&p, Duration::from_millis(1000)).await;
+    let w = asked
+        .iter()
+        .find(|w| (w.height, w.round) == (at, ROUND))
+        .unwrap_or_else(|| panic!("no request for round {ROUND}: {asked:?}"));
+    assert!(w.prove, "a catch-up request asks for proofs");
+    assert_eq!(w.parts.true_indices(), vec![1, 2, 3]);
+
+    // Unchanged path: a part without a proof, for a round the node has
+    // left, is dropped.
+    let mut unproven = recovery_part(1);
+    unproven.height = at;
+    p.send(DATA_CHANNEL, &Message::RecoveryPart(unproven)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(parts_of(&p, at, ROUND), vec![0]);
+
+    for index in 1..PARTS {
+        let part = original.get_part(index as usize).unwrap();
+        let msg = Message::RecoveryPart(RecoveryPart {
+            height: at,
+            round: ROUND,
+            index,
+            data: part.bytes,
+            proof: Some(part.proof),
+        });
+        p.send(DATA_CHANNEL, &msg).await;
+    }
+    wait_for(|| parts_of(&p, at, ROUND).len() == PARTS as usize).await;
+    let mut got = parts_of(&p, at, ROUND);
+    got.sort_unstable();
+    assert_eq!(got, vec![0, 1, 2, 3]);
+    p.stop();
+}

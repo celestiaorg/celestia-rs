@@ -535,6 +535,34 @@ impl ConsensusState {
         self.drain_internal();
     }
 
+    /// A part from the propagation reactor (the `partChan` case of Go's
+    /// `syncData`): handed to the state machine as a peer message with an
+    /// empty peer ID, if it is one the state machine can still use.
+    pub fn receive_propagated_part(&mut self, height: i64, round: i32, part: ctypes::Part) {
+        let rs = &self.rs;
+        // celestia-core v0.43 `forCommit`: a commit can be for an earlier
+        // round, whose parts the commit step then takes. (`forLock` comes
+        // with lock persistence by ID, #1028: here a lock always holds
+        // its block.)
+        let for_commit = rs.step == RoundStep::Commit && round == rs.commit_round;
+        if height != rs.height || (round != rs.round && !for_commit) {
+            return;
+        }
+        if let Some(parts) = &rs.proposal_block_parts
+            && (parts.is_complete() || parts.has_part(part.index as usize))
+        {
+            return;
+        }
+        self.receive_peer(
+            ConsensusMessage::BlockPart {
+                height,
+                round,
+                part,
+            },
+            "",
+        );
+    }
+
     /// `peerMsgQueue`'s case of `receiveRoutine`: writes the message to the
     /// WAL unless `only_internal_wal`, then handles it.
     fn handle_peer_msg(&mut self, mi: MsgInfo) {
@@ -632,7 +660,14 @@ impl ConsensusState {
         let step_changed =
             (key.0, key.1, key.2) != (self.synced_hr.0, self.synced_hr.1, self.synced_hr.2);
         self.synced_hr = key;
-        let hr = (key.0, key.1);
+        // celestia-core v0.43: the propagator may already hold a commit
+        // for an earlier round.
+        let round = if self.rs.step == RoundStep::Commit {
+            self.rs.commit_round
+        } else {
+            key.1
+        };
+        let hr = (key.0, round);
         let Some(current) = self.rs.proposal_block_parts.as_ref() else {
             return false;
         };
@@ -1002,10 +1037,13 @@ impl ConsensusState {
 
     /// `enterNewRound`.
     fn enter_new_round(&mut self, height: i64, round: i32) {
+        // celestia-core v0.43: once in the commit step the height is
+        // decided, so no later round can start.
         if self.failure.is_some()
             || self.rs.height != height
             || round < self.rs.round
             || (self.rs.round == round && self.rs.step != RoundStep::NewHeight)
+            || self.rs.step == RoundStep::Commit
         {
             return;
         }
@@ -1332,10 +1370,12 @@ impl ConsensusState {
 
     /// `enterPrecommit`.
     fn enter_precommit(&mut self, height: i64, round: i32) {
+        // celestia-core v0.43: the commit step is final for this height.
         if self.failure.is_some()
             || self.rs.height != height
             || round < self.rs.round
             || (self.rs.round == round && RoundStep::Precommit <= self.rs.step)
+            || self.rs.step == RoundStep::Commit
         {
             return;
         }
@@ -1435,9 +1475,12 @@ impl ConsensusState {
 
     /// `enterPrecommitWait`.
     fn enter_precommit_wait(&mut self, height: i64, round: i32) {
+        // celestia-core v0.43: the commit step is final for this height,
+        // even when the commit was for an earlier round.
         if self.failure.is_some()
             || self.rs.height != height
             || round < self.rs.round
+            || self.rs.step == RoundStep::Commit
             || (self.rs.round == round && self.rs.triggered_timeout_precommit)
         {
             return;
