@@ -145,7 +145,8 @@ WAL, the others hold a polka received before the prevote step and their
 own nil prevote is refused, 5 of 12 restarts stalled),
 `latency-stall.sh` (a validator behind high latency stays in the commit
 step without the block until a peer reconnects: unanswered wants are
-never re-requested from the same peer; 3 times, on Go and Rust),
+never re-requested from the same peer; 3 times, on Go and Rust; fixed in
+Rust by #988, which ports celestia-core v0.43's `ExpireRequests`),
 `statesync-traffic.sh` (a Go node serving CheckTx while it restores a
 snapshot panics on the next block: the multistore's inter-block cache
 keeps the pre-restore reads; the Rust node is unaffected), and, after

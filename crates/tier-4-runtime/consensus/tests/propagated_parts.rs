@@ -492,6 +492,86 @@ fn parts_held_on_a_step_change_are_written_to_the_wal() {
     assert_eq!(obs.wal_block_parts(), (0, total));
 }
 
+/// The proposer's precommit for its height-1 block.
+fn proposer_precommit() -> (Proposal, PartSet, ctypes::Vote) {
+    let txs: Vec<Vec<u8>> = (0..3u8).map(|i| vec![i; 30_000]).collect();
+    let mut proposer = boot(true, true, &txs);
+    proposer.tick_until(|cs| cs.round_state().height == 2);
+    let (proposal, parts) = proposer
+        .propagator
+        .proposed
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap();
+    let vote = proposer
+        .wal
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|(r, _)| match &r.msg {
+            WalMessage::MsgInfo {
+                msg: ConsensusMessage::Vote(v),
+                ..
+            } if v.vote_type == ctypes::vote::PRECOMMIT_TYPE => Some(v.clone()),
+            _ => None,
+        })
+        .expect("the proposer precommitted");
+    (proposal, parts, vote)
+}
+
+/// A node that recovered a proposal and some of its parts from its WAL
+/// (killed mid-block, #1024) has a propagator that knows nothing of them.
+/// When +2/3 precommit the block, consensus asks the propagator to fetch
+/// it; otherwise the missing parts are never requested and the node stays
+/// in the commit step for good.
+#[test]
+fn commit_for_a_partly_received_proposal_fetches_the_block() {
+    let (proposal, parts, precommit) = proposer_precommit();
+    assert!(parts.total() > 1);
+    let mut obs = observer(true);
+    obs.cs
+        .receive_peer(ConsensusMessage::Proposal(proposal.clone()), "peer");
+    obs.cs.receive_peer(
+        ConsensusMessage::BlockPart {
+            height: 1,
+            round: 0,
+            part: parts.get_part(0).unwrap(),
+        },
+        "peer",
+    );
+    assert!(!has_block(&obs.cs));
+    obs.cs
+        .receive_peer(ConsensusMessage::Vote(precommit), "peer");
+    assert_eq!(obs.cs.failure(), None);
+    assert_eq!(obs.cs.round_state().step, RoundStep::Commit);
+    assert_eq!(
+        *obs.propagator.commitments.lock().unwrap(),
+        vec![(1, 0, parts.header())]
+    );
+}
+
+/// When the propagator already holds the proposal, the commit is still
+/// registered once (celestia-core v0.43 `enterCommit`: "Always register
+/// the commit"). The propagator leaves an entry that is complete or
+/// already marked for catch-up as it is (propagation's
+/// `a_commit_for_a_complete_proposal_changes_nothing`).
+#[test]
+fn commit_for_a_proposal_the_propagator_holds_is_registered_once() {
+    let (proposal, parts, precommit) = proposer_precommit();
+    let mut obs = observer(true);
+    obs.cs
+        .receive_peer(ConsensusMessage::Proposal(proposal.clone()), "peer");
+    *obs.propagator.held.lock().unwrap() = Some((proposal, parts.clone()));
+    obs.cs
+        .receive_peer(ConsensusMessage::Vote(precommit), "peer");
+    assert_eq!(obs.cs.failure(), None);
+    assert_eq!(
+        *obs.propagator.commitments.lock().unwrap(),
+        vec![(1, 0, parts.header())]
+    );
+}
+
 /// A precommit at the largest height is checked against the previous
 /// height without overflowing, and is rejected as for another height.
 #[test]

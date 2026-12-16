@@ -11,6 +11,13 @@
 
 ### Changed
 
+- On replay, a consensus WAL record of a type this build does not know (one
+  a newer build added) is skipped with a warning. Before, it was treated as
+  corruption: the WAL of the current height was cut at that record. This
+  lets a later release add record types (#1028) and still be moved back to
+  this one. Builds before this one still cut the WAL at such a record: move
+  back to them only at a height boundary (operator guide, "Consensus WAL").
+
 - With a remote signer, a vote, proposal or compact-block signature waits
   for a signer that disconnects and comes back, as Go does (up to 50 tries
   100 ms apart, each waiting up to 3 s for the signer). Before, a signer
