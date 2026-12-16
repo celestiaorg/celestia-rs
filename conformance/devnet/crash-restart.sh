@@ -14,7 +14,8 @@
 # prevote step, with their own nil prevote refused by the privval (they
 # prevoted the block before the crash).
 #
-# With FAIL_ON_STALL=1 the script exits 1 when the chain stalled. The
+# With FAIL_ON_STALL=1 the script exits 1 when the chain stalled, or when
+# no attempt found the prevote window (so nothing was tested). The
 # count also goes to $GITHUB_STEP_SUMMARY when that is set.
 #
 # usage: [CRASH_KINDS="go go go go"] [ATTEMPTS=3] [WAIT_S=90] [FAIL_ON_STALL=1]
@@ -46,6 +47,7 @@ ensure_up "$W" $(seq 0 $((N - 1)))
 wait_height "$W" 0 10 180 || { echo "network did not start"; exit 1; }
 
 stalls=0
+hits=0
 for a in $(seq 1 "${ATTEMPTS:-3}"); do
   # Wait for: step Prevote, 1.0-1.8 s after the round's start time (the
   # delayed precommit fires at start + 2.1 s).
@@ -74,6 +76,7 @@ print("no window; last samples:", seen, file=sys.stderr)
 sys.exit(1)
 PY
 ) || { echo "attempt $a: no prevote window seen"; continue; }
+  hits=$((hits + 1))
   for i in $(seq 0 $((N - 1))); do kill -9 "$(cat "$W/n$i/pid")" 2>/dev/null || true; done
   for i in $(seq 0 $((N - 1))); do wait "$(cat "$W/n$i/pid")" 2>/dev/null || true; done
   echo "attempt $a: killed every node at height $hit (prevote step)"
@@ -89,10 +92,11 @@ PY
   fi
 done
 cleanup
-echo "stalls: $stalls"
+echo "stalls: $stalls (crashes in the prevote window: $hits)"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  echo "crash-restart.sh (kinds: $KINDS): $stalls stall(s), attempts up to ${ATTEMPTS:-3}" >>"$GITHUB_STEP_SUMMARY"
+  echo "crash-restart.sh (kinds: $KINDS): $stalls stall(s), $hits crash(es) in the prevote window, attempts up to ${ATTEMPTS:-3}" >>"$GITHUB_STEP_SUMMARY"
 fi
-if [ "${FAIL_ON_STALL:-0}" = 1 ] && [ "$stalls" -gt 0 ]; then
+# A run that never crashed the network in the window tested nothing.
+if [ "${FAIL_ON_STALL:-0}" = 1 ] && { [ "$stalls" -gt 0 ] || [ "$hits" = 0 ]; }; then
   exit 1
 fi
