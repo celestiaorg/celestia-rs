@@ -1784,6 +1784,19 @@ fn service(fault: Option<WalFault>) -> Service {
 /// machine is built at that (older) state and not started, and the
 /// reactor waits for sync: a node that block sync is still feeding.
 fn service_on(sim: Sim, fault: Option<WalFault>, waiting_at: Option<State>) -> Service {
+    let clock = Box::new(WarpClock {
+        started: std::time::Instant::now(),
+    });
+    service_on_clock(sim, fault, waiting_at, clock)
+}
+
+/// [`service_on`] with its own clock.
+fn service_on_clock(
+    sim: Sim,
+    fault: Option<WalFault>,
+    waiting_at: Option<State>,
+    clock: Box<dyn consensus::Clock>,
+) -> Service {
     let node = &sim.nodes[0];
     let bs = BlockStore::new(node.disks.block_db.clone()).unwrap();
     let ss = StateStore::new(node.disks.state_db.clone());
@@ -1827,9 +1840,7 @@ fn service_on(sim: Sim, fault: Option<WalFault>, waiting_at: Option<State>) -> S
         waiting_at.unwrap_or(state),
         exec,
         wal,
-        Box::new(WarpClock {
-            started: std::time::Instant::now(),
-        }),
+        clock,
         Some(Box::new(pv)),
     )
     .unwrap();
@@ -1885,12 +1896,14 @@ fn run_service_with(
             let _ = tx.send(Input::Stop);
         })
     });
-    let mut committed = Vec::new();
-    let result = consensus::service::run(&mut s.cs, &s.reactor, inputs, |_, ev| {
+    let committed = Arc::new(Mutex::new(Vec::new()));
+    let heights = committed.clone();
+    let result = consensus::service::run(&mut s.cs, &s.reactor, inputs, move |_, ev| {
         if let Event::NewBlock { height, .. } = ev {
-            committed.push(*height);
+            let mut heights = heights.lock().unwrap();
+            heights.push(*height);
             // The second bound ends a thread that ignored a stop request.
-            if *height >= stop_at || committed.len() >= 30 {
+            if *height >= stop_at || heights.len() >= 30 {
                 return Flow::Stop;
             }
         }
@@ -1900,6 +1913,7 @@ fn run_service_with(
     if let Some(w) = watchdog {
         w.join().unwrap();
     }
+    let committed = committed.lock().unwrap().clone();
     (result, committed)
 }
 
@@ -2107,4 +2121,122 @@ fn switch_to_consensus_refuses_a_synced_state_without_its_commit() {
         .unwrap()
         .last_sign_state;
     assert_eq!(signed.height, 3, "nothing signed after the synced height");
+}
+
+/// At the start of each delayed-precommit wait: the height of the
+/// reactor's snapshot, whether that snapshot already holds the polka of its
+/// round, and whether `on_event` has seen the node's prevote at that height.
+type WaitRecord = (i64, bool, bool);
+
+/// A clock that runs 4 times faster than real time (slow enough that the
+/// delayed precommit is still ahead when the polka forms, unlike
+/// [`WarpClock`]) and records a [`WaitRecord`] whenever consensus starts
+/// the delayed-precommit wait.
+struct PublishProbe {
+    started: std::time::Instant,
+    reactor: Arc<Mutex<Option<Arc<consensus::reactor::Reactor>>>>,
+    prevotes_seen: Arc<Mutex<BTreeSet<i64>>>,
+    at_wait: Arc<Mutex<Vec<WaitRecord>>>,
+}
+
+impl consensus::Clock for PublishProbe {
+    fn now(&self) -> Time {
+        let elapsed = i128::try_from(self.started.elapsed().as_nanos()).unwrap();
+        t_at(i128::from(START) * 1_000_000_000 + elapsed * 4)
+    }
+    fn sleep_until(&mut self, t: Time) -> bool {
+        if let Some(r) = self.reactor.lock().unwrap().clone() {
+            let snap = r.snapshot();
+            let rs = &snap.rs;
+            let polka = rs
+                .votes
+                .prevotes(rs.round)
+                .and_then(consensus::vote_set::VoteSet::two_thirds_majority)
+                .is_some();
+            let seen = self.prevotes_seen.lock().unwrap().contains(&rs.height);
+            self.at_wait.lock().unwrap().push((rs.height, polka, seen));
+        }
+        let wait = nodestore::state::sub_times(t, self.now());
+        if wait > 0 {
+            std::thread::sleep(std::time::Duration::from_nanos(
+                u64::try_from(wait / 4).unwrap(),
+            ));
+        }
+        true
+    }
+}
+
+/// #1035: consensus waits for the delayed precommit after the polka, as Go
+/// does, but it must first publish what it did: the votes go to the
+/// reactor (its snapshot, which the vote gossip reads, and `HasVote`) and
+/// to `on_event` (the RPC's round state and `Vote` events). Go fires
+/// `EventVote` in `addVote` and calls `unlockAll` before the timer. Before,
+/// both waited until the end of the delay.
+#[test]
+fn the_polka_is_published_before_the_delayed_precommit_wait() {
+    use consensus::service::{Flow, Input};
+    let sim = Sim::new(Scenario {
+        n: 1,
+        seed: 3,
+        ..Scenario::default()
+    });
+    let reactor_slot = Arc::new(Mutex::new(None));
+    let prevotes_seen = Arc::new(Mutex::new(BTreeSet::new()));
+    let at_wait = Arc::new(Mutex::new(Vec::new()));
+    let clock = Box::new(PublishProbe {
+        started: std::time::Instant::now(),
+        reactor: reactor_slot.clone(),
+        prevotes_seen: prevotes_seen.clone(),
+        at_wait: at_wait.clone(),
+    });
+    let mut s = service_on_clock(sim, None, None, clock);
+    *reactor_slot.lock().unwrap() = Some(s.reactor.clone());
+    let inputs: Inputs = std::sync::mpsc::channel();
+    s.reactor.set_inputs(inputs.0.clone());
+    let watchdog = {
+        let tx = inputs.0.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            let _ = tx.send(Input::Stop);
+        })
+    };
+    let seen = prevotes_seen.clone();
+    // Every prevote event, by height: the hook publishes the events it
+    // gets once, and the loop does not publish them again.
+    let prevote_events = Arc::new(Mutex::new(BTreeMap::<i64, usize>::new()));
+    let counts = prevote_events.clone();
+    let result = consensus::service::run(&mut s.cs, &s.reactor, &inputs.1, move |cs, ev| {
+        // The hook gets the state read-only, in the step it waits in.
+        let _: &ConsensusState = cs;
+        match ev {
+            Event::Vote(v) if v.vote_type == PREVOTE_TYPE => {
+                seen.lock().unwrap().insert(v.height);
+                *counts.lock().unwrap().entry(v.height).or_default() += 1;
+            }
+            Event::NewBlock { height, .. } if *height >= 3 => return Flow::Stop,
+            _ => {}
+        }
+        Flow::Continue
+    });
+    result.unwrap();
+    drop(watchdog);
+    let at_wait = at_wait.lock().unwrap().clone();
+    assert!(at_wait.len() >= 3, "{at_wait:?}");
+    let prevote_events = prevote_events.lock().unwrap().clone();
+    for (height, count) in &prevote_events {
+        assert_eq!(
+            *count, 1,
+            "height {height}: prevote events {prevote_events:?}"
+        );
+    }
+    for (height, polka, seen) in &at_wait {
+        assert!(
+            *polka,
+            "height {height}: the reactor's snapshot has no polka at the wait: {at_wait:?}"
+        );
+        assert!(
+            *seen,
+            "height {height}: on_event has not seen the prevote at the wait: {at_wait:?}"
+        );
+    }
 }

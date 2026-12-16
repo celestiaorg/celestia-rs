@@ -855,8 +855,8 @@ fn run_node(opts: &StartOptions) -> anyhow::Result<()> {
         &inbox,
         opts.stop_height,
         &rpc,
-        metrics.as_deref(),
-        local.as_deref(),
+        metrics.clone(),
+        local,
         &bs,
     );
     stop(&net);
@@ -1087,8 +1087,8 @@ fn run(
     inbox: &Path,
     stop_height: i64,
     rpc: &crate::rpc_service::Rpc,
-    metrics: Option<&crate::metrics::Metrics>,
-    local: Option<&[u8]>,
+    metrics: Option<Arc<crate::metrics::Metrics>>,
+    local: Option<Vec<u8>>,
     bs: &BlockStore,
 ) -> anyhow::Result<()> {
     let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1105,8 +1105,10 @@ fn run(
             }
         })
     };
-    let res = consensus::service::run(cs, &reactors.reactor, &reactors.inputs, |cs, ev| {
-        rpc.consensus_event(ev, cs.round_state());
+    // Owned: the callback also runs before the delayed-precommit wait.
+    let (sink, bs) = (rpc.consensus_sink(), bs.clone());
+    let res = consensus::service::run(cs, &reactors.reactor, &reactors.inputs, move |cs, ev| {
+        sink.consensus_event(ev, cs.round_state());
         if let Event::NewBlock {
             height,
             block_id,
@@ -1119,9 +1121,9 @@ fn run(
                 app_hash = %hex::encode_upper(app_hash),
                 "committed block"
             );
-            if let Some(m) = metrics {
+            if let Some(m) = &metrics {
                 let round = cs.round_state().commit_round;
-                if let Some(r) = block_report(bs, cs.state(), *height, round, local) {
+                if let Some(r) = block_report(&bs, cs.state(), *height, round, local.as_deref()) {
                     m.block(&r);
                 }
             }
