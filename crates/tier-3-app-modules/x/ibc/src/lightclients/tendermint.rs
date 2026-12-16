@@ -634,10 +634,13 @@ pub fn validate_misbehaviour_basic(m: &Misbehaviour) -> Result<()> {
     validate_header_basic(h2).map_err(|e| {
         cerr::invalid_misbehaviour(format!("header 2 failed validation: {}", e.log))
     })?;
-    if height::lt(&header_height(h1)?, &header_height(h2)?) {
-        return Err(cerr::invalid_misbehaviour(
-            "Header1 height is less than Header2 height",
-        ));
+    let (hh1, hh2) = (header_height(h1)?, header_height(h2)?);
+    if height::lt(&hh1, &hh2) {
+        return Err(cerr::invalid_misbehaviour(format!(
+            "Header1 height is less than Header2 height ({} < {})",
+            height::to_string(&hh1),
+            height::to_string(&hh2)
+        )));
     }
     for (th, h) in [(th1, h1), (th2, h2)] {
         let commit = h

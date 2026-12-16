@@ -563,7 +563,7 @@ fn fingerprint(b: &[u8]) -> [u8; 6] {
 }
 
 /// `CommitSig.String()`: `CommitSig{SIG6 by ADDR6 on FLAG @ TIME}`, the
-/// time in `CanonicalTime` form (RFC 3339, milliseconds, UTC).
+/// time in `CanonicalTime` form (`time.RFC3339Nano`, UTC).
 fn commit_sig_string(cs: &tm::CommitSig) -> String {
     let t = cs.timestamp.unwrap_or(protobuf_wkt::Timestamp {
         seconds: GO_ZERO_TIME_SECONDS,
@@ -575,12 +575,17 @@ fn commit_sig_string(cs: &tm::CommitSig) -> String {
     } else {
         format!("{y:04}")
     };
+    // `time.RFC3339Nano`: the fraction without trailing zeros, if any.
+    let frac = if ns == 0 {
+        String::new()
+    } else {
+        format!(".{ns:09}").trim_end_matches('0').to_owned()
+    };
     format!(
-        "CommitSig{{{} by {} on {} @ {year}-{mo:02}-{d:02}T{h:02}:{mi:02}:{sec:02}.{:03}Z}}",
+        "CommitSig{{{} by {} on {} @ {year}-{mo:02}-{d:02}T{h:02}:{mi:02}:{sec:02}{frac}Z}}",
         hex::encode_upper(fingerprint(&cs.signature)),
         hex::encode_upper(fingerprint(&cs.validator_address)),
         flag(cs),
-        ns / 1_000_000
     )
 }
 
@@ -1126,6 +1131,26 @@ mod tests {
         sdk::version::set_app_version(prev);
     }
 
+    /// `CanonicalTime` is `time.RFC3339Nano`: no fraction for whole
+    /// seconds, and the trailing zeros of a fraction are dropped.
+    #[test]
+    fn commit_sig_string_formats_time_as_rfc3339_nano() {
+        let at = |seconds, nanos| tm::CommitSig {
+            block_id_flag: 2,
+            validator_address: vec![0xab; 20],
+            timestamp: Some(protobuf_wkt::Timestamp { seconds, nanos }),
+            signature: vec![0xcd; 64],
+        };
+        let s = |seconds, nanos| commit_sig_string(&at(seconds, nanos));
+        assert_eq!(
+            s(1_792_000_000, 0),
+            "CommitSig{CDCDCDCDCDCD by ABABABABABAB on 2 @ 2026-10-14T17:46:40Z}"
+        );
+        assert!(s(1_792_000_000, 120_000_000).ends_with("@ 2026-10-14T17:46:40.12Z}"));
+        assert!(s(1_792_000_000, 1).ends_with("@ 2026-10-14T17:46:40.000000001Z}"));
+        assert!(s(1_792_000_000, 999_999_999).ends_with(":40.999999999Z}"));
+    }
+
     /// celestia-core v0.38 on (celestia-app v4.1.0 on, v10 included)
     /// `verifyCommitBatch`: a structural error ends the loop before any
     /// signature is checked, the tally is checked next, and a bad signature
@@ -1144,7 +1169,7 @@ mod tests {
         let err = verify_commit_sigs("c", &vals, &c, needed, true).unwrap_err();
         let sig = &c.signatures[5];
         let want = format!(
-            "CommitSig{{{} by {} on 2 @ 0001-01-01T00:00:00.000Z}}",
+            "CommitSig{{{} by {} on 2 @ 0001-01-01T00:00:00Z}}",
             hex::encode_upper(&sig.signature[..6]),
             hex::encode_upper(&sig.validator_address[..6])
         );

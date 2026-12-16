@@ -144,6 +144,14 @@
 # group wire fields), proof heights without a consensus state, and null,
 # non-JSON and non-ASCII acknowledgements. Every case must finalize; the
 # rejected proofs must fail and the valid wire variants must succeed.
+# DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE=1 (with DELIVER_IBC) relays the
+# catalogue of crates/fuzz-diff/src/ibcclient.rs: 07-tendermint clients of
+# synthetic chains with headers changed in one field, several validator
+# sets, trust and trusting-period limits, misbehaviour and its basic
+# validation, client upgrades and creates that must fail; solo machine
+# creates, headers and misbehaviour; connection and channel handshakes in
+# the wrong state or with unsupported versions. Every case must finalize
+# with its required outcome.
 # DELIVER_IBC_ICA_ORDER_REQUIRE=1 upgrades the ICA host channel from
 # Unordered to Ordered and back, requiring an exact successful baseline
 # packet and one after each transition. Both sequence-rewrite paths and all

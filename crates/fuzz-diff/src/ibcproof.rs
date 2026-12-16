@@ -451,6 +451,10 @@ pub enum Expect {
     Ok,
     /// Either (the differential decides).
     Any,
+    /// Code 0 and an event of this type.
+    OkEvent(&'static str),
+    /// A non-zero code whose log contains this text.
+    FailWith(&'static str),
 }
 
 /// Acknowledgement bytes relayed for the transfer packets the chain under

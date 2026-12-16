@@ -742,7 +742,7 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgChannelCloseConfirm	port/5	state-invariant	capability owner routed (core/keeper/msg_server.go:415-418)
 /ibc.core.channel.v1.MsgChannelCloseConfirm	undefined/1	harness-gap	harness: type URL tripped by gov MsgTripCircuitBreaker: circuit ante (x/circuit ante/circuit_breaker.go:35-37); also solo machine proof unmarshal error (06-solomachine/client_state.go:234-237)
 /ibc.core.channel.v1.MsgChannelCloseInit	capability/2	state-invariant	capability name is a non-empty ICS-24 path (capability/keeper/keeper.go:446-447)
-/ibc.core.channel.v1.MsgChannelCloseInit	capability/7	harness-gap	harness: no capability for the port/channel, i.e. unknown channel or unbound port (capability keeper LookupModules; core/keeper/msg_server.go:373-377)
+/ibc.core.channel.v1.MsgChannelCloseInit	capability/7	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): no capability for the port/channel, i.e. unknown channel or unbound port (capability keeper LookupModules; core/keeper/msg_server.go:373-377)
 /ibc.core.channel.v1.MsgChannelCloseInit	capability/8	defensive	capability owners missing for an existing capability (capability/keeper/keeper.go:454-456)
 /ibc.core.channel.v1.MsgChannelCloseInit	channel/18	observed-ante	-
 /ibc.core.channel.v1.MsgChannelCloseInit	channel/3	validated-earlier	ChanCloseInit channel lookup (core/04-channel/keeper/handshake.go:375-415) runs after the callback, which always rejects (core/keeper/msg_server.go:386-389)
@@ -821,10 +821,10 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgChannelOpenInit	channel/5	observed-ante	-
 /ibc.core.channel.v1.MsgChannelOpenInit	channel/6	observed-ante	-
 /ibc.core.channel.v1.MsgChannelOpenInit	channel/7	harness-gap	harness: counterparty channel ID non-empty (04-channel/types/msgs.go:81-83)
-/ibc.core.channel.v1.MsgChannelOpenInit	client/29	harness-gap	harness: connection client frozen or expired (core/04-channel/keeper/handshake.go:60-62)
+/ibc.core.channel.v1.MsgChannelOpenInit	client/29	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): connection client frozen or expired (core/04-channel/keeper/handshake.go:60-62)
 /ibc.core.channel.v1.MsgChannelOpenInit	client/4	state-invariant	connection client always exists (core/04-channel/keeper/handshake.go:55-58)
 /ibc.core.channel.v1.MsgChannelOpenInit	connection/3	observed	-
-/ibc.core.channel.v1.MsgChannelOpenInit	connection/9	harness-gap	harness: negotiated connection version lacks the ordering feature (core/04-channel/keeper/handshake.go:47-53); the len(versions)!=1 branch (:39-45) is state-invariant
+/ibc.core.channel.v1.MsgChannelOpenInit	connection/9	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): negotiated connection version lacks the ordering feature (core/04-channel/keeper/handshake.go:47-53); the len(versions)!=1 branch (:39-45) is state-invariant
 /ibc.core.channel.v1.MsgChannelOpenInit	host/2	observed-ante	-
 /ibc.core.channel.v1.MsgChannelOpenInit	ibc/5	validated-earlier	signer not bech32; decoder parses signer first (x/tx decode/decode.go:107-109)
 /ibc.core.channel.v1.MsgChannelOpenInit	interchainaccounts/5	harness-gap	harness: port icahost: host rejects OnChanOpenInit (27-interchain-accounts/host/ibc_module.go:39-50)
@@ -852,7 +852,7 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgChannelOpenTry	commitment/3	state-invariant	counterparty prefix validated non-empty at connection handshake; ApplyPrefix 23-commitment/types/merkle.go:95-97 cannot fail
 /ibc.core.channel.v1.MsgChannelOpenTry	commitment/4	harness-gap	harness: ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
 /ibc.core.channel.v1.MsgChannelOpenTry	connection/3	harness-gap	harness: connection hop does not exist (core/04-channel/keeper/handshake.go:129-132)
-/ibc.core.channel.v1.MsgChannelOpenTry	connection/6	harness-gap	harness: connection not OPEN (core/04-channel/keeper/handshake.go:134-139)
+/ibc.core.channel.v1.MsgChannelOpenTry	connection/6	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): connection not OPEN (core/04-channel/keeper/handshake.go:134-139)
 /ibc.core.channel.v1.MsgChannelOpenTry	connection/8	harness-gap	harness: icahost metadata controller/host connection IDs do not match (types/metadata.go validateConnectionParams)
 /ibc.core.channel.v1.MsgChannelOpenTry	connection/9	harness-gap	harness: connection version lacks ordering feature (core/04-channel/keeper/handshake.go:150-156); len(versions)!=1 (:142-148) is state-invariant
 /ibc.core.channel.v1.MsgChannelOpenTry	host/2	observed-ante	-
@@ -1210,7 +1210,7 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	client/10	validated-earlier	handler unpack failure (core/keeper/msg_server.go:125-127) cannot happen after VB unpack (02-client/types/msgs.go:333, ibc/14)
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	client/25	harness-gap	harness: upgraded client state is not tendermint (02-client/types/msgs.go:340)
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	ibc/14	harness-gap	harness: upgraded_client_state Any omitted (02-client/types/msgs.go:333)
-/ibc.core.client.v1.MsgIBCSoftwareUpgrade	ibc/2	harness-gap	harness: signer != gov authority; only after gov resets the circuit breaker (core/keeper/msg_server.go:121)
+/ibc.core.client.v1.MsgIBCSoftwareUpgrade	ibc/2	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): signer != gov authority; only after gov resets the circuit breaker (core/keeper/msg_server.go:121)
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	ibc/5	harness-gap	harness: signer is not bech32 (02-client/types/msgs.go:330)
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	ok	observed	Go success in the recorded corpus (1 by a passed proposal; ibc-upgrades); the generated campaigns do not reach it
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	sdk/18	harness-gap	harness: plan time set/upgraded_client_state set/empty name/height<=0 (x/upgrade types/plan.go:16-27); handler: plan height in past or name done (x/upgrade keeper.go:196,206)
@@ -1227,14 +1227,14 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgRecoverClient	client/7	validated-earlier	substitute without consensus at latest height (07-tendermint/proposal_handle.go:53) is Expired (client_state.go:93-97), so client/29 fires first
 /ibc.core.client.v1.MsgRecoverClient	client/8	defensive	solomachine consensus pubkey nil/not PubKey (06-solomachine/proposal_handle.go:34,39 via consensus_state.go:31,36); validated non-empty at create/update
 /ibc.core.client.v1.MsgRecoverClient	host/2	observed-ante	-
-/ibc.core.client.v1.MsgRecoverClient	ibc/2	harness-gap	harness: signer != gov authority, direct tx (core/keeper/msg_server.go:107)
+/ibc.core.client.v1.MsgRecoverClient	ibc/2	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): signer != gov authority, direct tx (core/keeper/msg_server.go:107)
 /ibc.core.client.v1.MsgRecoverClient	ibc/5	harness-gap	harness: signer is not bech32 (02-client/types/msgs.go:285)
 /ibc.core.client.v1.MsgRecoverClient	ok	observed	-
 /ibc.core.client.v1.MsgSubmitMisbehaviour	06-solomachine/2	harness-gap	harness: field holds a solomachine header whose signature fails (06-solomachine/update.go:74)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	06-solomachine/4	harness-gap	harness: solomachine SignatureAndData empty signature/data/path or timestamp 0 (06-solomachine/misbehaviour.go:53-64)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	06-solomachine/5	harness-gap	harness: solomachine misbehaviour signature fails or sig data type mismatch (06-solomachine/proof.go:21,35,39)
-/ibc.core.client.v1.MsgSubmitMisbehaviour	07-tendermint/11	harness-gap	harness: trusted consensus state older than trusting_period while client active (misbehaviour_handle.go:149)
-/ibc.core.client.v1.MsgSubmitMisbehaviour	07-tendermint/14	harness-gap	harness: trusted_validators nil (misbehaviour.go:60); handler: trusted validators hash mismatch (update.go:223)
+/ibc.core.client.v1.MsgSubmitMisbehaviour	07-tendermint/11	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): trusted consensus state older than trusting_period while client active (misbehaviour_handle.go:149)
+/ibc.core.client.v1.MsgSubmitMisbehaviour	07-tendermint/14	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): trusted_validators nil (misbehaviour.go:60); handler: trusted validators hash mismatch (update.go:223)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	07-tendermint/5	harness-gap	harness: zero trusted revision height (misbehaviour.go:54) or header trusted_height >= height; handler: header revision mismatch (update.go:62)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	07-tendermint/6	harness-gap	harness: tm misbehaviour header_1 or header_2 nil (07-tendermint/misbehaviour.go:48,51)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	client/10	harness-gap	harness: message of the other light client type (07-tendermint/update.go:32, 06-solomachine/update.go:26)
@@ -1242,7 +1242,7 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgSubmitMisbehaviour	client/13	harness-gap	harness: tm misbehaviour chain-id mismatch/bad header/height order/bad commit; sm seq 0, equal sigs; handler: VerifyCommitLightTrusting fails (misbehaviour_handle.go:169)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	client/29	observed	-
 /ibc.core.client.v1.MsgSubmitMisbehaviour	client/4	harness-gap	harness: client_id not in store (02-client/keeper/client.go:61)
-/ibc.core.client.v1.MsgSubmitMisbehaviour	client/7	harness-gap	harness: no consensus state at a trusted height (07-tendermint/misbehaviour_handle.go:99,104, update.go:53)
+/ibc.core.client.v1.MsgSubmitMisbehaviour	client/7	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): no consensus state at a trusted height (07-tendermint/misbehaviour_handle.go:99,104, update.go:53)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	client/8	defensive	sm stored consensus pubkey nil/not PubKey (06-solomachine/consensus_state.go:31,36); always set non-empty (consensus_state.go:53, header.go:57)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	host/2	harness-gap	harness: client_id invalid (msgs.go:256) or tm misbehaviour client_id invalid (07-tendermint/misbehaviour.go:70)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	ibc/14	observed-ante	-
@@ -1250,14 +1250,14 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgSubmitMisbehaviour	ok	observed	-
 /ibc.core.client.v1.MsgSubmitMisbehaviour	undefined/1	harness-gap	harness: cometbft proto/ValidateBasic errors; handler: light.Verify fails, sm sig/path unmarshal errors, multisig verify errors
 /ibc.core.client.v1.MsgSubmitMisbehaviour	undefined/111222	harness-gap	harness: Go panic: tm header with nil signed_header/header (misbehaviour.go:66); sm nil signature_one/two; handler: sm signature data with no sum
-/ibc.core.client.v1.MsgUpdateClient	06-solomachine/2	harness-gap	harness: solomachine header signature does not verify against consensus pubkey (06-solomachine/update.go:74)
+/ibc.core.client.v1.MsgUpdateClient	06-solomachine/2	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): solomachine header signature does not verify against consensus pubkey (06-solomachine/update.go:74)
 /ibc.core.client.v1.MsgUpdateClient	06-solomachine/4	harness-gap	harness: solomachine misbehaviour SignatureAndData with empty signature/data/path or timestamp 0 (06-solomachine/misbehaviour.go:53-64)
-/ibc.core.client.v1.MsgUpdateClient	06-solomachine/5	harness-gap	harness: solomachine misbehaviour signature fails, or sig data type does not match key type (06-solomachine/proof.go:21,35,39)
+/ibc.core.client.v1.MsgUpdateClient	06-solomachine/5	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): solomachine misbehaviour signature fails, or sig data type does not match key type (06-solomachine/proof.go:21,35,39)
 /ibc.core.client.v1.MsgUpdateClient	07-tendermint/11	harness-gap	harness: tm misbehaviour trusts a consensus state older than trusting_period while the client is still active (misbehaviour_handle.go:149)
-/ibc.core.client.v1.MsgUpdateClient	07-tendermint/14	harness-gap	harness: tm misbehaviour trusted_validators nil (misbehaviour.go:60); handler: trusted validators do not hash to consensus next_validators_hash (update.go:223)
-/ibc.core.client.v1.MsgUpdateClient	07-tendermint/5	harness-gap	harness: tm header trusted_height >= height (header.go:67) or misbehaviour zero trusted revision height; handler: header revision != trusted revision (update.go:62)
+/ibc.core.client.v1.MsgUpdateClient	07-tendermint/14	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): tm misbehaviour trusted_validators nil (misbehaviour.go:60); handler: trusted validators do not hash to consensus next_validators_hash (update.go:223)
+/ibc.core.client.v1.MsgUpdateClient	07-tendermint/5	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): tm header trusted_height >= height (header.go:67) or misbehaviour zero trusted revision height; handler: header revision != trusted revision (update.go:62)
 /ibc.core.client.v1.MsgUpdateClient	07-tendermint/6	harness-gap	harness: tm misbehaviour header_1 or header_2 nil (07-tendermint/misbehaviour.go:48,51)
-/ibc.core.client.v1.MsgUpdateClient	client/10	harness-gap	harness: client message of the other light client type, e.g. solomachine header to a tm client (07-tendermint/update.go:32, 06-solomachine/update.go:26)
+/ibc.core.client.v1.MsgUpdateClient	client/10	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): client message of the other light client type, e.g. solomachine header to a tm client (07-tendermint/update.go:32, 06-solomachine/update.go:26)
 /ibc.core.client.v1.MsgUpdateClient	client/12	observed-ante	-
 /ibc.core.client.v1.MsgUpdateClient	client/13	harness-gap	harness: tm misbehaviour chain-id mismatch/bad header/height order/bad commit; sm misbehaviour seq 0, equal sigs; handler: VerifyCommitLightTrusting fails (misbehaviour_handle.go:169)
 /ibc.core.client.v1.MsgUpdateClient	client/29	observed	-
@@ -1279,9 +1279,9 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgUpgradeClient	07-tendermint/3	harness-gap	harness: new client Validate (upgrade.go:109): old trusting_period >= committed unbonding_period; needs mock counterparty to commit it
 /ibc.core.client.v1.MsgUpgradeClient	07-tendermint/4	harness-gap	harness: new client Validate (upgrade.go:109): committed unbonding_period <= 0; needs mock counterparty to commit it
 /ibc.core.client.v1.MsgUpgradeClient	07-tendermint/5	harness-gap	harness: new client Validate (upgrade.go:109): committed latest revision != chain-id revision; needs mock counterparty to commit it
-/ibc.core.client.v1.MsgUpgradeClient	client/10	harness-gap	harness: upgraded client/consensus pair is solomachine for a tm client (07-tendermint/upgrade.go:52)
-/ibc.core.client.v1.MsgUpgradeClient	client/25	harness-gap	harness: types differ or empty proofs (msgs.go:190-198); handler: tm client has no upgrade_path (upgrade.go:36), solomachine cannot upgrade (06-solomachine/client_state.go:106)
-/ibc.core.client.v1.MsgUpgradeClient	client/29	harness-gap	harness: client frozen, expired, or 09-localhost (Unauthorized) (02-client/keeper/client.go:127)
+/ibc.core.client.v1.MsgUpgradeClient	client/10	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): upgraded client/consensus pair is solomachine for a tm client (07-tendermint/upgrade.go:52)
+/ibc.core.client.v1.MsgUpgradeClient	client/25	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): types differ or empty proofs (msgs.go:190-198); handler: tm client has no upgrade_path (upgrade.go:36), solomachine cannot upgrade (06-solomachine/client_state.go:106)
+/ibc.core.client.v1.MsgUpgradeClient	client/29	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): client frozen, expired, or 09-localhost (Unauthorized) (02-client/keeper/client.go:127)
 /ibc.core.client.v1.MsgUpgradeClient	client/3	harness-gap	harness: new client Validate: committed upgrade_path has blank key (07-tendermint/client_state.go:169); MarshalInterface failure (upgrade.go:81) is defensive
 /ibc.core.client.v1.MsgUpgradeClient	client/4	harness-gap	harness: client_id not in store (02-client/keeper/client.go:122)
 /ibc.core.client.v1.MsgUpgradeClient	client/7	validated-earlier	no consensus at latest height (07-tendermint/upgrade.go:75) makes Status Expired (client_state.go:93-97), so client/29 fires first
@@ -1291,7 +1291,7 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgUpgradeClient	host/2	harness-gap	harness: client_id invalid (02-client/types/msgs.go:204)
 /ibc.core.client.v1.MsgUpgradeClient	ibc/14	observed-ante	-
 /ibc.core.client.v1.MsgUpgradeClient	ibc/5	harness-gap	harness: signer is not bech32 (02-client/types/msgs.go:200)
-/ibc.core.client.v1.MsgUpgradeClient	ibc/9	harness-gap	harness: upgraded latest height not greater than current latest height (07-tendermint/upgrade.go:43)
+/ibc.core.client.v1.MsgUpgradeClient	ibc/9	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): upgraded latest height not greater than current latest height (07-tendermint/upgrade.go:43)
 /ibc.core.client.v1.MsgUpgradeClient	ok	observed	-
 /ibc.core.connection.v1.MsgConnectionOpenAck	06-solomachine/5	harness-gap	harness: solomachine proof signature fails or sig data type mismatch (06-solomachine/proof.go:21,35,39)
 /ibc.core.connection.v1.MsgConnectionOpenAck	06-solomachine/6	harness-gap	harness: solomachine proof with empty signature data or timestamp below consensus timestamp (06-solomachine/client_state.go:241,250)
@@ -1351,7 +1351,7 @@ type	outcome	class	reason
 /ibc.core.connection.v1.MsgConnectionOpenTry	commitment/2	observed	-
 /ibc.core.connection.v1.MsgConnectionOpenTry	commitment/3	validated-earlier	ApplyPrefix empty prefix (03-connection/keeper/verify.go:124, merkle.go:96) excluded by Counterparty VB (connection.go:104)
 /ibc.core.connection.v1.MsgConnectionOpenTry	commitment/4	harness-gap	harness: tm proof decodes to an empty MerkleProof or proof count != proof spec count (23-commitment/types/merkle.go:265,273)
-/ibc.core.connection.v1.MsgConnectionOpenTry	connection/10	harness-gap	harness: no counterparty version with identifier "1" and a shared feature (handshake.go:95, version.go:166)
+/ibc.core.connection.v1.MsgConnectionOpenTry	connection/10	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): no counterparty version with identifier "1" and a shared feature (handshake.go:95, version.go:166)
 /ibc.core.connection.v1.MsgConnectionOpenTry	connection/11	observed-ante	-
 /ibc.core.connection.v1.MsgConnectionOpenTry	connection/7	harness-gap	harness: counterparty prefix empty (03-connection/types/connection.go:104)
 /ibc.core.connection.v1.MsgConnectionOpenTry	connection/9	observed-ante	-

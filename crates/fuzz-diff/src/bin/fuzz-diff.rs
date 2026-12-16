@@ -544,6 +544,9 @@ fn main() -> anyhow::Result<()> {
         for line in &st.ibc_proof_report {
             println!("{line}");
         }
+        for line in &st.ibc_client_report {
+            println!("{line}");
+        }
         for (t, (n, ok, rej)) in &st.per_type {
             println!("TYPE {t} delivered={n} go_ok={ok} check_rejected={rej}");
         }
