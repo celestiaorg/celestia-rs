@@ -28,6 +28,7 @@ pub mod ibcclient;
 pub mod ibcmock;
 pub mod ibcproof;
 pub mod jsonops;
+pub mod mainnet;
 pub mod mutate;
 pub mod oracle;
 pub mod pp;

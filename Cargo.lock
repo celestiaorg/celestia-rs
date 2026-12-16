@@ -9125,6 +9125,7 @@ version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
  "crypto",
+ "encoding",
  "gojson",
  "gostr",
  "hash",

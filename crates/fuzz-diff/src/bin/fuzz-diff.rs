@@ -457,6 +457,9 @@ fn main() -> anyhow::Result<()> {
         let per_height = argv.get(4).map_or(Ok(20), |s| s.parse())?;
         let seed = argv.get(5).map_or(Ok(1), |s| s.parse())?;
         let st = fuzz_diff::pp::run(scenario, addr, per_height, seed)?;
+        if let Some(m) = &st.mainnet {
+            eprintln!("MAINNET {m}");
+        }
         for m in &st.mismatches {
             println!("MISMATCH {m}");
         }
@@ -526,6 +529,9 @@ fn main() -> anyhow::Result<()> {
         let per_block = argv.get(5).map_or(Ok(8), |s| s.parse())?;
         let seed = argv.get(6).map_or(Ok(1), |s| s.parse())?;
         let st = fuzz_diff::deliver::run(scenario, addr, blocks, per_block, seed)?;
+        if let Some(m) = &st.mainnet {
+            println!("MAINNET {m}");
+        }
         for m in &st.mismatches {
             println!("MISMATCH {m}");
         }
@@ -728,6 +734,7 @@ fn main() -> anyhow::Result<()> {
         st.require_hl_coverage()?;
         st.require_gov_coverage()?;
         st.require_type_coverage()?;
+        st.require_upgrade_switch()?;
         st.require_direct_aux_coverage()?;
         st.require_malformed_multisig_coverage()?;
         st.require_zero_threshold_multisig_coverage()?;
