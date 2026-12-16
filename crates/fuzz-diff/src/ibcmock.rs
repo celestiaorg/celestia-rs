@@ -553,6 +553,8 @@ pub struct Driver {
     a_client2: Option<String>,
     frozen: bool,
     recover_client_on: bool,
+    /// Counterparty channels of the ICS-27 try cases so far.
+    ica_try_seq: u32,
     recover_subject_ready: bool,
     recover_update_pending: bool,
     /// Exact rejection of a valid update after the second client freezes.
@@ -819,7 +821,7 @@ impl ProofCampaign {
             .position(|t| *t == tx)
             .and_then(|i| results.get(i))
         else {
-            return Finalized::Retry;
+            return Finalized::Retry(case);
         };
         self.outcomes
             .insert(case, (r.code, r.codespace.clone(), r.log.clone()));
@@ -848,6 +850,7 @@ impl ProofCampaign {
                 Expect::Any => true,
                 Expect::OkEvent(e) => *code == 0 && events.iter().any(|t| t == e),
                 Expect::FailWith(text) => *code != 0 && log.contains(text),
+                Expect::Dropped => codespace == DROPPED,
             };
             if codespace == NOT_AT_VERSION {
                 continue;
@@ -877,14 +880,17 @@ impl ProofCampaign {
 enum Finalized<'r> {
     /// No signed case was in flight.
     Idle,
-    /// Its transaction is not in the block: build it again.
-    Retry,
+    /// The transaction of this case is not in the block: build it again.
+    Retry(usize),
     /// The case index and its result.
     Done(
         usize,
         &'r celestia_proto::celestia_core_proto::abci::ExecTxResult,
     ),
 }
+
+/// The outcome of a catalogue case whose transaction the block left out.
+const DROPPED: &str = "dropped";
 
 /// The outcome of a catalogue case that does not run at the app version.
 const NOT_AT_VERSION: &str = "not-at-app-version";
@@ -2264,7 +2270,7 @@ impl Driver {
     ) {
         match self.proof.finalize(txs, results) {
             Finalized::Done(..) => self.bump("proof_case_finalized"),
-            Finalized::Retry => self.bump("proof_case_retry"),
+            Finalized::Retry(_) => self.bump("proof_case_retry"),
             Finalized::Idle => {}
         }
         match self.client.finalize(txs, results) {
@@ -2281,7 +2287,18 @@ impl Driver {
                     self.clients.created(case, &id);
                 }
             }
-            Finalized::Retry => self.bump("client_case_retry"),
+            Finalized::Retry(i)
+                if crate::ibcclient::catalogue()
+                    .get(i)
+                    .is_some_and(|c| c.expect == crate::ibcproof::Expect::Dropped) =>
+            {
+                self.bump("client_case_dropped");
+                self.client
+                    .outcomes
+                    .insert(i, (u32::MAX, DROPPED.into(), String::new()));
+                self.client.next = self.client.next.max(i + 1);
+            }
+            Finalized::Retry(_) => self.bump("client_case_retry"),
             Finalized::Idle => {}
         }
     }
@@ -2378,7 +2395,12 @@ impl Driver {
                 self.client.next = index + 1;
                 continue;
             }
-            match self.clients.build(case, &env) {
+            let built = if let crate::ibcclient::Op::IcaTry(kind) = case.op {
+                Ok(Some(self.ica_try(c, kind)))
+            } else {
+                self.clients.build(case, &env)
+            };
+            match built {
                 Ok(Some(msgs)) => {
                     self.client.pending = Some((index, msgs.clone(), None));
                     self.bump("client_case_sent");
@@ -2393,6 +2415,49 @@ impl Driver {
                 }
             }
         }
+    }
+
+    /// An ICS-27 host `MsgChannelOpenTry` (after an update of the main
+    /// client) proving a new counterparty INIT channel whose version is the
+    /// metadata of `kind`.
+    pub(crate) fn ica_try(&mut self, c: &StepCtx<'_>, kind: crate::ibcclient::IcaMeta) -> Vec<Any> {
+        let host = self.a_conn.clone().unwrap_or_default();
+        let md = crate::ibcclient::ica_metadata(kind, &host, CP_CONNECTION);
+        self.ica_try_seq += 1;
+        let chan = format!("channel-{}", 700 + self.ica_try_seq);
+        self.cp.put_channel(
+            CP_ICA_PORT,
+            &chan,
+            ch::State::Init as i32,
+            ch::Order::Unordered as i32,
+            "icahost",
+            "",
+            &md,
+        );
+        let h = self.cp.commit(c.now - 1);
+        let mut msgs: Vec<Any> = self.update(&c.signer).into_iter().collect();
+        msgs.push(Any::pack(&ch::MsgChannelOpenTry {
+            port_id: "icahost".into(),
+            previous_channel_id: String::new(),
+            channel: Some(ch::Channel {
+                state: ch::State::Tryopen as i32,
+                ordering: ch::Order::Unordered as i32,
+                counterparty: Some(ch::Counterparty {
+                    port_id: CP_ICA_PORT.into(),
+                    channel_id: chan.clone(),
+                }),
+                connection_hops: vec![host],
+                version: String::new(),
+                upgrade_sequence: 0,
+            }),
+            counterparty_version: md,
+            proof_init: self
+                .cp
+                .proof(&format!("channelEnds/ports/{CP_ICA_PORT}/channels/{chan}")),
+            proof_height: proof_height(h),
+            signer: c.signer.clone(),
+        }));
+        msgs
     }
 
     /// Sends the setup transfers, then waits for their packets.
@@ -5713,6 +5778,11 @@ mod tests {
                 assert_eq!(d.client_step(&c).as_deref(), Some(msgs.as_slice()));
                 d.bind_proof_signed_tx(&msgs, tx.clone());
             }
+            if case.expect == crate::ibcproof::Expect::Dropped {
+                // CheckTx rejects it: the block does not hold it.
+                d.observe_proof_finalized(&[], &[]);
+                continue;
+            }
             let fail = matches!(
                 case.expect,
                 crate::ibcproof::Expect::Fail | crate::ibcproof::Expect::FailWith(_)
@@ -5767,6 +5837,57 @@ mod tests {
             )),
             "{report:?}"
         );
+    }
+
+    #[test]
+    fn ica_try_cases_prove_a_counterparty_channel_with_the_edited_metadata() {
+        use crate::ibcclient::IcaMeta;
+        let mut d = Driver::default();
+        d.a_client = Some("07-tendermint-0".into());
+        d.a_conn = Some("connection-0".into());
+        let mut rng = crate::mutate::Rng::new(7);
+        let c = StepCtx {
+            app_version: 10,
+            now: 1_800_000_000,
+            now_nanos: 0,
+            last_committed_nanos: 0,
+            rng: &mut rng,
+            signer: "relayer".into(),
+            accounts: Vec::new(),
+        };
+        for (kind, text) in [
+            (IcaMeta::EncodingJson, r#""encoding":"json""#),
+            (IcaMeta::TxTypeOther, r#""tx_type":"other""#),
+            (IcaMeta::VersionOther, r#""version":"ics27-2""#),
+            (IcaMeta::BadAddress, r#""address":"bad-addr""#),
+            (
+                IcaMeta::WrongControllerConn,
+                r#""controller_connection_id":"connection-7""#,
+            ),
+            (
+                IcaMeta::WrongHostConn,
+                r#""host_connection_id":"connection-7""#,
+            ),
+        ] {
+            let msgs = d.ica_try(&c, kind);
+            let tx = msgs.last().expect("a try");
+            let m = ch::MsgChannelOpenTry::decode(tx.value.as_slice()).expect("try");
+            assert!(
+                m.counterparty_version.contains(text),
+                "{kind:?}: {}",
+                m.counterparty_version
+            );
+            assert!(!m.proof_init.is_empty());
+            assert_eq!(m.port_id, "icahost");
+        }
+        let long = d.ica_try(&c, IcaMeta::LongAddress);
+        let m =
+            ch::MsgChannelOpenTry::decode(long.last().expect("try").value.as_slice()).expect("try");
+        assert!(m.counterparty_version.contains(&"a".repeat(129)));
+        let none = d.ica_try(&c, IcaMeta::NoAddressKey);
+        let m =
+            ch::MsgChannelOpenTry::decode(none.last().expect("try").value.as_slice()).expect("try");
+        assert!(!m.counterparty_version.contains("address"));
     }
 
     #[test]
