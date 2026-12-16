@@ -477,6 +477,7 @@ fn tripped_message(type_url: &str, acc: &str, val: &str) -> Any {
                 mailbox_id: HEX_ID.into(),
             })
         }
+        "/celestia.blob.v1.MsgPayForBlobs" => super::zero_blob_pfb(acc, *b"circuitpfb", 1),
         other => panic!("no circuit fixture message for {other}"),
     };
     assert_eq!(msg.type_url, type_url);
@@ -484,9 +485,10 @@ fn tripped_message(type_url: &str, acc: &str, val: &str) -> Any {
 }
 
 /// The tripped types, in trip batches. `MsgSoftwareUpgrade` is in a batch
-/// after its genesis breaker is reset; `MsgAuthorizeCircuitBreaker` is last
-/// because the admin needs it until then.
-pub(super) const TRIP_BATCHES: [&[&str]; 4] = [
+/// after its genesis breaker is reset; `MsgAuthorizeCircuitBreaker` is in
+/// the fourth batch because the admin needs it until then. The last batch
+/// trips `MsgPayForBlobs`, sent as a blob tx.
+pub(super) const TRIP_BATCHES: [&[&str]; 5] = [
     &[
         "/celestia.blob.v1.MsgUpdateBlobParams",
         "/celestia.fibre.v1.MsgDepositToEscrow",
@@ -539,6 +541,7 @@ pub(super) const TRIP_BATCHES: [&[&str]; 4] = [
         "/hyperlane.core.post_dispatch.v1.MsgCreateMerkleTreeHook",
         "/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker",
     ],
+    &["/celestia.blob.v1.MsgPayForBlobs"],
 ];
 
 /// Blocks of the fixture, each with a comment.
