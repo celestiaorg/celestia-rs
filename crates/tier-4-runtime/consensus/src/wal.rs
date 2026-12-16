@@ -335,17 +335,43 @@ struct WalDecoder<'a> {
     rd: GroupReader<'a>,
 }
 
+/// One record read by [`WalDecoder::decode_record`].
+enum Record {
+    /// The end of the stream (`io.EOF`).
+    Eof,
+    Msg(Box<TimedWalMessage>),
+    /// A record of a type a newer build added (#1028).
+    Unknown,
+}
+
 impl WalDecoder<'_> {
     /// `WALDecoder.Decode`: the next record, `Ok(None)` at the end of the
     /// stream (`io.EOF`), [`WalError::Corruption`] for a
     /// `DataCorruptionError`. Like Go, a failed record consumes what was
     /// read of it and decoding continues from there.
+    ///
+    /// Unlike Go, a record of a type this build does not know is skipped,
+    /// not corruption: a newer build may write record types this one does
+    /// not have (celestia-core v0.43's `lock_info`, #1028), and a node
+    /// moved back to this build must still replay the rest of its WAL.
     fn decode(&mut self) -> Result<Option<TimedWalMessage>, WalError> {
+        loop {
+            match self.decode_record()? {
+                Record::Eof => return Ok(None),
+                Record::Msg(m) => return Ok(Some(*m)),
+                Record::Unknown => {
+                    tracing::warn!("skipping a WAL record of a type this build does not know");
+                }
+            }
+        }
+    }
+
+    fn decode_record(&mut self) -> Result<Record, WalError> {
         let mut b = [0u8; 4];
         // A short checksum read is io.EOF in Go (`errors.Is(err, io.EOF)`),
         // so a torn tail of 1-3 bytes ends the stream cleanly.
         if self.rd.read_full(&mut b).map_err(io)? < 4 {
-            return Ok(None);
+            return Ok(Record::Eof);
         }
         let crc = u32::from_be_bytes(b);
         if self.rd.read_full(&mut b).map_err(io)? < 4 {
@@ -378,10 +404,49 @@ impl WalDecoder<'_> {
         }
         let p = ctypes::gogo_decode::<pbc::TimedWalMessage>(data.as_slice())
             .map_err(|e| WalError::Corruption(format!("failed to decode data: {e}")))?;
+        if is_unknown_record_type(&data, &p) {
+            return Ok(Record::Unknown);
+        }
         TimedWalMessage::from_proto(&p)
-            .map(Some)
+            .map(|m| Record::Msg(Box::new(m)))
             .map_err(|e| WalError::Corruption(format!("failed to convert from proto: {e}")))
     }
+}
+
+/// Whether a record whose checksum and encoding are valid is of a type a
+/// newer build added: its `msg` carries bytes but none of the fields this
+/// build knows. Each known type sets `sum` even when its body is empty, so
+/// an empty `WALMessage` is still corruption.
+fn is_unknown_record_type(data: &[u8], p: &pbc::TimedWalMessage) -> bool {
+    p.msg.as_ref().is_some_and(|m| m.sum.is_none()) && msg_field_len(data).is_some_and(|n| n > 0)
+}
+
+/// The total length of the `msg` (field 2) occurrences of an encoded
+/// `TimedWALMessage`, or `None` if `data` does not parse.
+fn msg_field_len(mut buf: &[u8]) -> Option<usize> {
+    use prost::encoding::{WireType, decode_key, decode_varint};
+    let mut len = 0usize;
+    while !buf.is_empty() {
+        let (tag, wire_type) = decode_key(&mut buf).ok()?;
+        let skip = match wire_type {
+            WireType::Varint => {
+                decode_varint(&mut buf).ok()?;
+                0
+            }
+            WireType::SixtyFourBit => 8,
+            WireType::ThirtyTwoBit => 4,
+            WireType::LengthDelimited => {
+                let n = usize::try_from(decode_varint(&mut buf).ok()?).ok()?;
+                if tag == 2 {
+                    len = len.checked_add(n)?;
+                }
+                n
+            }
+            WireType::StartGroup | WireType::EndGroup => return None,
+        };
+        buf = buf.get(skip..)?;
+    }
+    Some(len)
 }
 
 /// What `catchupReplay` reads after a found `#ENDHEIGHT`: the records up
