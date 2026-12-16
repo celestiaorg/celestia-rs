@@ -2,21 +2,25 @@
 //! outcomes of the F1.3 message review (`crates/fuzz-diff/msg-review.tsv`)
 //! that need the fuzz accounts to hold most of the voting power, a partial
 //! double-sign slash, more expired authz grants than one `BeginBlock`
-//! prunes, or an account created by a scripted transaction.
+//! prunes, an account created by a scripted transaction, or payment
+//! promises certified by a validator the harness holds the key of.
 //!
 //! Block 0 moves the fuzz accounts' bootstrap stake to a validator a fuzz
 //! account operates (more than the 5/6 signal quorum), submits a proposal
-//! that sets the double-sign slash fraction to 0.3, creates a small
-//! validator to slash, makes a delayed vesting account for a fresh key, and
+//! that sets the double-sign slash fraction to 0.3 and makes a fuzz account
+//! a circuit super admin, creates a small validator to slash, makes a
+//! delayed vesting account for a fresh key, funds a fibre escrow, and
 //! grants more authorizations to one grantee than `BeginBlock` prunes in a
 //! block, each expiring at its own time before the next block. Block 1 is
 //! the run's time jump: the proposal passes, `BeginBlock` prunes 200 of the
 //! expired grants and leaves the latest ones, and the fuzz validator
 //! signals version 0. `FinalizeBlock` never sets the header's app version,
 //! so a quorum on version 0 is not above the current version (signal/3).
-//! Block 2 slashes the small validator by 0.3; block 3 redelegates one utia
-//! from it, which unbonds to zero tokens (staking/30). Block 4 sends v1beta1
-//! IBC client contents that fail their own checks.
+//! Block 2 pays a promise the fuzz validator certified. Block 3 slashes
+//! the small validator by 0.3, and the admin trips `MsgPayForFibre` ahead of
+//! a second promise. Block 4 redelegates one utia from the slashed
+//! validator, which unbonds to zero tokens (staking/30). Block 5 sends
+//! v1beta1 IBC client contents that fail their own checks.
 //!
 //! The tests compare the committed fixtures with this generator. To
 //! regenerate it, run the tests with `FUZZ_DIFF_BLESS_FIXTURES=1`.
@@ -80,6 +84,10 @@ const GRANT_TYPES: [&str; 19] = [
 
 /// A recorded scenario and what the fixture needs to know of it.
 struct Scenario {
+    /// The chain id payment promises name.
+    chain_id: &'static str,
+    /// The height of script block 0.
+    height: i64,
     /// The validator the bootstrap stake went to.
     validator: &'static str,
     /// The id of the fixture's proposal.
@@ -123,15 +131,12 @@ fn blocks(sc: &Scenario) -> Vec<(&'static str, Vec<Tx>)> {
     let mut setup = vec![
         propose(
             &acc(0),
-            vec![slash_partly],
+            vec![slash_partly, super_admin(&acc(ADMIN))],
             slashing::MsgUpdateParams::type_url(),
             "ok",
             "",
         ),
-        ok(
-            SIGNALLER,
-            create_validator(&accts[SIGNALLER], 91, "1000000", "1"),
-        ),
+        ok(SIGNALLER, signing_validator(&accts[SIGNALLER], "1000000")),
         ok(
             SLASHED,
             create_validator(&accts[SLASHED], 92, SLASHED_SELF, "1"),
@@ -162,6 +167,14 @@ fn blocks(sc: &Scenario) -> Vec<(&'static str, Vec<Tx>)> {
             }),
         ));
     }
+    // An escrow for the payment promises of block 2.
+    setup.push(ok(
+        PROMISER,
+        Any::pack(&celestia_proto::celestia::fibre::v1::MsgDepositToEscrow {
+            signer: acc(PROMISER),
+            amount: Some(utia("100000000")),
+        }),
+    ));
     // A delayed vesting account for a fresh key, with spendable coins for
     // its fees.
     setup.push(ok(
@@ -293,6 +306,7 @@ fn blocks(sc: &Scenario) -> Vec<(&'static str, Vec<Tx>)> {
             "can not upgrade to version 0",
         ),
     ]);
+    let (certified, tripped) = pay_for_fibre(sc);
 
     let redelegate = vec![fail(
         DELEGATOR,
@@ -370,12 +384,16 @@ fn blocks(sc: &Scenario) -> Vec<(&'static str, Vec<Tx>)> {
             jumped,
         ),
         (
-            "the small validator joins the CometBFT validator set",
-            Vec::new(),
+            "the small validator joins the CometBFT validator set; the fuzz \
+             validator's certificate pays a promise",
+            vec![certified],
         ),
         (
-            "duplicate-vote evidence slashes the small validator by 0.3",
-            vec![doublesign(SLASHED)],
+            "duplicate-vote evidence slashes the small validator by 0.3; the \
+             admin trips MsgPayForFibre",
+            std::iter::once(doublesign(SLASHED))
+                .chain(tripped)
+                .collect(),
         ),
         (
             "one utia of the slashed validator unbonds to zero tokens",
@@ -386,6 +404,118 @@ fn blocks(sc: &Scenario) -> Vec<(&'static str, Vec<Tx>)> {
             ibc_content,
         ),
     ]
+}
+
+/// Signs and submits payment promises.
+const PROMISER: usize = 8;
+/// Made a circuit super admin by the block 0 proposal.
+const ADMIN: usize = 4;
+
+/// `MsgAuthorizeCircuitBreaker` from governance: `grantee` becomes a super
+/// admin.
+fn super_admin(grantee: &str) -> Any {
+    use celestia_proto::cosmos::circuit::v1 as circuit;
+    Any::pack(&circuit::MsgAuthorizeCircuitBreaker {
+        granter: GOV.into(),
+        grantee: grantee.into(),
+        permissions: Some(circuit::Permissions {
+            level: circuit::permissions::Level::SuperAdmin as i32,
+            limit_type_urls: Vec::new(),
+        }),
+    })
+}
+
+/// The consensus key of the fuzz validator, which signs promises.
+fn signing_key() -> crypto::ed25519::PrivateKeyBytes {
+    crypto::ed25519::private_key_from_seed(&[91; 32])
+}
+
+/// `MsgCreateValidator` for `acct` with the consensus key of
+/// [`signing_key`].
+fn signing_validator(acct: &super::Acct, value: &str) -> Any {
+    use celestia_proto::cosmos::{crypto::ed25519, staking::v1beta1 as staking};
+    use prost::Message as _;
+    let any = create_validator(acct, 91, value, "1");
+    let mut msg = staking::MsgCreateValidator::decode(any.value.as_slice()).unwrap_or_default();
+    let key = crypto::ed25519::public_key_from_private_key(&signing_key())
+        .map(|k| k.to_vec())
+        .unwrap_or_default();
+    msg.pubkey = Some(Any::pack(&ed25519::PubKey { key }));
+    Any::pack(&msg)
+}
+
+/// Payment promises of [`PROMISER`] at block 1's height (whose historical
+/// validator set `ProcessProposal` reads from block 2 on), created shortly
+/// before block 1 (after the time jump), certified by the fuzz validator,
+/// which holds more than 2/3 of the power and leads the historical set. The
+/// first pays in block 2. In block 3 the governance-made circuit admin
+/// trips `MsgPayForFibre` first (`PrepareProposal` puts `MsgPayForFibre`
+/// last), so the second fails the message router's circuit check
+/// (undefined/1): `ProcessProposal` and the ante see state without the
+/// trip.
+fn pay_for_fibre(sc: &Scenario) -> (Tx, Vec<Tx>) {
+    use celestia_proto::celestia::fibre::v1 as fibre;
+    let accts = accounts(0);
+    let promiser = &accts[PROMISER];
+    let promise = |commitment: u8| {
+        let mut namespace = vec![0u8; 19];
+        namespace.extend_from_slice(b"powerfibre");
+        let mut p = fibre::PaymentPromise {
+            chain_id: sc.chain_id.into(),
+            height: sc.height + 1,
+            namespace,
+            blob_size: 1,
+            blob_version: 0,
+            commitment: vec![commitment; 32],
+            creation_timestamp: Some(protobuf_wkt::Timestamp {
+                seconds: sc.expiry - 3600 + JUMP_SECONDS - 120,
+                nanos: 0,
+            }),
+            signer_public_key: Some(celestia_proto::cosmos::crypto::secp256k1::PubKey {
+                key: promiser.key.pub_key.to_vec(),
+            }),
+            signature: Vec::new(),
+        };
+        let sign_bytes = x_fibre::promise::sign_bytes(&p).unwrap_or_default();
+        p.signature = promiser
+            .key
+            .secret
+            .and_then(|secret| crypto::secp256k1::sign(&secret, &sign_bytes).ok())
+            .map(|sig| sig.to_vec())
+            .unwrap_or_default();
+        let certificate = crypto::ed25519::sign(&signing_key(), &sign_bytes)
+            .map(|sig| sig.to_vec())
+            .unwrap_or_default();
+        (p, certificate)
+    };
+    let pff = |commitment: u8| {
+        let (p, certificate) = promise(commitment);
+        Any::pack(&fibre::MsgPayForFibre {
+            signer: promiser.acc.clone(),
+            payment_promise: Some(p),
+            validator_signatures: vec![certificate],
+        })
+    };
+    let certified = ok(PROMISER, pff(1));
+    let tripped = vec![
+        ok(
+            ADMIN,
+            Any::pack(
+                &celestia_proto::cosmos::circuit::v1::MsgTripCircuitBreaker {
+                    authority: accts[ADMIN].acc.clone(),
+                    msg_type_urls: vec![fibre::MsgPayForFibre::type_url()],
+                },
+            ),
+        ),
+        fail(
+            PROMISER,
+            pff(2),
+            "undefined",
+            1,
+            "circuit breaker disables execution of this message: /celestia.fibre.v1.MsgPayForFibre",
+        ),
+    ];
+    (certified, tripped)
 }
 
 /// Every power-boundaries fixture.
@@ -405,6 +535,8 @@ pub(super) fn fixtures() -> Vec<Fixture> {
             "power-boundaries",
             "Scenario `gov` (app version 10).",
             Scenario {
+                chain_id: "rs-devnet-1",
+                height: 96,
                 validator: "celestiavaloper1kvusna9xde6llupdzupm02xjzllyjd4xycjsgd",
                 proposal: GOV_FIRST_PROPOSAL,
                 expiry: GOV_EXPIRY,
@@ -414,6 +546,8 @@ pub(super) fn fixtures() -> Vec<Fixture> {
             "power-boundaries-v11",
             "Scenario `upgrade` at app version 11.",
             Scenario {
+                chain_id: "test",
+                height: 102,
                 validator: "celestiavaloper1mln96p0dvd0p4tu4zdtv2f87cgw8asesejcll5",
                 proposal: UPGRADE_FIRST_PROPOSAL,
                 expiry: UPGRADE_EXPIRY,

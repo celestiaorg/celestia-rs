@@ -135,6 +135,12 @@
     "code": 0,
     "codespace": "",
     "log_contains": "",
+    "type_url": "/celestia.fibre.v1.MsgDepositToEscrow"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
     "type_url": "/cosmos.vesting.v1beta1.MsgCreateVestingAccount"
   },
   {
@@ -1510,6 +1516,24 @@
     "codespace": "signal",
     "log_contains": "can not upgrade to version 0",
     "type_url": "/celestia.signal.v1.MsgTryUpgrade"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/celestia.fibre.v1.MsgPayForFibre"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.circuit.v1.MsgTripCircuitBreaker"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message: /celestia.fibre.v1.MsgPayForFibre",
+    "type_url": "/celestia.fibre.v1.MsgPayForFibre"
   },
   {
     "code": 30,
