@@ -730,11 +730,9 @@ impl NodeShared {
             ),
             (
                 "locked_block_hash",
-                rpc::json::J::hex(
-                    &rs.locked_block
-                        .as_ref()
-                        .map_or_else(Vec::new, |b| b.clone().hash().unwrap_or_default()),
-                ),
+                // celestia-core v0.43: from the lock's ID, which a lock
+                // restored from the WAL has without the block.
+                rpc::json::J::hex(&rs.locked_block_id.hash),
             ),
             (
                 "valid_block_hash",

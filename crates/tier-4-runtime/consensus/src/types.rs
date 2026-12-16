@@ -98,11 +98,18 @@ pub struct RoundState {
     pub proposal_block: Option<Block>,
     /// Parts of the proposal block.
     pub proposal_block_parts: Option<PartSet>,
-    /// Round we are locked at (-1 if none).
+    /// Round we are locked at (-1 if none). The lock is
+    /// `locked_round` and `locked_block_id` (celestia-core v0.43).
     pub locked_round: i32,
-    /// Locked block.
+    /// Locked block's ID (zero if none).
+    pub locked_block_id: BlockId,
+    /// Locked block's time (Go's zero time if none): the minimum time of
+    /// our votes while locked.
+    pub locked_block_time: Time,
+    /// Locked block. Optional: a lock restored from the WAL may have only
+    /// the ID until the block's parts arrive.
     pub locked_block: Option<Block>,
-    /// Locked block parts.
+    /// Locked block parts (with `locked_block`).
     pub locked_block_parts: Option<PartSet>,
     /// Last round with a polka for a block we have (-1 if none).
     pub valid_round: i32,

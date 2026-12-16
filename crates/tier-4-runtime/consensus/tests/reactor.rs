@@ -158,6 +158,8 @@ fn round_state() -> RoundState {
         proposal_block: None,
         proposal_block_parts: None,
         locked_round: -1,
+        locked_block_id: ctypes::BlockId::default(),
+        locked_block_time: ctypes::Time::ZERO,
         locked_block: None,
         locked_block_parts: None,
         valid_round: -1,
