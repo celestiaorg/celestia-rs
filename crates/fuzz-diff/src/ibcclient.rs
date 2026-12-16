@@ -683,6 +683,9 @@ pub enum Op {
     /// ICS-27 host `MsgChannelOpenTry` with this counterparty metadata,
     /// built by the driver (it proves the counterparty channel).
     IcaTry(IcaMeta),
+    /// A step of a multi-relay flow on channels and connections the driver
+    /// opens itself (built by the driver).
+    Flow(Flow),
     /// transfer `MsgChannelOpenInit` over a named connection.
     ChanInit {
         /// The connection.
@@ -701,6 +704,160 @@ pub enum Op {
     /// connection exists.
     ChanAck(&'static str, &'static str),
 }
+
+/// A transfer packet relay with one changed field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PkBad {
+    /// The packet data differs from the committed packet.
+    Data,
+    /// The destination port is not the channel's counterparty port.
+    DstPort,
+}
+
+/// The two ICS-27 host channels the driver opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IcaChan {
+    /// ORDERED, `proto3json` encoding; closed and opened again.
+    Json,
+    /// UNORDERED, `proto3` encoding.
+    Proto,
+}
+
+/// The `CosmosTx` of an ICS-27 packet of a flow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IcaPkt {
+    /// JSON: a registered type that is not a message (`BaseAccount`).
+    JsonNonMsg,
+    /// JSON: a `null` element in a `[]*Any` field of a message.
+    JsonNullElement,
+    /// JSON: a `MsgSend` from the interchain account.
+    JsonSend,
+    /// Protobuf: a `MsgSend` whose sender is not valid UTF-8.
+    ProtoBadUtf8,
+}
+
+/// A `MsgChannelUpgradeTry` of the upgrade flow's channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpTry {
+    /// The counterparty proposes the channel's own fields.
+    Identical,
+    /// The proposed connection does not exist.
+    UnknownConn,
+    /// The counterparty's hop is not the proposed connection's
+    /// counterparty.
+    CpHop,
+    /// A valid try to the `proto3json` encoding, at this counterparty
+    /// upgrade sequence.
+    Valid(u64),
+}
+
+/// A `MsgChannelUpgradeConfirm` of the upgrade flow's channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpConfirm {
+    /// The counterparty upgrade has another version.
+    Version,
+    /// The counterparty upgrade has another ordering.
+    Ordering,
+    /// The counterparty upgrade timed out at a height.
+    TimeoutHeight,
+    /// A compatible counterparty upgrade.
+    Valid,
+}
+
+/// A `MsgChannelUpgradeCancel` of the upgrade flow's channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpCancel {
+    /// No error receipt proof (the relayer is not the authority).
+    EmptyProof,
+    /// A receipt for an older upgrade sequence.
+    Stale,
+    /// A receipt for a later upgrade sequence (FLUSHCOMPLETE needs the
+    /// current one).
+    Later,
+    /// A receipt for the current upgrade sequence.
+    Valid,
+}
+
+/// A step of a driver-built flow, in catalogue order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flow {
+    /// `MsgConnectionOpenInit` on the main client with a delay period.
+    DelayConnInit,
+    /// Its `MsgConnectionOpenAck`.
+    DelayConnAck,
+    /// transfer `MsgChannelOpenTry` over the delayed connection.
+    DelayChanTry,
+    /// Its `MsgChannelOpenConfirm`.
+    DelayChanConfirm,
+    /// The counterparty sends a packet at a height the client then skips;
+    /// `MsgRecvPacket` proves it at that height (no processed time).
+    DelayRecvNoProcessed,
+    /// `MsgUpdateClient` to a height that holds the packet.
+    DelayUpdate,
+    /// `MsgRecvPacket` one block later: the delay time has not passed.
+    DelayRecvEarly,
+    /// `MsgRecvPacket` in a block after a time jump: the delay time has
+    /// passed, the delay in blocks has not.
+    DelayRecvHeight,
+    /// `MsgRecvPacket` once both have passed.
+    DelayRecvOk,
+    /// transfer `MsgChannelOpenTry` over the main connection.
+    PkChanTry,
+    /// Its `MsgChannelOpenConfirm`.
+    PkChanConfirm,
+    /// `MsgTransfer` on that channel (a packet to acknowledge).
+    PkSend,
+    /// `MsgAcknowledgement` of it with this JSON acknowledgement.
+    PkAck(&'static str),
+    /// `MsgAcknowledgement` of it with one changed field.
+    PkAckBad(PkBad),
+    /// `MsgTransfer` with a timeout a few blocks away.
+    PkSendTimeout,
+    /// `MsgTimeout` of it with one changed field.
+    PkTimeout(PkBad),
+    /// `MsgTimeoutOnClose` of it with one changed field (the counterparty
+    /// closes its channel end first).
+    PkTimeoutOnClose(PkBad),
+    /// `MsgTimeoutOnClose` of it.
+    PkTimeoutOnCloseOk,
+    /// ICS-27 host `MsgChannelOpenTry` of a new counterparty channel.
+    IcaOpenTry(IcaChan),
+    /// Its `MsgChannelOpenConfirm`.
+    IcaOpenConfirm(IcaChan),
+    /// A second `MsgChannelOpenTry` on the JSON channel's port while the
+    /// channel is open.
+    IcaTryActive,
+    /// `MsgRecvPacket` of a new counterparty packet with this `CosmosTx`.
+    IcaRecv(IcaChan, IcaPkt),
+    /// On the ORDERED channel: the counterparty sends two packets and the
+    /// second is relayed first.
+    IcaRecvOutOfOrder,
+    /// On the ORDERED channel: the first packet is relayed again.
+    IcaRecvRedundant,
+    /// On the ORDERED channel: the skipped packet, relayed with this
+    /// `CosmosTx`.
+    IcaRecvSkipped(IcaPkt),
+    /// `MsgChannelCloseConfirm` of the JSON channel.
+    IcaCloseConfirm,
+    /// `MsgChannelOpenTry` of a new counterparty channel on its port: the
+    /// host opens the closed channel's account again.
+    IcaReopenTry,
+    /// A `MsgChannelUpgradeTry` of the `proto3` ICS-27 channel (transfer
+    /// has no upgrade route in celestia-app).
+    UpTry(UpTry),
+    /// A `MsgChannelUpgradeConfirm` (the counterparty is FLUSHING).
+    UpConfirm(UpConfirm),
+    /// A `MsgChannelUpgradeCancel`.
+    UpCancel(UpCancel),
+}
+
+/// Seconds the block of [`Flow::DelayRecvHeight`] jumps ahead.
+pub const DELAY_JUMP: i64 = 200;
+/// Delay period of the delayed connection (nanoseconds): more than two
+/// blocks of 5 s and at most [`DELAY_JUMP`] (so the delay time has passed
+/// in the block after the jump), and more than two blocks of
+/// `max_expected_time_per_block` (so the delay in blocks has not).
+pub const DELAY_PERIOD: u64 = 160_000_000_000;
 
 /// A catalogue entry: name, relay, required outcome, and seconds to wait
 /// after its client's create before it is sent.
@@ -1389,7 +1546,132 @@ pub fn catalogue() -> Vec<Case> {
             ..c
         });
     }
+    out.extend(flow_cases());
     out
+}
+
+/// The driver-built flows: a delayed connection, packets of a transfer
+/// channel, and two ICS-27 host channels (one closed and opened again).
+fn flow_cases() -> Vec<Case> {
+    use Expect::{Any as A, Fail as F, FailWith, Ok as O};
+    use Flow as W;
+    let flow = |name, w, expect| case(name, Op::Flow(w), expect);
+    vec![
+        flow("delay_conn_init", W::DelayConnInit, O),
+        flow("delay_conn_ack", W::DelayConnAck, O),
+        flow("delay_chan_try", W::DelayChanTry, O),
+        flow("delay_chan_confirm", W::DelayChanConfirm, O),
+        flow(
+            "delay_recv_no_processed_time",
+            W::DelayRecvNoProcessed,
+            FailWith("processed time not found"),
+        ),
+        flow("delay_update", W::DelayUpdate, O),
+        flow(
+            "delay_recv_early",
+            W::DelayRecvEarly,
+            FailWith("cannot verify packet until time"),
+        ),
+        flow(
+            "delay_recv_blocks_left",
+            W::DelayRecvHeight,
+            FailWith("cannot verify packet until height"),
+        ),
+        flow("pk_chan_try", W::PkChanTry, O),
+        flow("pk_chan_confirm", W::PkChanConfirm, O),
+        flow("pk_send", W::PkSend, O),
+        flow(
+            "pk_ack_unknown_field",
+            W::PkAck(r#"{"result":"AQ==","x":1}"#),
+            A,
+        ),
+        flow(
+            "pk_ack_response_key",
+            W::PkAck(r#"{"response":{"result":"AQ=="}}"#),
+            A,
+        ),
+        flow("pk_ack_other_data", W::PkAckBad(PkBad::Data), F),
+        flow("pk_ack_other_port", W::PkAckBad(PkBad::DstPort), F),
+        flow("pk_ack_null_result", W::PkAck(r#"{"result":null}"#), A),
+        flow("pk_send_timeout", W::PkSendTimeout, O),
+        flow("pk_timeout_other_port", W::PkTimeout(PkBad::DstPort), F),
+        flow("pk_timeout_other_data", W::PkTimeout(PkBad::Data), F),
+        flow(
+            "pk_timeout_on_close_other_port",
+            W::PkTimeoutOnClose(PkBad::DstPort),
+            F,
+        ),
+        flow(
+            "pk_timeout_on_close_other_data",
+            W::PkTimeoutOnClose(PkBad::Data),
+            F,
+        ),
+        flow("pk_timeout_on_close", W::PkTimeoutOnCloseOk, O),
+        flow("ica_json_try", W::IcaOpenTry(IcaChan::Json), O),
+        flow("ica_json_confirm", W::IcaOpenConfirm(IcaChan::Json), O),
+        flow("ica_json_try_active", W::IcaTryActive, F),
+        flow(
+            "ica_json_recv_non_msg",
+            W::IcaRecv(IcaChan::Json, IcaPkt::JsonNonMsg),
+            A,
+        ),
+        flow("ica_json_recv_out_of_order", W::IcaRecvOutOfOrder, F),
+        flow("ica_json_recv_redundant", W::IcaRecvRedundant, A),
+        flow(
+            "ica_json_recv_null_element",
+            W::IcaRecvSkipped(IcaPkt::JsonNullElement),
+            A,
+        ),
+        flow("ica_json_close_confirm", W::IcaCloseConfirm, O),
+        flow("ica_json_reopen_try", W::IcaReopenTry, A),
+        flow("ica_proto_try", W::IcaOpenTry(IcaChan::Proto), O),
+        flow("ica_proto_confirm", W::IcaOpenConfirm(IcaChan::Proto), O),
+        flow(
+            "ica_proto_recv_bad_utf8",
+            W::IcaRecv(IcaChan::Proto, IcaPkt::ProtoBadUtf8),
+            A,
+        ),
+        // The proto3 ICS-27 channel upgraded to proto3json.
+        flow("up_try_identical", W::UpTry(UpTry::Identical), F),
+        flow("up_try_unknown_connection", W::UpTry(UpTry::UnknownConn), F),
+        flow("up_try_counterparty_hop", W::UpTry(UpTry::CpHop), F),
+        flow("up_try", W::UpTry(UpTry::Valid(5)), O),
+        flow(
+            "up_cancel_empty_proof",
+            W::UpCancel(UpCancel::EmptyProof),
+            F,
+        ),
+        flow("up_cancel_stale", W::UpCancel(UpCancel::Stale), F),
+        flow(
+            "up_confirm_other_version",
+            W::UpConfirm(UpConfirm::Version),
+            A,
+        ),
+        flow("up_confirm_not_flushing", W::UpConfirm(UpConfirm::Valid), F),
+        flow("up_try_again", W::UpTry(UpTry::Valid(6)), O),
+        flow(
+            "up_confirm_other_ordering",
+            W::UpConfirm(UpConfirm::Ordering),
+            A,
+        ),
+        flow("up_try_third", W::UpTry(UpTry::Valid(7)), O),
+        flow(
+            "up_confirm_timeout_height",
+            W::UpConfirm(UpConfirm::TimeoutHeight),
+            A,
+        ),
+        flow("up_try_fourth", W::UpTry(UpTry::Valid(8)), O),
+        flow("up_confirm", W::UpConfirm(UpConfirm::Valid), O),
+        flow(
+            "up_confirm_flush_complete",
+            W::UpConfirm(UpConfirm::Valid),
+            F,
+        ),
+        flow("up_cancel_later", W::UpCancel(UpCancel::Later), F),
+        flow("up_cancel", W::UpCancel(UpCancel::Valid), O),
+        // Last: it waits until the delay in blocks has passed.
+        flow("delay_recv_ok", W::DelayRecvOk, O),
+    ]
 }
 
 /// A dedicated client: its chain, id (once created) and times.
@@ -2161,7 +2443,7 @@ impl Clients {
                 signer,
                 host_consensus_state_proof: Vec::new(),
             }),
-            Op::IcaTry(_) => return Err("built by the driver".into()),
+            Op::IcaTry(_) | Op::Flow(_) => return Err("built by the driver".into()),
             Op::ChanInit { conn, ordered } => Any::pack(&ch::MsgChannelOpenInit {
                 port_id: "transfer".into(),
                 channel: Some(transfer_channel(
@@ -2520,7 +2802,7 @@ mod tests {
         };
         for (i, c) in cases.iter().enumerate() {
             let now = NOW + 100 * i64::try_from(i).unwrap_or(0);
-            if let Op::IcaTry(_) = c.op {
+            if let Op::IcaTry(_) | Op::Flow(_) = c.op {
                 continue;
             }
             let built = clients.build(c, &Env { now, ..env });

@@ -1398,7 +1398,11 @@ pub fn decode_acknowledgement_go(bz: &[u8]) -> core::result::Result<(AckResponse
     if let Some(r) = fields.remove("response")
         && !matches!(r.kind, gojson::Kind::Null)
     {
-        return Err("cannot unmarshal into types.isAcknowledgement_Response".into());
+        // `json.UnmarshalTypeError` for the oneof interface.
+        return Err(format!(
+            "json: cannot unmarshal {} into Go value of type types.isAcknowledgement_Response",
+            r.kind.type_name()
+        ));
     }
     let mut out = AckResponse::Empty;
     let mut nil_result = false;
@@ -1816,6 +1820,28 @@ pub fn prune_acknowledgements(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A non-null `response` is Go's `json.UnmarshalTypeError` for the
+    /// `isAcknowledgement_Response` interface, naming the JSON kind (seen
+    /// as a log-only difference by the fuzz-diff packet flow).
+    #[test]
+    fn ack_response_key_names_the_json_kind_like_go() {
+        for (ack, kind) in [
+            (r#"{"response":{"result":"AQ=="}}"#, "object"),
+            (r#"{"response":1}"#, "number"),
+            (r#"{"response":"x"}"#, "string"),
+            (r#"{"response":[]}"#, "array"),
+            (r#"{"response":true}"#, "bool"),
+        ] {
+            assert_eq!(
+                decode_acknowledgement_go(ack.as_bytes()).unwrap_err(),
+                format!(
+                    "json: cannot unmarshal {kind} into Go value of type types.isAcknowledgement_Response"
+                ),
+                "{ack}"
+            );
+        }
+    }
 
     /// `packet_data` is Go's `string(packet.GetData())`: the event carries
     /// the packet's bytes as they are (a U+10FFFF and invalid bytes too).
