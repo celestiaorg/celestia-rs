@@ -20,8 +20,13 @@ use celestia_proto::Any;
 use celestia_proto::celestia_core_proto::tendermint::crypto::{PublicKey, public_key};
 use celestia_proto::celestia_core_proto::tendermint::types as tm;
 use celestia_proto::celestia_core_proto::tendermint::version::Consensus;
+use celestia_proto::ibc::core::channel::v1 as ch;
 use celestia_proto::ibc::core::client::v1 as cl;
+use celestia_proto::ibc::core::commitment::v1::MerklePrefix;
+use celestia_proto::ibc::core::connection::v1 as conn;
+use celestia_proto::ibc::lightclients::solomachine::v3 as solo;
 use celestia_proto::ibc::lightclients::tendermint::v1 as tmlc;
+use prost::Message as _;
 use std::collections::BTreeMap;
 use x_ibc::lightclients::light;
 
@@ -194,7 +199,11 @@ pub fn header(chain_id: &str, h: i64, secs: i64, vals: &[Val], fork: u8) -> tm::
 /// `header` with a commit every validator of `vals` signs; `edit` changes
 /// the commit before it is signed.
 #[must_use]
-pub fn sign(header: tm::Header, vals: &[Val], edit: impl FnOnce(&mut tm::Commit)) -> tm::SignedHeader {
+pub fn sign(
+    header: tm::Header,
+    vals: &[Val],
+    edit: impl FnOnce(&mut tm::Commit),
+) -> tm::SignedHeader {
     let time = header.time;
     let mut commit = tm::Commit {
         height: header.height,
@@ -457,6 +466,68 @@ pub enum Up {
     ToSolomachine,
 }
 
+/// A solo machine `MsgCreateClient` (`06-solomachine`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SmCreate {
+    /// One secp256k1 key.
+    Single,
+    /// A 1-of-2 multisig key.
+    Multi,
+    /// Consensus timestamp 0.
+    TimestampZero,
+    /// An empty diversifier (valid).
+    EmptyDiversifier,
+    /// A diversifier of spaces only.
+    SpaceDiversifier,
+    /// No public key.
+    NoKey,
+    /// A secp256k1 key of no bytes.
+    EmptyKey,
+    /// Client sequence 0.
+    SequenceZero,
+}
+
+/// A solo machine header in `MsgUpdateClient`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SmHeader {
+    /// Signed by the single key over the sequence-1 sign bytes.
+    Valid,
+    /// No signature.
+    EmptySignature,
+    /// Multi signature data (for a single key).
+    MultiSig,
+    /// Single signature data (for a multisig key).
+    SingleSig,
+}
+
+/// Solo machine misbehaviour in `MsgUpdateClient`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SmMb {
+    /// Sequence 0.
+    SequenceZero,
+    /// The same path and data in both signatures.
+    SameData,
+    /// The same path, other data: passes basic validation, the signatures
+    /// do not verify.
+    OtherData,
+    /// The same signature twice.
+    EqualSignatures,
+    /// Signature one has no signature.
+    EmptySignature,
+    /// Signature one has no data.
+    EmptyData,
+    /// Signature one has no path.
+    EmptyPath,
+    /// Signature one has timestamp 0.
+    TimestampZero,
+}
+
+/// A connection version: identifier and features.
+pub type Ver = (&'static str, &'static [&'static str]);
+
+/// The version ibc-go proposes.
+pub const DEFAULT_VERSION: Ver = ("1", &["ORDER_ORDERED", "ORDER_UNORDERED"]);
+
 /// One relay of the catalogue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
@@ -487,6 +558,46 @@ pub enum Op {
     Upgrade(&'static str, Up),
     /// 02-client `MsgUpdateParams` from the relayer with these clients.
     Params(&'static [&'static str]),
+    /// A solo machine `MsgCreateClient`, named if it is meant to succeed.
+    SmCreate(&'static str, SmCreate),
+    /// A solo machine header to a named solo machine client.
+    SmUpdate(&'static str, SmHeader),
+    /// Solo machine misbehaviour to a named solo machine client.
+    SmMisbehaviour(&'static str, SmMb),
+    /// `MsgConnectionOpenInit` on a dedicated tendermint client, with one
+    /// version (`None`: ibc-go picks its default versions).
+    ConnInit {
+        /// Name of the new connection.
+        name: &'static str,
+        /// The client.
+        client: &'static str,
+        /// The proposed version.
+        version: Option<Ver>,
+    },
+    /// `MsgConnectionOpenTry` on a dedicated client with these
+    /// counterparty versions.
+    ConnTry(&'static str, &'static [Ver]),
+    /// `MsgConnectionOpenAck` of a named INIT connection (or of `id`).
+    ConnAck {
+        /// The connection.
+        conn: &'static str,
+        /// An id instead of the connection's.
+        id: Option<&'static str>,
+        /// The selected version.
+        version: Ver,
+    },
+    /// transfer `MsgChannelOpenInit` over a named connection.
+    ChanInit {
+        /// The connection.
+        conn: &'static str,
+        /// ORDERED instead of UNORDERED.
+        ordered: bool,
+    },
+    /// transfer `MsgChannelOpenTry` over a named connection.
+    ChanTry(&'static str),
+    /// transfer `MsgChannelOpenAck` of a channel id, sent once the named
+    /// connection exists.
+    ChanAck(&'static str, &'static str),
 }
 
 /// A catalogue entry: name, relay, required outcome, and seconds to wait
@@ -535,7 +646,11 @@ pub fn catalogue() -> Vec<Case> {
     let mb = |name, kind| case(name, Op::Misbehaviour("mb", kind, true), F);
     let mut out = vec![
         case("create_hdr", Op::Create("hdr", CP), O),
-        case("hdr_update", update("hdr", 30, CREATED, Time::At(100), E::None), O),
+        case(
+            "hdr_update",
+            update("hdr", 30, CREATED, Time::At(100), E::None),
+            O,
+        ),
         case(
             "hdr_intermediate",
             update("hdr", 20, CREATED, Time::At(50), E::None),
@@ -583,21 +698,139 @@ pub fn catalogue() -> Vec<Case> {
         ),
         case("hdr_solomachine_header", Op::SoloHeader("hdr"), F),
         case("upgrade_not_higher", Op::Upgrade("hdr", Up::NotHigher), F),
-        case("upgrade_types_differ", Op::Upgrade("hdr", Up::TypesDiffer), F),
+        case(
+            "upgrade_types_differ",
+            Op::Upgrade("hdr", Up::TypesDiffer),
+            F,
+        ),
         case(
             "hdr_no_part_set_header",
             update("hdr", 40, 30, Time::At(150), E::NoPartSetHeader),
             A,
         ),
+        // Connection and channel handshakes in the wrong state or with
+        // versions ibc-go does not support.
+        case(
+            "conn_init",
+            Op::ConnInit {
+                name: "init",
+                client: "hdr",
+                version: None,
+            },
+            O,
+        ),
+        case(
+            "conn_init_unordered_only",
+            Op::ConnInit {
+                name: "unord",
+                client: "hdr",
+                version: Some(("1", &["ORDER_UNORDERED"])),
+            },
+            O,
+        ),
+        case(
+            "conn_init_unsupported_feature",
+            Op::ConnInit {
+                name: "",
+                client: "hdr",
+                version: Some(("1", &["ORDER_X"])),
+            },
+            F,
+        ),
+        case(
+            "conn_init_no_features",
+            Op::ConnInit {
+                name: "",
+                client: "hdr",
+                version: Some(("1", &[])),
+            },
+            F,
+        ),
+        case(
+            "conn_try_other_identifier",
+            Op::ConnTry("hdr", &[("2", &["ORDER_ORDERED"])]),
+            F,
+        ),
+        case(
+            "conn_try_no_common_feature",
+            Op::ConnTry("hdr", &[("1", &["ORDER_X"])]),
+            F,
+        ),
+        case(
+            "conn_ack_unsupported_version",
+            Op::ConnAck {
+                conn: "init",
+                id: None,
+                version: ("1", &["ORDER_X"]),
+            },
+            F,
+        ),
+        case(
+            "conn_ack_bare_prefix",
+            Op::ConnAck {
+                conn: "init",
+                id: Some("connection-"),
+                version: DEFAULT_VERSION,
+            },
+            F,
+        ),
+        case(
+            "chan_init_ordered_unsupported",
+            Op::ChanInit {
+                conn: "unord",
+                ordered: true,
+            },
+            F,
+        ),
+        case("chan_try_init_connection", Op::ChanTry("init"), F),
+        case("chan_ack_bare_prefix", Op::ChanAck("init", "channel-"), F),
+        case(
+            "chan_ack_long_number",
+            Op::ChanAck("init", "channel-111111111111111111111"),
+            F,
+        ),
         // A header between two consensus states that is not later than the
         // previous one, or not earlier than the next one: misbehaviour.
         case("create_prev", Op::Create("prev", CP), O),
-        case("prev_update", update("prev", 30, CREATED, Time::At(100), E::None), O),
-        case("prev_freeze", update("prev", 40, CREATED, Time::At(50), E::None), FROZEN),
+        case(
+            "conn_init_on_prev",
+            Op::ConnInit {
+                name: "frz",
+                client: "prev",
+                version: Some(DEFAULT_VERSION),
+            },
+            O,
+        ),
+        case(
+            "prev_update",
+            update("prev", 30, CREATED, Time::At(100), E::None),
+            O,
+        ),
+        case(
+            "prev_freeze",
+            update("prev", 40, CREATED, Time::At(50), E::None),
+            FROZEN,
+        ),
         case("upgrade_frozen", Op::Upgrade("prev", Up::Plain), F),
+        case(
+            "chan_init_frozen_client",
+            Op::ChanInit {
+                conn: "frz",
+                ordered: false,
+            },
+            F,
+        ),
         case("create_next", Op::Create("next", CP), O),
-        case("next_update", update("next", 30, CREATED, Time::At(100), E::None), O),
-        case("next_freeze", update("next", 20, CREATED, Time::At(150), E::None), FROZEN),
+        case(
+            "next_update",
+            update("next", 30, CREATED, Time::At(100), E::None),
+            O,
+        ),
+        case(
+            "next_freeze",
+            update("next", 20, CREATED, Time::At(150), E::None),
+            FROZEN,
+        ),
         case("create_mb", Op::Create("mb", CP), O),
         mb("mb_no_header_1", Mb::NoHeader1),
         mb("mb_no_header_2", Mb::NoHeader2),
@@ -625,15 +858,27 @@ pub fn catalogue() -> Vec<Case> {
             Op::Misbehaviour("mb", Mb::Identical, false),
             A,
         ),
-        case("mb_bft_time", Op::Misbehaviour("mb", Mb::BftTime, false), FROZEN),
+        case(
+            "mb_bft_time",
+            Op::Misbehaviour("mb", Mb::BftTime, false),
+            FROZEN,
+        ),
         case("create_psh", Op::Create("psh", CP), O),
         case(
             "psh_freeze",
             Op::Misbehaviour("psh", Mb::EmptyPartSetHash, false),
             FROZEN,
         ),
-        case("create_multi", Op::Create("multi", chain("cp-1", 1, MULTI)), O),
-        case("multi_valid", update("multi", 20, CREATED, Time::At(50), E::None), O),
+        case(
+            "create_multi",
+            Op::Create("multi", chain("cp-1", 1, MULTI)),
+            O,
+        ),
+        case(
+            "multi_valid",
+            update("multi", 20, CREATED, Time::At(50), E::None),
+            O,
+        ),
         case(
             "multi_low_trust",
             update("multi", 30, CREATED, Time::At(60), E::SignedBy(OTHER)),
@@ -664,14 +909,26 @@ pub fn catalogue() -> Vec<Case> {
             update("multi", 30, CREATED, Time::At(60), E::DropLastSig),
             F,
         ),
-        case("create_mixed", Op::Create("mixed", chain("cp-1", 1, MIXED)), O),
-        case("mixed_valid", update("mixed", 20, CREATED, Time::At(50), E::None), O),
+        case(
+            "create_mixed",
+            Op::Create("mixed", chain("cp-1", 1, MIXED)),
+            O,
+        ),
+        case(
+            "mixed_valid",
+            update("mixed", 20, CREATED, Time::At(50), E::None),
+            O,
+        ),
         case(
             "mixed_short_sig",
             update("mixed", 30, CREATED, Time::At(60), E::ShortSig(0)),
             F,
         ),
-        case("create_rev_mock", Op::Create("rev_mock", chain("mock", 0, SINGLE)), O),
+        case(
+            "create_rev_mock",
+            Op::Create("rev_mock", chain("mock", 0, SINGLE)),
+            O,
+        ),
         case(
             "upgrade_to_solomachine",
             Op::Upgrade("rev_mock", Up::ToSolomachine),
@@ -724,18 +981,123 @@ pub fn catalogue() -> Vec<Case> {
             O,
         ),
         case("upgrade_no_path", Op::Upgrade("nopath", Up::Plain), F),
-        case("create_trust_quarter", Op::BadCreate(BadCreate::TrustQuarter), F),
+        case(
+            "create_trust_quarter",
+            Op::BadCreate(BadCreate::TrustQuarter),
+            F,
+        ),
         case("create_trust_two", Op::BadCreate(BadCreate::TrustTwo), F),
-        case("create_latest_zero", Op::BadCreate(BadCreate::LatestZero), F),
+        case(
+            "create_latest_zero",
+            Op::BadCreate(BadCreate::LatestZero),
+            F,
+        ),
         case(
             "create_tm_sm_consensus",
             Op::BadCreate(BadCreate::TmWithSmConsensus),
             F,
         ),
-        case("create_localhost_zero", Op::BadCreate(BadCreate::LocalhostZero), F),
-        case("create_localhost_five", Op::BadCreate(BadCreate::LocalhostFive), F),
+        case(
+            "create_localhost_zero",
+            Op::BadCreate(BadCreate::LocalhostZero),
+            F,
+        ),
+        case(
+            "create_localhost_five",
+            Op::BadCreate(BadCreate::LocalhostFive),
+            F,
+        ),
         case("params_allow_all", Op::Params(&["*"]), F),
-        case("params_allow_all_and_more", Op::Params(&["*", "07-tendermint"]), F),
+        case(
+            "params_allow_all_and_more",
+            Op::Params(&["*", "07-tendermint"]),
+            F,
+        ),
+        // Solo machine creates, headers and misbehaviour.
+        case("sm_create", Op::SmCreate("sm", SmCreate::Single), O),
+        case("sm_create_multi", Op::SmCreate("smm", SmCreate::Multi), O),
+        case(
+            "sm_create_empty_diversifier",
+            Op::SmCreate("", SmCreate::EmptyDiversifier),
+            O,
+        ),
+        case(
+            "sm_create_timestamp_zero",
+            Op::SmCreate("", SmCreate::TimestampZero),
+            F,
+        ),
+        case(
+            "sm_create_space_diversifier",
+            Op::SmCreate("", SmCreate::SpaceDiversifier),
+            F,
+        ),
+        case("sm_create_no_key", Op::SmCreate("", SmCreate::NoKey), F),
+        case(
+            "sm_create_empty_key",
+            Op::SmCreate("", SmCreate::EmptyKey),
+            F,
+        ),
+        case(
+            "sm_create_sequence_zero",
+            Op::SmCreate("", SmCreate::SequenceZero),
+            F,
+        ),
+        case(
+            "sm_header_empty_signature",
+            Op::SmUpdate("sm", SmHeader::EmptySignature),
+            F,
+        ),
+        case(
+            "sm_header_multi_sig",
+            Op::SmUpdate("sm", SmHeader::MultiSig),
+            F,
+        ),
+        case(
+            "sm_header_single_sig",
+            Op::SmUpdate("smm", SmHeader::SingleSig),
+            F,
+        ),
+        case(
+            "sm_mb_sequence_zero",
+            Op::SmMisbehaviour("sm", SmMb::SequenceZero),
+            F,
+        ),
+        case(
+            "sm_mb_same_data",
+            Op::SmMisbehaviour("sm", SmMb::SameData),
+            F,
+        ),
+        case(
+            "sm_mb_other_data",
+            Op::SmMisbehaviour("sm", SmMb::OtherData),
+            F,
+        ),
+        case(
+            "sm_mb_equal_signatures",
+            Op::SmMisbehaviour("sm", SmMb::EqualSignatures),
+            F,
+        ),
+        case(
+            "sm_mb_empty_signature",
+            Op::SmMisbehaviour("sm", SmMb::EmptySignature),
+            F,
+        ),
+        case(
+            "sm_mb_empty_data",
+            Op::SmMisbehaviour("sm", SmMb::EmptyData),
+            F,
+        ),
+        case(
+            "sm_mb_empty_path",
+            Op::SmMisbehaviour("sm", SmMb::EmptyPath),
+            F,
+        ),
+        case(
+            "sm_mb_timestamp_zero",
+            Op::SmMisbehaviour("sm", SmMb::TimestampZero),
+            F,
+        ),
+        case("sm_header_valid", Op::SmUpdate("sm", SmHeader::Valid), O),
         // The trusted consensus state expires 60 s after the create; the
         // latest stays fresh.
         case(
@@ -750,7 +1112,11 @@ pub fn catalogue() -> Vec<Case> {
             ),
             O,
         ),
-        case("short_fresh", update("short", 20, CREATED, Time::Fresh, E::None), O),
+        case(
+            "short_fresh",
+            update("short", 20, CREATED, Time::Fresh, E::None),
+            O,
+        ),
     ];
     for c in [
         case(
@@ -763,7 +1129,11 @@ pub fn catalogue() -> Vec<Case> {
             Op::Misbehaviour("short", Mb::Conflict, true),
             Expect::FailWith("greater than or equal to the trusting period"),
         ),
-        case("short_prune", update("short", 30, 20, Time::Fresh, E::None), O),
+        case(
+            "short_prune",
+            update("short", 30, 20, Time::Fresh, E::None),
+            O,
+        ),
     ] {
         out.push(Case { wait: 61, ..c });
     }
@@ -790,6 +1160,8 @@ pub struct Client {
 pub struct Clients {
     /// By name.
     pub by_name: BTreeMap<&'static str, Client>,
+    /// Ids of named solo machine clients and connections.
+    pub ids: BTreeMap<&'static str, String>,
 }
 
 /// What a case needs from the step: block time and signer.
@@ -810,11 +1182,144 @@ fn sm_key() -> Any {
     })
 }
 
-fn sm_consensus(timestamp: u64) -> celestia_proto::ibc::lightclients::solomachine::v3::ConsensusState {
-    celestia_proto::ibc::lightclients::solomachine::v3::ConsensusState {
+fn sm_consensus(timestamp: u64) -> solo::ConsensusState {
+    solo::ConsensusState {
         public_key: Some(sm_key()),
         diversifier: "fuzz".into(),
         timestamp,
+    }
+}
+
+fn secp_any(k: Key) -> Any {
+    Any::pack(&celestia_proto::cosmos::crypto::secp256k1::PubKey {
+        key: k.secp_public().to_vec(),
+    })
+}
+
+fn multisig_any(keys: Vec<Any>) -> Any {
+    Any::pack(
+        &celestia_proto::cosmos::crypto::multisig::LegacyAminoPubKey {
+            threshold: 1,
+            public_keys: keys,
+        },
+    )
+}
+
+/// The solo machine client state of a `MsgCreateClient` (its consensus
+/// state is the message's consensus state too).
+#[must_use]
+pub fn sm_create(kind: SmCreate) -> solo::ClientState {
+    let mut cons = sm_consensus(5);
+    match kind {
+        SmCreate::Single | SmCreate::SequenceZero => {}
+        SmCreate::Multi => {
+            cons.public_key = Some(multisig_any(vec![sm_key(), secp_any(Key::Secp(10))]))
+        }
+        SmCreate::TimestampZero => cons.timestamp = 0,
+        SmCreate::EmptyDiversifier => cons.diversifier = String::new(),
+        SmCreate::SpaceDiversifier => cons.diversifier = "  ".into(),
+        SmCreate::NoKey => cons.public_key = None,
+        SmCreate::EmptyKey => {
+            cons.public_key = Some(Any::pack(
+                &celestia_proto::cosmos::crypto::secp256k1::PubKey { key: Vec::new() },
+            ));
+        }
+    }
+    solo::ClientState {
+        sequence: u64::from(kind != SmCreate::SequenceZero),
+        is_frozen: false,
+        consensus_state: Some(cons),
+    }
+}
+
+fn single_sig(signature: Vec<u8>) -> Vec<u8> {
+    use celestia_proto::cosmos::tx::signing::v1beta1::signature_descriptor::{Data, data};
+    Data {
+        sum: Some(data::Sum::Single(data::Single { mode: 1, signature })),
+    }
+    .encode_to_vec()
+}
+
+fn multi_sig() -> Vec<u8> {
+    use celestia_proto::cosmos::tx::signing::v1beta1::signature_descriptor::{Data, data};
+    Data {
+        sum: Some(data::Sum::Multi(data::Multi {
+            bitarray: Some(
+                celestia_proto::cosmos::crypto::multisig::v1beta1::CompactBitArray {
+                    extra_bits_stored: 2,
+                    elems: vec![0x80],
+                },
+            ),
+            signatures: vec![Data {
+                sum: Some(data::Sum::Single(data::Single {
+                    mode: 1,
+                    signature: vec![1; 64],
+                })),
+            }],
+        })),
+    }
+    .encode_to_vec()
+}
+
+/// The solo machine header of `kind` (sequence 1, timestamp 6, the key
+/// and diversifier unchanged).
+#[must_use]
+pub fn sm_header(kind: SmHeader) -> solo::Header {
+    let data = solo::HeaderData {
+        new_pub_key: Some(sm_key()),
+        new_diversifier: "fuzz".into(),
+    }
+    .encode_to_vec();
+    let sign_bytes = solo::SignBytes {
+        sequence: 1,
+        timestamp: 6,
+        diversifier: "fuzz".into(),
+        path: b"solomachine:header".to_vec(),
+        data,
+    }
+    .encode_to_vec();
+    let signature = match kind {
+        SmHeader::Valid => single_sig(Key::Secp(9).sign(&sign_bytes)),
+        SmHeader::EmptySignature => Vec::new(),
+        SmHeader::MultiSig => multi_sig(),
+        SmHeader::SingleSig => single_sig(vec![1; 64]),
+    };
+    solo::Header {
+        timestamp: 6,
+        signature,
+        new_public_key: Some(sm_key()),
+        new_diversifier: "fuzz".into(),
+    }
+}
+
+/// Solo machine misbehaviour of `kind`.
+#[must_use]
+pub fn sm_misbehaviour(kind: SmMb) -> solo::Misbehaviour {
+    let path = celestia_proto::ibc::core::commitment::v1::MerklePath {
+        key_path: vec!["ibc".into(), "clients/x/clientState".into()],
+    }
+    .encode_to_vec();
+    let sd = |sig: u8, data: u8| solo::SignatureAndData {
+        signature: single_sig(vec![sig; 64]),
+        path: path.clone(),
+        data: vec![data],
+        timestamp: 6,
+    };
+    let mut one = sd(1, 1);
+    let mut two = sd(2, 2);
+    match kind {
+        SmMb::SequenceZero | SmMb::OtherData => {}
+        SmMb::SameData => two.data = one.data.clone(),
+        SmMb::EqualSignatures => two.signature = one.signature.clone(),
+        SmMb::EmptySignature => one.signature = Vec::new(),
+        SmMb::EmptyData => one.data = Vec::new(),
+        SmMb::EmptyPath => one.path = Vec::new(),
+        SmMb::TimestampZero => one.timestamp = 0,
+    }
+    solo::Misbehaviour {
+        sequence: u64::from(kind != SmMb::SequenceZero),
+        signature_one: Some(one),
+        signature_two: Some(two),
     }
 }
 
@@ -880,7 +1385,11 @@ pub fn update_header(chain: &Chain, h: i64, trusted: i64, secs: i64, edit: Edit)
             (Edit::LongSig, Some(s)) => s.signature.push(0),
             (Edit::Address19, Some(s)) => s.validator_address.truncate(19),
             (Edit::BadSig(i), _) => {
-                if let Some(b) = c.signatures.get_mut(i).and_then(|s| s.signature.first_mut()) {
+                if let Some(b) = c
+                    .signatures
+                    .get_mut(i)
+                    .and_then(|s| s.signature.first_mut())
+                {
                     *b ^= 1;
                 }
             }
@@ -1017,13 +1526,67 @@ pub fn misbehaviour(chain: &Chain, client_id: &str, base: i64, kind: Mb) -> tmlc
     }
 }
 
+fn ver(v: Ver) -> conn::Version {
+    conn::Version {
+        identifier: v.0.into(),
+        features: v.1.iter().map(|f| (*f).to_owned()).collect(),
+    }
+}
+
+fn cp_conn(connection_id: &str) -> conn::Counterparty {
+    conn::Counterparty {
+        client_id: "07-tendermint-0".into(),
+        connection_id: connection_id.into(),
+        prefix: Some(MerklePrefix {
+            key_prefix: b"ibc".to_vec(),
+        }),
+    }
+}
+
+const fn proof_height() -> Option<cl::Height> {
+    Some(cl::Height {
+        revision_number: 1,
+        revision_height: 5,
+    })
+}
+
+fn transfer_channel(state: ch::State, ordered: bool, cp_chan: &str, hop: String) -> ch::Channel {
+    ch::Channel {
+        state: state as i32,
+        ordering: if ordered {
+            ch::Order::Ordered
+        } else {
+            ch::Order::Unordered
+        } as i32,
+        counterparty: Some(ch::Counterparty {
+            port_id: "transfer".into(),
+            channel_id: cp_chan.into(),
+        }),
+        connection_hops: vec![hop],
+        version: if state == ch::State::Init {
+            "ics20-1".into()
+        } else {
+            String::new()
+        },
+        upgrade_sequence: 0,
+    }
+}
+
 impl Clients {
+    fn id(&self, name: &str) -> Result<String, String> {
+        self.ids
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("{name} not created"))
+    }
     fn get(&self, name: &str) -> Result<(&Client, String), String> {
         let c = self
             .by_name
             .get(name)
             .ok_or_else(|| format!("client {name} not created"))?;
-        let id = c.id.clone().ok_or_else(|| format!("client {name} has no id"))?;
+        let id =
+            c.id.clone()
+                .ok_or_else(|| format!("client {name} has no id"))?;
         Ok((c, id))
     }
 
@@ -1078,7 +1641,7 @@ impl Clients {
             }
             Op::SoloHeader(client) => {
                 let (_, id) = self.get(client)?;
-                let h = celestia_proto::ibc::lightclients::solomachine::v3::Header {
+                let h = solo::Header {
                     timestamp: 5,
                     signature: vec![1; 64],
                     new_public_key: Some(sm_key()),
@@ -1134,7 +1697,11 @@ impl Clients {
                         consensus = Any::pack(&sm_consensus(5));
                     }
                     BadCreate::LocalhostZero | BadCreate::LocalhostFive => {
-                        let h = if kind == BadCreate::LocalhostZero { 0 } else { 5 };
+                        let h = if kind == BadCreate::LocalhostZero {
+                            0
+                        } else {
+                            5
+                        };
                         state = Some(Any::pack(
                             &celestia_proto::ibc::lightclients::localhost::v2::ClientState {
                                 latest_height: Some(cl::Height {
@@ -1169,7 +1736,7 @@ impl Clients {
                     ),
                     Up::TypesDiffer => (tm_any(&next.client_state(5)), Any::pack(&sm_consensus(5))),
                     Up::ToSolomachine => (
-                        Any::pack(&celestia_proto::ibc::lightclients::solomachine::v3::ClientState {
+                        Any::pack(&solo::ClientState {
                             sequence: 100,
                             is_frozen: false,
                             consensus_state: Some(sm_consensus(5)),
@@ -1192,16 +1759,116 @@ impl Clients {
                     allowed_clients: clients.iter().map(|c| (*c).to_owned()).collect(),
                 }),
             }),
+            Op::SmCreate(_, kind) => {
+                let cs = sm_create(kind);
+                Any::pack(&cl::MsgCreateClient {
+                    client_state: Some(Any::pack(&cs)),
+                    consensus_state: cs.consensus_state.as_ref().map(Any::pack),
+                    signer,
+                })
+            }
+            Op::SmUpdate(name, kind) => Any::pack(&cl::MsgUpdateClient {
+                client_id: self.id(name)?,
+                client_message: Some(Any::pack(&sm_header(kind))),
+                signer,
+            }),
+            Op::SmMisbehaviour(name, kind) => Any::pack(&cl::MsgUpdateClient {
+                client_id: self.id(name)?,
+                client_message: Some(Any::pack(&sm_misbehaviour(kind))),
+                signer,
+            }),
+            Op::ConnInit {
+                client, version, ..
+            } => Any::pack(&conn::MsgConnectionOpenInit {
+                client_id: self.get(client)?.1,
+                counterparty: Some(cp_conn("")),
+                version: version.map(ver),
+                delay_period: 0,
+                signer,
+            }),
+            Op::ConnTry(client, versions) => Any::pack(&conn::MsgConnectionOpenTry {
+                client_id: self.get(client)?.1,
+                previous_connection_id: String::new(),
+                client_state: None,
+                counterparty: Some(cp_conn("connection-0")),
+                delay_period: 0,
+                counterparty_versions: versions.iter().copied().map(ver).collect(),
+                proof_height: proof_height(),
+                proof_init: vec![1],
+                proof_client: Vec::new(),
+                proof_consensus: Vec::new(),
+                consensus_height: None,
+                signer,
+                host_consensus_state_proof: Vec::new(),
+            }),
+            Op::ConnAck { conn, id, version } => Any::pack(&conn::MsgConnectionOpenAck {
+                connection_id: {
+                    let own = self.id(conn)?;
+                    id.map_or(own, str::to_owned)
+                },
+                counterparty_connection_id: "connection-0".into(),
+                version: Some(ver(version)),
+                client_state: None,
+                proof_height: proof_height(),
+                proof_try: vec![1],
+                proof_client: vec![1],
+                proof_consensus: vec![1],
+                consensus_height: proof_height(),
+                signer,
+                host_consensus_state_proof: Vec::new(),
+            }),
+            Op::ChanInit { conn, ordered } => Any::pack(&ch::MsgChannelOpenInit {
+                port_id: "transfer".into(),
+                channel: Some(transfer_channel(
+                    ch::State::Init,
+                    ordered,
+                    "",
+                    self.id(conn)?,
+                )),
+                signer,
+            }),
+            Op::ChanTry(conn) => Any::pack(&ch::MsgChannelOpenTry {
+                port_id: "transfer".into(),
+                previous_channel_id: String::new(),
+                channel: Some(transfer_channel(
+                    ch::State::Tryopen,
+                    false,
+                    "channel-0",
+                    self.id(conn)?,
+                )),
+                counterparty_version: "ics20-1".into(),
+                proof_init: vec![1],
+                proof_height: proof_height(),
+                signer,
+            }),
+            Op::ChanAck(conn, id) => Any::pack(&ch::MsgChannelOpenAck {
+                port_id: "transfer".into(),
+                channel_id: {
+                    self.id(conn)?;
+                    id.into()
+                },
+                counterparty_channel_id: "channel-0".into(),
+                counterparty_version: "ics20-1".into(),
+                proof_try: vec![1],
+                proof_height: proof_height(),
+                signer,
+            }),
         };
         Ok(Some(vec![msg]))
     }
 
-    /// Records the id of a created client.
-    pub fn created(&mut self, case: &Case, client_id: &str) {
-        if let Op::Create(name, _) = case.op
-            && let Some(c) = self.by_name.get_mut(name)
-        {
-            c.id = Some(client_id.to_owned());
+    /// Records the id a case created (client or connection).
+    pub fn created(&mut self, case: &Case, id: &str) {
+        match case.op {
+            Op::Create(name, _) => {
+                if let Some(c) = self.by_name.get_mut(name) {
+                    c.id = Some(id.to_owned());
+                }
+            }
+            Op::SmCreate(name, _) | Op::ConnInit { name, .. } if !name.is_empty() => {
+                self.ids.insert(name, id.to_owned());
+            }
+            _ => {}
         }
     }
 }
@@ -1225,7 +1892,12 @@ mod tests {
 
     /// `light.Verify` of an update header against the consensus state at
     /// `trusted` (time `trusted_secs`).
-    fn verify(chain: &Chain, h: &tmlc::Header, trusted: i64, trusted_secs: i64) -> Result<(), String> {
+    fn verify(
+        chain: &Chain,
+        h: &tmlc::Header,
+        trusted: i64,
+        trusted_secs: i64,
+    ) -> Result<(), String> {
         tmc::validate_header_basic(h).map_err(|e| e.log)?;
         let tvals = light::ValidatorSet::from_proto(h.trusted_validators.as_ref())?;
         if tvals.hash() != valset_hash(chain.vals) {
@@ -1318,7 +1990,12 @@ mod tests {
     #[test]
     fn misbehaviour_kinds_pass_or_fail_basic_validation_as_intended() {
         let base = NOW - 1000;
-        for kind in [Mb::Conflict, Mb::BftTime, Mb::Identical, Mb::EmptyPartSetHash] {
+        for kind in [
+            Mb::Conflict,
+            Mb::BftTime,
+            Mb::Identical,
+            Mb::EmptyPartSetHash,
+        ] {
             let m = misbehaviour(&CP, "07-tendermint-5", base, kind);
             tmc::validate_misbehaviour_basic(&m).unwrap_or_else(|e| panic!("{kind:?}: {}", e.log));
         }
@@ -1343,15 +2020,80 @@ mod tests {
         let m = misbehaviour(&CP, "07-tendermint-5", base, Mb::Header1Lower);
         let e = tmc::validate_misbehaviour_basic(&m).expect_err("lower");
         assert!(
-            e.log.starts_with("Header1 height is less than Header2 height (1-20 < 1-30)"),
+            e.log
+                .starts_with("Header1 height is less than Header2 height (1-20 < 1-30)"),
             "{}",
             e.log
         );
         for chain_id in ["mock", "mock-0", "a--1", "a\nb-1"] {
             let c = chain(chain_id, 0, SINGLE);
             let m = misbehaviour(&c, "07-tendermint-5", base, Mb::Conflict);
-            tmc::validate_misbehaviour_basic(&m).unwrap_or_else(|e| panic!("{chain_id:?}: {}", e.log));
+            tmc::validate_misbehaviour_basic(&m)
+                .unwrap_or_else(|e| panic!("{chain_id:?}: {}", e.log));
         }
+    }
+
+    #[test]
+    fn solo_machine_cases_fail_or_pass_where_intended() {
+        use x_ibc::lightclients::solomachine as smc;
+        let verify = |cs: &solo::ClientState, k| {
+            let h = smc::Header {
+                header: sm_header(k),
+                new_pk_raw: None,
+            };
+            smc::verify_client_message(cs, &smc::ClientMessage::Header(Box::new(h)))
+                .map_err(|e| e.log)
+        };
+        let single = sm_create(SmCreate::Single);
+        let multi = sm_create(SmCreate::Multi);
+        verify(&single, SmHeader::Valid).unwrap_or_else(|e| panic!("valid header: {e}"));
+        assert!(smc::validate_header(&sm_header(SmHeader::EmptySignature)).is_err());
+        for (cs, k, want) in [
+            (&single, SmHeader::MultiSig, "SingleSignatureData"),
+            (&multi, SmHeader::SingleSig, "MultiSignatureData"),
+        ] {
+            smc::validate_header(&sm_header(k)).unwrap_or_else(|e| panic!("{k:?}: {}", e.log));
+            let e = verify(cs, k).expect_err("wrong signature data type");
+            assert!(e.contains(want), "{k:?}: {e}");
+        }
+        for k in [
+            SmMb::SequenceZero,
+            SmMb::SameData,
+            SmMb::EqualSignatures,
+            SmMb::EmptySignature,
+            SmMb::EmptyData,
+            SmMb::EmptyPath,
+            SmMb::TimestampZero,
+        ] {
+            assert!(
+                smc::validate_misbehaviour(&sm_misbehaviour(k)).is_err(),
+                "{k:?}"
+            );
+        }
+        let m = sm_misbehaviour(SmMb::OtherData);
+        smc::validate_misbehaviour(&m).unwrap_or_else(|e| panic!("other data: {}", e.log));
+        let msg = smc::ClientMessage::Misbehaviour(Box::new(m));
+        assert!(smc::verify_client_message(&single, &msg).is_err());
+        for k in [
+            SmCreate::Single,
+            SmCreate::Multi,
+            SmCreate::EmptyDiversifier,
+        ] {
+            let cs = sm_create(k);
+            assert_ne!(cs.sequence, 0);
+            let cons = cs.consensus_state.unwrap_or_default();
+            smc::validate_consensus_state(&cons).unwrap_or_else(|e| panic!("{k:?}: {}", e.log));
+        }
+        for k in [
+            SmCreate::TimestampZero,
+            SmCreate::SpaceDiversifier,
+            SmCreate::NoKey,
+            SmCreate::EmptyKey,
+        ] {
+            let cons = sm_create(k).consensus_state.unwrap_or_default();
+            assert!(smc::validate_consensus_state(&cons).is_err(), "{k:?}");
+        }
+        assert_eq!(sm_create(SmCreate::SequenceZero).sequence, 0);
     }
 
     #[test]
@@ -1369,7 +2111,12 @@ mod tests {
             let built = clients.build(c, &Env { now, ..env });
             assert!(built.is_ok(), "{}: {built:?}", c.name);
             assert!(built.unwrap_or_default().is_some(), "{} is sent", c.name);
-            clients.created(c, &format!("07-tendermint-{i}"));
+            let id = match c.op {
+                Op::ConnInit { .. } => format!("connection-{i}"),
+                Op::SmCreate(..) => format!("06-solomachine-{i}"),
+                _ => format!("07-tendermint-{i}"),
+            };
+            clients.created(c, &id);
         }
     }
 }

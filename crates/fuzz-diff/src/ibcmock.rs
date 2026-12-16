@@ -811,7 +811,12 @@ impl ProofCampaign {
         &mut self,
         txs: &[Vec<u8>],
         results: &'r [celestia_proto::celestia_core_proto::abci::ExecTxResult],
-    ) -> Option<Option<(usize, &'r celestia_proto::celestia_core_proto::abci::ExecTxResult)>> {
+    ) -> Option<
+        Option<(
+            usize,
+            &'r celestia_proto::celestia_core_proto::abci::ExecTxResult,
+        )>,
+    > {
         let Some((case, _, Some(tx))) = self.pending.take() else {
             return None;
         };
@@ -2249,14 +2254,13 @@ impl Driver {
         match self.client.finalize(txs, results) {
             Some(Some((i, r))) => {
                 self.bump("client_case_finalized");
-                let created = r
-                    .events
-                    .iter()
-                    .filter(|e| e.r#type == "create_client")
-                    .find_map(|e| attr(e, "client_id"));
+                let created = r.events.iter().find_map(|e| match e.r#type.as_str() {
+                    "create_client" => attr(e, "client_id"),
+                    "connection_open_init" => attr(e, "connection_id"),
+                    _ => None,
+                });
                 if r.code == 0
-                    && let (Some(id), Some(case)) =
-                        (created, crate::ibcclient::catalogue().get(i))
+                    && let (Some(id), Some(case)) = (created, crate::ibcclient::catalogue().get(i))
                 {
                     self.clients.created(case, &id);
                 }
@@ -5674,12 +5678,20 @@ mod tests {
                 crate::ibcproof::Expect::Fail | crate::ibcproof::Expect::FailWith(_)
             );
             let mut events = Vec::new();
-            if let Op::Create(..) = case.op {
+            let created = match case.op {
+                Op::Create(..) => Some(("create_client", "client_id", "07-tendermint")),
+                Op::SmCreate(..) => Some(("create_client", "client_id", "06-solomachine")),
+                Op::ConnInit { .. } => {
+                    Some(("connection_open_init", "connection_id", "connection"))
+                }
+                _ => None,
+            };
+            if let Some((ty, key, prefix)) = created.filter(|_| !fail) {
                 events.push(Event {
-                    r#type: "create_client".into(),
+                    r#type: ty.into(),
                     attributes: vec![EventAttribute {
-                        key: "client_id".into(),
-                        value: format!("07-tendermint-{i}"),
+                        key: key.into(),
+                        value: format!("{prefix}-{i}"),
                         index: true,
                     }],
                 });
@@ -5738,7 +5750,11 @@ mod tests {
         assert!(next[0].type_url.ends_with("MsgCreateClient"), "{next:?}");
         let err = d.require_client_campaign().expect_err("incomplete");
         assert!(err.to_string().contains("create_hdr: expected Ok"), "{err}");
-        assert!(err.to_string().contains("hdr_update: expected Ok, finalized skipped"), "{err}");
+        assert!(
+            err.to_string()
+                .contains("hdr_update: expected Ok, finalized skipped"),
+            "{err}"
+        );
     }
 
     #[test]
