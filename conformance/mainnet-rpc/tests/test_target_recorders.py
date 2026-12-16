@@ -579,6 +579,86 @@ class NodeMetadata(CommittedPackage):
             self.verify.verify_target(self.out)
 
 
+class GrpcReflection(CommittedPackage):
+    """grpc-reflection/verify.py --target: streaming reflection on the target oracle."""
+
+    committed = HERE / "v11.0.0/grpc-reflection"
+
+    def setUp(self):
+        super().setUp()
+        self.verify = load(ROOT / "conformance/grpc-reflection/verify.py", "grpc_reflection_target_test")
+
+    def transcript(self, name):
+        return json.loads(gzip.decompress((self.out / f"{name}.json.gz").read_bytes()))
+
+    def store(self, name, value):
+        path = self.out / f"{name}.json.gz"
+        path.write_bytes(gzip.compress(json.dumps(value).encode(), mtime=0))
+        receipt = json.loads((self.out / "receipt.json").read_text())
+        receipt["artifacts"][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        (self.out / "receipt.json").write_text(json.dumps(receipt))
+
+    def test_committed_target_capture_verifies(self):
+        self.verify.verify_target(self.committed)
+
+    def test_retained_capture_is_not_a_target_package(self):
+        with self.assertRaises((OSError, ValueError)):
+            self.verify.verify_target(ROOT / "conformance/grpc-reflection/v10.5.0")
+
+    def test_empty_transcripts_are_not_evidence(self):
+        app = self.transcript("app")
+        app.update(sessions=[], files={}, descriptor_sha256={})
+        self.store("app", app)
+        with self.assertRaises(ValueError):
+            self.verify.verify_target(self.out)
+
+    def test_descriptors_hash_to_their_digest(self):
+        app = self.transcript("app")
+        name = sorted(app["files"])[0]
+        app["descriptor_sha256"][name] = "0" * 64
+        self.store("app", app)
+        with self.assertRaisesRegex(ValueError, "descriptor"):
+            self.verify.verify_target(self.out)
+
+    def test_every_candidate_file_is_fetched(self):
+        app = self.transcript("app")
+        name = sorted(app["files"])[0]
+        del app["files"][name], app["descriptor_sha256"][name]
+        self.store("app", app)
+        with self.assertRaisesRegex(ValueError, "candidate"):
+            self.verify.verify_target(self.out)
+
+    def test_unavailable_listener_is_refused(self):
+        core = self.transcript("core")
+        core["sessions"][3].update(code=14, message="connection refused")
+        self.store("core", core)
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            self.verify.verify_target(self.out)
+
+    def test_every_service_is_resolved(self):
+        app = self.transcript("app")
+        app["services"].append("celestia.missing.v1.Query")
+        self.store("app", app)
+        with self.assertRaisesRegex(ValueError, "service"):
+            self.verify.verify_target(self.out)
+
+    def test_core_registers_both_reflection_versions(self):
+        core = self.transcript("core")
+        core["services"].remove("grpc.reflection.v1.ServerReflection")
+        self.store("core", core)
+        with self.assertRaisesRegex(ValueError, "reflection"):
+            self.verify.verify_target(self.out)
+
+    def test_limits_capture_hits_the_send_limit(self):
+        limits = self.transcript("app-limits")
+        for session in limits["sessions"]:
+            if session["code"] == 8:
+                session.update(code=0, message="")
+        self.store("app-limits", limits)
+        with self.assertRaisesRegex(ValueError, "limit"):
+            self.verify.verify_target(self.out)
+
+
 MUX_RETAINED = HERE / "persistence/closure-evidence/historical"
 
 
@@ -722,6 +802,7 @@ RECORDERS = [
     "conformance/mainnet-rpc/proxy-tls-framing/record.sh",
     "conformance/mainnet-rpc/rest-post-boundaries/record.sh",
     "conformance/node-metadata/record.sh",
+    "conformance/grpc-reflection/record.sh",
     "conformance/devnet/historical-multiplexer.sh",
     "conformance/devnet/workloads/signal-upgrade.sh",
 ]
@@ -752,7 +833,7 @@ class Recorders(unittest.TestCase):
                 self.assertNotIn(literal, text, f"{name} repeats {literal}")
 
     def test_recorders_bind_and_check_their_package(self):
-        for name in RECORDERS[1:7]:
+        for name in RECORDERS[1:8]:
             text = (ROOT / name).read_text()
             self.assertIn("target_finish", text, name)
             self.assertRegex(text, r'verify(_target)?\.py"( --target)? "\$OUT"', name)

@@ -179,6 +179,7 @@ updates:
       - /conformance/mainnet-rpc/persistence/closure-evidence/batch-null/sources/conformance/rpccorpus/recorder
       - /conformance/mainnet-rpc/persistence/ordered-evidence/dump-sources
       - /conformance/mainnet-rpc/provider-soak/v10.5.0/2026-11-02-f51ce12/capture-sources/conformance/provider-client
+      - /conformance/mainnet-rpc/v11.0.0/grpc-reflection/sources/conformance/grpc-reflection
       - /conformance/mainnet-rpc/v11.0.0/simulation/sources/conformance/rpccorpus/recorder
       - /conformance/mainnet-rpc/v11.0.0/websocket-lifecycle/sources/conformance/websocket-lifecycle
     schedule:

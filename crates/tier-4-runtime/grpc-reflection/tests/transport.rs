@@ -17,14 +17,29 @@ use serde_json::Value;
 use tonic::Status;
 
 fn recording(profile: Profile) -> Value {
-    let bytes: &[u8] = match profile {
+    decode(match profile {
         Profile::App => {
             include_bytes!("../../../../conformance/grpc-reflection/v10.5.0/app.json.gz")
         }
         Profile::Core => {
             include_bytes!("../../../../conformance/grpc-reflection/v10.5.0/core.json.gz")
         }
-    };
+    })
+}
+
+/// The capture of the target oracle (`policy.json` `oracle`).
+fn target_recording(profile: Profile) -> Value {
+    decode(match profile {
+        Profile::App => include_bytes!(
+            "../../../../conformance/mainnet-rpc/v11.0.0/grpc-reflection/app.json.gz"
+        ),
+        Profile::Core => include_bytes!(
+            "../../../../conformance/mainnet-rpc/v11.0.0/grpc-reflection/core.json.gz"
+        ),
+    })
+}
+
+fn decode(bytes: &[u8]) -> Value {
     let mut raw = Vec::new();
     flate2::read::GzDecoder::new(bytes)
         .read_to_end(&mut raw)
@@ -94,8 +109,7 @@ fn canonical(mut response: proto::Response) -> proto::Response {
     response
 }
 
-async fn replay(profile: Profile) {
-    let recording = recording(profile);
+async fn replay(profile: Profile, recording: Value) {
     replay_recording(
         profile,
         recording,
@@ -210,12 +224,22 @@ struct Original {
 
 #[tokio::test]
 async fn sdk_v1alpha_matches_go_socket_streams() {
-    replay(Profile::App).await;
+    replay(Profile::App, recording(Profile::App)).await;
 }
 
 #[tokio::test]
 async fn core_v1_and_v1alpha_match_go_socket_streams() {
-    replay(Profile::Core).await;
+    replay(Profile::Core, recording(Profile::Core)).await;
+}
+
+#[tokio::test]
+async fn sdk_v1alpha_matches_target_go_socket_streams() {
+    replay(Profile::App, target_recording(Profile::App)).await;
+}
+
+#[tokio::test]
+async fn core_v1_and_v1alpha_match_target_go_socket_streams() {
+    replay(Profile::Core, target_recording(Profile::Core)).await;
 }
 
 #[tokio::test]
@@ -271,8 +295,12 @@ async fn cancelled_streams_leave_the_connection_usable() {
 
 #[test]
 fn descriptor_dependencies_are_current_release_bytes() {
-    for profile in [Profile::App, Profile::Core] {
-        let recording = recording(profile);
+    for (profile, recording) in [
+        (Profile::App, recording(Profile::App)),
+        (Profile::Core, recording(Profile::Core)),
+        (Profile::App, target_recording(Profile::App)),
+        (Profile::Core, target_recording(Profile::Core)),
+    ] {
         assert!(recording["files"].as_object().unwrap().len() > 20);
         let mut sent = std::collections::BTreeSet::new();
         for (name, raw) in recording["files"].as_object().unwrap() {
@@ -319,17 +347,24 @@ fn evidence_and_embedded_registry_hashes_match_manifest() {
 
 #[tokio::test]
 async fn sdk_custom_limits_match_go_stream_errors() {
-    let mut raw = Vec::new();
-    flate2::read::GzDecoder::new(
-        include_bytes!("../../../../conformance/grpc-reflection/v10.5.0/app-limits.json.gz")
-            .as_slice(),
-    )
-    .read_to_end(&mut raw)
-    .unwrap();
-    let capture = serde_json::from_slice(&raw).unwrap();
+    sdk_custom_limits_match(include_bytes!(
+        "../../../../conformance/grpc-reflection/v10.5.0/app-limits.json.gz"
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn sdk_custom_limits_match_target_go_stream_errors() {
+    sdk_custom_limits_match(include_bytes!(
+        "../../../../conformance/mainnet-rpc/v11.0.0/grpc-reflection/app-limits.json.gz"
+    ))
+    .await;
+}
+
+async fn sdk_custom_limits_match(capture: &[u8]) {
     replay_recording(
         Profile::App,
-        capture,
+        decode(capture),
         grpc_transport::Limits {
             max_receive: 64,
             max_send: 128,
