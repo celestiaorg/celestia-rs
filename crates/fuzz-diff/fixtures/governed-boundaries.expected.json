@@ -394,5 +394,71 @@
     "codespace": "gov",
     "log_contains": "",
     "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
+  },
+  {
+    "code": 18,
+    "codespace": "sdk",
+    "log_contains": "height must be greater than 0",
+    "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/cosmos.feegrant.v1beta1.MsgGrantAllowance"
+  },
+  {
+    "code": 4,
+    "codespace": "sdk",
+    "log_contains": "is not allowed to receive funds",
+    "type_url": "/cosmos.feegrant.v1beta1.MsgGrantAllowance"
+  },
+  {
+    "code": 4,
+    "codespace": "sdk",
+    "log_contains": "is not allowed to receive funds",
+    "type_url": "/cosmos.authz.v1beta1.MsgGrant"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/cosmos.authz.v1beta1.MsgGrant"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/cosmos.evidence.v1beta1.MsgSubmitEvidence"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/cosmos.staking.v1beta1.MsgEditValidator"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/celestia.fibre.v1.MsgDepositToEscrow"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/celestia.fibre.v1.MsgRequestWithdrawal"
+  },
+  {
+    "code": 9,
+    "codespace": "sdk",
+    "log_contains": "addresses cannot be empty",
+    "type_url": "/celestia.forwarding.v1.MsgForward"
   }
 ]

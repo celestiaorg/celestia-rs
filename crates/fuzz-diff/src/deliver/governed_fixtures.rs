@@ -591,7 +591,25 @@ fn blocks(upgrades_disabled: bool, first_proposal: u64) -> Vec<(&'static str, Ve
             6,
             "",
         ),
+        fail(
+            0,
+            legacy(
+                Any::pack(&upgrade::SoftwareUpgradeProposal {
+                    title: "governed".into(),
+                    description: "governed".into(),
+                    plan: Some(upgrade::Plan {
+                        name: "governed".into(),
+                        ..Default::default()
+                    }),
+                }),
+                DEPOSIT,
+            ),
+            "sdk",
+            18,
+            "height must be greater than 0",
+        ),
     ];
+    let panics = unchecked_txs(&acc, &val, legacy(text_again(), ""));
     vec![
         (
             "proposals, one purpose each, and validators for the staking outcomes",
@@ -615,6 +633,163 @@ fn blocks(upgrades_disabled: bool, first_proposal: u64) -> Vec<(&'static str, Ve
             slashed,
         ),
         ("legacy proposal content", legacy_txs),
+        (
+            "recovered panics, blocked grantees and basic checks that ProcessProposal \
+             does not run",
+            panics,
+        ),
+    ]
+}
+
+/// A v1beta1 text proposal content.
+fn text_again() -> Any {
+    Any::pack(&celestia_proto::cosmos::gov::v1beta1::TextProposal {
+        title: "governed".into(),
+        description: "governed".into(),
+    })
+}
+
+/// Transactions whose message fails a check that `CheckTx` runs but
+/// `ProcessProposal` does not (`ValidateBasic`, or a recovered panic in the
+/// handler), so only the unfiltered scripted proposal delivers them.
+fn unchecked_txs(
+    acc: &dyn Fn(usize) -> String,
+    val: &dyn Fn(usize) -> String,
+    no_deposit_proposal: Any,
+) -> Vec<Tx> {
+    use celestia_proto::celestia::{fibre::v1 as fibre, forwarding::v1 as forwarding};
+    use celestia_proto::cosmos::base::v1beta1::Coin;
+    use celestia_proto::cosmos::{
+        authz::v1beta1 as authz, evidence::v1beta1 as evidence, feegrant::v1beta1 as feegrant,
+        staking::v1beta1 as staking,
+    };
+    use prost::Message as _;
+    let panic = |signer: usize, msg: Any| fail(signer, msg, "undefined", 111_222, "panic");
+    let blocked = module_address;
+    // `min_self_delegation` present with no bytes: Go decodes a non-nil
+    // pointer to a nil `Int`.
+    let mut edit = staking::MsgEditValidator {
+        description: Some(staking::Description {
+            moniker: "governed".into(),
+            ..Default::default()
+        }),
+        validator_address: val(COMMISSION),
+        commission_rate: String::new(),
+        min_self_delegation: String::new(),
+    }
+    .encode_to_vec();
+    edit.extend([0x22, 0x00]);
+    vec![
+        panic(0, no_deposit_proposal),
+        panic(
+            OTHER,
+            Any::pack(&feegrant::MsgGrantAllowance {
+                granter: acc(OTHER),
+                grantee: acc(DELEGATOR),
+                allowance: None,
+            }),
+        ),
+        fail(
+            OTHER,
+            Any::pack(&feegrant::MsgGrantAllowance {
+                granter: acc(OTHER),
+                grantee: blocked("forwarding"),
+                allowance: Some(Any::pack(&feegrant::BasicAllowance::default())),
+            }),
+            "sdk",
+            4,
+            "is not allowed to receive funds",
+        ),
+        fail(
+            OTHER,
+            Any::pack(&authz::MsgGrant {
+                granter: acc(OTHER),
+                grantee: blocked("interchainaccounts"),
+                grant: Some(authz::Grant {
+                    authorization: Some(Any::pack(&authz::GenericAuthorization {
+                        msg: "/cosmos.bank.v1beta1.MsgSend".into(),
+                    })),
+                    expiration: None,
+                }),
+            }),
+            "sdk",
+            4,
+            "is not allowed to receive funds",
+        ),
+        panic(
+            OTHER,
+            Any::pack(&authz::MsgGrant {
+                granter: acc(OTHER),
+                grantee: acc(DELEGATOR),
+                grant: Some(authz::Grant {
+                    authorization: Some(Any::pack(&staking::StakeAuthorization {
+                        max_tokens: None,
+                        authorization_type: 99,
+                        policy: Some(staking::stake_authorization::Policy::AllowList(
+                            staking::stake_authorization::Validators {
+                                address: vec![val(COMMISSION)],
+                            },
+                        )),
+                    })),
+                    expiration: None,
+                }),
+            }),
+        ),
+        panic(
+            OTHER,
+            Any::pack(&evidence::MsgSubmitEvidence {
+                submitter: acc(OTHER),
+                evidence: Some(Any::pack(&evidence::Equivocation {
+                    height: 1,
+                    time: Some(protobuf_wkt::Timestamp {
+                        seconds: 1_700_000_000,
+                        nanos: 0,
+                    }),
+                    power: 1,
+                    consensus_address: encoding::bech32::encode("celestiavalcons", &[0x42; 20])
+                        .unwrap_or_default(),
+                })),
+            }),
+        ),
+        panic(
+            COMMISSION,
+            Any {
+                type_url: "/cosmos.staking.v1beta1.MsgEditValidator".into(),
+                value: edit,
+            },
+        ),
+        ok(
+            OTHER,
+            Any::pack(&fibre::MsgDepositToEscrow {
+                signer: acc(OTHER),
+                amount: Some(utia("1000")),
+            }),
+        ),
+        panic(
+            OTHER,
+            Any::pack(&fibre::MsgRequestWithdrawal {
+                signer: acc(OTHER),
+                amount: Some(Coin {
+                    denom: NO_SEND.into(),
+                    amount: "1".into(),
+                }),
+            }),
+        ),
+        fail(
+            OTHER,
+            Any::pack(&forwarding::MsgForward {
+                signer: acc(OTHER),
+                forward_addr: encoding::bech32::encode("celestia", &[]).unwrap_or_default(),
+                dest_domain: 1,
+                dest_recipient: format!("0x{}", "00".repeat(32)),
+                token_id: format!("0x{}", "00".repeat(32)),
+                max_igp_fee: Some(utia("0")),
+                ..Default::default()
+            }),
+            "sdk",
+            9,
+            "addresses cannot be empty",
+        ),
     ]
 }
 
