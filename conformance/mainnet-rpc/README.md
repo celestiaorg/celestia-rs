@@ -326,9 +326,17 @@ run in parallel with distinct `DEVNET_PORT_OFFSET` values.
    | comet-http (#191) | `comet-http-boundaries/record.sh` | `comet-http-boundaries/verify_target.py <dir>` |
    | proxy-tls-framing (#191) | `proxy-tls-framing/record.sh` | `proxy-tls-framing/verify_target.py <dir>` |
    | websocket-lifecycle (#190) | `conformance/websocket-lifecycle/record.sh` | `conformance/websocket-lifecycle/verify.py --target <dir>` |
+   | runtime-identity (#184) | `conformance/node-metadata/record.sh` (two loopback validators, for a peer) | `conformance/node-metadata/verify.py --target <dir>` |
+   | grpc-reflection (#183) | `conformance/grpc-reflection/record.sh` | `conformance/grpc-reflection/verify.py --target <dir>` |
 
-   Go-only captures of these five packages and of the simulation package are
-   in `v11.0.0/` (see its README). Two more pieces are target-aware but need
+   `conformance/mainnet-rpc/live-tx/record.sh` (#187) also binds its new
+   fixture, `conformance/fixtures/devnet/<label>-live-tx`, with a
+   `receipt.json` and checks it with `live-tx/verify.py --target <dir>`. It
+   needs only `MAINNET_OBSERVATION` and builds its own binaries.
+
+   Go-only captures of these seven packages and of the simulation package are
+   in `v11.0.0/` (see its README); the live-tx capture is
+   `conformance/fixtures/devnet/v110-live-tx`. Two more pieces are target-aware but need
    a frozen Rust candidate and a longer run:
    `conformance/devnet/historical-multiplexer.sh` (the previous app version to
    the target under the official target multiplexer; check it with

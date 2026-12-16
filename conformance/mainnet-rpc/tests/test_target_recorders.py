@@ -792,6 +792,83 @@ class HistoricalMultiplexer(unittest.TestCase):
             self.verify.verify(self.out)
 
 
+class LiveTx(CommittedPackage):
+    """live-tx/verify.py --target: the live transaction fixture on the target oracle."""
+
+    committed = ROOT / "conformance/fixtures/devnet/v110-live-tx"
+
+    def setUp(self):
+        super().setUp()
+        self.verify = load(HERE / "live-tx/verify.py", "live_tx_target_test")
+        self.metadata = self.read("capture/metadata.json")
+
+    def set_metadata(self):
+        self.rewrite("capture/metadata.json", self.metadata)
+
+    def rewrite(self, name, value):
+        # Keep the metadata hash too, so only the check under test fails.
+        super().rewrite(name, value)
+        if name in self.metadata["artifact_sha256"]:
+            self.metadata["artifact_sha256"][name] = hashlib.sha256((self.out / name).read_bytes()).hexdigest()
+            self.set_metadata()
+
+    def test_committed_target_capture_verifies(self):
+        self.verify.verify_target(self.committed)
+
+    def test_retained_capture_is_not_a_target_package(self):
+        with self.assertRaises((OSError, ValueError)):
+            self.verify.verify_target(ROOT / "conformance/fixtures/devnet/v105-live-tx")
+
+    def test_metadata_sources_are_the_receipt_copies(self):
+        name = "conformance/devnet/devnet.sh"
+        self.metadata["source_sha256"][name] = "0" * 64
+        self.set_metadata()
+        with self.assertRaisesRegex(ValueError, "sources are not the receipt"):
+            self.verify.verify_target(self.out)
+
+    def test_metadata_names_every_receipt_source(self):
+        del self.metadata["source_sha256"]["conformance/devnet/devnet.sh"]
+        self.set_metadata()
+        with self.assertRaisesRegex(ValueError, "sources are not the receipt"):
+            self.verify.verify_target(self.out)
+
+    def test_metadata_artifact_hashes_hold(self):
+        self.metadata["artifact_sha256"]["genesis.json"] = "0" * 64
+        self.set_metadata()
+        with self.assertRaisesRegex(ValueError, "artifact genesis.json"):
+            self.verify.verify_target(self.out)
+
+    def test_capture_builds_are_the_receipt_builds(self):
+        build = self.read("capture/core-build.json")
+        build["binary_sha256"] = "0" * 64
+        self.rewrite("capture/core-build.json", build)
+        with self.assertRaisesRegex(ValueError, "capture/core-build.json is not the receipt"):
+            self.verify.verify_target(self.out)
+
+    def test_devnet_names_the_target_release(self):
+        meta = self.read("meta.json")
+        meta["celestia_app"] = "v10.5.0"
+        self.rewrite("meta.json", meta)
+        with self.assertRaisesRegex(ValueError, "devnet release"):
+            self.verify.verify_target(self.out)
+
+    def test_generators_use_the_target_toolchain(self):
+        path = self.out / "capture/live-tx-build-info.txt"
+        text = path.read_text()
+        self.rewrite("capture/live-tx-build-info.txt", text.replace(oracle.target()["go_toolchain"], "go1.0.0", 1))
+        self.metadata["generator_binaries"]["live-tx"]["build_info_sha256"] = \
+            hashlib.sha256((self.out / "capture/live-tx-build-info.txt").read_bytes()).hexdigest()
+        self.set_metadata()
+        with self.assertRaisesRegex(ValueError, "live-tx was not built with"):
+            self.verify.verify_target(self.out)
+
+    def test_generator_receipts_hold(self):
+        self.metadata["generator_binaries"]["rpc-recorder"]["build_info_sha256"] = "0" * 64
+        self.set_metadata()
+        with self.assertRaisesRegex(ValueError, "rpc-recorder build receipt"):
+            self.verify.verify_target(self.out)
+
+
 # Recorders that write a new package for the target. Like the retargeted
 # capture scripts, they take the release from oracle.py only.
 RECORDERS = [
@@ -805,6 +882,7 @@ RECORDERS = [
     "conformance/grpc-reflection/record.sh",
     "conformance/devnet/historical-multiplexer.sh",
     "conformance/devnet/workloads/signal-upgrade.sh",
+    "conformance/mainnet-rpc/live-tx/record.sh",
 ]
 
 
@@ -837,6 +915,11 @@ class Recorders(unittest.TestCase):
             text = (ROOT / name).read_text()
             self.assertIn("target_finish", text, name)
             self.assertRegex(text, r'verify(_target)?\.py"( --target)? "\$OUT"', name)
+
+    def test_live_tx_recorder_binds_and_checks_its_fixture(self):
+        text = (HERE / "live-tx/record.sh").read_text()
+        self.assertIn("write-receipt --package live-tx", text)
+        self.assertIn('live-tx/verify.py" --target "$OUT"', text)
 
     def test_websocket_recorder_names_no_default_oracle(self):
         text = (WS / "main.go").read_text()
