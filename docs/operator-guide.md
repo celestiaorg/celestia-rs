@@ -754,6 +754,14 @@ fsynced every 2 s. On start the node replays the records after the last
 builds before rotation (a lone `data/cs.wal/wal`) is read as is: it
 becomes `wal.000` at the first rotation.
 
+A record of a type the running build does not know (one a newer build
+added) is skipped on replay, with a warning. Builds before this rule
+treat such a record as corruption: they cut the WAL of the current
+height at that record and replay none of the records after it. If you
+move a validator back to such a build, stop it at a height boundary,
+right after a block is committed and before it votes on the next
+height.
+
 **Disk latency, not disk throughput, limits catch-up.** Every block
 ends with about five synced RocksDB WAL writes: 2 to the state DB, 1.7
 to the application DB and 1 to the block store, measured with `strace`.

@@ -74,9 +74,10 @@ Retain every receipt file, including failures, and preserve process and
 monitoring gaps. These files are evidence inputs, not a qualification verdict.
 
 The observer creates private files. Bound its lifetime (`--seconds`, default
-73 hours), monitor disk use, and retain a digest manifest before archiving
-receipts. A successful short canary establishes only that canary's coverage;
-72-hour qualification still needs the full continuous operational record.
+13 hours: the 12-hour window of ADR 0013 plus one hour of margin), monitor
+disk use, and retain a digest manifest before archiving receipts. A
+successful short canary establishes only that canary's coverage; 12-hour
+qualification still needs the full continuous operational record.
 
 ## Auditing a requested observation window
 
@@ -109,7 +110,7 @@ measurements, outages and collector interruptions remain explicit failures.
 
 Exit 0 means these bounded sample, execution-link, participation-coverage and
 receipt checks pass for the supplied interval. It does not require that the
-interval lasts 72 hours, bound missed-block percentages, verify reference
+interval lasts 12 hours, bound missed-block percentages, verify reference
 signatures, authenticate input logs or inspect separate Prometheus/guard/panic
 records. `qualification_established` remains false. Review those independent
 requirements before claiming C1.1, F1.8 or #299 is complete. File digests bind

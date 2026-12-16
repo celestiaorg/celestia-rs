@@ -3,6 +3,8 @@
 **Status:** Accepted (owner direction, 2026-12-11 America/Los_Angeles).
 Supersedes the observation windows of ADR 0009. ADR 0008's scope and
 evidence rules remain in effect, and so does ADR 0009's pull request workflow.
+[ADR 0013](0013-twelve-hour-acceptance.md) replaces the 24-hour C1.1 window
+with 12 hours.
 
 ## Context
 
