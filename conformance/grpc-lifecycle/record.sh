@@ -38,26 +38,18 @@ python3 - "$OBSERVATION" "$ORACLE_BIN" "$CORE_BIN" "$RS_BIN" \
   "$RS_BUILD_RECEIPT" "$ROOT" <<'PY'
 import datetime,hashlib,json,pathlib,subprocess,sys
 observation,app_binary,core_binary,rs_binary,rs_receipt,repo=map(pathlib.Path,sys.argv[1:])
-value=json.loads(observation.read_text());now=datetime.datetime.now(datetime.timezone.utc)
-observed=datetime.datetime.fromisoformat(value['observed_at'])
-assert value['chain_id']=='celestia' and value['version']=='10.5.0'
-assert observed.tzinfo and observed<=now and now-observed<=datetime.timedelta(hours=24)
-parsed={}
-for name in ('status','abci_info'):
- raw=value['responses'][name]['body'].encode()
- assert hashlib.sha256(raw).hexdigest()==value['responses'][name]['sha256']
- parsed[name]=json.loads(raw)
-status=parsed['status']['result'];info=parsed['abci_info']['result']['response']
-assert status['node_info']['network']=='celestia'
-assert info['version']=='10.5.0'
-assert status['node_info']['protocol_version']['app']==info['app_version']
-assert status['sync_info']['latest_block_height']==info['last_block_height']
+now=datetime.datetime.now(datetime.timezone.utc)
+# The one target oracle (conformance/mainnet-rpc/oracle.py, policy.json).
+sys.path.insert(0,str(repo/'conformance/mainnet-rpc'))
+import oracle
+target=oracle.target()
+oracle.check_observation(json.loads(observation.read_text()),target,now=now)
 for binary,module,commit,tags in (
- (app_binary,'github.com/celestiaorg/celestia-app/v10@v10.5.0','6013e758d5dceb75827ad191c8d739d7c43cfa04',['ledger']),
- (core_binary,'github.com/celestiaorg/celestia-core@v0.42.3','a5537d84a008d566abc503d2ea41e30f2301403d',[])):
+ (app_binary,target['build_stamp'],target['celestia_app_commit'],['ledger']),
+ (core_binary,target['core_stamp'],target['celestia_core_commit'],[])):
  receipt=json.loads(pathlib.Path(str(binary)+'.build.json').read_text())
  assert receipt['module']==module and receipt['source_commit']==commit
- assert receipt['compiler']=='go version go1.26.9 linux/amd64' and receipt['build_tags']==tags
+ assert receipt['compiler']=='go version '+target['go_toolchain']+' linux/amd64' and receipt['build_tags']==tags
  assert receipt['binary_sha256']==hashlib.sha256(binary.read_bytes()).hexdigest()
 rs=json.loads(rs_receipt.read_text())
 assert rs_receipt.resolve()==pathlib.Path(str(rs_binary.resolve())+'.build.json')

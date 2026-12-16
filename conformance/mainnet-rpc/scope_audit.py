@@ -110,9 +110,26 @@ def artifact(root, binding):
     return path
 
 
+def oracles():
+    """The suite's target and historical oracle identities (oracle.py)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rpc_scope_oracle", Path(__file__).with_name("oracle.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def oracle_status(audit):
+    """`target` when the packages were captured against the target oracle, else `historical`."""
+    return "target" if oracles().is_target(None, audit["oracle"]) else "historical"
+
+
 def validate(audit, root=ROOT):
-    if set(audit) != {"schema_version", "audited_main", "provider_ready", "packages", "behaviors"}:
+    if set(audit) != {"schema_version", "audited_main", "oracle", "provider_ready", "packages", "behaviors"}:
         raise ValueError("unknown scoped audit fields")
+    # The release every package below was captured against. It is the target
+    # or a historical identity in policy.json; old evidence is never relabelled.
+    oracles().lookup(None, audit["oracle"])
     if audit["schema_version"] != 1 or audit["provider_ready"] is not False:
         raise ValueError("scoped evidence cannot establish provider readiness")
     if not re.fullmatch(r"[0-9a-f]{40}", audit["audited_main"]):
@@ -185,6 +202,9 @@ def main():
         if args.json:
             args.json.write_text(json.dumps(audit, indent=2) + "\n")
         print(f"{len(audit['packages'])} scoped current-release packages audited; exact parity admission remains separate; provider readiness NOT ESTABLISHED")
+        if oracle_status(audit) != "target":
+            target = oracles().target()["celestia_app"]
+            print(f"Packages were captured against {audit['oracle']} (historical); the target oracle is {target}: regenerate them on the frozen candidate (README.md)")
     except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Scoped RPC evidence audit failed: {error}", file=sys.stderr)
         return 1

@@ -11,3 +11,12 @@ original receipt hash. The original metadata, binary provenance and captured
 responses remain unchanged. All other source bindings still use their declared
 repository paths. New builds use `conformance/devnet/build-bins.sh`; this file
 exists only to retain historical capture provenance.
+
+## Retargeted capture sources
+
+The current-release tooling moved to the target oracle of `oracle.py`
+(celestia-app v11.0.0, ADR 0012). The files below `sources/conformance/` are
+the exact bytes of those capture scripts, at their repository-relative paths,
+as the v10.5.0 receipts bound them. `oracle.historical_source()` resolves a
+bound path to this copy, so the original receipt hashes still verify. Do not
+edit them; new captures use the active scripts.

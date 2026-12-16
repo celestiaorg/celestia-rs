@@ -16,6 +16,18 @@ import sys
 import time
 import urllib.parse
 
+
+def _oracle():
+    """The current-release suite's one target oracle (conformance/mainnet-rpc/oracle.py)."""
+    import importlib.util
+    path = pathlib.Path(__file__).resolve().parents[2] / "mainnet-rpc" / "oracle.py"
+    spec = importlib.util.spec_from_file_location("mainnet_rpc_oracle", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.target()
+
+
+TARGET = _oracle()
 TRANSPORTS = ("jsonrpc", "uri", "websocket", "cosmos-grpc", "rest", "core-grpc")
 OPERATIONS = (
     "comet-http-status", "comet-jsonrpc-history", "comet-jsonrpc-proof",
@@ -103,8 +115,8 @@ def validate_mainnet_observation(observation, now=None):
         source_ip = None
     if source_ip is not None and not source_ip.is_global:
         raise ValueError("mainnet observation source must be public")
-    if observation.get("chain_id") != "celestia" or observation.get("version") != "10.5.0":
-        raise ValueError("mainnet observation must identify celestia chain and app 10.5.0")
+    if observation.get("chain_id") != "celestia" or observation.get("version") != TARGET["api_identity"]:
+        raise ValueError(f"mainnet observation must identify celestia chain and app {TARGET['api_identity']}")
     try:
         observed = datetime.datetime.fromisoformat(observation["observed_at"])
     except (KeyError, TypeError, ValueError) as error:
@@ -149,7 +161,7 @@ def provenance(directory, rust_binary, go_binary, client, observation):
     info = subprocess.check_output(["go", "version", "-m", go_binary, client], text=True)
     version = subprocess.check_output([rust_binary, "version", "--long"], text=True)
     stamp = pathlib.Path(go_binary + ".module").read_text().strip()
-    if stamp != "github.com/celestiaorg/celestia-app/v10@v10.5.0":
+    if stamp != TARGET["build_stamp"]:
         raise ValueError("Go binary lacks successful current-release build stamp")
     source = subprocess.check_output(["git", "-C", str(pathlib.Path(__file__).resolve().parents[3]), "rev-parse", "HEAD"], text=True).strip()
     document = {
@@ -174,7 +186,7 @@ def provenance(directory, rust_binary, go_binary, client, observation):
     recipe = json.loads(recipe.read_text())
     if (recipe.get("binary_sha256") != binaries["celestia_app"]["sha256"]
             or recipe.get("module") != stamp
-            or recipe.get("source_commit") != "6013e758d5dceb75827ad191c8d739d7c43cfa04"
+            or recipe.get("source_commit") != TARGET["celestia_app_commit"]
             or "ledger" not in recipe.get("build_tags", [])):
         raise ValueError("provider oracle recipe does not match pinned source, ledger build, and binary content")
     document["go_build_recipe"] = recipe

@@ -22,6 +22,18 @@ class ScopedEvidenceAudit(unittest.TestCase):
         self.assertFalse(result["provider_ready"])
         self.assertEqual({row["issue"] for row in result["behaviors"]}, set(range(182, 193)))
 
+    def test_audit_names_the_oracle_its_packages_were_captured_against(self):
+        result = audit.validate(self.value)
+        # Every retained package is v10.5.0 evidence; the target is ADR 0012's v11.0.0.
+        self.assertEqual(result["oracle"], "v10.5.0")
+        self.assertEqual(audit.oracle_status(result), "historical")
+        self.value["oracle"] = "v10.4.0"
+        with self.assertRaisesRegex(ValueError, "unknown oracle"):
+            audit.validate(self.value)
+        del self.value["oracle"]
+        with self.assertRaisesRegex(ValueError, "unknown scoped audit fields"):
+            audit.validate(self.value)
+
     def test_package_deletion_and_duplicate_are_rejected(self):
         for packages in (self.value["packages"][:-1], self.value["packages"] + [self.value["packages"][0]]):
             self.value["packages"] = packages
