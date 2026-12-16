@@ -1330,3 +1330,27 @@ fn decode_all_skips_records_of_an_unknown_type() {
     assert_eq!(good, bytes.len());
     assert!(err.is_none(), "{err:?}");
 }
+
+/// `msg_field_len` steps over every wire type, sums repeated `msg` fields
+/// and gives up on groups and on truncated input.
+#[test]
+fn msg_field_len_reads_every_wire_type() {
+    // varint (field 3), fixed64 (field 4), fixed32 (field 5), then `msg`
+    // (field 2) twice: 2 + 1 bytes.
+    let mut buf = vec![0x18, 0x96, 0x01];
+    buf.push(0x21);
+    buf.extend_from_slice(&[0; 8]);
+    buf.push(0x2d);
+    buf.extend_from_slice(&[0; 4]);
+    buf.extend_from_slice(&[0x12, 0x02, 0x2a, 0x00, 0x12, 0x01, 0x00]);
+    assert_eq!(msg_field_len(&buf), Some(3));
+    assert_eq!(msg_field_len(&[]), Some(0));
+    // a group (start group, field 6)
+    assert_eq!(msg_field_len(&[0x33, 0x34]), None);
+    // fixed64 cut short
+    assert_eq!(msg_field_len(&[0x21, 0, 0]), None);
+    // length past the end
+    assert_eq!(msg_field_len(&[0x12, 0x05, 0x00]), None);
+    // a truncated varint
+    assert_eq!(msg_field_len(&[0x18, 0x96]), None);
+}
