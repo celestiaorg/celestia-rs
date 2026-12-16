@@ -24,7 +24,7 @@ PAGES = {
     "privacy/index.html": BASE + "privacy/",
 }
 # The primary navigation: one link per page or external destination, in order.
-PRIMARY_NAV = ["Home", "census", "Docs", "GitHub"]
+PRIMARY_NAV = ["Home", "Census", "Docs", "GitHub"]
 TRUST_PAGES = ["about/index.html", "contact/index.html", "privacy/index.html"]
 
 
@@ -132,7 +132,7 @@ class Navigation(unittest.TestCase):
                 self.assertNotIn("#", href, f"{rel}: primary link {text!r} is a section anchor")
 
     def test_primary_nav_marks_the_current_page(self):
-        current = {"index.html": "Home", "census/index.html": "census"}
+        current = {"index.html": "Home", "census/index.html": "Census"}
         for rel, url in PAGES.items():
             nav = parse(rel).navs["Main navigation"]
             marked = [t for t, _, a in nav if a.get("aria-current") == "page"]

@@ -1843,3 +1843,85 @@ async fn parts_of_committed_blocks_are_loaded_within_a_budget() {
     );
     c.p.stop();
 }
+
+/// The node's compact block at height `AT` (the stand-in for the
+/// consensus peer state says the peer is at height 1, so the node asks it
+/// for parts up to height 2) and the indexes of the parts it then holds.
+async fn proposal_at_2_with_parts(p: &Pair, indexes: &[u32]) -> CompactBlock {
+    const AT: i64 = 2;
+    p.reactor
+        .set_consensus_state(AT, ROUND, &pub_key(&proposer()));
+    let cb = compact_block(|cb| cb.proposal.height = AT);
+    p.send_block(&cb).await;
+    wait_for(|| !p.proposals().is_empty()).await;
+    for &index in indexes {
+        let mut part = recovery_part(index);
+        part.height = AT;
+        p.send(DATA_CHANNEL, &Message::RecoveryPart(part)).await;
+    }
+    wait_for(|| p.parts().len() == indexes.len()).await;
+    cb
+}
+
+/// The `WantParts` the peer got within `within`.
+async fn wants_within(p: &Pair, within: Duration) -> Vec<WantParts> {
+    let end = std::time::Instant::now() + within;
+    let mut out = Vec::new();
+    while std::time::Instant::now() < end {
+        out.extend(p.take_received().into_iter().filter_map(|(_, m)| match m {
+            Message::WantParts(w) => Some(w),
+            _ => None,
+        }));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    out
+}
+
+/// #1025, celestia-core v0.43 `AddCommitment`: the commit of a proposal
+/// the node holds only in part marks it for catch-up and asks for the
+/// missing parts with proofs at once. The parts it has are kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_commit_for_a_proposal_held_in_part_asks_for_the_rest_at_once() {
+    let (original, _, _) = block();
+    let p = pair().await;
+    let cb = proposal_at_2_with_parts(&p, &[0]).await;
+    let at = cb.proposal.height;
+    assert_eq!(p.reactor.cached_is_catchup(at, ROUND), Some(false));
+    p.take_received();
+
+    p.reactor.add_commitment(at, ROUND, &original.header());
+    assert_eq!(p.reactor.cached_is_catchup(at, ROUND), Some(true));
+    assert_eq!(
+        p.reactor.cached_parts(at, ROUND).unwrap().true_indices(),
+        vec![0]
+    );
+    // Well before the next retry (every 2.5 s).
+    let asked = wants_within(&p, Duration::from_millis(1000)).await;
+    let w = asked
+        .iter()
+        .find(|w| w.prove)
+        .unwrap_or_else(|| panic!("no request with proofs: {asked:?}"));
+    assert_eq!((w.height, w.round), (at, ROUND));
+    assert_eq!(w.parts.true_indices(), vec![1, 2, 3]);
+    p.stop();
+}
+
+/// The commit of a proposal the node holds in full changes nothing: no
+/// catch-up mark, no request, and the parts stay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_commit_for_a_complete_proposal_changes_nothing() {
+    let (original, _, _) = block();
+    let p = pair().await;
+    let cb = proposal_at_2_with_parts(&p, &[0, 1, 2, 3]).await;
+    let at = cb.proposal.height;
+    let before = p.reactor.cached_parts(at, ROUND).unwrap();
+    p.take_received();
+
+    p.reactor.add_commitment(at, ROUND, &original.header());
+    assert_eq!(p.reactor.cached_is_catchup(at, ROUND), Some(false));
+    assert_eq!(p.reactor.cached_parts(at, ROUND).unwrap(), before);
+    // Longer than a retry period.
+    let asked = wants_within(&p, Duration::from_secs(3)).await;
+    assert!(asked.is_empty(), "{asked:?}");
+    p.stop();
+}
