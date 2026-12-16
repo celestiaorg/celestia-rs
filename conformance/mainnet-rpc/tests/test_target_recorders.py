@@ -1,0 +1,173 @@
+"""Target-aware recorders and the verifiers of their new packages.
+
+Each recorder takes the target from oracle.py. Each package verifier has a
+`--target <dir>` mode that checks a regenerated package against the target
+identity (oracle.py check-package) and the package semantics, never against
+the retained historical package. The historical verification stays unchanged.
+"""
+from datetime import datetime, timedelta, timezone
+import gzip
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parents[1]
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_oracle_target import PINNED_LITERALS, observation  # noqa: E402
+from test_target_package import app_receipt, build_info  # noqa: E402
+
+SPEC = importlib.util.spec_from_file_location("rpc_oracle_recorders_test", HERE / "oracle.py")
+oracle = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(oracle)
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TargetPackage(unittest.TestCase):
+    """Write a synthetic target package with `oracle.write_receipt`."""
+
+    package = None
+    sources = ()
+
+    def setUp(self):
+        self.target = oracle.target()
+        self.directory = tempfile.TemporaryDirectory()
+        self.inputs = Path(self.directory.name) / "inputs"
+        self.out = Path(self.directory.name) / "package"
+        self.inputs.mkdir()
+        self.out.mkdir()
+        self.started = datetime.now(timezone.utc) - timedelta(hours=1)
+        (self.inputs / "obs.json").write_text(json.dumps(observation(observed_at=self.started.isoformat())))
+        (self.inputs / "app.json").write_text(json.dumps(app_receipt(self.target)))
+        (self.inputs / "info.txt").write_text(build_info(self.target))
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def bind(self, core=False):
+        if core:
+            (self.inputs / "core.json").write_text(json.dumps(
+                {"module": self.target["core_stamp"], "source_commit": self.target["celestia_core_commit"],
+                 "build_tags": []}))
+        return oracle.write_receipt(
+            self.out, self.package, self.target, observation=self.inputs / "obs.json",
+            app_build=self.inputs / "app.json", app_build_info=self.inputs / "info.txt",
+            core_build=self.inputs / "core.json" if core else None, sources=self.sources,
+            captured_at=(self.started + timedelta(minutes=5)).isoformat())
+
+    def rewrite(self, name, value):
+        """Change a bound artifact and its receipt hash, as a relabelling would."""
+        path = self.out / name
+        path.write_text(value if isinstance(value, str) else json.dumps(value, indent=2) + "\n")
+        receipt = json.loads((self.out / "receipt.json").read_text())
+        receipt["artifacts"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        (self.out / "receipt.json").write_text(json.dumps(receipt))
+
+
+class RestHeights(TargetPackage):
+    package = "rest-heights"
+    sources = ("conformance/mainnet-rpc/rest-boundaries/capture.py",
+               "conformance/mainnet-rpc/rest-boundaries/record.sh")
+
+    def setUp(self):
+        super().setUp()
+        self.verify = load(HERE / "rest-boundaries/verify.py", "rest_heights_verify_test")
+        historical = json.loads((HERE / "rest-boundaries/v10.5.0/rest-heights.json").read_text())
+        source = hashlib.sha256((HERE / "rest-boundaries/capture.py").read_bytes()).hexdigest()
+        self.capture = {"captured_at": (self.started + timedelta(minutes=4)).isoformat(),
+                        "source_sha256": source, "cases": historical["cases"]}
+        (self.out / "rest-heights.json").write_text(json.dumps(self.capture))
+        (self.out / "go-state.json").write_text(json.dumps(
+            {"version": self.target["api_identity"], "app_version": str(self.target["app_version"]),
+             "height": "20", "chain_id": "rs-devnet-1"}))
+
+    def test_target_package_passes(self):
+        self.bind()
+        self.verify.verify_target(self.out)
+
+    def test_historical_package_is_not_a_target_package(self):
+        with self.assertRaises((OSError, ValueError)):
+            self.verify.verify_target(HERE / "rest-boundaries/v10.5.0")
+
+    def test_case_inventory_is_complete(self):
+        self.bind()
+        self.capture["cases"] = self.capture["cases"][:-1]
+        self.rewrite("rest-heights.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "case"):
+            self.verify.verify_target(self.out)
+
+    def test_capture_source_is_the_bound_copy(self):
+        self.bind()
+        self.capture["source_sha256"] = "0" * 64
+        self.rewrite("rest-heights.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "source"):
+            self.verify.verify_target(self.out)
+
+    def test_unavailable_oracle_answers_are_refused(self):
+        # A REST gateway that answered before its gRPC server was up.
+        self.bind()
+        case = self.capture["cases"][0]
+        case["status"] = 503
+        case["body"] = '{"code":14, "message":"connection error", "details":[]}'
+        self.rewrite("rest-heights.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            self.verify.verify_target(self.out)
+
+    def test_state_is_the_target_release(self):
+        self.bind()
+        self.rewrite("go-state.json", {"version": "10.5.0", "app_version": "10", "height": "20",
+                                       "chain_id": "rs-devnet-1"})
+        with self.assertRaisesRegex(ValueError, "state"):
+            self.verify.verify_target(self.out)
+
+    def test_committed_target_capture_verifies(self):
+        self.verify.verify_target(HERE / "v11.0.0/rest-heights")
+
+    def test_command_line_keeps_the_historical_check(self):
+        subprocess.run([sys.executable, str(HERE / "rest-boundaries/verify.py")], check=True)
+        self.bind()
+        subprocess.run([sys.executable, str(HERE / "rest-boundaries/verify.py"), "--target", str(self.out)],
+                       check=True)
+
+
+# Recorders that write a new package for the target. Like the retargeted
+# capture scripts, they take the release from oracle.py only.
+RECORDERS = [
+    "conformance/mainnet-rpc/target-node.sh",
+    "conformance/mainnet-rpc/rest-boundaries/record.sh",
+]
+
+
+class Recorders(unittest.TestCase):
+    def test_recorders_take_the_target_from_oracle(self):
+        for name in RECORDERS:
+            text = (ROOT / name).read_text()
+            self.assertIn("oracle", text, name)
+            for literal in PINNED_LITERALS:
+                self.assertNotIn(literal, text, f"{name} repeats {literal}")
+
+    def test_recorders_bind_and_check_their_package(self):
+        for name in RECORDERS[1:]:
+            text = (ROOT / name).read_text()
+            self.assertIn("target_finish", text, name)
+            self.assertIn("verify.py\" --target", text, name)
+
+    def test_recorders_parse(self):
+        for name in RECORDERS:
+            subprocess.run(["bash", "-n", str(ROOT / name)], check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
