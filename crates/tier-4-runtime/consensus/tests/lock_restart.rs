@@ -123,6 +123,8 @@ impl PrivValidator for SharedPv {
 
 struct Node {
     cs: ConsensusState,
+    /// Our validator address.
+    addr: Vec<u8>,
     clock: Arc<Mutex<Time>>,
     wal: Arc<Mutex<Vec<(TimedWalMessage, bool)>>>,
     propagator: Arc<HeldParts>,
@@ -152,6 +154,7 @@ fn boot(pv: SharedPv, disk: MemWalDisk, only_internal_wal: bool) -> Node {
     let state = Handshaker::new(ss, state, bs, &genesis, now)
         .handshake(&mut exec)
         .unwrap();
+    let addr = pv.pub_key().unwrap().address();
     let written = Arc::new(Mutex::new(Vec::new()));
     let wal = RecordingWal {
         inner: MemWal::open(disk, now).unwrap(),
@@ -177,6 +180,7 @@ fn boot(pv: SharedPv, disk: MemWalDisk, only_internal_wal: bool) -> Node {
     assert_eq!(cs.failure(), None);
     Node {
         cs,
+        addr,
         clock,
         wal: written,
         propagator,
@@ -229,8 +233,7 @@ impl Node {
         } else {
             votes.precommits(round)
         }?;
-        set.get_by_address(&pub_key(ours()).address())
-            .map(|v| v.block_id.clone())
+        set.get_by_address(&self.addr).map(|v| v.block_id.clone())
     }
 
     fn lock_records(&self) -> Vec<(TimedWalMessage, bool)> {
@@ -304,6 +307,8 @@ fn block_y() -> (Proposal, PartSet) {
 }
 
 struct Fixture {
+    /// Our key index.
+    me: usize,
     pv: SharedPv,
     disk: MemWalDisk,
     only_internal_wal: bool,
@@ -312,8 +317,14 @@ struct Fixture {
 
 impl Fixture {
     fn new(only_internal_wal: bool) -> Self {
+        Self::new_as(ours(), only_internal_wal)
+    }
+
+    /// The fixture with our node on key `me`.
+    fn new_as(me: usize, only_internal_wal: bool) -> Self {
         Self {
-            pv: SharedPv::new(ours()),
+            me,
+            pv: SharedPv::new(me),
             disk: Arc::new(Mutex::new(Vec::new())),
             only_internal_wal,
             x: block_x(),
@@ -625,7 +636,11 @@ fn a_lock_restored_by_id_gets_its_bytes_when_the_proposal_completes() {
 
     let mut n = f.node();
     assert!(n.cs.round_state().locked_block.is_none());
-    n.propose(&f.x);
+    // The WAL gave back X's proposal (an accepted peer proposal); its
+    // parts arrive, but the propagator does not hold the complete block,
+    // so the completed proposal fills the lock.
+    assert_eq!(n.cs.round_state().proposal.as_ref(), Some(&f.x.0));
+    deliver_parts(&mut n, 0, &f.x.1);
     let rs = n.cs.round_state();
     assert_eq!(rs.locked_round, 0);
     assert_eq!(
@@ -636,4 +651,316 @@ fn a_lock_restored_by_id_gets_its_bytes_when_the_proposal_completes() {
     assert!(rs.locked_block.is_some());
     assert_eq!(rs.valid_round, 0);
     assert!(rs.valid_block.is_some());
+}
+
+// ---------------------------------------------------------------------
+// #1028 PR 3: refetch of a lock restored by ID, its fill from the
+// propagator, and the peer proposals `only_internal_wal` still writes.
+// Ports of celestia-core v0.43.2 `consensus/replay_refetch_test.go`.
+
+/// Gives the node `parts` of `round` as the propagator would, one part at a
+/// time.
+fn deliver_parts(n: &mut Node, round: i32, parts: &PartSet) {
+    for i in 0..parts.total() {
+        n.cs.receive_propagated_part(1, round, parts.get_part(i as usize).unwrap());
+        assert_eq!(n.cs.failure(), None);
+    }
+}
+
+/// The peer proposals written to the WAL: (proposal, synced).
+fn peer_proposals(n: &Node) -> Vec<(Proposal, bool)> {
+    n.wal
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(r, synced)| match &r.msg {
+            WalMessage::MsgInfo {
+                msg: ConsensusMessage::Proposal(p),
+                peer_id,
+            } if !peer_id.is_empty() => Some((p.clone(), *synced)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Validator `i`'s proposal at height 1, `round`, for `block_id`.
+fn signed_proposal(i: usize, round: i32, pol_round: i32, block_id: BlockId) -> Proposal {
+    let mut p = Proposal::new(1, round, pol_round, block_id, Time::from_unix(START, 0));
+    let mut pp = p.to_proto();
+    SharedPv::new(i)
+        .sign_proposal(&genesis().chain_id, &mut pp)
+        .unwrap();
+    p.signature = pp.signature;
+    p
+}
+
+/// `nextOwnProposal`: rounds end with nil precommits until our node (key
+/// `me`) proposes; returns its proposal.
+fn next_own_proposal(n: &mut Node, me: usize) -> Proposal {
+    let proposed = n.propagator.clone();
+    for _ in 0..5 {
+        if let Some((p, _)) = proposed.proposed.lock().unwrap().clone() {
+            return p;
+        }
+        let r = n.cs.round_state().round;
+        n.votes(me, PRECOMMIT_TYPE, r, &BlockId::default());
+        n.tick_until(|cs| {
+            cs.round_state().round > r || proposed.proposed.lock().unwrap().is_some()
+        });
+    }
+    panic!("our node did not propose");
+}
+
+fn shared(n: &Node, round: i32, psh: &PartSetHeader) -> bool {
+    n.propagator
+        .added
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(h, r, p, _)| (*h, *r) == (1, round) && p == psh)
+}
+
+/// `TestWALPeerMsg` / `TestWALWritesOnlyAcceptedProposal`: with
+/// `only_internal_wal`, a peer's proposal is written to the WAL (buffered)
+/// once consensus accepts it, so a restarted node can accept its block's
+/// parts again. A proposal it rejects, and any other peer message, is not
+/// written.
+#[test]
+fn only_an_accepted_peer_proposal_is_written_to_the_wal() {
+    let f = Fixture::new(true);
+    let mut n = f.node();
+    n.tick_until(|cs| cs.round_state().step == RoundStep::Propose);
+    for i in 0..5 {
+        let mut bad = f.x.0.clone();
+        bad.signature[i] ^= 1;
+        n.deliver(ConsensusMessage::Proposal(bad));
+    }
+    assert!(n.cs.round_state().proposal.is_none());
+    n.deliver(ConsensusMessage::Proposal(f.x.0.clone()));
+    // Already set: not written again.
+    n.deliver(ConsensusMessage::Proposal(f.x.0.clone()));
+    // Not a proposal: not written.
+    n.deliver(ConsensusMessage::Vote(vote(
+        proposer(0),
+        PREVOTE_TYPE,
+        0,
+        block_id(&f.x),
+    )));
+    assert_eq!(peer_proposals(&n), vec![(f.x.0.clone(), false)]);
+    let peer_records = n
+        .wal
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(
+            |(r, _)| matches!(&r.msg, WalMessage::MsgInfo { peer_id, .. } if !peer_id.is_empty()),
+        )
+        .count();
+    assert_eq!(peer_records, 1);
+}
+
+/// Without `only_internal_wal` every peer message is written before it is
+/// handled, as before: the accepted proposal is not written twice.
+#[test]
+fn without_only_internal_wal_a_peer_proposal_is_written_once() {
+    let f = Fixture::new(false);
+    let mut n = f.node();
+    n.tick_until(|cs| cs.round_state().step == RoundStep::Propose);
+    n.deliver(ConsensusMessage::Proposal(f.x.0.clone()));
+    assert_eq!(peer_proposals(&n), vec![(f.x.0.clone(), false)]);
+}
+
+/// The restarted node has the peer's proposal again, from the WAL. A WAL
+/// written before this change has no peer proposals and replays as before:
+/// the lock comes back, the proposal does not.
+#[test]
+fn a_restarted_node_has_the_accepted_peer_proposal_again() {
+    let f = Fixture::new(true);
+    f.lock_and_stop();
+    let n = f.node();
+    assert_eq!(n.cs.round_state().proposal.as_ref(), Some(&f.x.0));
+    drop(n);
+
+    {
+        let mut disk = f.disk.lock().unwrap();
+        let (msgs, _, err) = consensus::wal::decode_all(&disk);
+        assert_eq!(err, None);
+        let mut bytes = Vec::new();
+        let mut dropped = 0;
+        for m in &msgs {
+            if matches!(&m.msg, WalMessage::MsgInfo { peer_id, .. } if !peer_id.is_empty()) {
+                dropped += 1;
+                continue;
+            }
+            bytes.extend(consensus::wal::encode(m).unwrap());
+        }
+        assert_eq!(dropped, 1, "the WAL had the peer proposal");
+        *disk = bytes;
+    }
+    let n = f.node();
+    let rs = n.cs.round_state();
+    assert_eq!(rs.locked_round, 0);
+    assert!(rs.proposal.is_none());
+}
+
+/// `TestRestoredLockRefetchedOnce`: a node restores its lock by ID and
+/// asks the propagator for the block once, for the final lock: after a
+/// relock at round 1 only that round, after an unlock nothing.
+#[test]
+fn a_restored_lock_is_refetched_once() {
+    for relock in [true, false] {
+        let f = Fixture::new(true);
+        let mut n = f.node();
+        f.lock_on_x(&mut n);
+        Fixture::move_to_round_1(&mut n);
+        if relock {
+            let p = signed_proposal(proposer(1), 1, 0, block_id(&f.x));
+            n.propose(&(p, f.x.1.clone()));
+            n.votes(ours(), PREVOTE_TYPE, 1, &block_id(&f.x));
+        } else {
+            n.votes(ours(), PREVOTE_TYPE, 1, &BlockId::default());
+            n.tick_until(|cs| cs.round_state().step == RoundStep::Precommit);
+        }
+        assert!(n.our_vote(PRECOMMIT_TYPE, 1).is_some());
+        assert_eq!(n.cs.round_state().locked_round >= 0, relock);
+        drop(n);
+
+        let n = f.node();
+        let rs = n.cs.round_state();
+        let refetches = n.propagator.commitments.lock().unwrap().clone();
+        if relock {
+            assert_eq!(rs.locked_round, 1);
+            assert!(rs.locked_block.is_none());
+            assert_eq!(refetches, vec![(1, 1, f.x.1.header())]);
+        } else {
+            assert_eq!(rs.locked_round, -1);
+            assert_eq!(refetches, Vec::new());
+        }
+    }
+}
+
+/// `TestRestartedLockRefetchesAndReproposes`: a restarted node asks for its
+/// locked block, takes it when its parts arrive, shares it, and proposes it
+/// again with its lock round as POL.
+#[test]
+fn a_restarted_lock_is_refetched_and_proposed_again() {
+    let f = Fixture::new(true);
+    f.lock_and_stop();
+
+    let mut n = f.node();
+    assert!(
+        n.propagator
+            .commitments
+            .lock()
+            .unwrap()
+            .contains(&(1, 0, f.x.1.header()))
+    );
+    assert!(n.cs.round_state().locked_block.is_none());
+
+    *n.propagator.held.lock().unwrap() = Some(f.x.clone());
+    deliver_parts(&mut n, 0, &f.x.1);
+    let rs = n.cs.round_state();
+    assert_eq!(
+        rs.locked_block_parts.as_ref().map(PartSet::header),
+        Some(f.x.1.header())
+    );
+    assert_eq!(rs.valid_round, 0);
+    assert!(shared(&n, 0, &f.x.1.header()));
+
+    let p = next_own_proposal(&mut n, f.me);
+    assert_eq!((p.block_id, p.pol_round), (block_id(&f.x), 0));
+}
+
+/// `TestRestartedLockFilledInLaterRound`: a node locked by ID whose
+/// lock-round parts arrive only after it left that round fills the lock
+/// and proposes it with its lock round as POL. A block the propagator
+/// completed without passing its parts on is taken when the node proposes.
+#[test]
+fn a_restored_lock_is_filled_in_a_later_round() {
+    for send in [true, false] {
+        let f = Fixture::new(true);
+        f.lock_and_stop();
+        let mut n = f.node();
+        Fixture::move_to_round_1(&mut n);
+        let rs = n.cs.round_state();
+        assert_eq!((rs.round, rs.locked_round), (1, 0));
+        assert!(rs.locked_block.is_none());
+
+        *n.propagator.held.lock().unwrap() = Some(f.x.clone());
+        if send {
+            deliver_parts(&mut n, 0, &f.x.1);
+            assert_eq!(
+                n.cs.round_state()
+                    .locked_block_parts
+                    .as_ref()
+                    .map(PartSet::header),
+                Some(f.x.1.header()),
+                "the lock-round parts fill the lock"
+            );
+        }
+
+        let p = next_own_proposal(&mut n, f.me);
+        assert_eq!(
+            (p.block_id, p.pol_round),
+            (block_id(&f.x), 0),
+            "send {send}"
+        );
+        let rs = n.cs.round_state();
+        assert!(rs.locked_block.is_some());
+        assert_eq!(rs.valid_round, 0);
+        assert!(shared(&n, 0, &f.x.1.header()));
+    }
+}
+
+/// `TestFillLockFromPropagatorChecksBlockID`: a lock held by ID takes the
+/// propagator's lock-round block only if it is the locked block.
+#[test]
+fn a_restored_lock_is_not_filled_with_another_block() {
+    let f = Fixture::new(true);
+    f.lock_and_stop();
+    let y = block_y();
+    let mut n = f.node();
+    Fixture::move_to_round_1(&mut n);
+    // Round 0 at the propagator holds Y's parts, not X's.
+    let mut at_round_0 = f.x.0.clone();
+    at_round_0.block_id = block_id(&y);
+    *n.propagator.held.lock().unwrap() = Some((at_round_0, y.1.clone()));
+    deliver_parts(&mut n, 0, &y.1);
+    let rs = n.cs.round_state();
+    assert_eq!(rs.locked_round, 0);
+    assert!(rs.locked_block.is_none());
+    assert_eq!(rs.locked_block_id, block_id(&f.x));
+}
+
+/// `TestRestartedProposerReproposesLock`: a proposer locked on its own block
+/// has the block back from its WAL and proposes it again.
+#[test]
+fn a_restarted_proposer_proposes_its_lock_again() {
+    let me = proposer(0);
+    let f = Fixture::new_as(me, true);
+    let mut n = f.node();
+    let proposed = n.propagator.clone();
+    n.tick_until(|_| proposed.proposed.lock().unwrap().is_some());
+    let own = proposed.proposed.lock().unwrap().clone().unwrap();
+    n.votes(me, PREVOTE_TYPE, 0, &own.0.block_id);
+    assert_eq!(n.cs.round_state().locked_round, 0);
+    drop(n);
+
+    let mut n = f.node();
+    let rs = n.cs.round_state();
+    assert_eq!(
+        rs.locked_block_parts.as_ref().map(PartSet::header),
+        Some(own.1.header())
+    );
+    assert_eq!(rs.valid_round, 0);
+    // The restart gives the replayed round 0 proposal back to the
+    // propagator (`reseedPropagator`); the next one is a new proposal.
+    let reseeded = n.propagator.proposed.lock().unwrap().take().unwrap();
+    assert_eq!(
+        (reseeded.0.round, &reseeded.0.block_id),
+        (0, &own.0.block_id)
+    );
+    let p = next_own_proposal(&mut n, me);
+    assert!(p.round > 0);
+    assert_eq!((p.block_id, p.pol_round), (own.0.block_id, 0));
 }

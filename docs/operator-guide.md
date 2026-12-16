@@ -769,6 +769,17 @@ instead of a new proposal. A WAL written by an older build has no such
 records and replays as before, without a lock. Go v0.43 nodes write the same
 records in the same format.
 
+A lock restored this way may come back without the block itself, when the
+block came from a peer. The node then asks its peers for the locked block
+once at start, and takes it when its parts arrive, even after it moved on to
+a later round. With the block back, it can propose it again. With
+`only_internal_wal = true` (the default), the WAL also holds the one
+proposal of each round that the node accepted from a peer, so that a
+restarted node accepts the block's parts again. These are ordinary
+`MsgInfo` records, the same type a node with `only_internal_wal = false`
+writes for every peer message, so every build reads them, older builds
+included.
+
 A record of a type the running build does not know (one a newer build
 added) is skipped on replay, with a warning. Builds before this rule
 treat such a record as corruption: they cut the WAL of the current

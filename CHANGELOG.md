@@ -11,6 +11,14 @@
 
 ### Changed
 
+- A validator restarted with a lock but without the locked block asks its
+  peers for the block once, takes it when its parts arrive (also in a later
+  round), and can propose it again (#1028), as celestia-core v0.43.2 does.
+  With `only_internal_wal`, the consensus WAL now also holds the one
+  proposal per round that the node accepted from a peer, so a restarted
+  node accepts that block's parts again. These are ordinary peer-message
+  records, which every build reads.
+
 - A validator keeps its consensus lock across a restart (#1028), as
   celestia-core v0.43.2 does. The consensus WAL gets a new record type,
   `LockInfo`, written after each precommit that locks, relocks or unlocks,
