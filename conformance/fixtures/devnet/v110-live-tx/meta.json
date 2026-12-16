@@ -1,0 +1,10 @@
+{
+  "scenario": "v110-live-tx",
+  "chain_id": "rs-devnet-1",
+  "celestia_app": "v11.0.0",
+  "celestia_app_next": null,
+  "celestia_core": "v0.42.8",
+  "committed_heights": 26,
+  "workload": "none",
+  "generated_at": "2026-12-16T10:13:50Z"
+}

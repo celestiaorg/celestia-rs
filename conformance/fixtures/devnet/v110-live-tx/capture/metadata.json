@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "captured_at": "2026-12-16T10:13:51.086481+00:00",
+  "method": "fresh tagged v11.0.0 live transaction submission on one isolated Go devnet",
+  "state_identity": {
+    "chain_id": "rs-devnet-1",
+    "initial_height": 13,
+    "final_height": 24,
+    "committed_heights": 26
+  },
+  "source_sha256": {
+    "conformance/devnet/devnet.sh": "36e69665bb0b80cb6fe04fe2cde29ba67c965d3a57e882703c8a222304697167",
+    "conformance/devnet/build-bins.sh": "7d88aa39581b187e73c44fdffbf85ca170312d0f2202a9f814de22f993b7fc1b",
+    "conformance/mainnet-rpc/observe-mainnet.py": "35bf873995b785706a8e4e3c65f2ae28a5b0b276c24ba6c0500250017c447d07",
+    "conformance/mainnet-rpc/live-tx/capture.sh": "9d6a209553488250dc8f4e29dba26d49326995a2dbcf1bc2ea2b3cc06cf7e1a2",
+    "conformance/mainnet-rpc/live-tx/record.sh": "11ef73e1e2782ee177f5963a42b1801f98c31b225b9927dc228dbc137c71f575",
+    "conformance/mainnet-rpc/live-tx/devnet-keys/node_key.json": "22724f2bec82615694df7eb435b70eeded93d83b1d71e3bacb2ed62e10a23d32",
+    "conformance/mainnet-rpc/live-tx/devnet-keys/priv_validator_key.json": "5da16574f43331fa2f13e8c9122ba15d8e50c5efe20085dc42cf64134383f6cb",
+    "conformance/rpccorpus/recorder/cmd/abci-frame-recorder/main.go": "aa8dbc0f3eb5cec55dc4150ad3216353d106621db5d12c5a33edce66e1d0a14f",
+    "conformance/rpccorpus/recorder/cmd/live-tx/main.go": "95f6a6e804fd04e959236194b82032beda24e9093965c8c86ff17ba9ec0d9c33",
+    "conformance/rpccorpus/recorder/main.go": "887a212fe7cb733f38db9e35e3ab8fef1713bb1611680f105b4e1097a6bf89fc",
+    "conformance/rpccorpus/recorder/record.go": "75bbb1e5977ae4e80a40fa606b1fbd0a66247e1ffa9b1fe7514ee25de9cfaa42",
+    "conformance/rpccorpus/recorder/validation.go": "5e21afa58bcedb962bda04084be5bad2f669b78bb132a1e1eff22777c29769c3",
+    "conformance/rpccorpus/recorder/go.mod": "95eae3ab94fe2ca5813a24db2b28f11ec57d41e800cafb62d79c3517142279df",
+    "conformance/rpccorpus/recorder/go.sum": "2b06648a46077d4c605243f9ad5a4a730cbad4fd96556c9d497db24ceee10e65",
+    "conformance/devnet-oracle/main.go": "663cd0247e73fdaed1ede493724b0c34b8c0d6e9895392f5560d0c06e80bb897",
+    "conformance/devnet-oracle/go.mod": "06acdcd757d3d30f8d64ff2486e27622582c8fadda7ac7b71ed00d6a7560c5f1",
+    "conformance/devnet-oracle/go.sum": "59a4faeed3441a7c98604f902c7b3331f5a0f7d94ee5b2fcdcbf63694653375c"
+  },
+  "artifact_sha256": {
+    "genesis.json": "e0ac9ab063735815013b75962be41d2e55ec1100e9a6c921de111c54f3db0017",
+    "abci.rec": "58aa6efe04d4fc5c8e45fd4aa8baf1198dd99bef7dd39e0e5514116fc4f1e5fc",
+    "blocks.bin.gz": "6499326a719b7a7b58a5a6a5ca4477b7600d2ec3b5f4d1a68136b05ffe8cdc31",
+    "meta.json": "b52983641038c62bf44bbde5f39f3bd8eea583f39d1f0fd9f7355c7c73a18730",
+    "go-build-info.txt": "36d7a846178e49c692b5305c14fd6bcdc3b27381ac1b09b79c444ed06c866a13",
+    "capture/transactions.json": "61322e975da6dbcf233fbbf4049eb93ced86f606f52c2ffb7973a20608cd53bd",
+    "capture/inputs/account.json": "40feb0034d6f9918fce2dd5555516e01eb158ecdf16bc6d79365bb436735dc8a",
+    "capture/inputs/account-rest.json": "90e58d0d461972573eabb0387cb940bc04de4f4c7946d9153edb8dadcadc154f",
+    "capture/inputs/manifest.json": "b776d2324944fe2a6e0550110af3ca6e78a73c32f17bc7c4b5a83706682d6397",
+    "capture/blob-submission.json": "5ac5c33a5a64e3d701034bf46506349f59ec3d0fe2703ece8a9cc65d782ba702",
+    "capture/blob-cli-response.json": "9287f8f63d4d9ee24473955f68e8318f068a912d54324530fbc82f6253549d54",
+    "capture/blob-inclusion.json": "d400d8bf7380f50a990538c5c82ffd86db1f36207a96913b210bac1c68bf3c00",
+    "capture/blob-before-status.json": "840dde4b2ecad7ec2edb58b745e863b01d2fc9deaa9bea149138be20db1e9cab",
+    "capture/blob-before-unconfirmed.json": "01c42aab0917aa8b0ccb13a7d533a1d4ebe672cd67b7af1de221b3e1f4c7038d",
+    "capture/blob-after-status.json": "657bee2a1158b5dd1f1f49d7f7af8323b438974f4139019044cd122cb097c14e",
+    "capture/blob-after-unconfirmed.json": "01c42aab0917aa8b0ccb13a7d533a1d4ebe672cd67b7af1de221b3e1f4c7038d",
+    "capture/final-abci-info.json": "aefaab32a459f1cac73714b9d8e55ed9e6c3b9d90dd2a0c4c823060aa8b0876d",
+    "capture/mainnet-observation.json": "7603bc00e13507ce50f3ebb383e385dedb3e2e99afc51fe0d1612a4d845496d7",
+    "capture/app-build.json": "88e5246a613ad469c8ef0583a72f3a358250689445699ff735ac84f6893b9533",
+    "capture/core-build.json": "c476d3a5c44cf4ff9279526353e9845b6ff9bc8a8257bc8777cac6e99e43854a",
+    "capture/app-build-info.txt": "91077358f7163624dd5f56529409015f70cbb2229e3fdb08329029621c906484",
+    "capture/core-build-info.txt": "2acf47e6b080847371d3cc6b3a97e674b6d1fad3b859d59ce6eb1bc9a4e1c902",
+    "capture/abci-recorder-build-info.txt": "4f5b481f54a09e8c38420d6962c4ee1381968723aa5cd0b05b265108b74b9ea2",
+    "capture/live-tx-build-info.txt": "75621ff4fd6ed42e8de5bf1bda693c1c975b1363b89601bb1b751ce04c12e103",
+    "capture/rpc-recorder-build-info.txt": "275ba554585df259f2b4bc0305e8aba3438931e1d62c72b438a51ab6de4135ae",
+    "capture/devnet-oracle-build-info.txt": "2bed948340bb3fd9c7b95f794eee2688e90bc43263db81a4f9319ce635495ccc",
+    "state/1.json": "dd169e2360a169e0cce83699bc82642cb47f0b229d435234cc9b76dc3d01c72e",
+    "state/26.json": "8a1267e7fca50417687906cec4c2e7d4502274c4553a58f99f18ad22d3d33738",
+    "capture/inputs/bad-signature.tx": "bc99aac1dc2bfe022529f74542cab542e430b55f5e06fe779ea6c17eccbd906f",
+    "capture/inputs/blob.tx": "7f216b0da08d2d379a7b46e36ceaee334f101c732d56343458918cf862c15e2b",
+    "capture/inputs/cancel.tx": "d22f101f2a3efb90b59d4f7da2c8106833511214b3bb3382e722ea22edde016c",
+    "capture/inputs/cleanup.tx": "a2679f11e039ea7362d41ffa40ba8db65e9652a04481614aee219d4682aa956d",
+    "capture/inputs/comet-async.tx": "115f3b215e50fac3b2fe8a66133a29e02122454d55b85b2d88006a3d731bd8c3",
+    "capture/inputs/comet-commit.tx": "ecc7aa5e70f1a141d702c613cc2cdf585a4b07d7849abccec1318c332c8f47df",
+    "capture/inputs/core-grpc.tx": "137ac0c0cb25e24dda8c69bbd59f2b608e6ce457000f6915d4b03de74c90440a",
+    "capture/inputs/cosmos-async.tx": "a30ecb12598bfc015fc68637c75c5ab23320943ba17b0abd044fc04be31abe2b",
+    "capture/inputs/cosmos-sync.tx": "98aa0b71c2aa78b6eaddee146b191fecc746d1ac5ae9f6de497c146ad4062f76",
+    "capture/inputs/duplicate.tx": "b3b5e679f26b499a57ccf9cf30776fa8e8c79af6dc4df7d5bc230e76da47983b",
+    "capture/inputs/execution-failure.tx": "a74a0c151abfb31d49708d3a16d751fa726386e48d24dfccbf6d34d84772ea02",
+    "capture/inputs/future-sequence.tx": "898cd9f5fb9aac0897bb3a09efab63012519ebb828c33519eb41734469954eb2",
+    "capture/inputs/low-gas.tx": "f76184516122f9ff078c0f83eb6815264ea4b806d68dea20f292c1484a89141c",
+    "capture/inputs/no-message.tx": "477e90cdabb1d17e9963b1f1986c720c3f10c9acdbebf085248aa146edc87ffb",
+    "capture/inputs/rest-async.tx": "3a07ca30d6182e3237009b8b9ccc497b752bb04e52012ba2eaa2ef47be0bddbd"
+  },
+  "generator_binaries": {
+    "abci-recorder": {
+      "sha256": "7e4fa2060a1fd0b337eb2be5ec3bc4c44e5d5017ca7e79ae9ac8dd3aa0c7fdc8",
+      "module": "github.com/celestiaorg/celestia-rs/conformance/rpccorpus/recorder",
+      "sources": [
+        "conformance/rpccorpus/recorder/cmd/abci-frame-recorder/main.go",
+        "conformance/rpccorpus/recorder/go.mod",
+        "conformance/rpccorpus/recorder/go.sum"
+      ],
+      "build_info": "capture/abci-recorder-build-info.txt",
+      "build_info_sha256": "4f5b481f54a09e8c38420d6962c4ee1381968723aa5cd0b05b265108b74b9ea2"
+    },
+    "live-tx": {
+      "sha256": "0bb94fabeb47fb7047b239c243c123b2b3e5724c10831e58e17f94a85711776f",
+      "module": "github.com/celestiaorg/celestia-rs/conformance/rpccorpus/recorder",
+      "sources": [
+        "conformance/rpccorpus/recorder/cmd/live-tx/main.go",
+        "conformance/rpccorpus/recorder/go.mod",
+        "conformance/rpccorpus/recorder/go.sum"
+      ],
+      "build_info": "capture/live-tx-build-info.txt",
+      "build_info_sha256": "75621ff4fd6ed42e8de5bf1bda693c1c975b1363b89601bb1b751ce04c12e103"
+    },
+    "rpc-recorder": {
+      "sha256": "a1198855fd376d97dd58469ff221f2ff0249492398b8c3a637305affdeacc928",
+      "module": "github.com/celestiaorg/celestia-rs/conformance/rpccorpus/recorder",
+      "sources": [
+        "conformance/rpccorpus/recorder/main.go",
+        "conformance/rpccorpus/recorder/record.go",
+        "conformance/rpccorpus/recorder/validation.go",
+        "conformance/rpccorpus/recorder/go.mod",
+        "conformance/rpccorpus/recorder/go.sum"
+      ],
+      "build_info": "capture/rpc-recorder-build-info.txt",
+      "build_info_sha256": "275ba554585df259f2b4bc0305e8aba3438931e1d62c72b438a51ab6de4135ae"
+    },
+    "devnet-oracle": {
+      "sha256": "fd67a297b14a62a7688529c3ae38f69c4e9d78d64e435ab2b6ef74179673b7ae",
+      "module": "github.com/celestiaorg/celestia-rs/conformance/devnet-oracle",
+      "sources": [
+        "conformance/devnet-oracle/main.go",
+        "conformance/devnet-oracle/go.mod",
+        "conformance/devnet-oracle/go.sum"
+      ],
+      "build_info": "capture/devnet-oracle-build-info.txt",
+      "build_info_sha256": "2bed948340bb3fd9c7b95f794eee2688e90bc43263db81a4f9319ce635495ccc"
+    }
+  },
+  "covered": [
+    "Cosmos gRPC sync/async/block and grpc-gateway REST sync/async",
+    "celestia-core gRPC BroadcastTx and Comet async/sync/commit",
+    "malformed REST encoding, no-message, bad-signature, low-gas, future-sequence, duplicate and execution-failure inputs",
+    "client timeout/disconnect followed by inclusion, retry and subsequent successful capacity use",
+    "successful bank sends across every requested submission transport",
+    "representative pay-for-blob transaction through Comet sync via the v11.0.0 CLI"
+  ],
+  "omissions": [
+    "raw malformed transaction protobuf is omitted because celestia-app v10.5 closes the standalone ABCI socket on decoder exceptions",
+    "gRPC cancellation and slow-reader resource campaigns remain separate stress coverage",
+    "the message-family scope is bank sends plus one pay-for-blob submitted by the capture hook",
+    "this Go-only oracle batch does not claim Rust transport parity"
+  ],
+  "regenerate": "MAINNET_OBSERVATION=<fresh observation.json> conformance/mainnet-rpc/live-tx/record.sh"
+}

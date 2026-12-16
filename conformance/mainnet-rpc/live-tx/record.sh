@@ -9,6 +9,9 @@ OBSERVATION=${MAINNET_OBSERVATION:?set MAINNET_OBSERVATION to a fresh observatio
 OUT=$ROOT/conformance/fixtures/devnet/$ORACLE_LABEL-live-tx
 export DEVNET_BIN=$BIN
 "$ROOT/conformance/devnet/build-bins.sh"
+# The capture tools sign and encode transactions: build them with the target
+# Go release too.
+export GOTOOLCHAIN=$ORACLE_GO_TOOLCHAIN
 (cd "$ROOT/conformance/rpccorpus/recorder" && go build -buildvcs=false \
   -o "$BIN/abci-recorder" ./cmd/abci-frame-recorder && \
   go build -buildvcs=false -o "$BIN/live-tx" ./cmd/live-tx && \
@@ -84,4 +87,13 @@ metadata={'schema_version':1,'captured_at':datetime.datetime.now(datetime.timezo
  'regenerate':'MAINNET_OBSERVATION=<fresh observation.json> conformance/mainnet-rpc/live-tx/record.sh'}
 (cap/'metadata.json').write_text(json.dumps(metadata,indent=2)+'\n')
 PY
+# Bind the fixture to the target: copies of the observation, builds and every
+# metadata source, then the package and metadata checks.
+mapfile -t SOURCES < <(python3 -c 'import json,sys
+print("\n".join(json.load(open(sys.argv[1]))["source_sha256"]))' "$OUT/capture/metadata.json")
+python3 "$ROOT/conformance/mainnet-rpc/oracle.py" write-receipt --package live-tx --dir "$OUT" \
+  --observation "$OBSERVATION" --app-build "$BIN/celestia-appd.build.json" \
+  --app-build-info "$OUT/capture/app-build-info.txt" --core-build "$BIN/cometbft.build.json" \
+  --source conformance/mainnet-rpc/oracle.py "${SOURCES[@]/#/--source=}"
+python3 "$ROOT/conformance/mainnet-rpc/live-tx/verify.py" --target "$OUT"
 echo "wrote $OUT"

@@ -1,0 +1,42 @@
+{
+  "artifacts": {
+    "consensus.json": "a9c530a4a4774d4a2e541017481a59e01885cc35853456927763adc360d266ad",
+    "genesis.json": "452b52d1293c9fa1f91f098d3de33366bf2b0ec7204537e8bbba6308c1451040"
+  },
+  "captured_at": "2026-12-16T09:53:01.969043+00:00",
+  "inputs": {
+    "app_build": {
+      "path": "app-build.json",
+      "sha256": "88e5246a613ad469c8ef0583a72f3a358250689445699ff735ac84f6893b9533"
+    },
+    "app_build_info": {
+      "path": "app-build-info.txt",
+      "sha256": "91077358f7163624dd5f56529409015f70cbb2229e3fdb08329029621c906484"
+    },
+    "observation": {
+      "path": "mainnet-observation.json",
+      "sha256": "7603bc00e13507ce50f3ebb383e385dedb3e2e99afc51fe0d1612a4d845496d7"
+    }
+  },
+  "oracle": {
+    "api_identity": "11.0.0",
+    "app_version": 11,
+    "celestia_app": "v11.0.0",
+    "celestia_app_commit": "58be8ae90d00518800df5506b3a1e988f009c1c6",
+    "celestia_core": "v0.42.8",
+    "celestia_core_commit": "aa1b5ebeec1b9b0c1392ea2b625ad8874ce4db21",
+    "cosmos_sdk": "v0.52.12",
+    "go_toolchain": "go1.26.10",
+    "label": "v110"
+  },
+  "package": "node-metadata",
+  "schema_version": 1,
+  "sources": {
+    "conformance/devnet/lib-mixed.sh": "b92467f02e0e2eef70b981af03f951b21d802e3cb6094f7d0f09dd1fa2e143d8",
+    "conformance/mainnet-rpc/oracle.py": "6d54380c1fc43a987f3dc81b545b1b21131f37d9542e39bd99af879d026cc155",
+    "conformance/mainnet-rpc/simulation/capture-state.py": "c8a8c8560363e5f674571f75f0d27af56210afeccd34ed2d1c0329cc9f964b83",
+    "conformance/mainnet-rpc/target-node.sh": "83d1a11e7352954fd1964b44f9943f0d81464e8ec9113f11de76a94ddc3ec715",
+    "conformance/node-metadata/record.py": "986eccbc13dc6e8a10ee8147f0ed7e662453590d5fa91d28b13b46f56c6ff1b6",
+    "conformance/node-metadata/record.sh": "f33da38782a37a633d0f925e06da45615d4787fa3af1c72d64d3603fffa10a26"
+  }
+}

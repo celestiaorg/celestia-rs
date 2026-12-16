@@ -1,0 +1,22 @@
+{
+  "binary_sha256": "4d73587e35f2c71596a76312084052ec7ece9e72677c4f26e291af9074f21297",
+  "build_tags": [],
+  "buildvcs": false,
+  "compiler": "go version go1.26.10 linux/amd64",
+  "goflags": "-mod=mod",
+  "ldflags": "",
+  "module": "github.com/celestiaorg/celestia-core@v0.42.8",
+  "module_sum": "h1:e05SbgQRRGkdVCZKb3zG+A0URI1XLS76iKMYdH+CcgE=",
+  "package": "./cmd/cometbft",
+  "schema_version": 1,
+  "source_commit": "aa1b5ebeec1b9b0c1392ea2b625ad8874ce4db21",
+  "target": {
+    "CGO_ENABLED": "1",
+    "GOAMD64": "v1",
+    "GOARCH": "amd64",
+    "GOARM": "",
+    "GOEXPERIMENT": "",
+    "GOFIPS140": "off",
+    "GOOS": "linux"
+  }
+}
