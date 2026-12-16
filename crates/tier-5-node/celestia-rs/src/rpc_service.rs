@@ -1073,6 +1073,37 @@ impl Rpc {
 
     /// Publishes a consensus event on the bus and refreshes the round state.
     pub fn consensus_event(&self, ev: &consensus::Event, rs: &consensus::RoundState) {
+        self.consensus_sink().consensus_event(ev, rs);
+    }
+
+    /// What the consensus thread publishes to the RPC, owned (its callback
+    /// can run while consensus waits for the delayed precommit, #1035).
+    #[must_use]
+    pub fn consensus_sink(&self) -> ConsensusSink {
+        ConsensusSink {
+            env: self.env.clone(),
+            shared: self.shared.clone(),
+        }
+    }
+}
+
+/// The RPC side of the consensus events: the event bus and the cached round
+/// state ([`Rpc::consensus_sink`]).
+#[derive(Clone)]
+pub struct ConsensusSink {
+    env: Arc<Environment>,
+    shared: Arc<NodeShared>,
+}
+
+impl std::fmt::Debug for ConsensusSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConsensusSink").finish_non_exhaustive()
+    }
+}
+
+impl ConsensusSink {
+    /// Publishes a consensus event on the bus and refreshes the round state.
+    pub fn consensus_event(&self, ev: &consensus::Event, rs: &consensus::RoundState) {
         let bus = &self.env.event_bus;
         match ev {
             consensus::Event::NewRoundStep {
