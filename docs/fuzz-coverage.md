@@ -1157,8 +1157,10 @@ The client campaign above now has 159 cases. The 17 new ones are:
 - headers whose commit block ID is zero or has only a part-set hash, and
   an adjacent update from an expired trusted state;
 - a solo machine create with a multisig key whose sub-key has an empty
-  type URL. Go panics in `ValidateBasic` during `CheckTx`, so no block
-  carries it. The case expects the proposal to drop it (`Dropped`).
+  type URL. Go's tx decoder cannot unpack that sub-key, so `CheckTx`
+  fails ("unable to resolve type URL : tx parse error") and no block
+  carries the tx. The case (`Dropped`) passes only when Go's `CheckTx`
+  of this exact tx fails with that text; any other omission is retried.
 
 The three runs (v9.0.8, v10.6.0 and v10.6.0 to v11.0.0; 360 blocks, seed
 8086) finished with zero mismatches and no new log-only differences.
@@ -1168,7 +1170,7 @@ regions classed `harness-gap` (8 in the ICA host, 3 in the solo machine,
 2 in `light.rs`). Their rows are removed. Seven rows move to a reason
 with a source reference, because no transaction can reach them:
 
-- `has_empty_sub_key` (2): the transaction is dropped in `CheckTx`, as
+- `has_empty_sub_key` (2): Go's tx decoder rejects the transaction, as
   above;
 - `light.rs` `commit_sig_string` with a year below zero, and the
   proposer, address and key checks in `tendermint.rs`

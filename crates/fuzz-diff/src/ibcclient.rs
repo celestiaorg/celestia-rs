@@ -1238,7 +1238,8 @@ pub fn catalogue() -> Vec<Case> {
         case(
             "sm_create_empty_sub_key",
             Op::SmCreate("", SmCreate::EmptySubKey),
-            Expect::Dropped,
+            // Go's tx decoder cannot unpack the sub-key's empty type URL.
+            Expect::Dropped("unable to resolve type URL : tx parse error"),
         ),
         case("sm_create_no_key", Op::SmCreate("", SmCreate::NoKey), F),
         case(

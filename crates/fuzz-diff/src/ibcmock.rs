@@ -790,6 +790,9 @@ struct ProofCampaign {
     next: usize,
     /// The case in flight: index, messages and the signed tx.
     pending: Option<(usize, Vec<Any>, Option<Vec<u8>>)>,
+    /// Go's `CheckTx` result of the signed tx in flight: code, codespace
+    /// and log.
+    check: Option<(u32, String, String)>,
     /// Finalized result per case: code, codespace and log.
     outcomes: BTreeMap<usize, (u32, String, String)>,
     /// Event types of each finalized case.
@@ -804,6 +807,20 @@ impl ProofCampaign {
             && msgs.as_slice() == messages
         {
             *signed = Some(tx.to_vec());
+            self.check = None;
+        }
+    }
+
+    /// Records Go's `CheckTx` result when `tx` is the signed tx in flight.
+    fn observe_check(
+        &mut self,
+        tx: &[u8],
+        r: &celestia_proto::celestia_core_proto::abci::ResponseCheckTx,
+    ) {
+        if let Some((_, _, Some(signed))) = &self.pending
+            && signed.as_slice() == tx
+        {
+            self.check = Some((r.code, r.codespace.clone(), r.log.clone()));
         }
     }
 
@@ -816,12 +833,13 @@ impl ProofCampaign {
         let Some((case, _, Some(tx))) = self.pending.take() else {
             return Finalized::Idle;
         };
+        let check = self.check.take();
         let Some(r) = txs
             .iter()
             .position(|t| *t == tx)
             .and_then(|i| results.get(i))
         else {
-            return Finalized::Retry(case);
+            return Finalized::Retry(case, check);
         };
         self.outcomes
             .insert(case, (r.code, r.codespace.clone(), r.log.clone()));
@@ -850,7 +868,7 @@ impl ProofCampaign {
                 Expect::Any => true,
                 Expect::OkEvent(e) => *code == 0 && events.iter().any(|t| t == e),
                 Expect::FailWith(text) => *code != 0 && log.contains(text),
-                Expect::Dropped => codespace == DROPPED,
+                Expect::Dropped(_) => codespace == DROPPED,
             };
             if codespace == NOT_AT_VERSION {
                 continue;
@@ -880,8 +898,10 @@ impl ProofCampaign {
 enum Finalized<'r> {
     /// No signed case was in flight.
     Idle,
-    /// The transaction of this case is not in the block: build it again.
-    Retry(usize),
+    /// The transaction of this case is not in the block: build it again
+    /// (or, for an `Expect::Dropped` case, record it when Go's `CheckTx`
+    /// rejected this exact tx as expected). Carries Go's `CheckTx` result.
+    Retry(usize, Option<(u32, String, String)>),
     /// The case index and its result.
     Done(
         usize,
@@ -891,6 +911,9 @@ enum Finalized<'r> {
 
 /// The outcome of a catalogue case whose transaction the block left out.
 const DROPPED: &str = "dropped";
+/// Codespace recorded for a `CheckTx` that Go answered with an ABCI
+/// exception (a tx it cannot decode).
+const EXCEPTION: &str = "exception";
 
 /// The outcome of a catalogue case that does not run at the app version.
 const NOT_AT_VERSION: &str = "not-at-app-version";
@@ -2261,6 +2284,30 @@ impl Driver {
         self.client.bind(messages, &tx);
     }
 
+    /// Records Go's `CheckTx` exception (an undecodable tx) for a signed
+    /// catalogue transaction.
+    pub fn observe_proof_check_exception(&mut self, tx: &[u8], error: &str) {
+        self.observe_proof_check(
+            tx,
+            &celestia_proto::celestia_core_proto::abci::ResponseCheckTx {
+                code: u32::MAX,
+                codespace: EXCEPTION.into(),
+                log: error.into(),
+                ..Default::default()
+            },
+        );
+    }
+
+    /// Records Go's `CheckTx` result of a signed catalogue transaction.
+    pub fn observe_proof_check(
+        &mut self,
+        tx: &[u8],
+        result: &celestia_proto::celestia_core_proto::abci::ResponseCheckTx,
+    ) {
+        self.proof.observe_check(tx, result);
+        self.client.observe_check(tx, result);
+    }
+
     /// Records the finalized result of the catalogue cases in flight; a
     /// case whose transaction is not in the block is built again.
     pub fn observe_proof_finalized(
@@ -2270,7 +2317,7 @@ impl Driver {
     ) {
         match self.proof.finalize(txs, results) {
             Finalized::Done(..) => self.bump("proof_case_finalized"),
-            Finalized::Retry(_) => self.bump("proof_case_retry"),
+            Finalized::Retry(..) => self.bump("proof_case_retry"),
             Finalized::Idle => {}
         }
         match self.client.finalize(txs, results) {
@@ -2287,18 +2334,21 @@ impl Driver {
                     self.clients.created(case, &id);
                 }
             }
-            Finalized::Retry(i)
-                if crate::ibcclient::catalogue()
-                    .get(i)
-                    .is_some_and(|c| c.expect == crate::ibcproof::Expect::Dropped) =>
+            Finalized::Retry(i, Some((code, _, log)))
+                if code != 0
+                    && crate::ibcclient::catalogue().get(i).is_some_and(|c| {
+                        matches!(c.expect, crate::ibcproof::Expect::Dropped(text) if log.contains(text))
+                    }) =>
             {
+                // Go's CheckTx rejected this exact tx as expected: no block
+                // holds it.
                 self.bump("client_case_dropped");
                 self.client
                     .outcomes
-                    .insert(i, (u32::MAX, DROPPED.into(), String::new()));
+                    .insert(i, (u32::MAX, DROPPED.into(), log));
                 self.client.next = self.client.next.max(i + 1);
             }
-            Finalized::Retry(_) => self.bump("client_case_retry"),
+            Finalized::Retry(..) => self.bump("client_case_retry"),
             Finalized::Idle => {}
         }
     }
@@ -5742,6 +5792,60 @@ mod tests {
     }
 
     #[test]
+    fn dropped_case_needs_the_expected_checktx_rejection_of_its_own_tx() {
+        use celestia_proto::celestia_core_proto::abci::ResponseCheckTx;
+        let mut d = Driver::default().with_client_mutation_requirement(true);
+        let i = crate::ibcclient::catalogue()
+            .iter()
+            .position(|c| matches!(c.expect, crate::ibcproof::Expect::Dropped(_)))
+            .expect("a dropped case");
+        d.client.next = i;
+        let mut rng = crate::mutate::Rng::new(7);
+        let c = StepCtx {
+            app_version: 10,
+            now: 1_800_000_000,
+            now_nanos: 0,
+            last_committed_nanos: 0,
+            rng: &mut rng,
+            signer: "relayer".into(),
+            accounts: Vec::new(),
+        };
+        let parse_error = "unable to resolve type URL : tx parse error";
+        let send = |d: &mut Driver, tx: &[u8]| {
+            let msgs = d.client_step(&c).expect("the dropped case is sent");
+            d.bind_proof_signed_tx(&msgs, tx.to_vec());
+        };
+        // Omitted without a CheckTx result: built again.
+        send(&mut d, b"a");
+        d.observe_proof_finalized(&[], &[]);
+        assert!(!d.client.outcomes.contains_key(&i));
+        // Another tx was rejected, and this one was accepted: built again.
+        send(&mut d, b"b");
+        d.observe_proof_check_exception(b"other", parse_error);
+        d.observe_proof_check(b"b", &ResponseCheckTx::default());
+        d.observe_proof_finalized(&[], &[]);
+        assert!(!d.client.outcomes.contains_key(&i));
+        // Rejected for another reason (a sequence mismatch): built again.
+        send(&mut d, b"c");
+        d.observe_proof_check(
+            b"c",
+            &ResponseCheckTx {
+                code: 32,
+                codespace: "sdk".into(),
+                ..Default::default()
+            },
+        );
+        d.observe_proof_finalized(&[], &[]);
+        assert!(!d.client.outcomes.contains_key(&i));
+        // Go could not decode it: dropped, as expected.
+        send(&mut d, b"d");
+        d.observe_proof_check_exception(b"d", parse_error);
+        d.observe_proof_finalized(&[], &[]);
+        assert_eq!(d.client.outcomes[&i].1, DROPPED);
+        assert!(d.client.next > i);
+    }
+
+    #[test]
     fn client_campaign_relays_each_case_and_names_created_clients() {
         use crate::ibcclient::{Op, catalogue};
         use celestia_proto::celestia_core_proto::abci::{Event, EventAttribute, ExecTxResult};
@@ -5778,8 +5882,9 @@ mod tests {
                 assert_eq!(d.client_step(&c).as_deref(), Some(msgs.as_slice()));
                 d.bind_proof_signed_tx(&msgs, tx.clone());
             }
-            if case.expect == crate::ibcproof::Expect::Dropped {
+            if let crate::ibcproof::Expect::Dropped(text) = case.expect {
                 // CheckTx rejects it: the block does not hold it.
+                d.observe_proof_check_exception(&tx, text);
                 d.observe_proof_finalized(&[], &[]);
                 continue;
             }
