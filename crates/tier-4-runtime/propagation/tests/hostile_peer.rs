@@ -2002,3 +2002,123 @@ async fn a_commit_for_an_older_round_fetches_and_takes_its_parts() {
     assert_eq!(got, vec![0, 1, 2, 3]);
     p.stop();
 }
+
+/// The original part set the node holds for `HEIGHT` and `ROUND`.
+fn held_header(p: &Pair) -> Option<ctypes::PartSetHeader> {
+    p.reactor
+        .get_proposal(HEIGHT, ROUND)
+        .map(|(_, parts)| parts.header())
+}
+
+/// The parts the peer got, by index, after `n` of them came.
+async fn served_parts(p: &Pair, n: usize) -> Vec<RecoveryPart> {
+    wait_for(|| {
+        p.hostile
+            .got
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, m)| matches!(m, Message::RecoveryPart(_)))
+            .count()
+            >= n
+    })
+    .await;
+    let mut got: Vec<RecoveryPart> = p
+        .take_received()
+        .into_iter()
+        .filter_map(|(_, m)| match m {
+            Message::RecoveryPart(r) => Some(r),
+            _ => None,
+        })
+        .collect();
+    got.sort_by_key(|r| r.index);
+    got
+}
+
+/// Item 6 of #1027 (celestia-core v0.43 `AddBlock`): a complete block
+/// that consensus holds, but the propagation reactor does not (a locked
+/// or valid block after a restart), is served to a peer that wants it,
+/// with proofs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_block_added_by_consensus_is_served_to_a_peer() {
+    let (original, _, _) = block();
+    let p = pair().await;
+    p.reactor.add_block(HEIGHT, ROUND, &original);
+    assert_eq!(held_header(&p), Some(original.header()));
+    p.take_received();
+
+    p.send(
+        WANT_CHANNEL,
+        &want(&[0, 1, 2, 3], 2 * PARTS as usize, 4, true),
+    )
+    .await;
+    let served = served_parts(&p, PARTS as usize).await;
+    assert_eq!(
+        served.iter().map(|r| r.index).collect::<Vec<_>>(),
+        [0, 1, 2, 3]
+    );
+    for r in &served {
+        assert_eq!((r.height, r.round), (HEIGHT, ROUND));
+        assert_eq!(r.data, part_bytes(r.index));
+        let proof = r.proof.as_ref().expect("a proof");
+        assert_eq!(*proof, original.get_part(r.index as usize).unwrap().proof);
+    }
+    assert!(p.outputs().is_empty(), "consensus already has the block");
+    p.stop();
+}
+
+/// Item 6 of #1027: wants a peer parked on an incomplete entry are
+/// answered once consensus hands over the complete block.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wants_parked_on_an_incomplete_entry_are_answered_by_an_added_block() {
+    let (original, _, _) = block();
+    let p = pair().await;
+    p.reactor.add_commitment(HEIGHT, ROUND, &original.header());
+    p.send(
+        WANT_CHANNEL,
+        &want(&[0, 1, 2, 3], 2 * PARTS as usize, 4, true),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !p.take_received()
+            .iter()
+            .any(|(_, m)| matches!(m, Message::RecoveryPart(_)))
+    );
+
+    p.reactor.add_block(HEIGHT, ROUND, &original);
+    let served = served_parts(&p, PARTS as usize).await;
+    assert_eq!(
+        served.iter().map(|r| r.index).collect::<Vec<_>>(),
+        [0, 1, 2, 3]
+    );
+    assert!(served.iter().all(|r| r.proof.is_some()));
+    p.stop();
+}
+
+/// Item 6 of #1027: `add_block` (a polka or commit) replaces an entry for
+/// another block; `add_proposed_block` (the node's own proposal) keeps it.
+/// Neither replaces a complete entry.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_an_added_block_with_a_polka_replaces_another_block() {
+    let (original, _, _) = block();
+    let other = PartSet::from_data(&[9; 1000], BLOCK_PART_SIZE_BYTES).unwrap();
+    let p = pair().await;
+    p.reactor.add_commitment(HEIGHT, ROUND, &other.header());
+    p.reactor.add_proposed_block(HEIGHT, ROUND, &original);
+    assert_eq!(held_header(&p), Some(other.header()));
+    p.reactor.add_block(HEIGHT, ROUND, &original);
+    assert_eq!(held_header(&p), Some(original.header()));
+    assert!(
+        p.reactor
+            .get_proposal(HEIGHT, ROUND)
+            .unwrap()
+            .1
+            .is_complete()
+    );
+    // A complete entry stays as it is.
+    p.reactor.add_block(HEIGHT, ROUND, &other);
+    p.reactor.add_proposed_block(HEIGHT, ROUND, &other);
+    assert_eq!(held_header(&p), Some(other.header()));
+    p.stop();
+}

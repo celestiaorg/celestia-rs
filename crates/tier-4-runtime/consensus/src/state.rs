@@ -10,7 +10,7 @@
 //! Where Go panics ("CONSENSUS FAILURE") the state machine records the
 //! failure, stops processing and reports it through [`ConsensusState::failure`].
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use ctypes::proto::types as pb;
@@ -203,6 +203,10 @@ pub struct ConsensusState {
     /// Height, round, step and whether the proposal's part set exists, as
     /// of the last [`Self::sync_data`].
     synced_hr: (i64, i32, RoundStep, bool),
+    /// This node's own proposal blocks of the height completed during the
+    /// WAL replay, by round (`replayedBlocks`). [`Self::start`] gives them
+    /// to the propagator.
+    replayed_blocks: BTreeMap<i32, PartSet>,
     /// Whether the legacy data channel gossips proposals and parts
     /// (`EnableLegacyBlockProp`); a failed `ProposeBlock` aborts the
     /// proposal otherwise.
@@ -313,6 +317,7 @@ impl ConsensusState {
             replayed_messages: 0,
             propagator: Arc::new(NoOpPropagator),
             synced_hr: (0, -1, RoundStep::NewHeight, false),
+            replayed_blocks: BTreeMap::new(),
             gossip_data_enabled: false,
             before_wait: None,
         };
@@ -466,6 +471,16 @@ impl ConsensusState {
         self.check_double_signing_risk(self.rs.height)?;
         // Sync the propagator with the round state the WAL replay resumed at.
         self.sync_propagator_state();
+        // celestia-core v0.43 `OnStart`: the propagator starts empty after
+        // a restart. Give it the blocks consensus holds, so peers that want
+        // them are served. The re-seed comes before `share_block`, whose
+        // entry without a compact block would keep ours from being sent.
+        self.reseed_propagator();
+        let (round, parts) = (self.rs.locked_round, self.rs.locked_block_parts.clone());
+        self.share_block(round, parts.as_ref());
+        let (round, parts) = (self.rs.valid_round, self.rs.valid_block_parts.clone());
+        self.share_block(round, parts.as_ref());
+        self.share_replayed_blocks();
         let start = self.rs.start_time;
         self.schedule_round0(start, self.rs.height);
         self.drain_internal();
@@ -522,6 +537,103 @@ impl ConsensusState {
         }
         self.replay_mode = false;
         Ok(())
+    }
+
+    /// `reseedPropagator`: gives this node's replayed proposal back to the
+    /// propagator, which starts empty after a restart. Only the round's
+    /// proposer can: peers check the compact block against its key.
+    fn reseed_propagator(&mut self) {
+        let rs = &self.rs;
+        let (Some(prop), Some(block)) = (rs.proposal.clone(), rs.proposal_block.as_ref()) else {
+            return;
+        };
+        if prop.height != rs.height
+            || prop.round != rs.round
+            || !self.priv_addr().is_some_and(|a| self.is_proposer(&a))
+        {
+            return;
+        }
+        let psh = &prop.block_id.part_set_header;
+        let mut parts = block.make_part_set(BLOCK_PART_SIZE_BYTES).ok();
+        if !parts_has_header(parts.as_ref(), psh)
+            && let Some(replayed) = &rs.proposal_block_parts
+            && replayed.has_header(psh)
+            && replayed.is_complete()
+        {
+            // A re-proposed valid block keeps the parts that got the polka,
+            // which may differ from its re-encoding.
+            parts = Some(replayed.clone());
+        }
+        let Some(parts) = parts.filter(|p| p.has_header(psh)) else {
+            tracing::error!(
+                height = prop.height,
+                round = prop.round,
+                "cannot rebuild the replayed proposal's part set"
+            );
+            return;
+        };
+        // A peer's copy of our compact block may already be held without
+        // its parts: fill it.
+        if self
+            .propagator
+            .get_proposal(prop.height, prop.round)
+            .is_some()
+        {
+            self.propagator
+                .add_proposed_block(prop.height, prop.round, &parts);
+            return;
+        }
+        let meta = tx_meta(block, &parts);
+        let res = match self.priv_validator.as_deref() {
+            Some(pv) => self.propagator.propose_block(&prop, &parts, meta, pv),
+            None => Err("no priv validator".into()),
+        };
+        if let Err(e) = res {
+            tracing::error!(height = prop.height, round = prop.round, err = %e, "failed to re-seed the propagation reactor");
+        }
+    }
+
+    /// `shareReplayedBlocks`: gives the propagator this node's replayed
+    /// proposals, which a replay into a later round dropped, for peers
+    /// locked on one. The lock and valid rounds are shared on their own.
+    fn share_replayed_blocks(&mut self) {
+        let replayed = std::mem::take(&mut self.replayed_blocks);
+        for (round, parts) in replayed {
+            if round != self.rs.locked_round && round != self.rs.valid_round {
+                self.propagator
+                    .add_proposed_block(self.rs.height, round, &parts);
+            }
+        }
+    }
+
+    /// `shareBlock`: gives the propagator a block with a polka or commit
+    /// at `round`, so peers that ask for it there are served. A replay
+    /// leaves it to [`Self::start`], once the propagator is set up.
+    fn share_block(&self, round: i32, parts: Option<&PartSet>) {
+        if let Some(parts) = parts
+            && !self.replay_mode
+            && round >= 0
+        {
+            self.propagator.add_block(self.rs.height, round, parts);
+        }
+    }
+
+    /// `fetchUnknownBlock`: asks the propagator for the block with a polka
+    /// at `round` when the proposal's part set has its header but the
+    /// propagator has no entry for it. After a restart, the WAL replay
+    /// gives back a peer's proposal without its parts while the propagator
+    /// starts empty, so nothing else asks for the block. An entry the
+    /// propagator already holds for this part set is left alone: the
+    /// propagator fetches it itself, and marking it for catch-up would skip
+    /// the precommit delay.
+    fn fetch_unknown_block(&self, round: i32, psh: &PartSetHeader) {
+        let height = self.rs.height;
+        if let Some((_, parts)) = self.propagator.get_proposal(height, round)
+            && parts.has_header(psh)
+        {
+            return;
+        }
+        self.propagator.add_commitment(height, round, psh);
     }
 
     fn check_double_signing_risk(&self, height: i64) -> Result<(), String> {
@@ -850,6 +962,7 @@ impl ConsensusState {
             height = state.initial_height;
         }
         self.rs.height = height;
+        self.replayed_blocks.clear();
         self.update_round_step(0, RoundStep::NewHeight);
         // Go reads the *previous* state's timeout (zero, i.e. the config
         // fallback, before the first state is set).
@@ -1199,17 +1312,7 @@ impl ConsensusState {
                 if !ok {
                     return;
                 }
-                let hashes: Vec<Vec<u8>> = block.data.txs.iter().map(ctypes::Tx::hash).collect();
-                let meta: Vec<TxMetaData> = parts
-                    .tx_pos
-                    .iter()
-                    .zip(&hashes)
-                    .map(|(pos, h)| TxMetaData {
-                        hash: h.clone(),
-                        start: pos.start,
-                        end: pos.end,
-                    })
-                    .collect();
+                let meta = tx_meta(&block, &parts);
                 let res = match self.priv_validator.as_deref() {
                     Some(pv) => self.propagator.propose_block(&proposal, &parts, meta, pv),
                     None => Err("no priv validator".into()),
@@ -1486,10 +1589,15 @@ impl ConsensusState {
             self.rs.locked_round = -1;
             self.rs.locked_block = None;
             self.rs.locked_block_parts = None;
-            if !parts_has_header(
+            if parts_has_header(
                 self.rs.proposal_block_parts.as_ref(),
                 &block_id.part_set_header,
             ) {
+                // celestia-core v0.43: the proposal's part set is this
+                // block's (a replayed proposal without its parts), but the
+                // propagator may have no entry for it.
+                self.fetch_unknown_block(round, &block_id.part_set_header);
+            } else {
                 self.rs.proposal_block = None;
                 self.rs.proposal_block_parts = Some(PartSet::from_header(
                     &block_id.part_set_header,
@@ -1839,6 +1947,7 @@ impl ConsensusState {
                 Ok(b) => {
                     tracing::info!(height, "received complete proposal block");
                     self.rs.proposal_block = Some(b);
+                    self.record_replayed_block();
                 }
                 Err(e) => {
                     tracing::error!(height, err = %e, "failed to decode completed proposal block");
@@ -1846,6 +1955,19 @@ impl ConsensusState {
             }
         }
         added
+    }
+
+    /// Keeps this node's own proposal block completed during the WAL
+    /// replay: the WAL is the one place that holds it after a restart.
+    fn record_replayed_block(&mut self) {
+        if !self.replay_mode || !self.priv_addr().is_some_and(|a| self.is_proposer(&a)) {
+            return;
+        }
+        if let (Some(prop), Some(parts)) = (&self.rs.proposal, &self.rs.proposal_block_parts)
+            && prop.round == self.rs.round
+        {
+            self.replayed_blocks.insert(prop.round, parts.clone());
+        }
     }
 
     /// `handleCompleteProposal`.
@@ -2042,6 +2164,12 @@ impl ConsensusState {
                     ));
                     self.propagator
                         .add_commitment(height, vote_round, &block_id.part_set_header);
+                } else if !block_matches(
+                    self.rs.proposal_block.as_ref(),
+                    self.rs.proposal_block_parts.as_ref(),
+                    block_id,
+                ) {
+                    self.fetch_unknown_block(vote_round, &block_id.part_set_header);
                 }
                 self.events.push(Event::ValidBlock {
                     height,
@@ -2315,4 +2443,19 @@ impl ConsensusState {
             .flatten()
             .map(|c| c.to_proto().encode_to_vec())
     }
+}
+
+/// `txMetaData`: the hash and position in the encoded block of every
+/// transaction of `block`.
+fn tx_meta(block: &Block, parts: &PartSet) -> Vec<TxMetaData> {
+    parts
+        .tx_pos
+        .iter()
+        .zip(&block.data.txs)
+        .map(|(pos, tx)| TxMetaData {
+            hash: tx.hash(),
+            start: pos.start,
+            end: pos.end,
+        })
+        .collect()
 }

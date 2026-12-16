@@ -161,7 +161,8 @@ struct RecordingWal {
 impl Wal for RecordingWal {
     fn write(&mut self, m: &TimedWalMessage) -> Result<(), WalError> {
         self.written.lock().unwrap().push((m.clone(), false));
-        self.inner.write(m)
+        // Kept on the disk at once, so a restart reads every record.
+        self.inner.write_sync(m)
     }
     fn write_sync(&mut self, m: &TimedWalMessage) -> Result<(), WalError> {
         self.written.lock().unwrap().push((m.clone(), true));
@@ -189,6 +190,19 @@ struct HeldParts {
     held: Mutex<Option<(Proposal, PartSet)>>,
     /// Every `add_commitment` call: (height, round, part-set header).
     commitments: Mutex<Vec<(i64, i32, PartSetHeader)>>,
+    /// Every `add_block` (false) and `add_proposed_block` (true) call:
+    /// (height, round, part-set header, proposed).
+    added: Mutex<Vec<(i64, i32, PartSetHeader, bool)>>,
+}
+
+impl HeldParts {
+    fn add(&self, height: i64, round: i32, parts: &PartSet, proposed: bool) {
+        assert!(parts.is_complete());
+        self.added
+            .lock()
+            .unwrap()
+            .push((height, round, parts.header(), proposed));
+    }
 }
 
 impl Propagator for HeldParts {
@@ -214,6 +228,12 @@ impl Propagator for HeldParts {
             .lock()
             .unwrap()
             .push((height, round, psh.clone()));
+    }
+    fn add_block(&self, height: i64, round: i32, parts: &PartSet) {
+        self.add(height, round, parts, false);
+    }
+    fn add_proposed_block(&self, height: i64, round: i32, parts: &PartSet) {
+        self.add(height, round, parts, true);
     }
     fn prune(&self, _: i64) {}
     fn set_consensus_state(&self, _: i64, _: i32, _: &PubKey) {}
@@ -248,12 +268,70 @@ fn genesis() -> GenesisDoc {
 
 struct Node {
     cs: ConsensusState,
+    /// The WAL's bytes, which a restart reads again.
+    disk: consensus::wal::MemWalDisk,
     clock: Arc<Mutex<Time>>,
     wal: Arc<Mutex<Vec<(TimedWalMessage, bool)>>>,
     propagator: Arc<HeldParts>,
 }
 
 fn boot(validator: bool, only_internal_wal: bool, txs: &[Vec<u8>]) -> Node {
+    boot_on(
+        validator.then(file_pv),
+        only_internal_wal,
+        txs,
+        Arc::new(Mutex::new(Vec::new())),
+    )
+}
+
+/// The validator's key.
+fn file_pv() -> Box<dyn privval::PrivValidator> {
+    let key =
+        privval::FilePvKey::from_priv_key(crypto::ed25519::private_key_from_seed(&SEED)).unwrap();
+    Box::new(FilePv::new(key, None, None))
+}
+
+/// The validator's key, which signs no votes (the validator proposes, and
+/// the height does not commit), and signs proposals only if the bool is
+/// set. A remote signer, for example, refuses to sign a proposal for the
+/// same height and round again after a restart.
+struct NoVotes(Box<dyn privval::PrivValidator>, bool);
+
+impl privval::PrivValidator for NoVotes {
+    fn pub_key(&self) -> privval::Result<PubKey> {
+        self.0.pub_key()
+    }
+    fn sign_vote(&mut self, _: &str, _: &mut ctypes::proto::types::Vote) -> privval::Result<()> {
+        Err(privval::Error("no votes in this test".into()))
+    }
+    fn sign_proposal(
+        &mut self,
+        chain_id: &str,
+        proposal: &mut ctypes::proto::types::Proposal,
+    ) -> privval::Result<()> {
+        if !self.1 {
+            return Err(privval::Error("already signed".into()));
+        }
+        self.0.sign_proposal(chain_id, proposal)
+    }
+    fn sign_raw_bytes(
+        &self,
+        chain_id: &str,
+        unique_id: &str,
+        raw_bytes: &[u8],
+    ) -> privval::Result<Vec<u8>> {
+        self.0.sign_raw_bytes(chain_id, unique_id, raw_bytes)
+    }
+}
+
+/// [`boot`] with the WAL on `disk` and the key `pv`: a node restarted at
+/// height 1 (the stores are empty until a block is committed).
+fn boot_on(
+    pv: Option<Box<dyn privval::PrivValidator>>,
+    only_internal_wal: bool,
+    txs: &[Vec<u8>],
+    disk: consensus::wal::MemWalDisk,
+) -> Node {
     let genesis = genesis();
     let bs = BlockStore::new(Arc::new(MemBackend::new())).unwrap();
     let ss = StateStore::new(Arc::new(MemBackend::new()));
@@ -279,15 +357,10 @@ fn boot(validator: bool, only_internal_wal: bool, txs: &[Vec<u8>]) -> Node {
         .unwrap();
     let written = Arc::new(Mutex::new(Vec::new()));
     let wal = RecordingWal {
-        inner: MemWal::open(Arc::new(Mutex::new(Vec::new())), now).unwrap(),
+        inner: MemWal::open(disk.clone(), now).unwrap(),
         written: written.clone(),
     };
     let clock = Arc::new(Mutex::new(now));
-    let pv: Option<Box<dyn privval::PrivValidator>> = validator.then(|| {
-        let key = privval::FilePvKey::from_priv_key(crypto::ed25519::private_key_from_seed(&SEED))
-            .unwrap();
-        Box::new(FilePv::new(key, None, None)) as Box<dyn privval::PrivValidator>
-    });
     let config = ConsensusConfig {
         only_internal_wal,
         ..ConsensusConfig::default()
@@ -306,6 +379,7 @@ fn boot(validator: bool, only_internal_wal: bool, txs: &[Vec<u8>]) -> Node {
     cs.start().unwrap();
     Node {
         cs,
+        disk,
         clock,
         wal: written,
         propagator,
@@ -691,4 +765,175 @@ fn votes_for_a_later_round_do_not_leave_the_commit_step() {
     }
     assert_eq!(obs.cs.failure(), None);
     assert_eq!(obs.cs.round_state().height, 2);
+}
+
+/// +2/3 prevotes for `proposal`'s block.
+fn polka(proposal: &Proposal) -> ConsensusMessage {
+    ConsensusMessage::Vote(vote(
+        ctypes::vote::PREVOTE_TYPE,
+        proposal.height,
+        proposal.round,
+        proposal.block_id.clone(),
+    ))
+}
+
+/// Item 5 of #1027 (celestia-core v0.43 `fetchUnknownBlock`): after a
+/// restart the WAL replay gives consensus a peer's proposal without its
+/// parts, and the propagator holds nothing for it. A polka for that block
+/// asks the propagator to fetch it. Before, nothing asked for it until
+/// the commit.
+#[test]
+fn a_polka_for_a_proposal_without_its_parts_fetches_the_block() {
+    let (proposal, parts) = proposed_block();
+    let mut obs = observer(true);
+    obs.cs
+        .receive_peer(ConsensusMessage::Proposal(proposal.clone()), "");
+    obs.cs.receive_peer(polka(&proposal), "peer");
+    assert_eq!(obs.cs.failure(), None);
+    assert_eq!(obs.cs.round_state().valid_round, -1);
+    assert_eq!(
+        *obs.propagator.commitments.lock().unwrap(),
+        vec![(1, 0, parts.header())]
+    );
+}
+
+/// Item 5 of #1027: the precommit step (after the prevote wait) also
+/// fetches a block with a polka that is held without its parts.
+#[test]
+fn a_polka_in_the_prevote_step_for_a_proposal_without_its_parts_fetches_the_block() {
+    let (proposal, parts) = proposed_block();
+    let mut obs = observer(true);
+    obs.cs
+        .receive_peer(ConsensusMessage::Proposal(proposal.clone()), "");
+    obs.tick_until(|cs| cs.round_state().step == RoundStep::Prevote);
+    obs.cs.receive_peer(polka(&proposal), "peer");
+    assert_eq!(obs.cs.round_state().step, RoundStep::PrevoteWait);
+    obs.tick_until(|cs| cs.round_state().step == RoundStep::Precommit);
+    let asked = obs.propagator.commitments.lock().unwrap().clone();
+    assert!(!asked.is_empty());
+    assert!(
+        asked.iter().all(|c| *c == (1, 0, parts.header())),
+        "{asked:?}"
+    );
+}
+
+/// Item 5 of #1027, unchanged path: when the propagator already holds an
+/// entry for the block, it fetches the block itself, and the polka asks
+/// for nothing (marking the entry for catch-up would skip the precommit
+/// delay).
+#[test]
+fn a_polka_for_a_block_the_propagator_holds_fetches_nothing() {
+    let (proposal, parts) = proposed_block();
+    let mut obs = observer(true);
+    obs.cs
+        .receive_peer(ConsensusMessage::Proposal(proposal.clone()), "");
+    *obs.propagator.held.lock().unwrap() = Some((
+        proposal.clone(),
+        PartSet::from_header(&parts.header(), ctypes::BLOCK_PART_SIZE_BYTES),
+    ));
+    obs.cs.receive_peer(polka(&proposal), "peer");
+    assert_eq!(obs.cs.failure(), None);
+    assert!(obs.propagator.commitments.lock().unwrap().is_empty());
+}
+
+/// Item 6 of #1027 (celestia-core v0.43 `OnStart`, `shareBlock`): a node
+/// that restarts with a locked and valid block gives the block to the
+/// propagator, which starts empty, so peers that want it are served.
+#[test]
+fn a_restarted_node_shares_its_locked_and_valid_block() {
+    let (proposal, parts) = proposed_block();
+    // Peer messages are written to the WAL.
+    let mut obs = observer(false);
+    obs.cs
+        .receive_peer(ConsensusMessage::Proposal(proposal.clone()), "");
+    for i in 0..parts.total() as usize {
+        obs.cs.receive_peer(
+            ConsensusMessage::BlockPart {
+                height: 1,
+                round: 0,
+                part: parts.get_part(i).unwrap(),
+            },
+            "peer",
+        );
+    }
+    obs.cs.receive_peer(polka(&proposal), "peer");
+    let rs = obs.cs.round_state();
+    assert_eq!((rs.locked_round, rs.valid_round), (0, 0));
+    // The live node shares nothing: the propagator gave it the block.
+    assert!(obs.propagator.added.lock().unwrap().is_empty());
+
+    let restarted = boot_on(None, false, &[], obs.disk.clone());
+    let rs = restarted.cs.round_state();
+    assert_eq!((rs.locked_round, rs.valid_round), (0, 0));
+    let added = restarted.propagator.added.lock().unwrap().clone();
+    assert!(!added.is_empty());
+    assert!(
+        added.iter().all(|a| *a == (1, 0, parts.header(), false)),
+        "{added:?}"
+    );
+}
+
+/// Item 6 of #1027 (celestia-core v0.43 `reseedPropagator`): a proposer
+/// that restarts gets its own proposal back from the WAL, while its
+/// propagator starts empty. It gives the propagator the signed proposal
+/// again, so peers can get it.
+#[test]
+fn a_restarted_proposer_gives_its_proposal_to_the_propagator() {
+    let txs: Vec<Vec<u8>> = (0..3u8).map(|i| vec![i; 30_000]).collect();
+    let no_votes = |proposals| {
+        Some(Box::new(NoVotes(file_pv(), proposals)) as Box<dyn privval::PrivValidator>)
+    };
+    let disk: consensus::wal::MemWalDisk = Arc::new(Mutex::new(Vec::new()));
+    let mut proposer = boot_on(no_votes(true), true, &txs, disk.clone());
+    let propagator = proposer.propagator.clone();
+    proposer.tick_until(|_| propagator.proposed.lock().unwrap().is_some());
+    let (proposal, parts) = propagator.proposed.lock().unwrap().clone().unwrap();
+    assert_eq!(proposer.cs.round_state().height, 1);
+
+    let restarted = boot_on(no_votes(false), true, &txs, disk);
+    assert_eq!(restarted.cs.round_state().proposal, Some(proposal.clone()));
+    let again = restarted.propagator.proposed.lock().unwrap().clone();
+    let (p, ps) = again.expect("the proposal is given to the propagator again");
+    assert_eq!(p, proposal);
+    assert_eq!(ps.header(), parts.header());
+}
+
+/// Item 6 of #1027 (celestia-core v0.43 `shareReplayedBlocks`): a
+/// proposer that restarts in round 1 gets its round 0 proposal back from
+/// the WAL too. It gives that block to the propagator as its own proposal,
+/// for peers locked on it.
+#[test]
+fn a_restarted_proposer_shares_its_proposal_of_an_earlier_round() {
+    let txs: Vec<Vec<u8>> = (0..3u8).map(|i| vec![i; 30_000]).collect();
+    let no_votes = |proposals| {
+        Some(Box::new(NoVotes(file_pv(), proposals)) as Box<dyn privval::PrivValidator>)
+    };
+    let disk: consensus::wal::MemWalDisk = Arc::new(Mutex::new(Vec::new()));
+    // Peer messages are written to the WAL.
+    let mut proposer = boot_on(no_votes(true), false, &txs, disk.clone());
+    let propagator = proposer.propagator.clone();
+    proposer.tick_until(|_| propagator.proposed.lock().unwrap().is_some());
+    let (first, first_parts) = propagator.proposed.lock().unwrap().take().unwrap();
+    // +2/3 precommits for nil in round 0 move the proposer to round 1,
+    // where it proposes again.
+    proposer.cs.receive_peer(
+        ConsensusMessage::Vote(vote(
+            ctypes::vote::PRECOMMIT_TYPE,
+            1,
+            0,
+            ctypes::BlockId::default(),
+        )),
+        "peer",
+    );
+    proposer.tick_until(|_| propagator.proposed.lock().unwrap().is_some());
+    let (second, _) = propagator.proposed.lock().unwrap().clone().unwrap();
+    assert_eq!((first.round, second.round), (0, 1));
+
+    let restarted = boot_on(no_votes(false), false, &txs, disk);
+    assert_eq!(restarted.cs.round_state().round, 1);
+    let added = restarted.propagator.added.lock().unwrap().clone();
+    assert!(
+        added.contains(&(1, 0, first_parts.header(), true)),
+        "{added:?}"
+    );
 }
