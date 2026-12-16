@@ -18,7 +18,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ctypes::proto::propagation as pp;
-use ctypes::{BLOCK_PART_SIZE_BYTES, BitArray, BlockId, PartSet, Proposal, PubKey, Time};
+use ctypes::{
+    BLOCK_PART_SIZE_BYTES, BitArray, BlockId, PartSet, PartSetHeader, Proposal, PubKey, Time,
+};
 use kvdb::MemBackend;
 use nodestore::BlockStore;
 use p2p::{
@@ -1208,6 +1210,11 @@ async fn parity_parts_that_do_not_encode_the_block_give_no_block_data() {
     .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(p.parts(), vec![0], "only the part that was sent");
+    // Incomplete: not a complete block (#1059, asked for every part).
+    assert!(
+        !p.reactor
+            .has_complete_block(HEIGHT, ROUND, &original.header())
+    );
 
     for index in 1..PARTS {
         p.send(DATA_CHANNEL, &Message::RecoveryPart(recovery_part(index)))
@@ -1222,6 +1229,20 @@ async fn parity_parts_that_do_not_encode_the_block_give_no_block_data() {
     let (_, held) = p.reactor.get_proposal(HEIGHT, ROUND).unwrap();
     assert!(held.is_complete());
     assert_eq!(held.header(), original.header());
+    // `has_complete_block` agrees, for this header and round only.
+    assert!(
+        p.reactor
+            .has_complete_block(HEIGHT, ROUND, &original.header())
+    );
+    let other = PartSetHeader {
+        total: original.header().total,
+        hash: vec![0xa5; 32],
+    };
+    assert!(!p.reactor.has_complete_block(HEIGHT, ROUND, &other));
+    assert!(
+        !p.reactor
+            .has_complete_block(HEIGHT, ROUND + 1, &original.header())
+    );
     p.stop();
 }
 

@@ -134,6 +134,11 @@ struct Node {
 /// height 1 as a restart would: the stores are empty until a block is
 /// committed, so only the WAL and the key's sign state carry over.
 fn boot(pv: SharedPv, disk: MemWalDisk, only_internal_wal: bool) -> Node {
+    boot_with(pv, disk, only_internal_wal, &[])
+}
+
+/// [`boot`] with `txs` in the mempool.
+fn boot_with(pv: SharedPv, disk: MemWalDisk, only_internal_wal: bool, txs: &[Vec<u8>]) -> Node {
     let genesis = genesis();
     let bs = BlockStore::new(Arc::new(MemBackend::new())).unwrap();
     let ss = StateStore::new(Arc::new(MemBackend::new()));
@@ -143,6 +148,9 @@ fn boot(pv: SharedPv, disk: MemWalDisk, only_internal_wal: bool) -> Node {
         Arc::new(AcceptAll),
         0,
     ));
+    for tx in txs {
+        pool.check_tx(tx, mempool::TxInfo::default()).unwrap();
+    }
     let mut exec = BlockExecutor::new(
         ss.clone(),
         bs.clone(),
@@ -280,10 +288,16 @@ fn block_id((proposal, _): &(Proposal, PartSet)) -> BlockId {
 
 /// The round 0 proposer's block X.
 fn block_x() -> (Proposal, PartSet) {
-    let mut p0 = boot(
+    block_x_with(&[])
+}
+
+/// The round 0 proposer's block X, with `txs` in its mempool.
+fn block_x_with(txs: &[Vec<u8>]) -> (Proposal, PartSet) {
+    let mut p0 = boot_with(
         SharedPv::new(proposer(0)),
         Arc::new(Mutex::new(Vec::new())),
         true,
+        txs,
     );
     let propagator = p0.propagator.clone();
     p0.tick_until(|_| propagator.proposed.lock().unwrap().is_some());
@@ -1126,4 +1140,55 @@ fn a_restarted_proposer_keeps_its_relock_round() {
     n.propagator.proposed.lock().unwrap().take();
     let p = next_own_proposal(&mut n, me);
     assert_eq!((p.block_id, p.pol_round), (id, 1));
+}
+
+/// Codex review on #1059: while the lock-round block arrives part by part,
+/// the fill does not copy the propagator's incomplete part set for each
+/// part (`get_proposal` copies the whole set under the propagator's lock).
+#[test]
+fn an_incomplete_lock_round_block_is_not_copied_for_each_part() {
+    // Six ~30 KiB txs: a block of several 64 KiB parts.
+    let txs: Vec<Vec<u8>> = (0..6u8).map(|i| vec![i; 30_000]).collect();
+    let f = Fixture {
+        x: block_x_with(&txs),
+        ..Fixture::new(true)
+    };
+    assert!(f.x.1.total() > 2, "parts: {}", f.x.1.total());
+    f.lock_and_stop();
+    let mut n = f.node();
+    Fixture::move_to_round_1(&mut n);
+    // The propagator holds X's round 0 part set with one part missing.
+    let mut partial =
+        PartSet::from_header(&f.x.1.header(), ctypes::part_set::BLOCK_PART_SIZE_BYTES);
+    for i in 1..f.x.1.total() {
+        partial
+            .add_part(&f.x.1.get_part(i as usize).unwrap())
+            .unwrap();
+    }
+    assert!(!partial.is_complete());
+    *n.propagator.held.lock().unwrap() = Some((f.x.0.clone(), partial));
+    n.propagator
+        .get_proposal_calls
+        .store(0, std::sync::atomic::Ordering::Relaxed);
+    for i in 1..f.x.1.total() {
+        n.cs.receive_propagated_part(1, 0, f.x.1.get_part(i as usize).unwrap());
+    }
+    assert!(n.cs.round_state().locked_block.is_none());
+    assert_eq!(
+        n.propagator
+            .get_proposal_calls
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "no copy of an incomplete part set"
+    );
+    // Complete: copied once, and the lock is filled.
+    *n.propagator.held.lock().unwrap() = Some(f.x.clone());
+    n.cs.receive_propagated_part(1, 0, f.x.1.get_part(0).unwrap());
+    assert!(n.cs.round_state().locked_block.is_some());
+    assert_eq!(
+        n.propagator
+            .get_proposal_calls
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
 }

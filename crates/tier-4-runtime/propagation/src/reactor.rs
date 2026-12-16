@@ -1524,6 +1524,16 @@ impl Propagator for Reactor {
         })
     }
 
+    fn has_complete_block(&self, height: i64, round: i32, psh: &PartSetHeader) -> bool {
+        let st = lock(&self.state);
+        st.cached_round(height, round, true)
+            .and_then(|r| st.cached(height, r))
+            .is_some_and(|pd| {
+                let parts = pd.block.original();
+                parts.is_complete() && parts.has_header(psh)
+            })
+    }
+
     fn propose_block(
         &self,
         proposal: &Proposal,

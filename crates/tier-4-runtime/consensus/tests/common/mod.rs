@@ -183,6 +183,8 @@ pub struct HeldParts {
     /// Every `add_block` (false) and `add_proposed_block` (true) call:
     /// (height, round, part-set header, proposed).
     pub added: Mutex<Vec<(i64, i32, PartSetHeader, bool)>>,
+    /// `get_proposal` calls, each of which copies a part set.
+    pub get_proposal_calls: std::sync::atomic::AtomicUsize,
 }
 
 impl HeldParts {
@@ -197,11 +199,25 @@ impl HeldParts {
 
 impl Propagator for HeldParts {
     fn get_proposal(&self, height: i64, round: i32) -> Option<(Proposal, PartSet)> {
+        self.get_proposal_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.held
             .lock()
             .unwrap()
             .clone()
             .filter(|(p, _)| p.height == height && p.round == round)
+    }
+    fn has_complete_block(&self, height: i64, round: i32, psh: &PartSetHeader) -> bool {
+        // Not counted: it copies nothing.
+        self.held
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(p, parts)| {
+                (p.height, p.round) == (height, round)
+                    && parts.is_complete()
+                    && parts.has_header(psh)
+            })
     }
     fn propose_block(
         &self,

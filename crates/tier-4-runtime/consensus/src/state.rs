@@ -748,6 +748,15 @@ impl ConsensusState {
             return;
         }
         let (height, round) = (self.rs.height, self.rs.locked_round);
+        // Ask first, without a copy: this runs for every block part while
+        // the block arrives.
+        if !self.propagator.has_complete_block(
+            height,
+            round,
+            &self.rs.locked_block_id.part_set_header,
+        ) {
+            return;
+        }
         let Some((_, parts)) = self.propagator.get_proposal(height, round) else {
             return;
         };

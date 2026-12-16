@@ -112,6 +112,13 @@ pub trait Propagator: Send + Sync {
     /// `GetProposal`: the proposal and original parts held for a height and
     /// round (cached, or loaded from the block store for past heights).
     fn get_proposal(&self, height: i64, round: i32) -> Option<(Proposal, PartSet)>;
+    /// Whether the parts held for a height and round are complete and are
+    /// `psh`'s. Unlike [`Self::get_proposal`], it copies nothing, so a
+    /// caller can ask on every part while a block arrives.
+    fn has_complete_block(&self, height: i64, round: i32, psh: &PartSetHeader) -> bool {
+        self.get_proposal(height, round)
+            .is_some_and(|(_, parts)| parts.is_complete() && parts.has_header(psh))
+    }
     /// `ProposeBlock`: encodes, signs (with `signer.sign_raw_bytes`) and
     /// distributes our own proposal.
     fn propose_block(
