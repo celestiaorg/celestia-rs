@@ -335,11 +335,18 @@ pub fn sender_chain_is_source(port: &str, chan: &str, denom: &str) -> bool {
     !receiver_chain_is_source(port, chan, denom)
 }
 
-/// `sdk.NewCoin`: Go panics on an invalid denom or negative amount.
+/// `sdk.NewCoin`: Go panics with `Coin.Validate`'s error on an invalid
+/// denom or a negative amount.
 pub fn new_coin(denom: &str, amount: Amount) -> Result<Coin> {
     let c = Coin::with_amount(denom, amount);
-    if !c.is_valid() {
-        return Err(sdk::error::go_panic(format!("invalid coin {c}")));
+    if !sdk::coins::is_valid_denom(&c.denom) {
+        return Err(sdk::error::go_panic(format!("invalid denom: {}", c.denom)));
+    }
+    if c.amount.is_negative() {
+        return Err(sdk::error::go_panic(format!(
+            "negative coin amount: {}",
+            c.amount
+        )));
     }
     Ok(c)
 }
@@ -1046,6 +1053,17 @@ mod tests {
             .get_bytes(),
             ..Default::default()
         }
+    }
+
+    /// `sdk.NewCoin` panics with `Coin.Validate`'s error: the denom
+    /// check first, then the sign of the amount.
+    #[test]
+    fn new_coin_panics_with_the_validate_error() {
+        let err = new_coin("a", Amount::from(1u64)).unwrap_err();
+        assert!(err.is_panic());
+        assert_eq!(err.log, "invalid denom: a");
+        let err = new_coin("utia", Amount::from(-1i64)).unwrap_err();
+        assert_eq!(err.log, "negative coin amount: -1");
     }
 
     /// `{"result":null}`: gogoproto `jsonpb` decodes a nil `Result` and

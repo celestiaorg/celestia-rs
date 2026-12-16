@@ -310,6 +310,16 @@ for scen in ibc v9-ibc; do
     DELIVER_IBC_PFM_METADATA_REQUIRE=1 -- \
     crates/fuzz-diff/deliver-diff.sh "$scen" "$BLOCKS" 8 8083
 done
+# Proof-content mutations (crates/fuzz-diff/src/ibcproof.rs) at app versions
+# 9, 10 and 11: every catalogue case must finalize as required.
+for scen in ibc v9-ibc; do
+  case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
+  run "ibc-proof-mutations-$scen" GO_APPD="$A" DELIVER_IBC=1 \
+    DELIVER_IBC_PROOF_MUTATIONS_REQUIRE=1 -- \
+    crates/fuzz-diff/deliver-diff.sh "$scen" 300 0 8085
+done
+run "ibc-proof-mutations-v11-upgrade" GO_APPD="$V10" GO_APPD_NEXT="$V11" DELIVER_IBC=1 \
+  DELIVER_IBC_PROOF_MUTATIONS_REQUIRE=1 -- crates/fuzz-diff/deliver-diff.sh upgrade 300 0 8085
 for scen in ibc v9-ibc; do
   case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
   run "upgrade-try-fast-forward-$scen" GO_APPD="$A" DELIVER_IBC=1 \

@@ -9,6 +9,8 @@
 #
 # v10 scenarios need celestia-appd v10.6.0, v9-* scenarios v9.0.8, supplied
 # through $DEVNET_BIN and $DEVNET_BIN/v9 by the differential CI build.
+# FUZZ_MAINNET=<scale> starts both apps from a seeded mainnet-shaped genesis
+# (docs/mainnet-shaped-state.md) and requires equal InitChain results.
 # v9-upgrade switches binaries mid-run and is not supported (deliver-diff.sh
 # supports it: GO_APPD_NEXT).
 set -euo pipefail
