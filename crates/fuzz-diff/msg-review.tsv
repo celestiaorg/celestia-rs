@@ -18,13 +18,13 @@ type	outcome	class	reason
 /celestia.blob.v1.MsgUpdateBlobParams	ok	observed	-
 /celestia.blob.v1.MsgUpdateBlobParams	sdk/18	harness-gap	harness: invalid params, e.g. gas_per_blob_byte=0 or non-power-of-2 square (keeper.go:76-78); no ValidateBasic, so a proposal carries it and fails in EndBlock
 /celestia.blob.v1.MsgUpdateBlobParams	sdk/4	observed	-
-/celestia.blob.v1.MsgUpdateBlobParams	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; via proposal the router check (baseapp/msg_service_router.go:192); event error defensive (keeper.go:83-87)
+/celestia.blob.v1.MsgUpdateBlobParams	undefined/1	observed	-
 /celestia.fibre.v1.MsgDepositToEscrow	ok	observed	-
 /celestia.fibre.v1.MsgDepositToEscrow	sdk/10	observed-ante	-
 /celestia.fibre.v1.MsgDepositToEscrow	sdk/37	validated-earlier	deposit inside MsgExec/MsgSubmitProposal (app/ante/nested_msg.go:59-60); PP runs the same ante and rejects, app/process_proposal.go:148
 /celestia.fibre.v1.MsgDepositToEscrow	sdk/5	observed	-
 /celestia.fibre.v1.MsgDepositToEscrow	sdk/7	validated-earlier	bad signer (x/fibre/types/msgs.go:19-21, handler msg_server.go:36-39); PP ante signer decode rejects the block, app/process_proposal.go:148. Legacy-escrow ante (x/fibre/ante/ante.go:152-168) skips Finalize
-/celestia.fibre.v1.MsgDepositToEscrow	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; EmitTypedEvent error defensive (msg_server.go:65-67)
+/celestia.fibre.v1.MsgDepositToEscrow	undefined/1	observed	-
 /celestia.fibre.v1.MsgDepositToEscrow	undefined/111222	harness-gap	harness: escrow exists in another denom: Coin.Add panics (msg_server.go:57-58); needs a non-utia deposit, filtered only in CheckTx/PrepareProposal (x/fibre/ante/ante.go:152-168)
 /celestia.fibre.v1.MsgPayForFibre	ok	observed	Go success in the recorded corpus (8 recorded; fibre,v105-closure-fibre); the generated campaigns do not reach it
 /celestia.fibre.v1.MsgPayForFibre	sdk/18	harness-gap	harness: malformed validator sig after quorum: PP sig check stops at quorum (keeper/msg_server.go:398-404), VB rejects (msgs.go:123-127); needs unfiltered proposal. Handler sdk/18 via PP/deliver escrow divergence
@@ -42,16 +42,16 @@ type	outcome	class	reason
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/5	validated-earlier	deduct Balance < payment (msg_server.go:297-299); stateful check requires the same amount first (keeper.go:449-454)
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/7	validated-earlier	bad signer (x/fibre/types/msgs.go:134-136); PP ante signer decode rejects the block, app/process_proposal.go:148
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/8	harness-gap	harness: signer pubkey != 33 bytes (msgs.go:94-96); PP shape check covers only PFF (app/check_tx.go:181)
-/celestia.fibre.v1.MsgPaymentPromiseTimeout	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; ReduceWithdrawalsForPayment shortfall (keeper.go:507-509) and EmitTypedEvent are defensive
+/celestia.fibre.v1.MsgPaymentPromiseTimeout	undefined/1	observed	-
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	undefined/111222	harness-gap	harness: escrow in non-utia denom: IsGTE panics (keeper.go:451); needs a non-utia deposit, filtered only in CheckTx/PrepareProposal (x/fibre/ante/ante.go:152-168)
 /celestia.fibre.v1.MsgRequestWithdrawal	ok	observed	-
 /celestia.fibre.v1.MsgRequestWithdrawal	sdk/10	observed-ante	-
-/celestia.fibre.v1.MsgRequestWithdrawal	sdk/18	harness-gap	harness: second withdrawal by the same signer in the same block (same block time) (msg_server.go:92-95)
+/celestia.fibre.v1.MsgRequestWithdrawal	sdk/18	observed	-
 /celestia.fibre.v1.MsgRequestWithdrawal	sdk/37	validated-earlier	withdrawal inside MsgExec/MsgSubmitProposal (app/ante/nested_msg.go:61-62); PP runs the same ante and rejects, app/process_proposal.go:148
 /celestia.fibre.v1.MsgRequestWithdrawal	sdk/38	observed	-
 /celestia.fibre.v1.MsgRequestWithdrawal	sdk/5	observed	-
 /celestia.fibre.v1.MsgRequestWithdrawal	sdk/7	validated-earlier	bad signer (x/fibre/types/msgs.go:36-38); PP ante signer decode rejects the block, app/process_proposal.go:148
-/celestia.fibre.v1.MsgRequestWithdrawal	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; EmitTypedEvent error defensive (msg_server.go:116-118)
+/celestia.fibre.v1.MsgRequestWithdrawal	undefined/1	observed	-
 /celestia.fibre.v1.MsgRequestWithdrawal	undefined/111222	harness-gap	harness: amount denom differs from escrow denom: AvailableBalance.IsLT panics (msg_server.go:83)
 /celestia.fibre.v1.MsgUpdateFibreParams	ok	observed	-
 /celestia.fibre.v1.MsgUpdateFibreParams	sdk/18	validated-earlier	invalid params (msg_server.go:277-279); ValidateBasic runs the same Params.Validate first (msgs.go:151), also at gov submit
@@ -66,23 +66,23 @@ type	outcome	class	reason
 /celestia.minfee.v1.MsgUpdateMinfeeParams	ok	observed	-
 /celestia.minfee.v1.MsgUpdateMinfeeParams	sdk/18	state-invariant	Params.Validate always returns nil (x/minfee/types/params.go:21-23), so keeper/tx.go:23-25 never fails
 /celestia.minfee.v1.MsgUpdateMinfeeParams	sdk/4	observed	-
-/celestia.minfee.v1.MsgUpdateMinfeeParams	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; EmitTypedEvent error defensive (x/minfee/keeper/tx.go:30-34)
+/celestia.minfee.v1.MsgUpdateMinfeeParams	undefined/1	observed	-
 /celestia.signal.v1.MsgSignalVersion	ok	observed	-
 /celestia.signal.v1.MsgSignalVersion	sdk/9	validated-earlier	validator address with empty/over-long payload (msgs.go:38); PP ante signer decode rejects the block, app/process_proposal.go:148
 /celestia.signal.v1.MsgSignalVersion	signal/1	state-invariant	version < header app version (keeper.go:75-77); FinalizeBlock header has no Version, so App is 0 (cosmos baseapp/abci.go:732-739)
 /celestia.signal.v1.MsgSignalVersion	signal/2	observed	-
 /celestia.signal.v1.MsgSignalVersion	staking/3	observed	-
-/celestia.signal.v1.MsgSignalVersion	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; VB ValAddressFromBech32 plain errors (x/signal/types/msgs.go:37-40) validated-earlier by PP ante signer decode
+/celestia.signal.v1.MsgSignalVersion	undefined/1	observed	-
 /celestia.signal.v1.MsgTryUpgrade	ok	observed	-
 /celestia.signal.v1.MsgTryUpgrade	sdk/9	validated-earlier	signer with empty/over-long payload (msgs.go:49); PP ante signer decode rejects the block, app/process_proposal.go:148
 /celestia.signal.v1.MsgTryUpgrade	signal/2	observed	-
 /celestia.signal.v1.MsgTryUpgrade	signal/3	harness-gap	harness: quorum signals version 0: header app version is 0 in FinalizeBlock so version <= 0 fails (keeper.go:119-123)
-/celestia.signal.v1.MsgTryUpgrade	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; VB (x/signal/types/msgs.go:48-51) validated-earlier; staking store errors (keeper.go:109-117) defensive
+/celestia.signal.v1.MsgTryUpgrade	undefined/1	observed	-
 /celestia.signal.v1.MsgTryUpgrade	undefined/111222	defensive	threshold.Int64() panics only if 5/6 of last total power exceeds int64 (keeper.go:114); bounded by supply
 /celestia.valaddr.v1.MsgSetFibreProviderInfo	ok	observed	-
-/celestia.valaddr.v1.MsgSetFibreProviderInfo	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; store Set/Marshal error defensive (msg_server.go:54-56)
+/celestia.valaddr.v1.MsgSetFibreProviderInfo	undefined/1	observed	-
 /celestia.valaddr.v1.MsgSetFibreProviderInfo	valaddr/1	observed-ante	-
-/celestia.valaddr.v1.MsgSetFibreProviderInfo	valaddr/2	harness-gap	harness: signer valoper is not a validator (x/valaddr/keeper/msg_server.go:31-34); VB address checks (types/msg.go:40-45) validated-earlier by PP ante; ConsPubKey failure defensive
+/celestia.valaddr.v1.MsgSetFibreProviderInfo	valaddr/2	observed	-
 /celestia.zkism.v1.MsgCreateInterchainSecurityModule	ok	observed	-
 /celestia.zkism.v1.MsgCreateInterchainSecurityModule	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; GetNextSequence/isms.Set/event errors defensive (x/zkism/keeper/msg_server.go:27-48)
 /celestia.zkism.v1.MsgCreateInterchainSecurityModule	zkism/3	observed-ante	-
@@ -91,10 +91,10 @@ type	outcome	class	reason
 /celestia.zkism.v1.MsgSubmitMessages	ok	observed	Go success in the recorded corpus (3 recorded; v105-closure-zkism-forwarding,v9-zkism-forwarding,zkism-forwarding); the generated campaigns do not reach it
 /celestia.zkism.v1.MsgSubmitMessages	sdk/18	observed-ante	-
 /celestia.zkism.v1.MsgSubmitMessages	sdk/29	observed	-
-/celestia.zkism.v1.MsgSubmitMessages	undefined/1	harness-gap	harness: Groth16 proof points fail to decode (verifier.go:103-106); type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; store/event errors defensive
+/celestia.zkism.v1.MsgSubmitMessages	undefined/1	observed	-
 /celestia.zkism.v1.MsgSubmitMessages	zkism/10	observed	-
 /celestia.zkism.v1.MsgSubmitMessages	zkism/11	harness-gap	harness: public values too long (msgs.go:76-78)
-/celestia.zkism.v1.MsgSubmitMessages	zkism/2	harness-gap	harness: unknown ISM id (x/zkism/keeper/msg_server.go:57-60 / 114-117)
+/celestia.zkism.v1.MsgSubmitMessages	zkism/2	observed	-
 /celestia.zkism.v1.MsgSubmitMessages	zkism/3	defensive	stored Groth16Vkey fails to parse (msg_server.go:75-78 / 138-141); it was parsed at create (types/msgs.go:34)
 /celestia.zkism.v1.MsgSubmitMessages	zkism/4	harness-gap	harness: non-zero exit code, wrong vk_root or failed pairing (verifier.go:96-123)
 /celestia.zkism.v1.MsgSubmitMessages	zkism/5	observed-ante	-
@@ -104,9 +104,9 @@ type	outcome	class	reason
 /celestia.zkism.v1.MsgUpdateInterchainSecurityModule	ok	observed	Go success in the recorded corpus (3 recorded; v105-closure-zkism-forwarding,v9-zkism-forwarding,zkism-forwarding); the generated campaigns do not reach it
 /celestia.zkism.v1.MsgUpdateInterchainSecurityModule	sdk/18	observed-ante	-
 /celestia.zkism.v1.MsgUpdateInterchainSecurityModule	sdk/29	observed	-
-/celestia.zkism.v1.MsgUpdateInterchainSecurityModule	undefined/1	harness-gap	harness: Groth16 proof points fail to decode (verifier.go:103-106); type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; store/event errors defensive
+/celestia.zkism.v1.MsgUpdateInterchainSecurityModule	undefined/1	observed	-
 /celestia.zkism.v1.MsgUpdateInterchainSecurityModule	zkism/11	harness-gap	harness: public values too long (msgs.go:59-61)
-/celestia.zkism.v1.MsgUpdateInterchainSecurityModule	zkism/2	harness-gap	harness: unknown ISM id (x/zkism/keeper/msg_server.go:57-60 / 114-117)
+/celestia.zkism.v1.MsgUpdateInterchainSecurityModule	zkism/2	observed	-
 /celestia.zkism.v1.MsgUpdateInterchainSecurityModule	zkism/3	defensive	stored Groth16Vkey fails to parse (msg_server.go:75-78 / 138-141); it was parsed at create (types/msgs.go:34)
 /celestia.zkism.v1.MsgUpdateInterchainSecurityModule	zkism/4	harness-gap	harness: non-zero exit code, wrong vk_root or failed pairing (verifier.go:96-123)
 /celestia.zkism.v1.MsgUpdateInterchainSecurityModule	zkism/5	observed-ante	-
@@ -180,7 +180,7 @@ type	outcome	class	reason
 /cosmos.authz.v1beta1.MsgGrant	undefined/1	observed	-
 /cosmos.authz.v1beta1.MsgGrant	undefined/111222	harness-gap	harness: recovered panic: StakeAuthorization with out-of-range authorization_type passes ValidateBasic, MsgTypeURL panics in normalizeAuthzType (staking authz.go)
 /cosmos.authz.v1beta1.MsgPruneExpiredGrants	ok	observed	-
-/cosmos.authz.v1beta1.MsgPruneExpiredGrants	undefined/1	harness-gap	harness: circuit ante errors.New once gov/admin trips the type (circuit ante/circuit.go:36); handler unmarshal/ParseTimeBytes of module-written queue (keeper.go DequeueAndDeleteExpiredGrants) is defensive
+/cosmos.authz.v1beta1.MsgPruneExpiredGrants	undefined/1	observed	-
 /cosmos.authz.v1beta1.MsgRevoke	authz/2	observed	-
 /cosmos.authz.v1beta1.MsgRevoke	authz/5	state-invariant	removeFromGrantQueue missing queue item (keeper.go:249,382-384); queue maintained with every grant write
 /cosmos.authz.v1beta1.MsgRevoke	authz/7	observed	-
@@ -198,10 +198,10 @@ type	outcome	class	reason
 /cosmos.bank.v1beta1.MsgMultiSend	sdk/18	defensive	invalid keeper type (msg_server.go:122): app always wires BaseKeeper
 /cosmos.bank.v1beta1.MsgMultiSend	sdk/35	validated-earlier	raw codec wrong-hrp error on output/input address (msg_server.go:113, send.go:150,170) preceded by Output/Input.ValidateBasic sdk/7
 /cosmos.bank.v1beta1.MsgMultiSend	sdk/4	observed	-
-/cosmos.bank.v1beta1.MsgMultiSend	sdk/5	harness-gap	harness: input lacks spendable balance or vesting-locked (send.go subUnlockedCoins)
+/cosmos.bank.v1beta1.MsgMultiSend	sdk/5	observed	-
 /cosmos.bank.v1beta1.MsgMultiSend	sdk/7	observed	-
 /cosmos.bank.v1beta1.MsgMultiSend	sdk/9	validated-earlier	raw codec empty/too-long address (msg_server.go:113, send.go:150,170) preceded by Output/Input.ValidateBasic sdk/7
-/cosmos.bank.v1beta1.MsgMultiSend	undefined/1	harness-gap	harness: circuit ante errors.New once gov/admin trips the type (circuit ante/circuit.go:36); raw codec bech32 errors at msg_server.go:113 are validated-earlier by ValidateBasic
+/cosmos.bank.v1beta1.MsgMultiSend	undefined/1	observed	-
 /cosmos.bank.v1beta1.MsgSend	bank/5	harness-gap	harness: denom send-disabled by a passed gov MsgSetSendEnabled (msg_server.go:57-59)
 /cosmos.bank.v1beta1.MsgSend	ok	observed	-
 /cosmos.bank.v1beta1.MsgSend	sdk/10	observed	-
@@ -213,20 +213,20 @@ type	outcome	class	reason
 /cosmos.bank.v1beta1.MsgSetSendEnabled	gov/13	observed	-
 /cosmos.bank.v1beta1.MsgSetSendEnabled	ok	observed	-
 /cosmos.bank.v1beta1.MsgSetSendEnabled	sdk/18	harness-gap	harness: via gov proposal: duplicate denom, invalid SendEnabled denom or invalid use_default_for denom (msg_server.go:157-170)
-/cosmos.bank.v1beta1.MsgSetSendEnabled	undefined/1	harness-gap	harness: circuit ante errors.New once gov/admin trips the type (circuit ante/circuit.go:36)
+/cosmos.bank.v1beta1.MsgSetSendEnabled	undefined/1	observed	-
 /cosmos.bank.v1beta1.MsgUpdateParams	gov/13	observed	-
 /cosmos.bank.v1beta1.MsgUpdateParams	ok	observed	-
 /cosmos.bank.v1beta1.MsgUpdateParams	sdk/4	harness-gap	harness: inside MsgSubmitProposal/MsgExec with send_enabled set or default_send_enabled=false: bankParamFilter (app/param_filters.go:35-36)
-/cosmos.bank.v1beta1.MsgUpdateParams	undefined/1	harness-gap	harness: circuit ante errors.New once gov/admin trips the type (circuit ante/circuit.go:36); Params.Validate errors.New (msg_server.go:139) is validated-earlier by authority check and the param filter
+/cosmos.bank.v1beta1.MsgUpdateParams	undefined/1	observed	-
 /cosmos.circuit.v1.MsgAuthorizeCircuitBreaker	ok	observed	-
-/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker	sdk/18	harness-gap	harness: authorized granter with nil permissions (msg_server.go:57-58)
-/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker	sdk/35	harness-gap	harness: authorized granter with wrong-hrp grantee: raw codec ErrLogic (msg_server.go:52-54)
+/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker	sdk/18	observed	-
+/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker	sdk/35	observed	-
 /cosmos.circuit.v1.MsgAuthorizeCircuitBreaker	sdk/4	observed	-
-/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker	sdk/9	harness-gap	harness: authorized granter with empty-payload or too-long grantee (msg_server.go:52-54)
-/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker	undefined/1	harness-gap	harness: authorized granter with empty or non-bech32 grantee: raw codec error (msg_server.go:52-54); also circuit ante errors.New once gov/admin trips the type (circuit ante/circuit.go:36)
+/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker	sdk/9	observed	-
+/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker	undefined/1	observed	-
 /cosmos.circuit.v1.MsgResetCircuitBreaker	ok	observed	-
 /cosmos.circuit.v1.MsgResetCircuitBreaker	sdk/35	validated-earlier	raw codec error on authority (msg_server.go:142-144): authority is the signer; decoder GetSigners fails first (x/tx decode.go:107-109)
-/cosmos.circuit.v1.MsgResetCircuitBreaker	sdk/4	harness-gap	harness: non-authorized account resets a disabled type, e.g. MsgSoftwareUpgrade (msg_server.go:169-173)
+/cosmos.circuit.v1.MsgResetCircuitBreaker	sdk/4	observed	-
 /cosmos.circuit.v1.MsgResetCircuitBreaker	sdk/9	validated-earlier	raw codec error on authority (msg_server.go:142-144): authority is the signer; decoder GetSigners fails first (x/tx decode.go:107-109)
 /cosmos.circuit.v1.MsgResetCircuitBreaker	undefined/1	observed	-
 /cosmos.circuit.v1.MsgTripCircuitBreaker	ok	observed	-
@@ -238,7 +238,7 @@ type	outcome	class	reason
 /cosmos.consensus.v1.MsgUpdateParams	ok	observed	-
 /cosmos.consensus.v1.MsgUpdateParams	sdk/18	harness-gap	harness: via gov proposal changing block.max_gas (celestia fork, consensus keeper.go:92-93; app v10 only)
 /cosmos.consensus.v1.MsgUpdateParams	sdk/4	harness-gap	harness: inside MsgSubmitProposal/MsgExec with non-default validator or evidence params: consensusParamFilter (app/param_filters.go:73-80)
-/cosmos.consensus.v1.MsgUpdateParams	undefined/1	harness-gap	harness: via proposal: ConsensusParams.ValidateBasic/ValidateUpdate fail (keeper.go:102-110); missing block/evidence/validator at ante filter (param_filters.go:68); circuit ante
+/cosmos.consensus.v1.MsgUpdateParams	undefined/1	observed	-
 /cosmos.distribution.v1beta1.MsgCommunityPoolSpend	distribution/9	harness-gap	harness: Via proposal: amount above community pool (keeper/fee_pool.go:21-24).
 /cosmos.distribution.v1beta1.MsgCommunityPoolSpend	gov/13	observed	-
 /cosmos.distribution.v1beta1.MsgCommunityPoolSpend	ok	observed	-
@@ -248,22 +248,22 @@ type	outcome	class	reason
 /cosmos.distribution.v1beta1.MsgCommunityPoolSpend	sdk/5	defensive	Module balance backs the community pool accounting (fee_pool.go:28-31).
 /cosmos.distribution.v1beta1.MsgCommunityPoolSpend	sdk/7	validated-earlier	authority is the signer, and in proposals must equal gov (gov keeper/proposal.go:53-64) (msg_server.go:252-254).
 /cosmos.distribution.v1beta1.MsgCommunityPoolSpend	sdk/9	harness-gap	harness: Via proposal: recipient bech32 with empty or >255-byte payload (types/address.go:172-178).
-/cosmos.distribution.v1beta1.MsgCommunityPoolSpend	undefined/1	harness-gap	harness: Via proposal: empty or bad-checksum recipient, raw codec error (msg_server.go:159-162). Also ante circuit breaker on a direct tx.
+/cosmos.distribution.v1beta1.MsgCommunityPoolSpend	undefined/1	observed	-
 /cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool	distribution/12	state-invariant	staking Validator never returns a nil interface without error (msg_server.go:199-201).
 /cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool	ok	observed	-
 /cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool	sdk/10	observed	-
 /cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool	sdk/35	observed	-
 /cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool	sdk/5	observed	-
-/cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool	sdk/9	harness-gap	harness: valoper bech32 with empty or >255-byte payload (types/address.go:172-178), returned raw (msg_server.go:189-192).
+/cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool	sdk/9	observed	-
 /cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool	staking/3	observed	-
-/cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool	undefined/1	harness-gap	harness: Empty or bad-checksum validator_address, raw codec error after the send (msg_server.go:189-192). Also circuit breaker; deposit-too-large guard (224-236) is defensive.
-/cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool	undefined/111222	harness-gap	harness: Coin with omitted amount: subUnlockedCoins IsValid nil deref (send.go:259); panic recovered.
+/cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool	undefined/1	observed	-
+/cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool	undefined/111222	observed-ante	-
 /cosmos.distribution.v1beta1.MsgFundCommunityPool	ok	observed	-
 /cosmos.distribution.v1beta1.MsgFundCommunityPool	sdk/10	observed	-
 /cosmos.distribution.v1beta1.MsgFundCommunityPool	sdk/5	observed	-
 /cosmos.distribution.v1beta1.MsgFundCommunityPool	sdk/7	validated-earlier	depositor is the signer; ante GetSigners decodes it first (msg_server.go:113-116).
 /cosmos.distribution.v1beta1.MsgFundCommunityPool	undefined/1	observed-ante	-
-/cosmos.distribution.v1beta1.MsgFundCommunityPool	undefined/111222	harness-gap	harness: Coin with omitted amount: Coins.Validate calls IsPositive on nil Int (types/coin.go:242); panic recovered by runTx.
+/cosmos.distribution.v1beta1.MsgFundCommunityPool	undefined/111222	observed-ante	-
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	distribution/8	harness-gap	harness: After a passed distribution MsgUpdateParams sets withdraw_addr_enabled=false (keeper.go:104-106).
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	ok	observed	-
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	sdk/18	harness-gap	harness: Signer is a vesting account, created by enabled MsgCreateVestingAccount (msg_server.go:36-40).
@@ -274,7 +274,7 @@ type	outcome	class	reason
 /cosmos.distribution.v1beta1.MsgUpdateParams	ok	observed	-
 /cosmos.distribution.v1beta1.MsgUpdateParams	sdk/18	harness-gap	harness: Via proposal: non-zero base or bonus proposer reward (msg_server.go:134-137).
 /cosmos.distribution.v1beta1.MsgUpdateParams	sdk/7	validated-earlier	authority is the signer; in proposals it must equal gov (msg_server.go:252-254).
-/cosmos.distribution.v1beta1.MsgUpdateParams	undefined/1	harness-gap	harness: Via proposal: community_tax nil, negative or >1 (types/params.go:24-41). Also ante circuit breaker.
+/cosmos.distribution.v1beta1.MsgUpdateParams	undefined/1	observed	-
 /cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward	distribution/5	observed	-
 /cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward	distribution/6	state-invariant	staking Validator returns ErrNoValidatorFound, never a nil interface (keeper.go:127-129).
 /cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward	ok	observed	-
@@ -282,30 +282,30 @@ type	outcome	class	reason
 /cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward	sdk/5	defensive	Distribution module balance always backs outstanding rewards (keeper.go:162-175).
 /cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward	sdk/7	observed	-
 /cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward	staking/3	observed	-
-/cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward	undefined/1	harness-gap	harness: Circuit breaker (circ:ante/circuit.go:36).
+/cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward	undefined/1	observed	-
 /cosmos.distribution.v1beta1.MsgWithdrawValidatorCommission	distribution/7	observed	-
 /cosmos.distribution.v1beta1.MsgWithdrawValidatorCommission	ok	observed	-
 /cosmos.distribution.v1beta1.MsgWithdrawValidatorCommission	sdk/4	state-invariant	Withdraw address cannot be blocked (SetWithdrawAddr rejects blocked; default is the operator account) (keeper.go:245-248).
 /cosmos.distribution.v1beta1.MsgWithdrawValidatorCommission	sdk/5	defensive	Module balance backs outstanding commission (keeper.go:245-248).
 /cosmos.distribution.v1beta1.MsgWithdrawValidatorCommission	sdk/7	validated-earlier	validator_address is the signer; ante GetSigners decodes it first (msg_server.go:87-90).
-/cosmos.distribution.v1beta1.MsgWithdrawValidatorCommission	undefined/1	harness-gap	harness: Circuit breaker (circ:ante/circuit.go:36).
+/cosmos.distribution.v1beta1.MsgWithdrawValidatorCommission	undefined/1	observed	-
 /cosmos.evidence.v1beta1.MsgSubmitEvidence	evidence/2	go-disabled	nil router: HasRoute call panics instead of returning ErrNoEvidenceHandlerExists (keeper.go:104-105; app/app.go:400-404)
 /cosmos.evidence.v1beta1.MsgSubmitEvidence	evidence/3	observed	-
 /cosmos.evidence.v1beta1.MsgSubmitEvidence	evidence/5	observed	-
 /cosmos.evidence.v1beta1.MsgSubmitEvidence	ok	go-disabled	evidence keeper built without a router (app/app.go:400-404); a new basic-valid evidence reaches the nil router (evidence keeper.go:104) and panics
 /cosmos.evidence.v1beta1.MsgSubmitEvidence	sdk/7	validated-earlier	invalid submitter (evidence msg_server.go:27-28): submitter is the signer; decoder GetSigners fails first (x/tx decode.go:107-109)
-/cosmos.evidence.v1beta1.MsgSubmitEvidence	undefined/1	harness-gap	harness: circuit ante errors.New once gov/admin trips the type (circuit ante/circuit.go:36)
+/cosmos.evidence.v1beta1.MsgSubmitEvidence	undefined/1	observed	-
 /cosmos.evidence.v1beta1.MsgSubmitEvidence	undefined/111222	harness-gap	harness: recovered panic: new basic-valid Equivocation reaches nil evidence router (keeper.go:104; app/app.go:400-404)
-/cosmos.feegrant.v1beta1.MsgGrantAllowance	feegrant/4	harness-gap	harness: negative expiration Unix time or negative period (basic_fee.go:54-55, periodic_fee.go:104-105)
+/cosmos.feegrant.v1beta1.MsgGrantAllowance	feegrant/4	observed	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	feegrant/5	observed	-
-/cosmos.feegrant.v1beta1.MsgGrantAllowance	feegrant/6	harness-gap	harness: AllowedMsgAllowance with empty allowed_messages (filtered_fee.go:119-120)
+/cosmos.feegrant.v1beta1.MsgGrantAllowance	feegrant/6	observed	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	ok	observed	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	sdk/10	observed	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	sdk/18	observed	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	sdk/33	defensive	NewGrant ErrPackAny if allowance is not proto.Message (grant.go:16-20); all registered allowances are protos
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	sdk/35	observed	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	sdk/4	harness-gap	harness: grantee is a blocked module address with no account yet (keeper GrantAllowance BlockedAddr)
-/cosmos.feegrant.v1beta1.MsgGrantAllowance	sdk/7	harness-gap	harness: self-grant, case-insensitive (feegrant keeper/msg_server.go:30-31)
+/cosmos.feegrant.v1beta1.MsgGrantAllowance	sdk/7	observed	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	sdk/9	observed	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	undefined/1	observed	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	undefined/111222	harness-gap	harness: recovered panic: nil allowance Any dereferenced in GetFeeAllowanceI (msgs.go:38; codec/types/any.go:130)
@@ -330,16 +330,16 @@ type	outcome	class	reason
 /cosmos.gov.v1.MsgDeposit	gov/3	observed	-
 /cosmos.gov.v1.MsgDeposit	ok	observed	-
 /cosmos.gov.v1.MsgDeposit	sdk/10	observed	-
-/cosmos.gov.v1.MsgDeposit	sdk/5	harness-gap	harness: Insufficient balance (deposit.go:124-127).
+/cosmos.gov.v1.MsgDeposit	sdk/5	observed	-
 /cosmos.gov.v1.MsgDeposit	sdk/7	validated-earlier	depositor is the signer; ante GetSigners decodes it first (msg_server.go:242-245).
 /cosmos.gov.v1.MsgDeposit	undefined/1	observed	-
-/cosmos.gov.v1.MsgDeposit	undefined/111222	harness-gap	harness: Coin with omitted amount: Coins.IsValid calls IsPositive on nil Int (msg_server.go:384; types/coin.go:242); panic recovered.
+/cosmos.gov.v1.MsgDeposit	undefined/111222	observed-ante	-
 /cosmos.gov.v1.MsgExecLegacyContent	gov/13	observed	-
 /cosmos.gov.v1.MsgExecLegacyContent	gov/5	validated-earlier	LegacyContentFromMessage failure (msg_server.go:157-160) needs a non-Content cached value, rejected by decoder (msgs.go:97-100); legacy handler wrap (167-170) go-disabled (no routes).
 /cosmos.gov.v1.MsgExecLegacyContent	gov/9	harness-gap	harness: Only nested in a v1 or v1beta1 MsgSubmitProposal: pre-executed in a cache ctx at submit (keeper/proposal.go:77-84); every content fails (empty router).
 /cosmos.gov.v1.MsgExecLegacyContent	ok	go-disabled	Legacy router has no routes (app:app/app.go:372), so HasRoute fails (msg_server.go:163-165); a proposal cannot even be submitted (gov/9).
 /cosmos.gov.v1.MsgExecLegacyContent	sdk/9	harness-gap	harness: authority bech32 with empty or >255-byte payload (types/address.go:172-178 via msgs.go:88).
-/cosmos.gov.v1.MsgExecLegacyContent	undefined/1	harness-gap	harness: authority empty, bad bech32 or wrong prefix (x/gov/types/v1/msgs.go:87-94; types/address.go:195-197,686-688). Also ante circuit breaker.
+/cosmos.gov.v1.MsgExecLegacyContent	undefined/1	observed	-
 /cosmos.gov.v1.MsgExecLegacyContent	undefined/111222	harness-gap	harness: Nested in MsgSubmitProposal with content omitted: GetCachedValue on nil Any panics (types/v1/content.go:32) in submit pre-exec; recovered by runTx.
 /cosmos.gov.v1.MsgSubmitProposal	gov/10	observed	-
 /cosmos.gov.v1.MsgSubmitProposal	gov/11	validated-earlier	No messages (msg_server.go:45-47) is rejected first by the ante param filter with sdk/18 (app:app/ante/params.go:66-68).
@@ -347,7 +347,7 @@ type	outcome	class	reason
 /cosmos.gov.v1.MsgSubmitProposal	gov/13	observed	-
 /cosmos.gov.v1.MsgSubmitProposal	gov/15	observed	metadata longer than 255 bytes (proposal.go:21-24; keeper.go:180-185); reached in the v10 -> v11 govpass campaign
 /cosmos.gov.v1.MsgSubmitProposal	gov/16	observed	-
-/cosmos.gov.v1.MsgSubmitProposal	gov/22	harness-gap	harness: summary longer than 10200 bytes (proposal.go:27-30; keeper.go:189-194).
+/cosmos.gov.v1.MsgSubmitProposal	gov/22	observed	-
 /cosmos.gov.v1.MsgSubmitProposal	gov/23	observed	-
 /cosmos.gov.v1.MsgSubmitProposal	gov/5	observed	-
 /cosmos.gov.v1.MsgSubmitProposal	gov/9	observed	-
@@ -358,36 +358,36 @@ type	outcome	class	reason
 /cosmos.gov.v1.MsgSubmitProposal	sdk/35	observed	-
 /cosmos.gov.v1.MsgSubmitProposal	sdk/37	harness-gap	harness: Nested PFB, fibre msg, MsgExec or MsgSubmitProposal (app:app/ante/nested_msg.go:52-67).
 /cosmos.gov.v1.MsgSubmitProposal	sdk/4	observed-ante	-
-/cosmos.gov.v1.MsgSubmitProposal	sdk/5	harness-gap	harness: Balance below initial deposit (deposit.go:124-127).
+/cosmos.gov.v1.MsgSubmitProposal	sdk/5	observed	-
 /cosmos.gov.v1.MsgSubmitProposal	sdk/7	validated-earlier	proposer is the signer; ante GetSigners decodes it first (msg_server.go:39-42).
-/cosmos.gov.v1.MsgSubmitProposal	sdk/9	harness-gap	harness: Nested msg signer bech32 with empty or >255-byte payload (types/address.go:172-178 via proposal.go:53-56).
+/cosmos.gov.v1.MsgSubmitProposal	sdk/9	observed	-
 /cosmos.gov.v1.MsgSubmitProposal	undefined/1	observed	-
-/cosmos.gov.v1.MsgSubmitProposal	undefined/111222	harness-gap	harness: initial_deposit coin with omitted amount (deposit.go:286 IsValid nil deref), or nested ExecLegacyContent with nil content (content.go:32); recovered.
-/cosmos.gov.v1.MsgUpdateParams	gov/13	harness-gap	harness: Direct tx whose authority is the signer's own address (msg_server.go:271-273).
+/cosmos.gov.v1.MsgSubmitProposal	undefined/111222	observed-ante	-
+/cosmos.gov.v1.MsgUpdateParams	gov/13	observed	-
 /cosmos.gov.v1.MsgUpdateParams	ok	observed	-
-/cosmos.gov.v1.MsgUpdateParams	undefined/1	harness-gap	harness: Via proposal: Params.ValidateBasic fmt errors (types/v1/params.go:109-222); nil coin amounts are stored as 0 so no panic. Also ante circuit breaker.
-/cosmos.gov.v1.MsgVote	gov/15	harness-gap	harness: metadata longer than 255 bytes (vote.go:27-30).
+/cosmos.gov.v1.MsgUpdateParams	undefined/1	observed	-
+/cosmos.gov.v1.MsgVote	gov/15	observed	-
 /cosmos.gov.v1.MsgVote	gov/3	observed	-
 /cosmos.gov.v1.MsgVote	gov/7	observed	-
 /cosmos.gov.v1.MsgVote	ok	observed	-
 /cosmos.gov.v1.MsgVote	sdk/7	validated-earlier	voter is the signer; ante GetSigners decodes it first (msg_server.go:177-180).
 /cosmos.gov.v1.MsgVote	undefined/1	observed-ante	-
-/cosmos.gov.v1.MsgVoteWeighted	gov/15	harness-gap	harness: metadata longer than 255 bytes (vote.go:27-30).
+/cosmos.gov.v1.MsgVoteWeighted	gov/15	observed	-
 /cosmos.gov.v1.MsgVoteWeighted	gov/3	observed	-
 /cosmos.gov.v1.MsgVoteWeighted	gov/7	observed	-
 /cosmos.gov.v1.MsgVoteWeighted	ok	observed	-
 /cosmos.gov.v1.MsgVoteWeighted	sdk/18	observed	-
 /cosmos.gov.v1.MsgVoteWeighted	sdk/7	validated-earlier	voter is the signer; ante GetSigners decodes it first (msg_server.go:197-200).
-/cosmos.gov.v1.MsgVoteWeighted	undefined/1	harness-gap	harness: Circuit breaker (circ:ante/circuit.go:36).
+/cosmos.gov.v1.MsgVoteWeighted	undefined/1	observed	-
 /cosmos.gov.v1beta1.MsgDeposit	gov/16	observed	-
-/cosmos.gov.v1beta1.MsgDeposit	gov/23	harness-gap	harness: Denom not in min_deposit (deposit.go:88-90).
+/cosmos.gov.v1beta1.MsgDeposit	gov/23	observed	-
 /cosmos.gov.v1beta1.MsgDeposit	gov/3	observed	-
 /cosmos.gov.v1beta1.MsgDeposit	ok	observed	-
 /cosmos.gov.v1beta1.MsgDeposit	sdk/10	observed	-
-/cosmos.gov.v1beta1.MsgDeposit	sdk/5	harness-gap	harness: Insufficient balance (deposit.go:124-127).
+/cosmos.gov.v1beta1.MsgDeposit	sdk/5	observed	-
 /cosmos.gov.v1beta1.MsgDeposit	sdk/7	validated-earlier	depositor is the signer; ante GetSigners decodes it first (msg_server.go:242-245).
 /cosmos.gov.v1beta1.MsgDeposit	undefined/1	observed	-
-/cosmos.gov.v1beta1.MsgDeposit	undefined/111222	harness-gap	harness: Coin with omitted amount: Coins.IsValid nil deref (msg_server.go:384); panic recovered.
+/cosmos.gov.v1beta1.MsgDeposit	undefined/111222	observed-ante	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	client/27	harness-gap	harness: ClientUpdateProposal subject == substitute (ibc:02-client/types/legacy_proposal.go:66-68).
 /cosmos.gov.v1beta1.MsgSubmitProposal	client/28	harness-gap	harness: IBC UpgradeProposal with nil or non-zeroed upgraded_client_state (legacy_proposal.go:119-130).
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/15	validated-earlier	Title capped at 140 by ValidateAbstract (v1beta1/proposal.go:156,201-203) below 255 limit (proposal.go:33-36); metadata is empty.
@@ -406,14 +406,14 @@ type	outcome	class	reason
 /cosmos.gov.v1beta1.MsgSubmitProposal	sdk/10	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	sdk/18	harness-gap	harness: Software/IBC UpgradeProposal plan: time set, upgraded_client_state set, empty name, height<=0 (upg:types/plan.go:17-26).
 /cosmos.gov.v1beta1.MsgSubmitProposal	sdk/7	validated-earlier	proposer is the signer; ante GetSigners decodes it first (msg_server.go:39-42 via 330).
-/cosmos.gov.v1beta1.MsgSubmitProposal	undefined/1	harness-gap	harness: ClientUpdateProposal id sequence overflows uint64, ParseUint error wrapped plain (keys.go:76-79). Also ante circuit breaker; NewLegacyContent fmt error (msg_server.go:312-315) defensive.
+/cosmos.gov.v1beta1.MsgSubmitProposal	undefined/1	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	undefined/111222	harness-gap	harness: initial_deposit coin with omitted amount: IsValid nil deref (deposit.go:286); recovered.
 /cosmos.gov.v1beta1.MsgVote	gov/15	validated-earlier	Legacy server passes empty metadata (msg_server.go:339-343), so assertMetadataLength (vote.go:27-30) never fires.
 /cosmos.gov.v1beta1.MsgVote	gov/3	observed	-
 /cosmos.gov.v1beta1.MsgVote	gov/7	observed	-
 /cosmos.gov.v1beta1.MsgVote	ok	observed	-
 /cosmos.gov.v1beta1.MsgVote	sdk/7	validated-earlier	voter is the signer; ante GetSigners decodes it first (msg_server.go:177-180).
-/cosmos.gov.v1beta1.MsgVote	undefined/1	harness-gap	harness: Circuit breaker (circ:ante/circuit.go:36).
+/cosmos.gov.v1beta1.MsgVote	undefined/1	observed	-
 /cosmos.gov.v1beta1.MsgVoteWeighted	gov/15	validated-earlier	Legacy server passes no metadata (msg_server.go:359-363), so vote.go:27-30 never fires.
 /cosmos.gov.v1beta1.MsgVoteWeighted	gov/3	observed	-
 /cosmos.gov.v1beta1.MsgVoteWeighted	gov/7	observed	-
@@ -430,10 +430,10 @@ type	outcome	class	reason
 /cosmos.slashing.v1beta1.MsgUnjail	slashing/7	harness-gap	harness: Self-delegation tokens below min_self_delegation (unjail.go:33-39).
 /cosmos.slashing.v1beta1.MsgUnjail	staking/19	harness-gap	harness: Operator undelegated all self-delegation (Delegation returns ErrNoDelegation) (unjail.go:24-27).
 /cosmos.slashing.v1beta1.MsgUnjail	staking/3	observed	-
-/cosmos.slashing.v1beta1.MsgUnjail	undefined/1	harness-gap	harness: Circuit breaker (circ:ante/circuit.go:36). unjailValidator fmt error (staking val_state_change.go:323-325) is validated-earlier by slashing/5.
+/cosmos.slashing.v1beta1.MsgUnjail	undefined/1	observed	-
 /cosmos.slashing.v1beta1.MsgUpdateParams	gov/13	observed	-
 /cosmos.slashing.v1beta1.MsgUpdateParams	ok	observed	-
-/cosmos.slashing.v1beta1.MsgUpdateParams	undefined/1	harness-gap	harness: Via proposal: Params.Validate fmt errors, e.g. signed_blocks_window<=0, fractions >1 (types/params.go:48-147). Also ante circuit breaker.
+/cosmos.slashing.v1beta1.MsgUpdateParams	undefined/1	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	ok	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	sdk/18	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	sdk/7	observed	-
@@ -445,29 +445,29 @@ type	outcome	class	reason
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/3	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/30	harness-gap	harness: Unbond returns 0 tokens (delegation.go:1262-1264); needs exchange rate != 1, i.e. a prior slash (downtime slash fraction raised by passed proposal).
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/31	observed	-
-/cosmos.staking.v1beta1.MsgBeginRedelegate	staking/32	harness-gap	harness: Source validator is receiving an unmatured redelegation from the same delegator (delegation.go:1244-1246).
-/cosmos.staking.v1beta1.MsgBeginRedelegate	staking/33	harness-gap	harness: Triple already has 7 redelegation entries (delegation.go:1253-1255).
+/cosmos.staking.v1beta1.MsgBeginRedelegate	staking/32	observed	-
+/cosmos.staking.v1beta1.MsgBeginRedelegate	staking/33	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/34	harness-gap	harness: Destination validator 0 tokens >0 shares (delegation.go:870-872); slash-to-zero route as on MsgDelegate.
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/44	validated-earlier	Source existence is checked first by ValidateUnbondAmount (staking/3) (delegation.go:1231-1233).
-/cosmos.staking.v1beta1.MsgBeginRedelegate	undefined/1	harness-gap	harness: Circuit breaker (circ:ante/circuit.go:36).
+/cosmos.staking.v1beta1.MsgBeginRedelegate	undefined/1	observed	-
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	ok	observed	-
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	sdk/18	observed	-
-/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	sdk/38	harness-gap	harness: No entry at creation_height (msg_server.go:548-550).
+/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	sdk/38	observed	-
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	sdk/7	observed	-
-/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	staking/3	harness-gap	harness: Unknown validator (msg_server.go:511-514).
+/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	staking/3	observed	-
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	staking/34	harness-gap	harness: Validator 0 tokens >0 shares (msg_server.go:519-521); slash-to-zero route as on MsgDelegate.
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	staking/7	observed	-
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	undefined/1	observed	-
 /cosmos.staking.v1beta1.MsgCreateValidator	ok	observed	-
 /cosmos.staking.v1beta1.MsgCreateValidator	sdk/18	observed	-
 /cosmos.staking.v1beta1.MsgCreateValidator	sdk/29	validated-earlier	Cached pubkey not a cryptotypes.PubKey (msg_server.go:64-67); decoder UnpackInterfaces only accepts PubKey implementations (msg.go:91-94).
-/cosmos.staking.v1beta1.MsgCreateValidator	sdk/5	harness-gap	harness: Balance below value in self-delegation (keeper/delegation.go:926; x/bank/keeper/keeper.go:137-141).
+/cosmos.staking.v1beta1.MsgCreateValidator	sdk/5	observed	-
 /cosmos.staking.v1beta1.MsgCreateValidator	sdk/7	validated-earlier	validator_address is the signer; ante GetSigners decodes it with the same valoper codec first (sdk:x/staking/keeper/msg_server.go:37-40, types/msg.go:51-54).
 /cosmos.staking.v1beta1.MsgCreateValidator	staking/10	observed	-
 /cosmos.staking.v1beta1.MsgCreateValidator	staking/11	observed	-
-/cosmos.staking.v1beta1.MsgCreateValidator	staking/13	harness-gap	harness: Negative max_change_rate (commission.go:55-57).
+/cosmos.staking.v1beta1.MsgCreateValidator	staking/13	observed	-
 /cosmos.staking.v1beta1.MsgCreateValidator	staking/14	observed	-
-/cosmos.staking.v1beta1.MsgCreateValidator	staking/16	harness-gap	harness: value < min_self_delegation (msg.go:83-85).
+/cosmos.staking.v1beta1.MsgCreateValidator	staking/16	observed	-
 /cosmos.staking.v1beta1.MsgCreateValidator	staking/39	observed	-
 /cosmos.staking.v1beta1.MsgCreateValidator	staking/4	observed	-
 /cosmos.staking.v1beta1.MsgCreateValidator	staking/40	observed	-
@@ -475,7 +475,7 @@ type	outcome	class	reason
 /cosmos.staking.v1beta1.MsgCreateValidator	staking/6	observed	-
 /cosmos.staking.v1beta1.MsgCreateValidator	staking/9	observed	-
 /cosmos.staking.v1beta1.MsgCreateValidator	undefined/1	observed-ante	-
-/cosmos.staking.v1beta1.MsgCreateValidator	undefined/111222	harness-gap	harness: min_self_delegation omitted (nil Int) -> IsPositive nil deref (msg.go:76), or only some commission rates omitted -> commission.go:39 nil deref; panic recovered by runTx.
+/cosmos.staking.v1beta1.MsgCreateValidator	undefined/111222	observed-ante	-
 /cosmos.staking.v1beta1.MsgDelegate	ok	observed	-
 /cosmos.staking.v1beta1.MsgDelegate	sdk/18	observed	-
 /cosmos.staking.v1beta1.MsgDelegate	sdk/5	observed	-
@@ -488,13 +488,13 @@ type	outcome	class	reason
 /cosmos.staking.v1beta1.MsgEditValidator	sdk/35	defensive	MinCommissionRate param read failure wrapped as ErrLogic (msg_server.go:186-189); only on corrupt params store.
 /cosmos.staking.v1beta1.MsgEditValidator	sdk/7	validated-earlier	validator_address is the signer; ante GetSigners decodes it first (msg_server.go:165-168).
 /cosmos.staking.v1beta1.MsgEditValidator	staking/11	observed	-
-/cosmos.staking.v1beta1.MsgEditValidator	staking/12	harness-gap	harness: Commission change within 24h of commission update_time, e.g. right after CreateValidator (types/commission.go:71-73).
+/cosmos.staking.v1beta1.MsgEditValidator	staking/12	observed	-
 /cosmos.staking.v1beta1.MsgEditValidator	staking/15	harness-gap	harness: Rate increase > max_change_rate (commission.go:83-84); same >=24h-since-update_time precondition as staking/11.
 /cosmos.staking.v1beta1.MsgEditValidator	staking/16	observed	-
 /cosmos.staking.v1beta1.MsgEditValidator	staking/17	observed	-
 /cosmos.staking.v1beta1.MsgEditValidator	staking/3	observed	-
 /cosmos.staking.v1beta1.MsgEditValidator	staking/9	validated-earlier	Negative new rate (commission.go:75-76) is rejected as sdk/18 first (msg_server.go:182-183).
-/cosmos.staking.v1beta1.MsgEditValidator	undefined/1	harness-gap	harness: Circuit breaker (circ:ante/circuit.go:36). Handler fmt.Errorf below-min rate (keeper/validator.go:203-205) is validated-earlier by sdk/18 at msg_server.go:191-193.
+/cosmos.staking.v1beta1.MsgEditValidator	undefined/1	observed	-
 /cosmos.staking.v1beta1.MsgEditValidator	undefined/111222	harness-gap	harness: commission_rate or min_self_delegation present with empty bytes -> non-nil pointer to nil LegacyDec/Int (tx.pb.go:2347-2349,2383-2385); IsPositive/GT nil deref (msg_server.go:174,182).
 /cosmos.staking.v1beta1.MsgUndelegate	ok	observed	-
 /cosmos.staking.v1beta1.MsgUndelegate	sdk/18	observed	-
@@ -503,47 +503,47 @@ type	outcome	class	reason
 /cosmos.staking.v1beta1.MsgUndelegate	staking/21	validated-earlier	Unbond's missing-delegation error (delegation.go:978-979) is preceded by staking/19 in ValidateUnbondAmount.
 /cosmos.staking.v1beta1.MsgUndelegate	staking/22	harness-gap	harness: Validator tokens zero with a remaining delegation (types/validator.go:324-327); same slash-to-zero route as staking/34 on MsgDelegate.
 /cosmos.staking.v1beta1.MsgUndelegate	staking/24	validated-earlier	ValidateUnbondAmount caps shares at delegation shares (delegation.go:1383-1385) so Unbond's LT check (990-992) cannot fire.
-/cosmos.staking.v1beta1.MsgUndelegate	staking/27	harness-gap	harness: Pair already has max_entries (7) unbonding entries (delegation.go:1117-1119).
+/cosmos.staking.v1beta1.MsgUndelegate	staking/27	observed	-
 /cosmos.staking.v1beta1.MsgUndelegate	staking/3	observed	-
 /cosmos.staking.v1beta1.MsgUndelegate	undefined/1	observed-ante	-
 /cosmos.staking.v1beta1.MsgUpdateParams	gov/13	observed	-
 /cosmos.staking.v1beta1.MsgUpdateParams	ok	observed	-
-/cosmos.staking.v1beta1.MsgUpdateParams	undefined/1	harness-gap	harness: Via passed proposal: Params.Validate fmt errors e.g. max_validators=0, max_entries=0, min_commission_rate>1 (types/params.go:89-115); fails proposal in EndBlock. Also ante circuit breaker.
+/cosmos.staking.v1beta1.MsgUpdateParams	undefined/1	observed	-
 /cosmos.upgrade.v1beta1.MsgCancelUpgrade	ok	observed	-
 /cosmos.upgrade.v1beta1.MsgCancelUpgrade	undefined/1	observed	-
-/cosmos.upgrade.v1beta1.MsgCancelUpgrade	upgrade/6	harness-gap	harness: after gov resets the circuit breaker for the type, direct submission with authority != gov (upgrade msg_server.go:46-47)
+/cosmos.upgrade.v1beta1.MsgCancelUpgrade	upgrade/6	observed	-
 /cosmos.upgrade.v1beta1.MsgSoftwareUpgrade	ok	observed	-
 /cosmos.upgrade.v1beta1.MsgSoftwareUpgrade	sdk/18	harness-gap	harness: after circuit reset, proposal plan with time set, upgraded_client_state, empty name, height<=0, past height, or done name (plan.go ValidateBasic; keeper ScheduleUpgrade)
-/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade	undefined/1	harness-gap	harness: circuit ante: type disabled at genesis (app/default_overrides.go:215-219; circuit ante/circuit.go:36); nested via authz/gov hits router check baseapp/msg_service_router.go:184-193
-/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade	upgrade/6	harness-gap	harness: after gov resets the circuit breaker for the type, direct submission with authority != gov (upgrade msg_server.go:31-32)
+/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade	undefined/1	observed	-
+/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade	upgrade/6	observed	-
 /cosmos.vesting.v1beta1.MsgCreatePeriodicVestingAccount	ok	go-disabled	handler always returns ErrInvalidRequest (cosmos-sdk x/auth/vesting/msg_server.go:116-117)
 /cosmos.vesting.v1beta1.MsgCreatePeriodicVestingAccount	sdk/18	observed	-
-/cosmos.vesting.v1beta1.MsgCreatePeriodicVestingAccount	undefined/1	harness-gap	harness: circuit ante errors.New once gov/admin trips the type (circuit ante/circuit.go:36)
+/cosmos.vesting.v1beta1.MsgCreatePeriodicVestingAccount	undefined/1	observed	-
 /cosmos.vesting.v1beta1.MsgCreatePermanentLockedAccount	ok	go-disabled	handler always returns ErrInvalidRequest (cosmos-sdk x/auth/vesting/msg_server.go:112-113)
 /cosmos.vesting.v1beta1.MsgCreatePermanentLockedAccount	sdk/18	observed	-
-/cosmos.vesting.v1beta1.MsgCreatePermanentLockedAccount	undefined/1	harness-gap	harness: circuit ante errors.New once gov/admin trips the type (circuit ante/circuit.go:36)
+/cosmos.vesting.v1beta1.MsgCreatePermanentLockedAccount	undefined/1	observed	-
 /cosmos.vesting.v1beta1.MsgCreateVestingAccount	bank/5	harness-gap	harness: denom send-disabled by a passed gov MsgSetSendEnabled (msg_server.go:59-61)
 /cosmos.vesting.v1beta1.MsgCreateVestingAccount	ok	observed	-
 /cosmos.vesting.v1beta1.MsgCreateVestingAccount	sdk/10	observed	-
 /cosmos.vesting.v1beta1.MsgCreateVestingAccount	sdk/18	observed	-
-/cosmos.vesting.v1beta1.MsgCreateVestingAccount	sdk/4	harness-gap	harness: to_address is a blocked module address (msg_server.go:63-65)
+/cosmos.vesting.v1beta1.MsgCreateVestingAccount	sdk/4	observed	-
 /cosmos.vesting.v1beta1.MsgCreateVestingAccount	sdk/5	observed	-
 /cosmos.vesting.v1beta1.MsgCreateVestingAccount	sdk/7	observed	-
-/cosmos.vesting.v1beta1.MsgCreateVestingAccount	undefined/1	harness-gap	harness: circuit ante errors.New once gov/admin trips the type (circuit ante/circuit.go:36)
+/cosmos.vesting.v1beta1.MsgCreateVestingAccount	undefined/1	observed	-
 /hyperlane.core.interchain_security.v1.MsgAnnounceValidator	ism/1	defensive	hyperlane-cosmos@v1.3.3/x/core/01_interchain_security/keeper/msg_server.go:243-299: LocalDomain after MailboxIdExists, storageLocations Has/Iterate/Set store errors
 /hyperlane.core.interchain_security.v1.MsgAnnounceValidator	ism/3	observed	-
 /hyperlane.core.interchain_security.v1.MsgAnnounceValidator	ism/4	observed	-
 /hyperlane.core.interchain_security.v1.MsgAnnounceValidator	ism/5	observed	-
 /hyperlane.core.interchain_security.v1.MsgAnnounceValidator	ok	observed	-
-/hyperlane.core.interchain_security.v1.MsgAnnounceValidator	undefined/1	harness-gap	harness: circuit breaker: a gov proposal (MsgAuthorizeCircuitBreaker/MsgTripCircuitBreaker) disables the type URL, ante returns errors.New (x/circuit@v0.1.1/ante/circuit.go:36)
+/hyperlane.core.interchain_security.v1.MsgAnnounceValidator	undefined/1	observed	-
 /hyperlane.core.interchain_security.v1.MsgCreateMerkleRootMultisigIsm	ism/1	defensive	hyperlane-cosmos@v1.3.3/x/core/01_interchain_security/keeper/msg_server.go:352-370: GetNextSequence (module always registered) or isms.Set store error
 /hyperlane.core.interchain_security.v1.MsgCreateMerkleRootMultisigIsm	ism/2	observed	-
 /hyperlane.core.interchain_security.v1.MsgCreateMerkleRootMultisigIsm	ok	observed	-
-/hyperlane.core.interchain_security.v1.MsgCreateMerkleRootMultisigIsm	undefined/1	harness-gap	harness: circuit breaker: a gov proposal (MsgAuthorizeCircuitBreaker/MsgTripCircuitBreaker) disables the type URL, ante returns errors.New (x/circuit@v0.1.1/ante/circuit.go:36)
+/hyperlane.core.interchain_security.v1.MsgCreateMerkleRootMultisigIsm	undefined/1	observed	-
 /hyperlane.core.interchain_security.v1.MsgCreateMessageIdMultisigIsm	ism/1	defensive	hyperlane-cosmos@v1.3.3/x/core/01_interchain_security/keeper/msg_server.go:312-330: GetNextSequence (module always registered) or isms.Set store error
 /hyperlane.core.interchain_security.v1.MsgCreateMessageIdMultisigIsm	ism/2	observed	-
 /hyperlane.core.interchain_security.v1.MsgCreateMessageIdMultisigIsm	ok	observed	-
-/hyperlane.core.interchain_security.v1.MsgCreateMessageIdMultisigIsm	undefined/1	harness-gap	harness: circuit breaker: a gov proposal (MsgAuthorizeCircuitBreaker/MsgTripCircuitBreaker) disables the type URL, ante returns errors.New (x/circuit@v0.1.1/ante/circuit.go:36)
+/hyperlane.core.interchain_security.v1.MsgCreateMessageIdMultisigIsm	undefined/1	observed	-
 /hyperlane.core.interchain_security.v1.MsgCreateNoopIsm	ism/1	defensive	hyperlane-cosmos@v1.3.3/x/core/01_interchain_security/keeper/msg_server.go:392-406: GetNextSequence (type 0 always registered) or isms.Set store error
 /hyperlane.core.interchain_security.v1.MsgCreateNoopIsm	ok	observed	-
 /hyperlane.core.interchain_security.v1.MsgCreateNoopIsm	undefined/1	observed-ante	-
@@ -551,26 +551,26 @@ type	outcome	class	reason
 /hyperlane.core.interchain_security.v1.MsgCreateRoutingIsm	ism/11	observed	-
 /hyperlane.core.interchain_security.v1.MsgCreateRoutingIsm	ism/7	observed	-
 /hyperlane.core.interchain_security.v1.MsgCreateRoutingIsm	ok	observed	-
-/hyperlane.core.interchain_security.v1.MsgCreateRoutingIsm	undefined/1	harness-gap	harness: circuit breaker: a gov proposal (MsgAuthorizeCircuitBreaker/MsgTripCircuitBreaker) disables the type URL, ante returns errors.New (x/circuit@v0.1.1/ante/circuit.go:36)
+/hyperlane.core.interchain_security.v1.MsgCreateRoutingIsm	undefined/1	observed	-
 /hyperlane.core.interchain_security.v1.MsgRemoveRoutingIsmDomain	ism/1	defensive	hyperlane-cosmos@v1.3.3/x/core/01_interchain_security/keeper/msg_server.go:153: isms.Set store error
 /hyperlane.core.interchain_security.v1.MsgRemoveRoutingIsmDomain	ism/6	observed	-
 /hyperlane.core.interchain_security.v1.MsgRemoveRoutingIsmDomain	ism/7	observed	-
 /hyperlane.core.interchain_security.v1.MsgRemoveRoutingIsmDomain	ism/9	observed	-
 /hyperlane.core.interchain_security.v1.MsgRemoveRoutingIsmDomain	ok	observed	-
-/hyperlane.core.interchain_security.v1.MsgRemoveRoutingIsmDomain	undefined/1	harness-gap	harness: circuit breaker: a gov proposal (MsgAuthorizeCircuitBreaker/MsgTripCircuitBreaker) disables the type URL, ante returns errors.New (x/circuit@v0.1.1/ante/circuit.go:36)
+/hyperlane.core.interchain_security.v1.MsgRemoveRoutingIsmDomain	undefined/1	observed	-
 /hyperlane.core.interchain_security.v1.MsgSetRoutingIsmDomain	ism/1	defensive	hyperlane-cosmos@v1.3.3/x/core/01_interchain_security/keeper/msg_server.go:193: isms.Set store error
 /hyperlane.core.interchain_security.v1.MsgSetRoutingIsmDomain	ism/6	observed	-
 /hyperlane.core.interchain_security.v1.MsgSetRoutingIsmDomain	ism/7	observed	-
 /hyperlane.core.interchain_security.v1.MsgSetRoutingIsmDomain	ism/9	observed	-
 /hyperlane.core.interchain_security.v1.MsgSetRoutingIsmDomain	ok	observed	-
-/hyperlane.core.interchain_security.v1.MsgSetRoutingIsmDomain	undefined/1	harness-gap	harness: circuit breaker: a gov proposal (MsgAuthorizeCircuitBreaker/MsgTripCircuitBreaker) disables the type URL, ante returns errors.New (x/circuit@v0.1.1/ante/circuit.go:36)
+/hyperlane.core.interchain_security.v1.MsgSetRoutingIsmDomain	undefined/1	observed	-
 /hyperlane.core.interchain_security.v1.MsgUpdateRoutingIsmOwner	ism/1	defensive	hyperlane-cosmos@v1.3.3/x/core/01_interchain_security/keeper/msg_server.go:118: isms.Set store error
 /hyperlane.core.interchain_security.v1.MsgUpdateRoutingIsmOwner	ism/10	observed	-
 /hyperlane.core.interchain_security.v1.MsgUpdateRoutingIsmOwner	ism/6	observed	-
 /hyperlane.core.interchain_security.v1.MsgUpdateRoutingIsmOwner	ism/7	observed	-
 /hyperlane.core.interchain_security.v1.MsgUpdateRoutingIsmOwner	ism/9	observed	-
 /hyperlane.core.interchain_security.v1.MsgUpdateRoutingIsmOwner	ok	observed	-
-/hyperlane.core.interchain_security.v1.MsgUpdateRoutingIsmOwner	undefined/1	harness-gap	harness: circuit breaker: a gov proposal (MsgAuthorizeCircuitBreaker/MsgTripCircuitBreaker) disables the type URL, ante returns errors.New (x/circuit@v0.1.1/ante/circuit.go:36)
+/hyperlane.core.interchain_security.v1.MsgUpdateRoutingIsmOwner	undefined/1	observed	-
 /hyperlane.core.post_dispatch.v1.MsgClaim	ok	observed	-
 /hyperlane.core.post_dispatch.v1.MsgClaim	sdk/4	state-invariant	bank blocked-recipient check (cosmos-sdk x/bank/keeper/keeper.go:268) needs owner=module account; only gov is unblocked (app/app.go:715-724) and other module accounts cannot sign
 /hyperlane.core.post_dispatch.v1.MsgClaim	sdk/5	defensive	hyperlane-cosmos@v1.3.3/x/core/02_post_dispatch/keeper/logic_gas_payment.go:36: hyperlane module balance always backs claimable_fees (only IGP payments fund it, direct sends are blocked)
@@ -579,7 +579,7 @@ type	outcome	class	reason
 /hyperlane.core.post_dispatch.v1.MsgCreateIgp	undefined/1	observed	-
 /hyperlane.core.post_dispatch.v1.MsgCreateMerkleTreeHook	ok	observed	-
 /hyperlane.core.post_dispatch.v1.MsgCreateMerkleTreeHook	post_dispatch/1	observed	-
-/hyperlane.core.post_dispatch.v1.MsgCreateMerkleTreeHook	undefined/1	harness-gap	harness: circuit breaker trip via gov proposal (x/circuit ante/circuit.go:36); handler GetNextSequence/Set raw errors (msg_server.go:29-43) defensive
+/hyperlane.core.post_dispatch.v1.MsgCreateMerkleTreeHook	undefined/1	observed	-
 /hyperlane.core.post_dispatch.v1.MsgCreateNoopHook	ok	observed	-
 /hyperlane.core.post_dispatch.v1.MsgCreateNoopHook	undefined/1	observed-ante	-
 /hyperlane.core.post_dispatch.v1.MsgPayForGas	ok	observed	-
