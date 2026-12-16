@@ -1,24 +1,24 @@
 {
   "network": "mocha",
   "chain_id": "mocha-5",
-  "crawled_at": 1797300112,
-  "duration_secs": 78,
+  "crawled_at": 1797388159,
+  "duration_secs": 77,
   "summary": {
     "reachable": 81,
-    "direct": 43,
+    "direct": 38,
     "rust": 0,
     "go": 81,
     "unknown": 0,
-    "unreachable": 3863,
+    "unreachable": 3838,
     "versions": {
-      "0.38.17": 19,
+      "0.38.17": 18,
       "0.38.17-celestia-app.11.0.1-corto": 3,
-      "0.38.17-celestia-app.11.0.1-mocha": 59
+      "0.38.17-celestia-app.11.0.1-mocha": 60
     },
     "app_releases": {
       "11.0.0-mocha": 2,
       "11.0.1-corto": 3,
-      "11.0.1-mocha": 59
+      "11.0.1-mocha": 60
     }
   },
   "nodes": [
@@ -37,7 +37,7 @@
       "implementation": "go",
       "moniker": "node101",
       "app_version": 11,
-      "source": "p2p",
+      "source": "rpc",
       "app_release": "11.0.1-mocha"
     },
     {
@@ -55,7 +55,7 @@
       "implementation": "go",
       "moniker": "winter-validator",
       "app_version": 11,
-      "source": "p2p"
+      "source": "rpc"
     },
     {
       "id": "07cefc913e516735fc603e87c4c497460aad882f",
@@ -125,6 +125,15 @@
       "moniker": "Anon",
       "app_version": 11,
       "source": "rpc",
+      "app_release": "11.0.1-mocha"
+    },
+    {
+      "id": "296215dd0454853c46dcc81856d686d17cb9cabd",
+      "version": "0.38.17-celestia-app.11.0.1-mocha",
+      "implementation": "go",
+      "moniker": "celestia-validator_testnet-CroutonDigital",
+      "app_version": 11,
+      "source": "p2p",
       "app_release": "11.0.1-mocha"
     },
     {
@@ -452,7 +461,7 @@
       "implementation": "go",
       "moniker": "kjnodes-testnet-backup",
       "app_version": 11,
-      "source": "p2p"
+      "source": "rpc"
     },
     {
       "id": "a9bf63542f6b312d825089474a59f10513799ba9",
@@ -486,7 +495,7 @@
       "implementation": "go",
       "moniker": "Qubelabs",
       "app_version": 11,
-      "source": "p2p",
+      "source": "rpc",
       "app_release": "11.0.1-mocha"
     },
     {
@@ -568,14 +577,6 @@
       "app_version": 11,
       "source": "rpc",
       "app_release": "11.0.0-mocha"
-    },
-    {
-      "id": "d0a7c079da963d97f5cdf498e2fdf29d194ec8c8",
-      "version": "0.38.17",
-      "implementation": "go",
-      "moniker": "medium-rare",
-      "app_version": 11,
-      "source": "p2p"
     },
     {
       "id": "d11249a0b592da5f54be925cdd8a6b050111127d",
@@ -670,7 +671,7 @@
       "implementation": "go",
       "moniker": "P-OPS Team RPC",
       "app_version": 11,
-      "source": "p2p",
+      "source": "rpc",
       "app_release": "11.0.1-mocha"
     },
     {
