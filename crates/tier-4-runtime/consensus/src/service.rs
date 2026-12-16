@@ -136,27 +136,7 @@ fn handle(cs: &mut ConsensusState, reactor: &Reactor, input: Input) -> bool {
             height,
             round,
             part,
-        }) => {
-            // syncData: only parts of the current height and round the state
-            // machine does not have yet.
-            let rs = cs.round_state();
-            if height != rs.height || round != rs.round {
-                return true;
-            }
-            if let Some(parts) = &rs.proposal_block_parts
-                && (parts.is_complete() || parts.has_part(part.index as usize))
-            {
-                return true;
-            }
-            cs.receive_peer(
-                ConsensusMessage::BlockPart {
-                    height,
-                    round,
-                    part,
-                },
-                "",
-            );
-        }
+        }) => cs.receive_propagated_part(height, round, part),
         Input::PeerMaj23 {
             height,
             round,

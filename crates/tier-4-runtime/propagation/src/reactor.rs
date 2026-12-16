@@ -285,18 +285,26 @@ impl State {
     }
 
     /// `unfinishedHeights`: (height, round) of the latest round of every
-    /// uncommitted height that is incomplete or marked catch-up.
+    /// uncommitted height that is incomplete or marked catch-up, and of
+    /// every earlier round of it that is incomplete and marked catch-up.
     fn unfinished_heights(&self, committed: i64) -> Vec<(i64, i32)> {
         let mut out = Vec::new();
         for (h, rounds) in &self.proposals {
             if *h <= committed {
                 continue;
             }
-            let Some((r, pd)) = rounds.iter().max_by_key(|(r, _)| **r) else {
+            let Some((latest, pd)) = rounds.iter().max_by_key(|(r, _)| **r) else {
                 continue;
             };
             if pd.catchup || !pd.block.is_complete() {
-                out.push((*h, *r));
+                out.push((*h, *latest));
+            }
+            // celestia-core v0.43: a commit can be for an older round than
+            // the newest proposal the node holds.
+            for (r, pd) in rounds {
+                if r != latest && pd.catchup && !pd.block.is_complete() {
+                    out.push((*h, *r));
+                }
             }
         }
         out
@@ -1071,7 +1079,13 @@ impl Reactor {
         if !st.peers.contains_key(&peer) && peer != self.self_id {
             return;
         }
-        if st.cached_round(height, round, false).is_none() {
+        // celestia-core v0.43: proven parts answer catch-up wants, which
+        // may be for a round the node has left. Only an incomplete cached
+        // entry can take a part, so the store is never read here.
+        if st
+            .cached_round(height, round, part.proof.is_some())
+            .is_none()
+        {
             tracing::debug!(%peer, height, round, "received part for unknown proposal");
             return;
         }

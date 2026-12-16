@@ -560,6 +560,34 @@ impl ConsensusState {
         self.drain_internal();
     }
 
+    /// A part from the propagation reactor (the `partChan` case of Go's
+    /// `syncData`): handed to the state machine as a peer message with an
+    /// empty peer ID, if it is one the state machine can still use.
+    pub fn receive_propagated_part(&mut self, height: i64, round: i32, part: ctypes::Part) {
+        let rs = &self.rs;
+        // celestia-core v0.43 `forCommit`: a commit can be for an earlier
+        // round, whose parts the commit step then takes. (`forLock` comes
+        // with lock persistence by ID, #1028: here a lock always holds
+        // its block.)
+        let for_commit = rs.step == RoundStep::Commit && round == rs.commit_round;
+        if height != rs.height || (round != rs.round && !for_commit) {
+            return;
+        }
+        if let Some(parts) = &rs.proposal_block_parts
+            && (parts.is_complete() || parts.has_part(part.index as usize))
+        {
+            return;
+        }
+        self.receive_peer(
+            ConsensusMessage::BlockPart {
+                height,
+                round,
+                part,
+            },
+            "",
+        );
+    }
+
     /// `peerMsgQueue`'s case of `receiveRoutine`: writes the message to the
     /// WAL unless `only_internal_wal`, then handles it.
     fn handle_peer_msg(&mut self, mi: MsgInfo) {
@@ -657,7 +685,14 @@ impl ConsensusState {
         let step_changed =
             (key.0, key.1, key.2) != (self.synced_hr.0, self.synced_hr.1, self.synced_hr.2);
         self.synced_hr = key;
-        let hr = (key.0, key.1);
+        // celestia-core v0.43: the propagator may already hold a commit
+        // for an earlier round.
+        let round = if self.rs.step == RoundStep::Commit {
+            self.rs.commit_round
+        } else {
+            key.1
+        };
+        let hr = (key.0, round);
         let Some(current) = self.rs.proposal_block_parts.as_ref() else {
             return false;
         };
@@ -1027,10 +1062,13 @@ impl ConsensusState {
 
     /// `enterNewRound`.
     fn enter_new_round(&mut self, height: i64, round: i32) {
+        // celestia-core v0.43: once in the commit step the height is
+        // decided, so no later round can start.
         if self.failure.is_some()
             || self.rs.height != height
             || round < self.rs.round
             || (self.rs.round == round && self.rs.step != RoundStep::NewHeight)
+            || self.rs.step == RoundStep::Commit
         {
             return;
         }
@@ -1357,10 +1395,12 @@ impl ConsensusState {
 
     /// `enterPrecommit`.
     fn enter_precommit(&mut self, height: i64, round: i32) {
+        // celestia-core v0.43: the commit step is final for this height.
         if self.failure.is_some()
             || self.rs.height != height
             || round < self.rs.round
             || (self.rs.round == round && RoundStep::Precommit <= self.rs.step)
+            || self.rs.step == RoundStep::Commit
         {
             return;
         }
@@ -1466,9 +1506,12 @@ impl ConsensusState {
 
     /// `enterPrecommitWait`.
     fn enter_precommit_wait(&mut self, height: i64, round: i32) {
+        // celestia-core v0.43: the commit step is final for this height,
+        // even when the commit was for an earlier round.
         if self.failure.is_some()
             || self.rs.height != height
             || round < self.rs.round
+            || self.rs.step == RoundStep::Commit
             || (self.rs.round == round && self.rs.triggered_timeout_precommit)
         {
             return;
@@ -1520,10 +1563,19 @@ impl ConsensusState {
             &block_id,
         ) {
             self.rs.proposal_block = None;
-            if !parts_has_header(
+            if parts_has_header(
                 self.rs.proposal_block_parts.as_ref(),
                 &block_id.part_set_header,
             ) {
+                // celestia-core v0.43: always register the commit. A WAL
+                // replay can restore the header while the propagator
+                // holds no entry for it (#1025), and an incomplete entry
+                // is only fetched as catch-up once it is marked. For an
+                // entry that is complete or already marked, the call
+                // changes nothing.
+                let psh = block_id.part_set_header.clone();
+                self.propagator.add_commitment(height, commit_round, &psh);
+            } else {
                 self.rs.proposal_block_parts = Some(PartSet::from_header(
                     &block_id.part_set_header,
                     BLOCK_PART_SIZE_BYTES,
@@ -1537,22 +1589,6 @@ impl ConsensusState {
                     is_commit: true,
                     block_parts: self.proposal_parts_bits(),
                 });
-            } else if self
-                .rs
-                .proposal_block_parts
-                .as_ref()
-                .is_some_and(|p| !p.is_complete())
-                && self.propagator.get_proposal(height, commit_round).is_none()
-            {
-                // Departs from Go (#1024): the part set is the committed one
-                // but incomplete, and the propagator does not hold it. This
-                // is the state after a restart replays a proposal and some of
-                // its parts from the WAL: the propagator's cache was lost, so
-                // nothing requests the missing parts and, without block
-                // sync, the node never leaves the commit step. Go
-                // (v0.42.3) adds the commitment only for an unknown part set.
-                let psh = block_id.part_set_header.clone();
-                self.propagator.add_commitment(height, commit_round, &psh);
             }
         }
         // Done enterCommit.
