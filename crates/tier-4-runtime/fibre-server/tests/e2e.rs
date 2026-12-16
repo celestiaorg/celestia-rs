@@ -585,6 +585,11 @@ async fn stream_cap() {
     let ch = channel(t.server.listen_address(), t.fixture.validator_key())
         .await
         .unwrap();
+    // Finish one request first, so the client has the server's SETTINGS
+    // (max_concurrent_streams = 2) before it opens the three streams. If the
+    // client opens a third stream before then, the server refuses it with
+    // REFUSED_STREAM instead of letting it wait.
+    health(&ch, "fibre-liveness").await.unwrap();
     let calls: Vec<_> = (0..3u64)
         .map(|i| {
             let ch = ch.clone();
