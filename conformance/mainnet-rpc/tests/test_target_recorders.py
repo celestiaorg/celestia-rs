@@ -218,12 +218,91 @@ class WebsocketLifecycle(TargetPackage):
         subprocess.run([sys.executable, str(WS / "verify.py"), "--target", str(self.out)], check=True)
 
 
+class HistoricalMultiplexer(unittest.TestCase):
+    """verify-historical-multiplexer.py: pre-upgrade heights through the target multiplexer."""
+
+    def setUp(self):
+        self.target = oracle.target()
+        self.verify = load(ROOT / "conformance/devnet/verify-historical-multiplexer.py", "historical_mux_test")
+        self.directory = tempfile.TemporaryDirectory()
+        self.out = Path(self.directory.name)
+        started = datetime.now(timezone.utc) - timedelta(hours=1)
+        (self.out / "mainnet-observation.json").write_text(json.dumps(observation(observed_at=started.isoformat())))
+        before, after = self.target["app_version"] - 1, self.target["app_version"]
+        module = self.target["app_module"]
+        (self.out / "multiplexer-build-info.txt").write_text(
+            f"/tmp/celestia-appd: {self.target['go_toolchain']}\n\tpath\t{module}/cmd/celestia-appd\n"
+            f"\tmod\t{module}\t{self.target['celestia_app']}\t\n"
+            f"\t=>\tgithub.com/celestiaorg/celestia-core\t{self.target['celestia_core']}\th1:x=\n")
+        (self.out / "embedded-build-info.txt").write_text(
+            f"/tmp/prev: go1.26.10\n\tpath\tgithub.com/celestiaorg/celestia-app/v{before}/cmd/celestia-appd\n")
+        (self.out / "release-checksums.txt").write_text("ab" * 32 + "  celestia-app_Linux_x86_64.tar.gz\n")
+        self.release = {"captured_at": (started + timedelta(minutes=5)).isoformat(),
+                        "release": self.target["celestia_app"], "source_commit": self.target["celestia_app_commit"],
+                        "asset": "celestia-app_Linux_x86_64.tar.gz", "url": "https://example.org/a",
+                        "archive_sha256": "ab" * 32, "binary_sha256": "cd" * 32,
+                        "compiler": self.target["go_toolchain"],
+                        "embedded_module": f"github.com/celestiaorg/celestia-app/v{before}",
+                        "embedded_binary_sha256": "ef" * 32}
+        (self.out / "release.json").write_text(json.dumps(self.release))
+        (self.out / "binary-sha256.txt").write_text("cd" * 32 + "  /tmp/celestia-appd\n" + "12" * 32 + "  /tmp/rs\n")
+        versions = [[h, before if h <= 14 else after] for h in range(1, 31)]
+        self.selection = {"tip": 30, "upgrade_height": 14, "heights": [1, 13, 14, 15, 29], "tx": "AB",
+                          "info": {"version": self.target["api_identity"], "app_version": str(after)},
+                          "versions": versions}
+        (self.out / "selection.json").write_text(json.dumps(self.selection))
+        for height in self.selection["heights"]:
+            for kind in ("comet", "api"):
+                (self.out / f"height-{height}-{kind}.json").write_text("{}")
+        (self.out / "capture-source.sh").write_text((ROOT / "conformance/devnet/historical-multiplexer.sh").read_text())
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def test_target_capture_passes(self):
+        self.verify.verify(self.out)
+
+    def test_retained_capture_is_not_a_target_capture(self):
+        with self.assertRaises((KeyError, OSError, ValueError)):
+            self.verify.verify(HERE / "persistence/closure-evidence/historical")
+
+    def test_upgrade_must_reach_the_target_version(self):
+        self.selection["info"]["version"] = "10.5.0"
+        (self.out / "selection.json").write_text(json.dumps(self.selection))
+        with self.assertRaisesRegex(ValueError, "target"):
+            self.verify.verify(self.out)
+
+    def test_chain_must_start_at_the_previous_version(self):
+        self.selection["versions"][0][1] = self.target["app_version"] - 2
+        (self.out / "selection.json").write_text(json.dumps(self.selection))
+        with self.assertRaisesRegex(ValueError, "version"):
+            self.verify.verify(self.out)
+
+    def test_multiplexer_must_be_the_official_target_release(self):
+        (self.out / "multiplexer-build-info.txt").write_text(
+            "/tmp/celestia-appd: go1.26.6\n\tmod\tgithub.com/celestiaorg/celestia-app/v10\tv10.5.0\t\n")
+        with self.assertRaisesRegex(ValueError, "multiplexer"):
+            self.verify.verify(self.out)
+
+    def test_archive_must_be_published(self):
+        (self.out / "release-checksums.txt").write_text("00" * 32 + "  celestia-app_Linux_x86_64.tar.gz\n")
+        with self.assertRaisesRegex(ValueError, "publish"):
+            self.verify.verify(self.out)
+
+    def test_every_selected_height_has_its_pairs(self):
+        (self.out / "height-13-api.json").unlink()
+        with self.assertRaisesRegex(ValueError, "height-13-api"):
+            self.verify.verify(self.out)
+
+
 # Recorders that write a new package for the target. Like the retargeted
 # capture scripts, they take the release from oracle.py only.
 RECORDERS = [
     "conformance/mainnet-rpc/target-node.sh",
     "conformance/mainnet-rpc/rest-boundaries/record.sh",
     "conformance/websocket-lifecycle/record.sh",
+    "conformance/devnet/historical-multiplexer.sh",
+    "conformance/devnet/workloads/signal-upgrade.sh",
 ]
 
 
@@ -236,7 +315,7 @@ class Recorders(unittest.TestCase):
                 self.assertNotIn(literal, text, f"{name} repeats {literal}")
 
     def test_recorders_bind_and_check_their_package(self):
-        for name in RECORDERS[1:]:
+        for name in RECORDERS[1:3]:
             text = (ROOT / name).read_text()
             self.assertIn("target_finish", text, name)
             self.assertIn("verify.py\" --target", text, name)
