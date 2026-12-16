@@ -789,11 +789,24 @@ mod tests {
 
     #[test]
     fn go_rest_height_boundaries() {
-        let fixture: Value = serde_json::from_str(include_str!(concat!(
+        check_go_rest_height_boundaries(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../conformance/mainnet-rpc/rest-boundaries/v10.5.0/rest-heights.json"
-        )))
-        .unwrap();
+        )));
+    }
+
+    /// The same 42 cases recorded from the target oracle (celestia-app
+    /// v11.0.0) by `rest-boundaries/record.sh`, at the same height 20.
+    #[test]
+    fn target_go_rest_height_boundaries() {
+        check_go_rest_height_boundaries(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../conformance/mainnet-rpc/v11.0.0/rest-heights/rest-heights.json"
+        )));
+    }
+
+    fn check_go_rest_height_boundaries(fixture: &str) {
+        let fixture: Value = serde_json::from_str(fixture).unwrap();
         let cases = fixture["cases"].as_array().unwrap();
         assert_eq!(cases.len(), 42);
         for case in cases {

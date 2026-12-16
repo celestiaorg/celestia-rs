@@ -291,8 +291,8 @@ run in parallel with distinct `DEVNET_PORT_OFFSET` values.
 
 2. Run the captures. These scripts take the target from `oracle.py` and refuse
    any other build or observation (`oracle.py check-capture` checks a new
-   capture's observation and builds; each package's `verify.py` checks only
-   its retained historical package). Fixture scenarios use the `v110-` prefix, so
+   capture's observation and builds; without arguments each package's
+   `verify.py` checks only its retained historical package). Fixture scenarios use the `v110-` prefix, so
    the `v105-` evidence stays in place.
 
    | Package | Command |
@@ -309,14 +309,33 @@ run in parallel with distinct `DEVNET_PORT_OFFSET` values.
    | persistent-provider-closure (#189) | `RS_BIN=target/release/celestia-rs RPC_PERSISTENCE_OUT=<new dir> bash conformance/devnet/rpc-persistence-closure.sh` |
    | provider-soak (#192) | `conformance/devnet/soak.sh` with `SOAK_PROVIDER_APIS=1 SOAK_SECS=300` and the other settings in the retained soak README |
 
-   These packages still pin v10.5.0 in their capture tooling. They need a
-   target-aware copy before they can be regenerated (open work):
-   `websocket-lifecycle/record.sh` (fixed oracle binary hash, writes its
-   `testdata` in place), `conformance/devnet/historical-multiplexer.sh` (a
-   v9 to v10 upgrade under the v10.5.0 multiplexer; v11.0.0 needs a v10 to v11
-   variant), `live-tx-closure` (its verifier pins the v10.5.0 receipts), and
-   the comet-http, proxy-tls-framing, rest-heights and rest-post packages,
-   whose capture sources live inside their `v10.5.0/` directories.
+   The recorders below use `target-node.sh` (one isolated loopback validator
+   of the target, then the same state without CometBFT) and bind the new
+   package to the target with `oracle.py write-receipt` (`receipt.json`:
+   target identity, observation, build receipts, every artifact hash and a
+   copy of each capture source). Their verifiers have a target mode that runs
+   `oracle.py check-package` and then checks the package semantics; it never
+   compares with the retained v10.5.0 package. Each run takes a few minutes.
+   Set `ORACLE_BIN=$DEVNET_BIN/celestia-appd`, `MAINNET_OBSERVATION` and
+   `OUT=<empty dir>`:
+
+   | Package | Recorder | Target verifier |
+   | --- | --- | --- |
+   | rest-heights (#191) | `rest-boundaries/record.sh` | `rest-boundaries/verify.py --target <dir>` |
+   | rest-post (#191) | `rest-post-boundaries/record.sh` | `rest-post-boundaries/verify.py --target <dir>` |
+   | comet-http (#191) | `comet-http-boundaries/record.sh` | `comet-http-boundaries/verify_target.py <dir>` |
+   | proxy-tls-framing (#191) | `proxy-tls-framing/record.sh` | `proxy-tls-framing/verify_target.py <dir>` |
+   | websocket-lifecycle (#190) | `conformance/websocket-lifecycle/record.sh` | `conformance/websocket-lifecycle/verify.py --target <dir>` |
+
+   Go-only captures of these five packages and of the simulation package are
+   in `v11.0.0/` (see its README). Two more pieces are target-aware but need
+   a frozen Rust candidate and a longer run:
+   `conformance/devnet/historical-multiplexer.sh` (the previous app version to
+   the target under the official target multiplexer; check it with
+   `conformance/devnet/verify-historical-multiplexer.py`) and the
+   `live-tx-closure` verifier, which reads the oracle from the capture's
+   receipts and fails closed until a reviewed semantic digest exists for the
+   target release.
 
 3. Commit each new package under a `v11.0.0/` (or `v110-`) path, register it in
    `scope_audit.py` `CONTRACTS` and `PACKAGE_ORACLES` (the oracle each package

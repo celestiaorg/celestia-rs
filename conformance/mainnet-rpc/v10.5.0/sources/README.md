@@ -20,3 +20,9 @@ the exact bytes of those capture scripts, at their repository-relative paths,
 as the v10.5.0 receipts bound them. `oracle.historical_source()` resolves a
 bound path to this copy, so the original receipt hashes still verify. Do not
 edit them; new captures use the active scripts.
+
+`sources/conformance/devnet/devnet.sh` is the devnet source that the REST
+POST capture's replay lineage binds (`rest-post-boundaries/v10.5.0/provenance.json`).
+The retargeting changed the active script without a retained copy, so
+`rest-post-boundaries/verify.py` failed; the copy here is the file from the
+parent of commit `d49fb9e`, and its hash equals the bound hash.

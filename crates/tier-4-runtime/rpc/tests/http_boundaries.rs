@@ -371,6 +371,23 @@ fn replay_case(case: &Value, address: SocketAddr) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tagged_go_comet_http_boundaries_match_over_real_sockets() {
+    comet_http_boundaries_match(include_str!(
+        "../../../../conformance/mainnet-rpc/comet-http-boundaries/v10.5.0/comet-http-boundaries.json"
+    ))
+    .await;
+}
+
+/// The same cases recorded from the target oracle (celestia-app v11.0.0) by
+/// `comet-http-boundaries/record.sh`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn target_go_comet_http_boundaries_match_over_real_sockets() {
+    comet_http_boundaries_match(include_str!(
+        "../../../../conformance/mainnet-rpc/v11.0.0/comet-http/comet-http-boundaries.json"
+    ))
+    .await;
+}
+
+async fn comet_http_boundaries_match(fixture: &str) {
     let zero_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let zero_address = zero_listener.local_addr().unwrap();
     let zero_server = tokio::spawn(rpc::server::serve(zero_listener, environment(0, 4096, 256)));
@@ -380,10 +397,7 @@ async fn tagged_go_comet_http_boundaries_match_over_real_sockets() {
         custom_listener,
         environment(3, 512, 256),
     ));
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../conformance/mainnet-rpc/comet-http-boundaries/v10.5.0/comet-http-boundaries.json"
-    ))
-    .unwrap();
+    let fixture: Value = serde_json::from_str(fixture).unwrap();
     for case in fixture["cases"].as_array().unwrap() {
         let case = case.clone();
         let address = if case["oracle"] == "zero" {
@@ -404,6 +418,22 @@ async fn tagged_go_comet_http_boundaries_match_over_real_sockets() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tagged_go_proxy_and_framing_boundaries_match_or_are_bounded() {
+    proxy_and_framing_boundaries_match(include_str!(
+        "../../../../conformance/mainnet-rpc/proxy-tls-framing/v10.5.0/proxy-tls-framing.json"
+    ))
+    .await;
+}
+
+/// The same campaign, captured on the target oracle (`policy.json` `oracle`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn target_go_proxy_and_framing_boundaries_match_or_are_bounded() {
+    proxy_and_framing_boundaries_match(include_str!(
+        "../../../../conformance/mainnet-rpc/v11.0.0/proxy-tls-framing/proxy-tls-framing.json"
+    ))
+    .await;
+}
+
+async fn proxy_and_framing_boundaries_match(fixture: &str) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(rpc::server::serve(
@@ -418,10 +448,7 @@ async fn tagged_go_proxy_and_framing_boundaries_match_or_are_bounded() {
             ..Default::default()
         }),
     ));
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../conformance/mainnet-rpc/proxy-tls-framing/v10.5.0/proxy-tls-framing.json"
-    ))
-    .unwrap();
+    let fixture: Value = serde_json::from_str(fixture).unwrap();
     let cases = fixture["cases"].as_array().unwrap().clone();
     tokio::task::spawn_blocking(move || {
         for case in cases {
@@ -590,10 +617,24 @@ fn parse_raw_response(raw: &[u8]) -> HttpResponse {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tagged_go_tls_and_config_boundaries_match_or_are_bounded() {
-    let fixture: Value = serde_json::from_str(include_str!(
+    tls_and_config_boundaries_match(include_str!(
         "../../../../conformance/mainnet-rpc/proxy-tls-framing/v10.5.0/proxy-tls-framing.json"
     ))
-    .unwrap();
+    .await;
+}
+
+/// The same TLS and configuration cases, captured on the target oracle.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn target_go_tls_and_config_boundaries_match_or_are_bounded() {
+    tls_and_config_boundaries_match(include_str!(
+        "../../../../conformance/mainnet-rpc/v11.0.0/proxy-tls-framing/proxy-tls-framing.json"
+    ))
+    .await;
+}
+
+#[allow(clippy::expect_used)] // The shared body of two tests.
+async fn tls_and_config_boundaries_match(fixture: &str) {
+    let fixture: Value = serde_json::from_str(fixture).unwrap();
     let case = |name: &str| {
         fixture["cases"]
             .as_array()

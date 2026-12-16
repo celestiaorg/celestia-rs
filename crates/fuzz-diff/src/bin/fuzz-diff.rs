@@ -592,6 +592,9 @@ fn main() -> anyhow::Result<()> {
         for (t, n) in &st.gov_failed {
             println!("GOV_FAILED {t} {n}");
         }
+        for (outcome, n) in &st.gov_handler_outcomes {
+            println!("GOV_HANDLER_OUTCOME {n} {outcome}");
+        }
         for l in &st.script {
             println!("SCRIPT {l}");
         }

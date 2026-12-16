@@ -470,6 +470,13 @@ peer removal clears). A Rust validator no longer gets stuck: since #988 its
 requests to a peer expire after 3.75 s and are sent again with proofs, as
 in celestia-core v0.43 (`ExpireRequests`).
 
+The soak handles this known Go stall. When the network does not converge
+within 90 s after a chaos event, and a Go node is in the commit step one
+height above its last block, the soak records it in `commit_stalls`
+(`known: true`) and reconnects that node. A Rust node in the same state is
+not reconnected, so the soak fails. The long profile reconnects both kinds
+(`known: false` for Rust).
+
 The nightly `devnet-stalls` job runs both scripts on Rust validators and
 writes the stall count to the job summary: `latency-stall.sh` with node 3
 on Rust (`LAT_KINDS="go go go rs"`, strict), and `crash-restart.sh` with
