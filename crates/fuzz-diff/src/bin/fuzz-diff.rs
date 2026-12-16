@@ -532,6 +532,9 @@ fn main() -> anyhow::Result<()> {
         if let Some(m) = &st.mainnet {
             println!("MAINNET {m}");
         }
+        if let Some(g) = &st.genesis_validators {
+            println!("GENESIS_VALIDATORS {g}");
+        }
         for m in &st.mismatches {
             println!("MISMATCH {m}");
         }

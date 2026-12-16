@@ -167,6 +167,9 @@ pub struct Stats {
     pub replayed: u64,
     /// `FUZZ_MAINNET`: what the mainnet-shaped genesis added.
     pub mainnet: Option<String>,
+    /// The genesis validator probe ([`probe_genesis_validators`]): how
+    /// many mismatched `InitChain` requests both apps rejected alike.
+    pub genesis_validators: Option<String>,
     /// `DELIVER_UPGRADE_SWITCH_REQUIRE`: the run must switch Go binaries.
     pub upgrade_switch_required: Option<()>,
     /// The height after whose `Commit` Go switched binaries.
@@ -5119,6 +5122,82 @@ fn message_type_urls(messages: &[Any], proposal_contents: bool) -> Vec<String> {
     out
 }
 
+/// `BaseApp.InitChain`'s genesis validator check (cosmos-sdk v0.52.12):
+/// when `RequestInitChain` lists validators, the InitChainer must return
+/// the same set. Before the recorded `InitChain` (whose request lists no
+/// validators, as the devnet genesis has none), sends Go and fresh Rust
+/// apps the request with a wrong power, a wrong public key and one
+/// validator too many, and requires both to fail, with the same error
+/// text when Go's reaches the client.
+/// Then makes `ic` list the genesis validators in reverse order, so the
+/// recorded `InitChain` runs the check (and Go's sort) on both apps.
+/// A failed Go `InitChain` commits nothing: the next one starts from a
+/// fresh branch. Returns the probes sent, the error texts compared and
+/// the disagreements.
+fn probe_genesis_validators(
+    go: &GoApp,
+    ic: &mut abci::RequestInitChain,
+) -> anyhow::Result<(usize, usize, Vec<String>)> {
+    use celestia_proto::celestia_core_proto::tendermint::crypto::{PublicKey, public_key::Sum};
+    let mut expected = ic.validators.clone();
+    if expected.is_empty() {
+        expected = crate::rust_app()?
+            .init_chain(ic.clone())
+            .map_err(|e| anyhow::anyhow!("genesis validators: {e}"))?
+            .validators;
+    }
+    let Some(first) = expected.first().cloned() else {
+        return Ok((0, 0, Vec::new()));
+    };
+    let mut power = expected.clone();
+    power[0].power += 1;
+    let mut key = expected.clone();
+    key[0].pub_key = Some(PublicKey {
+        sum: Some(Sum::Ed25519(vec![0x7e; 32])),
+    });
+    let mut longer = expected.clone();
+    longer.push(abci::ValidatorUpdate {
+        pub_key: Some(PublicKey {
+            sum: Some(Sum::Ed25519(vec![0x7f; 32])),
+        }),
+        power: first.power,
+    });
+    let mut mismatches = Vec::new();
+    let mut texts = 0;
+    let probes = [("power", power), ("public key", key), ("length", longer)];
+    for (what, validators) in &probes {
+        let req = abci::RequestInitChain {
+            validators: validators.clone(),
+            ..ic.clone()
+        };
+        let ours = crate::rust_app()?
+            .init_chain(req.clone())
+            .map(|_| ())
+            .map_err(|e| e.log);
+        let req = Request {
+            value: Some(request::Value::InitChain(req)),
+        };
+        // Go's error text can be lost (`GoApp::call_once`): ask again a
+        // few times. A closed connection without a response is a failure.
+        let mut theirs = None;
+        for _ in 0..4 {
+            theirs = go.call_once(&req)?.map(|r| r.value);
+            if theirs.is_some() {
+                break;
+            }
+        }
+        match (&ours, &theirs) {
+            (Err(e), Some(Some(response::Value::Exception(g)))) if &g.error == e => texts += 1,
+            (Err(_), None) => {}
+            _ => mismatches.push(format!(
+                "InitChain with a different genesis validator {what}: go={theirs:?} rust={ours:?}"
+            )),
+        }
+    }
+    ic.validators = expected.into_iter().rev().collect();
+    Ok((probes.len(), texts, mismatches))
+}
+
 fn go_value(r: Response) -> anyhow::Result<response::Value> {
     r.value.ok_or_else(|| anyhow::anyhow!("empty Go response"))
 }
@@ -6080,6 +6159,16 @@ pub fn run(
                 .as_ref()
                 .and_then(|c| c.version.as_ref())
                 .map_or(0, |v| v.app);
+            if app_version >= 4 {
+                let (probed, texts, mismatches) = probe_genesis_validators(&go, ic)?;
+                stats.genesis_validators = Some(format!(
+                    "{probed} mismatched requests rejected ({texts} with Go's error text compared), {} genesis validators requested",
+                    ic.validators.len()
+                ));
+                stats
+                    .mismatches
+                    .extend(mismatches.into_iter().map(|m| format!("{scenario} {m}")));
+            }
         }
         let g = go_value(go.call_or_exception(r.conn, &req)?)?;
         match (&req.value, g) {
