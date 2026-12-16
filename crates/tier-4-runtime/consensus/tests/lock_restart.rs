@@ -964,3 +964,166 @@ fn a_restarted_proposer_proposes_its_lock_again() {
     assert!(p.round > 0);
     assert_eq!((p.block_id, p.pol_round), (own.0.block_id, 0));
 }
+
+/// Coordinator check on PR 3: the peer proposal replayed from the WAL is
+/// the peer's. The restarted node neither signs it, nor sends it as its
+/// own, nor gives it to the propagator as a proposal of its own. A
+/// `LockInfo` for a later round that follows it in the WAL decides the
+/// lock.
+#[test]
+fn a_replayed_peer_proposal_is_not_ours_and_leaves_the_later_lock() {
+    let f = Fixture::new(true);
+    let mut n = f.node();
+    f.lock_on_x(&mut n);
+    Fixture::move_to_round_1(&mut n);
+    let y = block_y();
+    n.propose(&y);
+    // A polka for Y at round 1 releases X and locks Y.
+    n.votes(ours(), PREVOTE_TYPE, 1, &block_id(&y));
+    assert_eq!(n.our_vote(PRECOMMIT_TYPE, 1), Some(block_id(&y)));
+    let written: Vec<_> = peer_proposals(&n).into_iter().map(|(p, _)| p).collect();
+    assert_eq!(written, vec![f.x.0.clone(), y.0.clone()]);
+    drop(n);
+
+    let mut n = f.node();
+    let rs = n.cs.round_state();
+    assert_eq!(rs.round, 1);
+    assert_eq!(rs.proposal.as_ref(), Some(&y.0));
+    assert_eq!((rs.locked_round, &rs.locked_block_id), (1, &block_id(&y)));
+    assert!(
+        n.propagator.proposed.lock().unwrap().is_none(),
+        "no proposal of ours was given to the propagator"
+    );
+    assert!(
+        !n.propagator.added.lock().unwrap().iter().any(|a| a.3),
+        "no block was given as our proposed block"
+    );
+    let sent_proposal = n.cs.take_events().into_iter().any(|e| {
+        matches!(
+            e,
+            consensus::Event::Broadcast(ConsensusMessage::Proposal(_))
+        )
+    });
+    assert!(!sent_proposal, "the replayed proposal was not sent as ours");
+    // Nothing of the replay is written to the WAL again.
+    assert_eq!(peer_proposals(&n), Vec::new());
+    assert_eq!(n.lock_records(), Vec::new());
+}
+
+/// `TestFillLockFromPropagatorChecksBlockID`, "same hash, other tx bytes":
+/// a block with the locked block's header (so its hash) but other
+/// transactions has another part-set header, and does not fill the lock.
+#[test]
+fn a_restored_lock_is_not_filled_with_a_block_of_the_same_hash_and_other_txs() {
+    let f = Fixture::new(true);
+    f.lock_and_stop();
+    let mut twin = ctypes::Block::decode(f.x.1.get_bytes().unwrap()).unwrap();
+    let hash = twin.header.hash().unwrap();
+    twin.data.txs.push(ctypes::Tx(b"forged".to_vec()));
+    assert_eq!(twin.header.hash().unwrap(), hash, "same header, same hash");
+    let twin_parts = twin
+        .make_part_set(ctypes::part_set::BLOCK_PART_SIZE_BYTES)
+        .unwrap();
+    assert_ne!(twin_parts.header(), f.x.1.header());
+
+    let mut n = f.node();
+    Fixture::move_to_round_1(&mut n);
+    *n.propagator.held.lock().unwrap() = Some((f.x.0.clone(), twin_parts.clone()));
+    deliver_parts(&mut n, 0, &twin_parts);
+    let rs = n.cs.round_state();
+    assert!(rs.locked_block.is_none());
+    assert_eq!(rs.locked_block_id, block_id(&f.x));
+}
+
+/// `TestRestartedLockFilledInLaterRound`, "in_replay" and
+/// "round_1_proposal_complete": the replay ends in round 1 (round 0 ended
+/// on a precommit timeout, which is in the WAL), or round 1 has a complete
+/// proposal of another block. The lock-round parts still fill the lock,
+/// and the node proposes it again.
+#[test]
+fn a_restored_lock_is_filled_after_a_replay_into_a_later_round() {
+    for round_1_proposal in [false, true] {
+        let f = Fixture::new(true);
+        let mut n = f.node();
+        f.lock_on_x(&mut n);
+        // Two nil precommits and ours: round 1 starts on the precommit
+        // timeout.
+        let others: Vec<usize> = (0..4).filter(|&i| i != ours()).collect();
+        for &i in &others[..2] {
+            n.deliver(ConsensusMessage::Vote(vote(
+                i,
+                PRECOMMIT_TYPE,
+                0,
+                BlockId::default(),
+            )));
+        }
+        n.tick_until(|cs| cs.round_state().round == 1);
+        drop(n);
+
+        let mut n = f.node();
+        let rs = n.cs.round_state();
+        assert_eq!((rs.round, rs.locked_round), (1, 0), "replayed into round 1");
+        assert!(rs.locked_block.is_none());
+        if round_1_proposal {
+            let y = block_y();
+            n.propose(&y);
+            assert!(
+                n.cs.round_state()
+                    .proposal_block_parts
+                    .as_ref()
+                    .is_some_and(PartSet::is_complete)
+            );
+        }
+        *n.propagator.held.lock().unwrap() = Some(f.x.clone());
+        deliver_parts(&mut n, 0, &f.x.1);
+        assert_eq!(
+            n.cs.round_state()
+                .locked_block_parts
+                .as_ref()
+                .map(PartSet::header),
+            Some(f.x.1.header()),
+            "round 1 proposal {round_1_proposal}"
+        );
+        let p = next_own_proposal(&mut n, f.me);
+        assert_eq!((p.block_id, p.pol_round), (block_id(&f.x), 0));
+    }
+}
+
+/// `TestRestartedProposerKeepsRelockRound`: a proposer that relocks its own
+/// block at a later round restarts with the valid block at the relock
+/// round, and uses it as POL when it proposes again.
+#[test]
+fn a_restarted_proposer_keeps_its_relock_round() {
+    let me = proposer(0);
+    let f = Fixture::new_as(me, true);
+    let mut n = f.node();
+    let proposed = n.propagator.clone();
+    n.tick_until(|_| proposed.proposed.lock().unwrap().is_some());
+    let own = proposed.proposed.lock().unwrap().clone().unwrap();
+    let id = own.0.block_id.clone();
+    n.votes(me, PREVOTE_TYPE, 0, &id);
+    let others: Vec<usize> = (0..4).filter(|&i| i != me).collect();
+    for &i in &others[..2] {
+        n.deliver(ConsensusMessage::Vote(vote(
+            i,
+            PRECOMMIT_TYPE,
+            0,
+            BlockId::default(),
+        )));
+    }
+    n.tick_until(|cs| cs.round_state().round == 1);
+    let p1 = signed_proposal(proposer(1), 1, 0, id.clone());
+    n.propose(&(p1, own.1.clone()));
+    n.votes(me, PREVOTE_TYPE, 1, &id);
+    let rs = n.cs.round_state();
+    assert_eq!((rs.locked_round, rs.valid_round), (1, 1));
+    drop(n);
+
+    let mut n = f.node();
+    let rs = n.cs.round_state();
+    assert_eq!((rs.round, rs.locked_round, rs.valid_round), (1, 1, 1));
+    // Drop the re-seed of the replayed round 0 proposal.
+    n.propagator.proposed.lock().unwrap().take();
+    let p = next_own_proposal(&mut n, me);
+    assert_eq!((p.block_id, p.pol_round), (id, 1));
+}
