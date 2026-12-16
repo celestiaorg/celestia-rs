@@ -10,6 +10,9 @@
 #   target_node_start_standalone
 #                             serve the halted state without CometBFT, so
 #                             every answer is at one fixed height
+#   target_node_start_abci    the same app before any state: it waits only for
+#                             the ABCI listener (then target_replay <abci.rec>
+#                             and target_wait_gateway)
 #   target_state <file>       ABCI Info of the standalone app
 #   target_finish <package> <source>...
 #                             binds OUT to the target (oracle.py write-receipt)
@@ -99,12 +102,31 @@ target_node_run_to() { # <height>: the process exits after it commits <height>
 }
 
 target_node_start_standalone() {
+  target_node_start_abci
+  target_wait_gateway
+}
+
+target_node_start_abci() {
   "$ORACLE_BIN" start --force-no-bbr --home "$TARGET_HOME" --with-comet=false \
     --address "tcp://127.0.0.1:$((26658 + OFF))" >>"$TARGET_WORK/node.log" 2>&1 &
   TARGET_PID=$!
-  python3 - "$((26658 + OFF))" "$(target_grpc_port)" "$(target_rest_port)" <<'PY'
+  target_wait_ports "$((26658 + OFF))"
+}
+
+target_replay() { # <abci.rec> <genesis> <out file>: replay public ABCI requests, then ABCI Info
+  python3 "$ROOT/conformance/mainnet-rpc/simulation/capture-state.py" --address "127.0.0.1:$((26658 + OFF))" \
+    --replay "$1" --genesis "$2" --out "$3"
+}
+
+target_wait_gateway() {
+  # gRPC, then REST: the REST gateway answers through the gRPC server.
+  target_wait_ports "$(target_grpc_port)" "$(target_rest_port)"
+  target_wait_gateway_ready
+}
+
+target_wait_ports() { # <port>...
+  python3 - "$@" <<'PY'
 import socket, sys, time
-# ABCI, gRPC, then REST: the REST gateway answers through the gRPC server.
 for port in map(int, sys.argv[1:]):
     for _ in range(300):
         try:
@@ -115,6 +137,9 @@ for port in map(int, sys.argv[1:]):
     else:
         raise SystemExit(f"standalone listener {port} did not start")
 PY
+}
+
+target_wait_gateway_ready() {
   # The gateway reaches the app through gRPC once both are serving.
   local attempt
   for attempt in $(seq 1 100); do

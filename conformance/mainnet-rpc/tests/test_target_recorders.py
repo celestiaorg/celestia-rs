@@ -147,6 +147,78 @@ class RestHeights(TargetPackage):
                        check=True)
 
 
+POST = HERE / "rest-post-boundaries"
+POST_INPUTS = ("conformance/mainnet-rpc/simulation/requests.json", "conformance/fixtures/devnet/empty/abci.rec",
+               "conformance/fixtures/devnet/empty/genesis.json")
+
+
+class RestPost(TargetPackage):
+    package = "rest-post"
+    sources = ("conformance/mainnet-rpc/rest-post-boundaries/capture.py",
+               "conformance/mainnet-rpc/rest-post-boundaries/record.sh") + POST_INPUTS
+
+    def setUp(self):
+        super().setUp()
+        self.verify = load(POST / "verify.py", "rest_post_verify_test")
+        self.capture = json.loads((POST / "v10.5.0/rest-post-boundaries.json").read_text())
+        self.capture["captured_at"] = (self.started + timedelta(minutes=4)).isoformat()
+        self.capture["source_sha256"] = {
+            name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in self.sources
+            if name.endswith("capture.py") or name in POST_INPUTS}
+        (self.out / "rest-post-boundaries.json").write_text(json.dumps(self.capture))
+        self.state = json.loads((POST / "v10.5.0/go-state.json").read_text())
+        self.state["version"] = self.target["api_identity"]
+        (self.out / "go-state.json").write_text(json.dumps(self.state))
+
+    def test_target_package_passes(self):
+        self.bind()
+        self.verify.verify_target(self.out)
+
+    def test_historical_package_is_not_a_target_package(self):
+        with self.assertRaises((OSError, ValueError)):
+            self.verify.verify_target(POST / "v10.5.0")
+
+    def test_case_inventory_is_complete(self):
+        self.bind()
+        self.capture["cases"] = self.capture["cases"][1:]
+        self.rewrite("rest-post-boundaries.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "case"):
+            self.verify.verify_target(self.out)
+
+    def test_capture_source_is_the_bound_copy(self):
+        self.bind()
+        self.capture["source_sha256"]["conformance/mainnet-rpc/rest-post-boundaries/capture.py"] = "0" * 64
+        self.rewrite("rest-post-boundaries.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "source"):
+            self.verify.verify_target(self.out)
+
+    def test_success_controls_must_succeed(self):
+        self.bind()
+        for case in self.capture["cases"]:
+            if case["name"] == "simulate-valid-tx":
+                case["response"]["status"] = 500
+        self.rewrite("rest-post-boundaries.json", self.capture)
+        with self.assertRaises(ValueError):
+            self.verify.verify_target(self.out)
+
+    def test_state_is_the_target_release_replay(self):
+        self.bind()
+        self.rewrite("go-state.json", dict(self.state, version="10.5.0"))
+        with self.assertRaisesRegex(ValueError, "state"):
+            self.verify.verify_target(self.out)
+        self.rewrite("go-state.json", dict(self.state, app_hash="00" * 32))
+        with self.assertRaisesRegex(ValueError, "state"):
+            self.verify.verify_target(self.out)
+
+    def test_committed_target_capture_verifies(self):
+        self.verify.verify_target(HERE / "v11.0.0/rest-post")
+
+    def test_command_line_keeps_the_historical_check(self):
+        subprocess.run([sys.executable, str(POST / "verify.py")], check=True)
+        self.bind()
+        subprocess.run([sys.executable, str(POST / "verify.py"), "--target", str(self.out)], check=True)
+
+
 WS = ROOT / "conformance/websocket-lifecycle"
 
 
@@ -436,6 +508,7 @@ RECORDERS = [
     "conformance/websocket-lifecycle/record.sh",
     "conformance/mainnet-rpc/comet-http-boundaries/record.sh",
     "conformance/mainnet-rpc/proxy-tls-framing/record.sh",
+    "conformance/mainnet-rpc/rest-post-boundaries/record.sh",
     "conformance/devnet/historical-multiplexer.sh",
     "conformance/devnet/workloads/signal-upgrade.sh",
 ]
@@ -450,7 +523,7 @@ class Recorders(unittest.TestCase):
                 self.assertNotIn(literal, text, f"{name} repeats {literal}")
 
     def test_recorders_bind_and_check_their_package(self):
-        for name in RECORDERS[1:5]:
+        for name in RECORDERS[1:6]:
             text = (ROOT / name).read_text()
             self.assertIn("target_finish", text, name)
             self.assertRegex(text, r'verify(_target)?\.py"( --target)? "\$OUT"', name)

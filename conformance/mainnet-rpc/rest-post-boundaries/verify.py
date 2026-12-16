@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Verify the frozen v10.5.0 REST POST/body boundary evidence offline."""
+"""Verify REST POST/body boundary evidence offline.
+
+usage: verify.py                    the retained v10.5.0 capture and provenance
+       verify.py --target <dir>     a record.sh package for the target oracle
+
+The target mode checks the receipt (oracle.py check-package: target identity,
+observation window, hashes), the same 82-case inventory and request and
+response integrity, the success controls, the bound capture sources and the
+replayed state. It never checks a package against the retained capture.
+"""
 
 from __future__ import annotations
 
@@ -453,19 +462,41 @@ def verify_provenance(provenance: dict[str, Any]) -> None:
 
 
 def verify_capture(capture: dict[str, Any], provenance: dict[str, Any]) -> None:
-    if capture["schema_version"] != 1:
-        fail("unexpected capture schema")
-    if set(capture["dynamic_response_headers_excluded"]) != DYNAMIC_HEADERS:
-        fail("dynamic response header exclusion does not match verifier")
     if capture["captured_at"] != provenance["capture"]["captured_at"]:
         fail("capture timestamp does not match provenance")
     observed_at = datetime.datetime.fromisoformat(provenance["release_selection"]["observed_at"])
     captured_at = datetime.datetime.fromisoformat(capture["captured_at"])
     if not datetime.timedelta(0) <= captured_at - observed_at <= datetime.timedelta(hours=24):
         fail("mainnet release selection was not observed within 24 hours before capture")
+    if len(capture["cases"]) != provenance["capture"]["case_count"]:
+        fail("expected 82 REST boundary cases")
+    verify_cases(capture)
 
+    source_hashes = set(capture["source_sha256"].values())
+    required_sources = {
+        provenance["capture"]["source_sha256"],
+        provenance["repository_inputs"][
+            "conformance/mainnet-rpc/simulation/requests.json"
+        ],
+        provenance["repository_inputs"][
+            "conformance/fixtures/devnet/empty/abci.rec"
+        ],
+        provenance["repository_inputs"][
+            "conformance/fixtures/devnet/empty/genesis.json"
+        ],
+    }
+    if not required_sources <= source_hashes:
+        fail("capture source/input hashes are not bound inside the capture")
+
+
+def verify_cases(capture: dict[str, Any]) -> None:
+    """The 82-case inventory, raw request/response integrity and success controls."""
+    if capture["schema_version"] != 1:
+        fail("unexpected capture schema")
+    if set(capture["dynamic_response_headers_excluded"]) != DYNAMIC_HEADERS:
+        fail("dynamic response header exclusion does not match verifier")
     cases = capture["cases"]
-    if len(cases) != 82 or len(cases) != provenance["capture"]["case_count"]:
+    if len(cases) != 82:
         fail("expected 82 REST boundary cases")
     names = [case["name"] for case in cases]
     if len(names) != len(set(names)):
@@ -546,24 +577,60 @@ def verify_capture(capture: dict[str, Any], provenance: dict[str, Any]) -> None:
     if original != roundtrip:
         fail("decode/encode success control did not round-trip the transaction bytes")
 
-    source_hashes = set(capture["source_sha256"].values())
-    required_sources = {
-        provenance["capture"]["source_sha256"],
-        provenance["repository_inputs"][
-            "conformance/mainnet-rpc/simulation/requests.json"
-        ],
-        provenance["repository_inputs"][
-            "conformance/fixtures/devnet/empty/abci.rec"
-        ],
-        provenance["repository_inputs"][
-            "conformance/fixtures/devnet/empty/genesis.json"
-        ],
-    }
-    if not required_sources <= source_hashes:
-        fail("capture source/input hashes are not bound inside the capture")
+
+TARGET_PACKAGE = "rest-post"
+CAPTURE_SOURCE = "conformance/mainnet-rpc/rest-post-boundaries/capture.py"
+CAPTURE_INPUTS = (
+    "conformance/mainnet-rpc/simulation/requests.json",
+    "conformance/fixtures/devnet/empty/abci.rec",
+    "conformance/fixtures/devnet/empty/genesis.json",
+)
+
+
+def oracle_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "rest_post_target_oracle", REPOSITORY / "conformance/mainnet-rpc/oracle.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def verify_target(directory: pathlib.Path) -> None:
+    """Check a record.sh package against the target oracle; raise ValueError."""
+    directory = pathlib.Path(directory)
+    oracle = oracle_module()
+    target = oracle.target()
+    oracle.check_package(directory, target, package=TARGET_PACKAGE)
+    receipt = json.loads((directory / oracle.RECEIPT).read_text())
+    capture = json.loads((directory / "rest-post-boundaries.json").read_text())
+    try:
+        verify_cases(capture)
+    except SystemExit as error:
+        raise ValueError(f"REST POST case check failed: {error}") from None
+    bound = {name: receipt["sources"].get(name) for name in (CAPTURE_SOURCE, *CAPTURE_INPUTS)}
+    if None in bound.values() or capture["source_sha256"] != bound:
+        raise ValueError("capture source and input hashes are not the receipt's bound sources")
+    # The public recording fixes the replayed chain state; the software is the target.
+    retained = json.loads((HERE / "go-state.json").read_text())
+    state = json.loads((directory / "go-state.json").read_text())
+    replay = ("replayed_requests", "height", "app_version", "app_hash", "chain_id")
+    if state["version"] != target["api_identity"] or \
+            {key: state[key] for key in replay} != {key: retained[key] for key in replay}:
+        raise ValueError(f"replayed state is not the public recording on {target['celestia_app']}")
 
 
 def main() -> None:
+    import sys
+    if sys.argv[1:2] == ["--target"] and len(sys.argv) == 3:
+        try:
+            verify_target(pathlib.Path(sys.argv[2]))
+        except (KeyError, OSError, ValueError) as error:
+            sys.exit(f"target REST POST package failed: {error}")
+        print(f"verified the target REST POST/body package {sys.argv[2]}")
+        return
+    if len(sys.argv) != 1:
+        sys.exit(__doc__)
     provenance = json.loads((HERE / "provenance.json").read_text())
     verify_provenance(provenance)
     capture = json.loads((HERE / "rest-post-boundaries.json").read_text())
