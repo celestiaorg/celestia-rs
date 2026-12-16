@@ -690,6 +690,102 @@ pub struct Driver {
     legacy_upgrade_fixture: bool,
     legacy_upgrade_fixture_intermediate_pending: bool,
     legacy_upgrade_fixture_update_pending: bool,
+    /// The proof-content mutation catalogue ([`crate::ibcproof`]).
+    proof_required: bool,
+    proof: ProofCampaign,
+}
+
+/// Memo of the transfers the proof-mutation catalogue acknowledges and times
+/// out, to find their packets among the ones the chain under test sends.
+const PROOF_MEMO: &str = "fuzz-diff proof mutations";
+/// A counterparty key above every other `ibc` store key, so each receipt
+/// key has a right neighbour.
+const PROOF_SENTINEL: &str = "zzfuzz/sentinel";
+
+/// The packet data of `d` with its placeholders filled in.
+fn proof_recv_data(d: &crate::ibcproof::RecvData, chan: &str, rcv: &str) -> Vec<u8> {
+    let bech = |hrp: &str, b: &[u8]| encoding::bech32::encode(hrp, b).unwrap_or_default();
+    let module = bech("celestia", &hash::sha256(b"distribution")[..20]);
+    let fill = |t: &str| {
+        t.replace("{chan}", chan)
+            .replace("{cp}", CP_TRANSFER)
+            .replace("{rcv}", rcv)
+            .replace("{module}", &module)
+            .replace("{empty}", &bech("celestia", &[]))
+            .replace("{cosmos}", &bech("cosmos", &[7; 20]))
+            .replace("{long}", &bech("celestia", &[7; 300]))
+    };
+    if let Some(raw) = d.raw {
+        return fill(raw).into_bytes();
+    }
+    serde_json::json!({
+        "amount": d.amount,
+        "denom": fill(d.denom),
+        "memo": fill(d.memo),
+        "receiver": fill(d.receiver),
+        "sender": d.sender,
+    })
+    .to_string()
+    .into_bytes()
+}
+
+/// The proto3 `CosmosTx` of an ICS-27 catalogue case.
+fn ica_cosmos_tx(kind: crate::ibcproof::IcaTx, ica: &str, other: &str) -> Vec<u8> {
+    use crate::ibcproof::IcaTx;
+    use celestia_proto::cosmos::bank::v1beta1::MsgSend;
+    use celestia_proto::cosmos::base::v1beta1::Coin;
+    let send = |from: &str| {
+        Any::pack(&MsgSend {
+            from_address: from.into(),
+            to_address: other.into(),
+            amount: vec![Coin {
+                denom: "utia".into(),
+                amount: "1".into(),
+            }],
+        })
+    };
+    let any = match kind {
+        IcaTx::Send => send(ica),
+        IcaTx::OtherSigner => send(other),
+        IcaTx::EmptyTypeUrl => Any {
+            type_url: String::new(),
+            value: Vec::new(),
+        },
+        IcaTx::NonMsg => Any::pack(&celestia_proto::cosmos::auth::v1beta1::BaseAccount {
+            address: ica.into(),
+            ..Default::default()
+        }),
+        IcaTx::NotAllowed => Any::pack(
+            &celestia_proto::cosmos::upgrade::v1beta1::MsgSoftwareUpgrade {
+                authority: ica.into(),
+                plan: Some(celestia_proto::cosmos::upgrade::v1beta1::Plan {
+                    name: "proof".into(),
+                    height: 1_000_000,
+                    ..Default::default()
+                }),
+            },
+        ),
+    };
+    let mut tx = Vec::new();
+    prost::encoding::message::encode(1, &any, &mut tx);
+    tx
+}
+
+/// State of the proof-content mutation catalogue.
+#[derive(Debug, Default)]
+struct ProofCampaign {
+    /// Blocks since the setup transfers were sent (`None`: not sent).
+    setup_waited: Option<u32>,
+    /// Packets the chain under test sent with a timeout height the
+    /// counterparty passes, and ones it acknowledges.
+    timeouts: Vec<ch::Packet>,
+    acks: Vec<ch::Packet>,
+    /// The next catalogue case.
+    next: usize,
+    /// The case in flight: index, messages and the signed tx.
+    pending: Option<(usize, Vec<Any>, Option<Vec<u8>>)>,
+    /// Finalized result per case: code, codespace and log.
+    outcomes: BTreeMap<usize, (u32, String, String)>,
 }
 
 fn proof_height(h: i64) -> Option<Height> {
@@ -1312,6 +1408,14 @@ impl Driver {
         self
     }
 
+    /// Relay every case of the proof-content mutation catalogue
+    /// ([`crate::ibcproof::catalogue`]) before the random relays start.
+    #[must_use]
+    pub fn with_proof_mutation_requirement(mut self, enabled: bool) -> Self {
+        self.proof_required = enabled;
+        self
+    }
+
     /// Require an exact update rejection for a dedicated expired client.
     #[must_use]
     pub fn with_expired_client_requirement(mut self, enabled: bool) -> Self {
@@ -1889,7 +1993,8 @@ impl Driver {
                 self.waited = 0;
             }
             5 if self.transfer_open => {
-                let encoding = if self.ica_encoding_required
+                let encoding = if self.proof_required
+                    || self.ica_encoding_required
                     || self.ica_order_required
                     || self.ica_error_required
                     || c.rng.one_in(2)
@@ -1988,7 +2093,9 @@ impl Driver {
                 {
                     txs.push(vec![message]);
                 }
-                let relay = if self.legacy_upgrade_fixture {
+                let relay = if self.proof_required && !self.proof_campaign_complete() {
+                    self.proof_step(c)
+                } else if self.legacy_upgrade_fixture {
                     if self.legacy_upgrade_fixture_state_ready() {
                         None
                     } else {
@@ -2023,6 +2130,381 @@ impl Driver {
             txs.push(vec![update]);
         }
         txs
+    }
+
+    /// Whether every case of the proof-mutation catalogue finalized.
+    #[must_use]
+    pub fn proof_campaign_complete(&self) -> bool {
+        self.proof.next >= crate::ibcproof::catalogue().len()
+    }
+
+    /// Binds the signed transaction of the proof-mutation case in flight.
+    pub fn bind_proof_signed_tx(&mut self, messages: &[Any], tx: Vec<u8>) {
+        if let Some((_, msgs, signed)) = self.proof.pending.as_mut()
+            && signed.is_none()
+            && msgs.as_slice() == messages
+        {
+            *signed = Some(tx);
+        }
+    }
+
+    /// Records the finalized result of the case in flight; a case whose
+    /// transaction is not in the block is built again.
+    pub fn observe_proof_finalized(
+        &mut self,
+        txs: &[Vec<u8>],
+        results: &[celestia_proto::celestia_core_proto::abci::ExecTxResult],
+    ) {
+        let Some((case, _, Some(tx))) = self.proof.pending.take() else {
+            return;
+        };
+        match txs
+            .iter()
+            .position(|t| *t == tx)
+            .and_then(|i| results.get(i))
+        {
+            Some(r) => {
+                self.proof
+                    .outcomes
+                    .insert(case, (r.code, r.codespace.clone(), r.log.clone()));
+                self.proof.next = self.proof.next.max(case + 1);
+                self.bump("proof_case_finalized");
+            }
+            None => self.bump("proof_case_retry"),
+        }
+    }
+
+    /// Fails unless every catalogue case finalized with its expected
+    /// outcome (rejected proofs fail, valid wire variants succeed).
+    pub fn require_proof_campaign(&self) -> anyhow::Result<()> {
+        use crate::ibcproof::{Expect, catalogue};
+        let mut problems = Vec::new();
+        for (i, (case, expect)) in catalogue().into_iter().enumerate() {
+            match self.proof.outcomes.get(&i) {
+                None => problems.push(format!("{}: not finalized", case.name())),
+                Some((code, codespace, log)) => {
+                    let ok = match expect {
+                        Expect::Fail => *code != 0,
+                        Expect::Ok => *code == 0,
+                        Expect::Any => true,
+                    };
+                    if !ok {
+                        problems.push(format!(
+                            "{}: expected {expect:?}, finalized {codespace}/{code}: {log}",
+                            case.name()
+                        ));
+                    }
+                }
+            }
+        }
+        anyhow::ensure!(
+            problems.is_empty(),
+            "incomplete DELIVER_IBC_PROOF_MUTATIONS_REQUIRE coverage: {}",
+            problems.join("; ")
+        );
+        Ok(())
+    }
+
+    /// One line per finalized catalogue case (`IBC_PROOF <case> <codespace>/<code>`).
+    #[must_use]
+    pub fn proof_campaign_report(&self) -> Vec<String> {
+        crate::ibcproof::catalogue()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (case, _))| {
+                let (code, codespace, _) = self.proof.outcomes.get(&i)?;
+                Some(format!("IBC_PROOF {} {codespace}/{code}", case.name()))
+            })
+            .collect()
+    }
+
+    /// Sends the setup transfers, then waits for their packets.
+    fn proof_setup(&mut self, c: &StepCtx<'_>, a_chan: &str) -> Option<Vec<Any>> {
+        use celestia_proto::ibc::applications::transfer::v1::MsgTransfer;
+        let mine = |p: &ch::Packet| {
+            p.source_channel == a_chan
+                && p.data
+                    .windows(PROOF_MEMO.len())
+                    .any(|w| w == PROOF_MEMO.as_bytes())
+        };
+        let found: Vec<ch::Packet> = self.pending.iter().filter(|p| mine(p)).cloned().collect();
+        let (timeouts, acks): (Vec<_>, Vec<_>) = found
+            .into_iter()
+            .partition(|p| p.timeout_height.is_some_and(|h| h.revision_height > 0));
+        if timeouts.len() >= crate::ibcproof::TIMEOUT_PACKETS
+            && acks.len() > crate::ibcproof::ACKS.len()
+        {
+            self.pending.retain(|p| !mine(p));
+            self.proof.timeouts = timeouts;
+            self.proof.acks = acks;
+            return None;
+        }
+        if let Some(w) = self.proof.setup_waited.as_mut()
+            && *w < 6
+        {
+            *w += 1;
+            return None;
+        }
+        self.proof.setup_waited = Some(0);
+        // Every receipt key gets a right neighbour.
+        self.cp.put(PROOF_SENTINEL, Some(vec![1]));
+        let timeout_h = u64::try_from(self.cp.height()).unwrap_or(0) + 2;
+        let transfer = |timeout: bool| {
+            Any::pack(&MsgTransfer {
+                source_port: "transfer".into(),
+                source_channel: a_chan.into(),
+                token: Some(celestia_proto::cosmos::base::v1beta1::Coin {
+                    denom: "utia".into(),
+                    amount: "1".into(),
+                }),
+                sender: c.signer.clone(),
+                receiver: "cosmos1proofmutation".into(),
+                timeout_height: timeout.then_some(Height {
+                    revision_number: 1,
+                    revision_height: timeout_h,
+                }),
+                timeout_timestamp: if timeout {
+                    0
+                } else {
+                    u64::try_from(c.now + 30 * 86_400).unwrap_or(0) * 1_000_000_000
+                },
+                memo: PROOF_MEMO.into(),
+            })
+        };
+        let mut msgs: Vec<Any> = (0..crate::ibcproof::TIMEOUT_PACKETS)
+            .map(|_| transfer(true))
+            .collect();
+        msgs.extend((0..=crate::ibcproof::ACKS.len()).map(|_| transfer(false)));
+        self.bump("proof_setup");
+        Some(msgs)
+    }
+
+    /// The next relay of the proof-mutation catalogue.
+    fn proof_step(&mut self, c: &mut StepCtx<'_>) -> Option<Vec<Any>> {
+        use crate::ibcproof::{Case, Exist, catalogue, mutate_exist, mutate_nonexist};
+        let a_chan = self.a_transfer.clone()?;
+        if self.proof.pending.is_some() {
+            return None;
+        }
+        if self.proof.acks.is_empty() {
+            if let Some(setup) = self.proof_setup(c, &a_chan) {
+                return Some(setup);
+            }
+            if self.proof.acks.is_empty() {
+                return None;
+            }
+        }
+        let signer = c.signer.clone();
+        let index = self.proof.next;
+        let (case, _) = *catalogue().get(index)?;
+        let proof_height_of = |d: &mut Self, h: i64| -> (Vec<Any>, Option<Height>) {
+            let update: Vec<Any> = d.update(&signer).into_iter().collect();
+            let ph = match case {
+                Case::RecvHeightAhead | Case::AckHeightAhead | Case::TimeoutHeightAhead => {
+                    proof_height(h + 1)
+                }
+                Case::RecvHeightMissing | Case::AckHeightMissing | Case::TimeoutHeightMissing => {
+                    proof_height(h - 1)
+                }
+                _ => proof_height(h),
+            };
+            (update, ph)
+        };
+        let missing = matches!(
+            case,
+            Case::RecvHeightMissing | Case::AckHeightMissing | Case::TimeoutHeightMissing
+        );
+        let receiver = c.accounts.first().map(|a| a.0.clone()).unwrap_or_default();
+        let msgs = match case {
+            Case::Transfer(i) => {
+                let t = crate::ibcproof::TRANSFERS.get(i)?;
+                let h = u64::try_from(self.cp.height()).unwrap_or(0);
+                vec![Any::pack(
+                    &celestia_proto::ibc::applications::transfer::v1::MsgTransfer {
+                        source_port: "transfer".into(),
+                        source_channel: a_chan,
+                        token: Some(celestia_proto::cosmos::base::v1beta1::Coin {
+                            denom: t.denom.into(),
+                            amount: t.amount.into(),
+                        }),
+                        sender: signer,
+                        receiver: if t.receiver_len == 0 {
+                            "cosmos1proofreceiver".into()
+                        } else {
+                            "r".repeat(t.receiver_len)
+                        },
+                        timeout_height: Some(Height {
+                            revision_number: 1,
+                            revision_height: h + 1000,
+                        }),
+                        timeout_timestamp: 0,
+                        memo: "m".repeat(t.memo_len),
+                    },
+                )]
+            }
+            Case::IcaData(i) => {
+                let (_, template, tx) = crate::ibcproof::ICA_DATA.get(i)?;
+                let (Some(ica), Some(a_ica)) = (self.ica_addr.clone(), self.a_ica.clone()) else {
+                    return None;
+                };
+                let tx = ica_cosmos_tx(*tx, &ica, &receiver);
+                let data = template
+                    .replace("{data}", &base64_std(&tx))
+                    .replace("{ica}", &ica);
+                let mut p = ch::Packet {
+                    sequence: 0,
+                    source_port: CP_ICA_PORT.into(),
+                    source_channel: CP_ICA_CHAN.into(),
+                    destination_port: "icahost".into(),
+                    destination_channel: a_ica,
+                    data: data.into_bytes(),
+                    timeout_height: None,
+                    timeout_timestamp: u64::try_from(c.now + 3600).unwrap_or(0) * 1_000_000_000,
+                };
+                self.cp.send(&mut p);
+                let h = self.cp.commit(c.now - 8);
+                let proof = self.cp.proof(&format!(
+                    "commitments/ports/{CP_ICA_PORT}/channels/{CP_ICA_CHAN}/sequences/{}",
+                    p.sequence
+                ));
+                let (mut msgs, ph) = proof_height_of(self, h);
+                msgs.push(Any::pack(&ch::MsgRecvPacket {
+                    packet: Some(p),
+                    proof_commitment: proof,
+                    proof_height: ph,
+                    signer,
+                }));
+                msgs
+            }
+            Case::Recv(_) | Case::RecvData(_) | Case::RecvHeightAhead | Case::RecvHeightMissing => {
+                let data = match case {
+                    Case::RecvData(i) => {
+                        proof_recv_data(crate::ibcproof::RECV_DATA.get(i)?, &a_chan, &receiver)
+                    }
+                    _ => serde_json::json!({
+                        "amount": "1",
+                        "denom": "uproofmutation",
+                        "memo": "",
+                        "receiver": receiver,
+                        "sender": "cosmos1proofmutation",
+                    })
+                    .to_string()
+                    .into_bytes(),
+                };
+                let mut p = ch::Packet {
+                    sequence: 0,
+                    source_port: "transfer".into(),
+                    source_channel: CP_TRANSFER.into(),
+                    destination_port: "transfer".into(),
+                    destination_channel: a_chan,
+                    data,
+                    timeout_height: None,
+                    timeout_timestamp: u64::try_from(c.now + 3600).unwrap_or(0) * 1_000_000_000,
+                };
+                self.cp.send(&mut p);
+                let mut h = self.cp.commit(c.now - 8);
+                if missing {
+                    h = self.cp.commit(c.now - 8);
+                }
+                let key = format!(
+                    "commitments/ports/transfer/channels/{CP_TRANSFER}/sequences/{}",
+                    p.sequence
+                );
+                let valid = self.cp.proof(&key);
+                let proof = match case {
+                    Case::Recv(m) => mutate_exist(&valid, m),
+                    _ => Some(valid),
+                };
+                let (mut msgs, ph) = proof_height_of(self, h);
+                msgs.push(Any::pack(&ch::MsgRecvPacket {
+                    packet: Some(p),
+                    proof_commitment: proof.unwrap_or_default(),
+                    proof_height: ph,
+                    signer,
+                }));
+                msgs
+            }
+            Case::Ack(_) | Case::AckHeightAhead | Case::AckHeightMissing | Case::AckBytes(_) => {
+                let (p, ack) = match case {
+                    Case::AckBytes(i) => (
+                        self.proof.acks.get(i + 1)?.clone(),
+                        crate::ibcproof::ACKS.get(i)?.1.to_vec(),
+                    ),
+                    _ => (
+                        self.proof.acks.first()?.clone(),
+                        br#"{"result":"AQ=="}"#.to_vec(),
+                    ),
+                };
+                self.cp.write_ack(&p, &ack);
+                let mut h = self.cp.commit(c.now - 8);
+                if missing {
+                    h = self.cp.commit(c.now - 8);
+                }
+                let valid = self.cp.proof(&format!(
+                    "acks/ports/{}/channels/{}/sequences/{}",
+                    p.destination_port, p.destination_channel, p.sequence
+                ));
+                let proof = match case {
+                    Case::Ack(m) => mutate_exist(&valid, m),
+                    _ => Some(valid),
+                };
+                let (mut msgs, ph) = proof_height_of(self, h);
+                msgs.push(Any::pack(&ch::MsgAcknowledgement {
+                    packet: Some(p),
+                    acknowledgement: ack,
+                    proof_acked: proof.unwrap_or_default(),
+                    proof_height: ph,
+                    signer,
+                }));
+                msgs
+            }
+            _ => {
+                let i = match case {
+                    Case::TimeoutValid(_, i) => i,
+                    _ => 0,
+                };
+                let p = self.proof.timeouts.get(i)?.clone();
+                let timeout_h = p
+                    .timeout_height
+                    .map_or(0, |h| i64::try_from(h.revision_height).unwrap_or(0));
+                while self.cp.height() < timeout_h {
+                    self.cp.commit(c.now - 8);
+                }
+                let mut h = self.cp.commit(c.now - 8);
+                if missing {
+                    h = self.cp.commit(c.now - 8);
+                }
+                let key = format!(
+                    "receipts/ports/{}/channels/{}/sequences/{}",
+                    p.destination_port, p.destination_channel, p.sequence
+                );
+                let valid = self.cp.proof(&key);
+                let proof = match case {
+                    Case::Timeout(m) | Case::TimeoutValid(m, _) => mutate_nonexist(&valid, m),
+                    Case::TimeoutOneProof => mutate_exist(&valid, Exist::OneProof),
+                    Case::TimeoutNonAdjacentLeft => crate::ibcproof::nonexist_with_left(
+                        &valid,
+                        &self.cp.proof(&format!(
+                            "channelEnds/ports/transfer/channels/{CP_TRANSFER}"
+                        )),
+                    ),
+                    Case::TimeoutOtherKey(k) => Some(self.cp.proof(k)),
+                    _ => Some(valid),
+                };
+                let (mut msgs, ph) = proof_height_of(self, h);
+                msgs.push(Any::pack(&ch::MsgTimeout {
+                    next_sequence_recv: p.sequence,
+                    packet: Some(p),
+                    proof_unreceived: proof.unwrap_or_default(),
+                    proof_height: ph,
+                    signer,
+                }));
+                msgs
+            }
+        };
+        self.proof.pending = Some((index, msgs.clone(), None));
+        self.bump("proof_case_sent");
+        Some(msgs)
     }
 
     fn required_misbehaviour_setup(&self) -> bool {
@@ -4902,6 +5384,142 @@ fn base64_std(b: &[u8]) -> String {
 mod tests {
     use super::*;
     use celestia_proto::celestia_core_proto::abci::{Event, EventAttribute, ExecTxResult};
+
+    fn proof_campaign_driver() -> Driver {
+        let mut d = Driver::default().with_proof_mutation_requirement(true);
+        d.a_client = Some("07-tendermint-0".into());
+        d.a_transfer = Some("channel-0".into());
+        d.a_ica = Some("channel-1".into());
+        d.ica_addr = Some("celestia1ica".into());
+        d.cp.put_channel(
+            "transfer",
+            CP_TRANSFER,
+            ch::State::Open as i32,
+            ch::Order::Unordered as i32,
+            "transfer",
+            "channel-0",
+            "ics20-1",
+        );
+        d.trusted = d.cp.commit(1);
+        d
+    }
+
+    /// The packets the chain under test sends for the setup transfers.
+    fn proof_campaign_sent(d: &mut Driver, setup: &[Any]) {
+        use celestia_proto::ibc::applications::transfer::v1::MsgTransfer;
+        for (i, m) in setup.iter().enumerate() {
+            let t = MsgTransfer::decode(m.value.as_slice()).unwrap_or_default();
+            d.pending.push(ch::Packet {
+                sequence: 100 + u64::try_from(i).unwrap_or(0),
+                source_port: "transfer".into(),
+                source_channel: t.source_channel,
+                destination_port: "transfer".into(),
+                destination_channel: CP_TRANSFER.into(),
+                data: format!(r#"{{"amount":"1","denom":"utia","memo":"{}"}}"#, t.memo)
+                    .into_bytes(),
+                timeout_height: t.timeout_height,
+                timeout_timestamp: t.timeout_timestamp,
+            });
+        }
+    }
+
+    #[test]
+    fn proof_campaign_relays_every_case_once_its_outcome_finalizes() {
+        use crate::ibcproof::{Case, Expect, catalogue};
+        let mut d = proof_campaign_driver();
+        let mut rng = crate::mutate::Rng::new(7);
+        let mut c = StepCtx {
+            app_version: 10,
+            now: 10_000,
+            now_nanos: 10_000_000_000_000,
+            last_committed_nanos: 0,
+            rng: &mut rng,
+            signer: "relayer".into(),
+            accounts: vec![("cosmos1receiver".into(), vec![1; 20])],
+        };
+        let setup = d.proof_step(&mut c).expect("setup transfers");
+        assert_eq!(
+            setup.len(),
+            crate::ibcproof::TIMEOUT_PACKETS + 1 + crate::ibcproof::ACKS.len()
+        );
+        assert!(setup.iter().all(|m| m.type_url.ends_with("MsgTransfer")));
+        // Nothing else until the setup packets are seen.
+        assert!(d.proof_step(&mut c).is_none());
+        proof_campaign_sent(&mut d, &setup);
+        assert!(!d.proof_campaign_complete());
+        for (i, (case, expect)) in catalogue().into_iter().enumerate() {
+            let msgs = d
+                .proof_step(&mut c)
+                .unwrap_or_else(|| panic!("{}", case.name()));
+            let last = msgs.last().map(|m| m.type_url.clone()).unwrap_or_default();
+            let want = match case {
+                Case::Recv(_)
+                | Case::RecvData(_)
+                | Case::RecvHeightAhead
+                | Case::RecvHeightMissing
+                | Case::IcaData(_) => "MsgRecvPacket",
+                Case::Transfer(_) => "MsgTransfer",
+                Case::Ack(_)
+                | Case::AckHeightAhead
+                | Case::AckHeightMissing
+                | Case::AckBytes(_) => "MsgAcknowledgement",
+                _ => "MsgTimeout",
+            };
+            assert!(last.ends_with(want), "{}: {last}", case.name());
+            assert_eq!(
+                msgs[0].type_url.ends_with("MsgUpdateClient"),
+                !matches!(case, Case::Transfer(_)),
+                "{}",
+                case.name()
+            );
+            let tx = vec![u8::try_from(i % 250).unwrap_or(0); 3];
+            d.bind_proof_signed_tx(&msgs, tx.clone());
+            if i == 0 {
+                // Not in the block: the same case is built again.
+                d.observe_proof_finalized(&[], &[]);
+                let again = d.proof_step(&mut c).expect("retry");
+                assert_eq!(again.len(), msgs.len());
+                d.bind_proof_signed_tx(&again, tx.clone());
+            }
+            let code = u32::from(expect == Expect::Fail);
+            d.observe_proof_finalized(
+                &[vec![0xff], tx],
+                &[
+                    celestia_proto::celestia_core_proto::abci::ExecTxResult::default(),
+                    celestia_proto::celestia_core_proto::abci::ExecTxResult {
+                        code,
+                        ..Default::default()
+                    },
+                ],
+            );
+        }
+        assert!(d.proof_campaign_complete());
+        assert!(d.proof_step(&mut c).is_none());
+        d.require_proof_campaign()
+            .expect("every case finalized as expected");
+    }
+
+    #[test]
+    fn proof_campaign_requirement_fails_on_missing_or_unexpected_outcomes() {
+        let mut d = proof_campaign_driver();
+        let err = d.require_proof_campaign().expect_err("nothing finalized");
+        assert!(
+            err.to_string().contains("recv_leaf_hash: not finalized"),
+            "{err}"
+        );
+        let n = crate::ibcproof::catalogue().len();
+        for i in 0..n {
+            d.proof.outcomes.insert(i, (1, "ibc".into(), String::new()));
+        }
+        let err = d
+            .require_proof_campaign()
+            .expect_err("valid relays must succeed");
+        assert!(
+            err.to_string()
+                .contains("timeout_valid_repeat_prefix_left_40_real: expected Ok"),
+            "{err}"
+        );
+    }
 
     #[test]
     fn counterparty_commit_preserves_exact_nanosecond_boundaries() {

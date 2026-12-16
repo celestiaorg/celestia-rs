@@ -25,6 +25,7 @@ pub mod craft;
 pub mod deliver;
 pub mod exec;
 pub mod ibcmock;
+pub mod ibcproof;
 pub mod jsonops;
 pub mod mutate;
 pub mod oracle;

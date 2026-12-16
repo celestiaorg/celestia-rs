@@ -126,9 +126,11 @@ type	outcome	class	reason
 /cosmos.authz.v1beta1.MsgExec	channel/5	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	channel/6	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	client/12	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
+/cosmos.authz.v1beta1.MsgExec	client/8	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	commitment/2	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	connection/11	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	connection/7	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
+/cosmos.authz.v1beta1.MsgExec	distribution/7	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	gov/12	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	gov/13	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	gov/3	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
@@ -454,7 +456,7 @@ type	outcome	class	reason
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	sdk/18	observed	-
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	sdk/38	harness-gap	harness: No entry at creation_height (msg_server.go:548-550).
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	sdk/7	observed	-
-/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	staking/3	harness-gap	harness: Unknown validator (msg_server.go:511-514).
+/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	staking/3	observed	fuzz traffic of the ibc-proof-mutations runs (seed 8085): Unknown validator (msg_server.go:511-514).
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	staking/34	harness-gap	harness: Validator 0 tokens >0 shares (msg_server.go:519-521); slash-to-zero route as on MsgDelegate.
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	staking/7	observed	-
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	undefined/1	observed	-
@@ -465,7 +467,7 @@ type	outcome	class	reason
 /cosmos.staking.v1beta1.MsgCreateValidator	sdk/7	validated-earlier	validator_address is the signer; ante GetSigners decodes it with the same valoper codec first (sdk:x/staking/keeper/msg_server.go:37-40, types/msg.go:51-54).
 /cosmos.staking.v1beta1.MsgCreateValidator	staking/10	observed	-
 /cosmos.staking.v1beta1.MsgCreateValidator	staking/11	observed	-
-/cosmos.staking.v1beta1.MsgCreateValidator	staking/13	harness-gap	harness: Negative max_change_rate (commission.go:55-57).
+/cosmos.staking.v1beta1.MsgCreateValidator	staking/13	observed	fuzz traffic of the ibc-proof-mutations runs (seed 8085): Negative max_change_rate (commission.go:55-57).
 /cosmos.staking.v1beta1.MsgCreateValidator	staking/14	observed	-
 /cosmos.staking.v1beta1.MsgCreateValidator	staking/16	harness-gap	harness: value < min_self_delegation (msg.go:83-85).
 /cosmos.staking.v1beta1.MsgCreateValidator	staking/39	observed	-
@@ -693,11 +695,11 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgAcknowledgement	channel/8	state-invariant	capability from the same lookup (core/04-channel/keeper/packet.go:385-391)
 /ibc.core.channel.v1.MsgAcknowledgement	client/29	harness-gap	harness: client frozen by misbehaviour or tendermint client expired (03-connection/keeper/verify.go client status check)
 /ibc.core.channel.v1.MsgAcknowledgement	client/4	state-invariant	connection client always exists (checked at connection open, clients never deleted): 03-connection/keeper/verify.go:471-474
-/ibc.core.channel.v1.MsgAcknowledgement	client/7	harness-gap	harness: no tendermint consensus state at proof height (07-tendermint/client_state.go:242-244)
+/ibc.core.channel.v1.MsgAcknowledgement	client/7	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): no tendermint consensus state at proof height (07-tendermint/client_state.go:242-244)
 /ibc.core.channel.v1.MsgAcknowledgement	client/8	state-invariant	solo machine consensus PublicKey validated non-nil at create/update (06-solomachine/consensus_state.go:29-37)
 /ibc.core.channel.v1.MsgAcknowledgement	commitment/2	observed-ante	-
 /ibc.core.channel.v1.MsgAcknowledgement	commitment/3	state-invariant	counterparty prefix validated non-empty at connection handshake; ApplyPrefix 23-commitment/types/merkle.go:95-97 cannot fail
-/ibc.core.channel.v1.MsgAcknowledgement	commitment/4	harness-gap	harness: ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
+/ibc.core.channel.v1.MsgAcknowledgement	commitment/4	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
 /ibc.core.channel.v1.MsgAcknowledgement	connection/3	state-invariant	channel connection always exists (core/04-channel/keeper/packet.go:408-411)
 /ibc.core.channel.v1.MsgAcknowledgement	connection/6	state-invariant	OPEN/FLUSHING channel implies OPEN connection (core/04-channel/keeper/packet.go:413-418)
 /ibc.core.channel.v1.MsgAcknowledgement	host/2	observed-ante	-
@@ -705,12 +707,12 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgAcknowledgement	ibc/12	validated-earlier	transfer ack re-marshal check (transfer/ibc_module.go:248-251) equals core check core/04-channel/keeper/packet.go:433-440; light-client path/value type checks are state-invariant
 /ibc.core.channel.v1.MsgAcknowledgement	ibc/4	harness-gap	harness: ack bytes not JSON for a non-forwarded transfer packet (transfer/ibc_module.go:240-242)
 /ibc.core.channel.v1.MsgAcknowledgement	ibc/5	validated-earlier	signer not bech32; decoder parses signer first (x/tx decode/decode.go:107-109)
-/ibc.core.channel.v1.MsgAcknowledgement	ibc/9	harness-gap	harness: tendermint proof height above client latest height (07-tendermint/client_state.go:220-224)
+/ibc.core.channel.v1.MsgAcknowledgement	ibc/9	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): tendermint proof height above client latest height (07-tendermint/client_state.go:220-224)
 /ibc.core.channel.v1.MsgAcknowledgement	interchainaccounts/5	state-invariant	icahost channels never hold commitments, so acks there are NOOP before the callback (host/ibc_module.go:143-151)
 /ibc.core.channel.v1.MsgAcknowledgement	ok	observed	-
 /ibc.core.channel.v1.MsgAcknowledgement	port/5	state-invariant	capability owner routed (core/keeper/msg_server.go:683-686)
 /ibc.core.channel.v1.MsgAcknowledgement	sdk/5	defensive	refund from escrow lacks funds; escrow always covers outstanding packets (transfer/keeper/relay.go refundPacketToken)
-/ibc.core.channel.v1.MsgAcknowledgement	sdk/6	harness-gap	harness: ack bytes not JSON for a packet forwarded by PFM (packetforward/ibc_middleware.go:329-331)
+/ibc.core.channel.v1.MsgAcknowledgement	sdk/6	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): ack bytes not JSON for a packet forwarded by PFM (packetforward/ibc_middleware.go:329-331)
 /ibc.core.channel.v1.MsgAcknowledgement	transfer/5	state-invariant	packet data was written by this chain, so the amount parses (transfer/keeper/relay.go:349-352)
 /ibc.core.channel.v1.MsgAcknowledgement	undefined/1	harness-gap	harness: type URL tripped by gov MsgTripCircuitBreaker: circuit ante (x/circuit ante/circuit_breaker.go:35-37); also solo machine proof unmarshal error (06-solomachine/client_state.go:234-237)
 /ibc.core.channel.v1.MsgChannelCloseConfirm	06-solomachine/5	harness-gap	harness: solo machine signature over sign bytes does not verify (06-solomachine/proof.go:33-40)
@@ -1100,18 +1102,18 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgRecvPacket	channel/8	state-invariant	capability comes from the same lookup (core/04-channel/keeper/packet.go:139-145, 314-319)
 /ibc.core.channel.v1.MsgRecvPacket	client/29	harness-gap	harness: client frozen by misbehaviour or tendermint client expired (03-connection/keeper/verify.go client status check)
 /ibc.core.channel.v1.MsgRecvPacket	client/4	state-invariant	connection client always exists (checked at connection open, clients never deleted): 03-connection/keeper/verify.go:471-474
-/ibc.core.channel.v1.MsgRecvPacket	client/7	harness-gap	harness: no tendermint consensus state at proof height (07-tendermint/client_state.go:242-244)
+/ibc.core.channel.v1.MsgRecvPacket	client/7	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): no tendermint consensus state at proof height (07-tendermint/client_state.go:242-244)
 /ibc.core.channel.v1.MsgRecvPacket	client/8	state-invariant	solo machine consensus PublicKey validated non-nil at create/update (06-solomachine/consensus_state.go:29-37)
 /ibc.core.channel.v1.MsgRecvPacket	commitment/2	observed	-
 /ibc.core.channel.v1.MsgRecvPacket	commitment/3	state-invariant	counterparty prefix validated non-empty at connection handshake; ApplyPrefix 23-commitment/types/merkle.go:95-97 cannot fail
-/ibc.core.channel.v1.MsgRecvPacket	commitment/4	harness-gap	harness: ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
+/ibc.core.channel.v1.MsgRecvPacket	commitment/4	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
 /ibc.core.channel.v1.MsgRecvPacket	connection/3	state-invariant	channel connection always exists (core/04-channel/keeper/packet.go:165-168)
 /ibc.core.channel.v1.MsgRecvPacket	connection/6	state-invariant	OPEN/FLUSHING channel implies an OPEN connection; connections never leave OPEN (core/04-channel/keeper/packet.go:170-175)
 /ibc.core.channel.v1.MsgRecvPacket	host/2	observed-ante	-
 /ibc.core.channel.v1.MsgRecvPacket	host/3	state-invariant	ICS-24 paths always have prefix + one key, so 06-solomachine/client_state.go:132-140 cannot fail
 /ibc.core.channel.v1.MsgRecvPacket	ibc/12	state-invariant	merkle path and channel/packet value types are fixed by the caller (03-connection/keeper/verify.go:177-180; 07-tendermint/client_state.go:236-239)
 /ibc.core.channel.v1.MsgRecvPacket	ibc/5	validated-earlier	signer not bech32; decoder parses signer first (x/tx decode/decode.go:107-109)
-/ibc.core.channel.v1.MsgRecvPacket	ibc/9	harness-gap	harness: tendermint proof height above client latest height (07-tendermint/client_state.go:220-224)
+/ibc.core.channel.v1.MsgRecvPacket	ibc/9	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): tendermint proof height above client latest height (07-tendermint/client_state.go:220-224)
 /ibc.core.channel.v1.MsgRecvPacket	ok	observed	-
 /ibc.core.channel.v1.MsgRecvPacket	port/5	state-invariant	capability owner routed (core/keeper/msg_server.go:455-458)
 /ibc.core.channel.v1.MsgRecvPacket	undefined/1	harness-gap	harness: type URL tripped by gov MsgTripCircuitBreaker: circuit ante (x/circuit ante/circuit_breaker.go:35-37); also solo machine proof unmarshal error (06-solomachine/client_state.go:234-237)
@@ -1131,11 +1133,11 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgTimeout	channel/9	state-invariant	capability from the same lookup (core/04-channel/keeper/timeout.go:144-148)
 /ibc.core.channel.v1.MsgTimeout	client/29	harness-gap	harness: client frozen by misbehaviour or tendermint client expired (03-connection/keeper/verify.go client status check)
 /ibc.core.channel.v1.MsgTimeout	client/4	state-invariant	connection client always exists (checked at connection open, clients never deleted): 03-connection/keeper/verify.go:471-474
-/ibc.core.channel.v1.MsgTimeout	client/7	harness-gap	harness: no tendermint consensus state at proof height (07-tendermint/client_state.go:242-244; also GetTimestampAtHeight client_state.go:69-72)
+/ibc.core.channel.v1.MsgTimeout	client/7	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): no tendermint consensus state at proof height (07-tendermint/client_state.go:242-244; also GetTimestampAtHeight client_state.go:69-72)
 /ibc.core.channel.v1.MsgTimeout	client/8	state-invariant	solo machine consensus PublicKey validated non-nil at create/update (06-solomachine/consensus_state.go:29-37)
 /ibc.core.channel.v1.MsgTimeout	commitment/2	observed-ante	-
 /ibc.core.channel.v1.MsgTimeout	commitment/3	state-invariant	counterparty prefix validated non-empty at connection handshake; ApplyPrefix 23-commitment/types/merkle.go:95-97 cannot fail
-/ibc.core.channel.v1.MsgTimeout	commitment/4	harness-gap	harness: ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
+/ibc.core.channel.v1.MsgTimeout	commitment/4	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
 /ibc.core.channel.v1.MsgTimeout	connection/3	state-invariant	channel connection always exists (core/04-channel/keeper/timeout.go:58-63)
 /ibc.core.channel.v1.MsgTimeout	host/2	observed-ante	-
 /ibc.core.channel.v1.MsgTimeout	host/3	state-invariant	ICS-24 paths always have prefix + one key, so 06-solomachine/client_state.go:132-140 cannot fail

@@ -323,6 +323,12 @@ pub struct Stats {
     /// Named fail-closed IBC path requirements that do not have a successful
     /// top-level transaction to count.
     pub ibc_required: BTreeSet<&'static str>,
+    /// `DELIVER_IBC_PROOF_MUTATIONS_REQUIRE`: the catalogue cases that did not
+    /// finalize as required (empty when complete).
+    pub ibc_proof_problems: Option<String>,
+    /// `DELIVER_IBC_PROOF_MUTATIONS_REQUIRE`: one `IBC_PROOF <case>
+    /// <codespace>/<code>` line per finalized catalogue case.
+    pub ibc_proof_report: Vec<String>,
     /// Selected `DELIVER_HL` ISM.
     pub hl_verification: Option<String>,
     /// Successful collateral / synthetic transfers verified by that ISM.
@@ -2151,6 +2157,9 @@ impl Stats {
     /// the decoded failure response and matching callback error observed by
     /// the mock driver.
     pub fn require_ibc_coverage(&self) -> anyhow::Result<()> {
+        if let Some(problems) = &self.ibc_proof_problems {
+            anyhow::ensure!(problems.is_empty(), "{problems}");
+        }
         if self.ibc_ack_failure_required {
             anyhow::ensure!(
                 self.ibc
@@ -5523,6 +5532,8 @@ pub fn run(
     let ibc_upgrade_open_flushcomplete_required =
         std::env::var_os("DELIVER_IBC_UPGRADE_OPEN_FLUSHCOMPLETE_REQUIRE").is_some();
     let ibc_ica_error_required = std::env::var_os("DELIVER_IBC_ICA_ERROR_REQUIRE").is_some();
+    let ibc_proof_mutations_required =
+        std::env::var_os("DELIVER_IBC_PROOF_MUTATIONS_REQUIRE").is_some();
     let ibc_expired_client_required =
         std::env::var_os("DELIVER_IBC_EXPIRED_CLIENT_REQUIRE").is_some();
     let ibc_frozen_client_required =
@@ -5594,6 +5605,10 @@ pub fn run(
     anyhow::ensure!(
         !ibc_ica_error_required || ibc_on,
         "DELIVER_IBC_ICA_ERROR_REQUIRE requires DELIVER_IBC"
+    );
+    anyhow::ensure!(
+        !ibc_proof_mutations_required || ibc_on,
+        "DELIVER_IBC_PROOF_MUTATIONS_REQUIRE requires DELIVER_IBC"
     );
     anyhow::ensure!(
         usize::from(ibc_ica_encodings_required)
@@ -6293,6 +6308,7 @@ pub fn run(
             .with_upgrade_try_fast_forward_requirement(ibc_upgrade_try_fast_forward_required)
             .with_upgrade_open_flushcomplete_requirement(ibc_upgrade_open_flushcomplete_required)
             .with_ica_error_requirement(ibc_ica_error_required)
+            .with_proof_mutation_requirement(ibc_proof_mutations_required)
             .with_expired_client_requirement(ibc_expired_client_required)
             .with_frozen_client_requirement(ibc_frozen_client_required)
             .with_legacy_upgrade_fixture(ibc_legacy_upgrade_fixture)
@@ -6840,6 +6856,7 @@ pub fn run(
                         if let Some(t) = sign_simple(&gn, ibc_relayer, msgs.clone(), 8_000_000) {
                             gn.accts[ibc_relayer].seq += 1;
                             d.bind_upgrade_timeout_signed_tx(&msgs, t.clone());
+                            d.bind_proof_signed_tx(&msgs, t.clone());
                             txs.push(t);
                         }
                     }
@@ -8133,6 +8150,7 @@ pub fn run(
         }
         if let Some(d) = ibc.as_mut() {
             d.observe_upgrade_timeout_finalized(&fb.txs, &g.tx_results);
+            d.observe_proof_finalized(&fb.txs, &g.tx_results);
             d.observe(&g.tx_results);
             d.observe_block_events(&g.events);
         }
@@ -8917,6 +8935,15 @@ pub fn run(
         {
             require_upgrade_timeout_recovery_state(&mut go, cons_conn, &mut rust, &d)?;
             *d.stats.entry("upgrade_timeout_recovery_state").or_default() += 1;
+        }
+        if ibc_proof_mutations_required {
+            stats.ibc_proof_report = d.proof_campaign_report();
+            stats.ibc_proof_problems = Some(
+                d.require_proof_campaign()
+                    .err()
+                    .map(|e| e.to_string())
+                    .unwrap_or_default(),
+            );
         }
         stats.ibc = d.stats;
     }
