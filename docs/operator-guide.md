@@ -317,6 +317,11 @@ celestia-rs genesis validate --home $H      # runs InitChain in memory
 ```
 
 Gentx files are byte-identical to Go's for the same key and inputs.
+If `genesis.json` lists `validators`, they must be the validators the
+gentxs create (same public keys and powers, in any order). Otherwise
+`InitChain` fails, as in Go, with `genesisValidators[N] !=
+req.Validators[N]` or `len(RequestInitChain.Validators) !=
+len(GenesisValidators)`, and `genesis validate` reports the same error.
 
 ### Fibre server
 

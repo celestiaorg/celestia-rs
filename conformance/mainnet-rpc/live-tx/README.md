@@ -68,3 +68,13 @@ Regenerate with a fresh read-only mainnet observation:
 MAINNET_OBSERVATION=/tmp/current-mainnet-observation.json \
   conformance/mainnet-rpc/live-tx/record.sh
 ```
+
+The script takes the release from `oracle.py` and builds the capture tools
+with the target Go release. It writes `conformance/fixtures/devnet/<label>-live-tx`
+and binds it with `oracle.py write-receipt` (`receipt.json`: target identity,
+observation, build receipts, every artifact hash and a copy of each metadata
+source). Then `verify.py --target <fixture>` checks the receipt and the
+metadata against it. `tests/test_live_tx.py` runs the same behavior checks on
+the retained `v105-live-tx` and on the target fixture, and the Rust test
+replays both. The target fixture `v110-live-tx` was captured on 2026-12-16;
+its broadcasts started at height 13.

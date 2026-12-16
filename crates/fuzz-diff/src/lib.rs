@@ -24,6 +24,7 @@ pub mod corpus;
 pub mod craft;
 pub mod deliver;
 pub mod exec;
+pub mod ibcclient;
 pub mod ibcmock;
 pub mod ibcproof;
 pub mod jsonops;

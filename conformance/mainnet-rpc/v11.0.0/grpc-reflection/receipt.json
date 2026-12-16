@@ -1,0 +1,46 @@
+{
+  "artifacts": {
+    "app-limits.json.gz": "b07c8dfeee978ae1d3eddd431903ab81e36ca389a7ff33d668ce0466f536143b",
+    "app-limits.toml": "6d50fb076bba452919731b72d457a26562d56ea037396c3e07b99f390065673a",
+    "app.json.gz": "b998d589248ae51dbf01f08cb8ec0a948e31b833643d081a35a97a1f3625b730",
+    "core.json.gz": "a6bd275787d99d5612a508e3db5f6e53be50af4107a091a0b94beb04b0d28eb7",
+    "genesis.json": "343af9a32ecbf7c16812461660a512bde358bb373d3508746f4f12aba61a809d"
+  },
+  "captured_at": "2026-12-16T10:01:47.835674+00:00",
+  "inputs": {
+    "app_build": {
+      "path": "app-build.json",
+      "sha256": "88e5246a613ad469c8ef0583a72f3a358250689445699ff735ac84f6893b9533"
+    },
+    "app_build_info": {
+      "path": "app-build-info.txt",
+      "sha256": "91077358f7163624dd5f56529409015f70cbb2229e3fdb08329029621c906484"
+    },
+    "observation": {
+      "path": "mainnet-observation.json",
+      "sha256": "7603bc00e13507ce50f3ebb383e385dedb3e2e99afc51fe0d1612a4d845496d7"
+    }
+  },
+  "oracle": {
+    "api_identity": "11.0.0",
+    "app_version": 11,
+    "celestia_app": "v11.0.0",
+    "celestia_app_commit": "58be8ae90d00518800df5506b3a1e988f009c1c6",
+    "celestia_core": "v0.42.8",
+    "celestia_core_commit": "aa1b5ebeec1b9b0c1392ea2b625ad8874ce4db21",
+    "cosmos_sdk": "v0.52.12",
+    "go_toolchain": "go1.26.10",
+    "label": "v110"
+  },
+  "package": "grpc-reflection",
+  "schema_version": 1,
+  "sources": {
+    "conformance/grpc-reflection/capture.go": "56399165464a3b4da027b395bd45f4fa7463946837a82c03dce1f81353aad0d2",
+    "conformance/grpc-reflection/go.mod": "6600134ecc2b1090dadcd28444bac185f04c535ca0b0d05c5777c128313c5dea",
+    "conformance/grpc-reflection/go.sum": "da00738652e3af4ab686fc75702775fb6c71b09c79933fb67c792a57aa4fea48",
+    "conformance/grpc-reflection/record.sh": "e8dde2274fda507c62b4ca486650f0073ff157bced3a20cbeed307a084ed678a",
+    "conformance/mainnet-rpc/oracle.py": "6d54380c1fc43a987f3dc81b545b1b21131f37d9542e39bd99af879d026cc155",
+    "conformance/mainnet-rpc/simulation/capture-state.py": "c8a8c8560363e5f674571f75f0d27af56210afeccd34ed2d1c0329cc9f964b83",
+    "conformance/mainnet-rpc/target-node.sh": "83d1a11e7352954fd1964b44f9943f0d81464e8ec9113f11de76a94ddc3ec715"
+  }
+}

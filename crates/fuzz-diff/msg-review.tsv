@@ -14,7 +14,7 @@ type	outcome	class	reason
 /celestia.blob.v1.MsgPayForBlobs	sdk/13	observed-ante	-
 /celestia.blob.v1.MsgPayForBlobs	sdk/37	validated-earlier	PFB inside MsgExec/MsgSubmitProposal (app/ante/nested_msg.go:53-54); PP runs the same ante and rejects, app/process_proposal.go:148
 /celestia.blob.v1.MsgPayForBlobs	sdk/9	validated-earlier	signer bech32 empty/over-long payload (payforblob.go:126); PP ValidateBlobTx + ante signer decode reject, app/process_proposal.go:188,198
-/celestia.blob.v1.MsgPayForBlobs	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; VB bad signer (payforblob.go:126) validated-earlier; event error defensive (x/blob/keeper/keeper.go:58-62)
+/celestia.blob.v1.MsgPayForBlobs	undefined/1	observed	-
 /celestia.blob.v1.MsgUpdateBlobParams	ok	observed	-
 /celestia.blob.v1.MsgUpdateBlobParams	sdk/18	observed	-
 /celestia.blob.v1.MsgUpdateBlobParams	sdk/4	observed	-
@@ -25,25 +25,25 @@ type	outcome	class	reason
 /celestia.fibre.v1.MsgDepositToEscrow	sdk/5	observed	-
 /celestia.fibre.v1.MsgDepositToEscrow	sdk/7	validated-earlier	bad signer (x/fibre/types/msgs.go:19-21, handler msg_server.go:36-39); PP ante signer decode rejects the block, app/process_proposal.go:148. Legacy-escrow ante (x/fibre/ante/ante.go:152-168) skips Finalize
 /celestia.fibre.v1.MsgDepositToEscrow	undefined/1	observed	-
-/celestia.fibre.v1.MsgDepositToEscrow	undefined/111222	harness-gap	harness: escrow exists in another denom: Coin.Add panics (msg_server.go:57-58); needs a non-utia deposit, filtered only in CheckTx/PrepareProposal (x/fibre/ante/ante.go:152-168)
+/celestia.fibre.v1.MsgDepositToEscrow	undefined/111222	observed-ante	-
 /celestia.fibre.v1.MsgPayForFibre	ok	observed	Go success in the recorded corpus (8 recorded; fibre,v105-closure-fibre); the generated campaigns do not reach it
-/celestia.fibre.v1.MsgPayForFibre	sdk/18	harness-gap	harness: malformed validator sig after quorum: PP sig check stops at quorum (keeper/msg_server.go:398-404), VB rejects (msgs.go:123-127); needs unfiltered proposal. Handler sdk/18 via PP/deliver escrow divergence
+/celestia.fibre.v1.MsgPayForFibre	sdk/18	harness-gap	harness: malformed or duplicate certificates are rejected by Go's ProcessProposal (it runs ValidateBasic and applies the block's PFFs in order; power-boundaries tried both); the handler error needs PP and deliver escrow state to diverge
 /celestia.fibre.v1.MsgPayForFibre	sdk/37	validated-earlier	PFF inside MsgExec/MsgSubmitProposal (app/ante/nested_msg.go:55-56); PP runs the same ante and rejects, app/process_proposal.go:148
 /celestia.fibre.v1.MsgPayForFibre	sdk/38	validated-earlier	escrow not found (x/fibre/keeper/msg_server.go:153-156); stateful check returns first on same state (x/fibre/keeper/keeper.go:440-443)
 /celestia.fibre.v1.MsgPayForFibre	sdk/5	validated-earlier	deduct Balance < payment (msg_server.go:297-299); stateful check requires the same amount first (keeper.go:449-454, types/gas.go:38-40)
 /celestia.fibre.v1.MsgPayForFibre	sdk/7	validated-earlier	bad signer (x/fibre/types/msgs.go:107-109); PP ante signer decode rejects the block, app/process_proposal.go:148 and fibre ClassifyTxs bech32 decode, app/process_proposal.go:212
 /celestia.fibre.v1.MsgPayForFibre	sdk/8	validated-earlier	signer pubkey != 33 bytes (msgs.go:94-96); PP validatePayForFibreTxShape runs PaymentPromise.ValidateBasic, app/check_tx.go:188, app/process_proposal.go:126
-/celestia.fibre.v1.MsgPayForFibre	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; withdrawal shortfall (keeper.go:507-509) defensive: pending sum = Balance-Available
-/celestia.fibre.v1.MsgPayForFibre	undefined/111222	harness-gap	harness: non-utia escrow: IsGTE panics (keeper.go:451); PP recovers and rejects (app/pff_execution.go:18-21), so needs PP/deliver escrow divergence plus a non-utia deposit
+/celestia.fibre.v1.MsgPayForFibre	undefined/1	observed	-
+/celestia.fibre.v1.MsgPayForFibre	undefined/111222	harness-gap	harness: non-utia escrow: IsGTE panics (keeper.go:451); PP recovers and rejects (app/pff_execution.go:18-21), so needs PP/deliver escrow divergence (the non-utia escrow itself is reached in hyperlane-boundaries)
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	ok	observed	Go success in the recorded corpus (4 recorded; fibre,v105-closure-fibre); the generated campaigns do not reach it
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/18	observed	-
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/37	validated-earlier	timeout inside MsgExec/MsgSubmitProposal (app/ante/nested_msg.go:57-58); PP runs the same ante and rejects, app/process_proposal.go:148
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/38	validated-earlier	escrow not found (msg_server.go:241-244); stateful check returns first on same state (x/fibre/keeper/keeper.go:440-443)
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/5	validated-earlier	deduct Balance < payment (msg_server.go:297-299); stateful check requires the same amount first (keeper.go:449-454)
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/7	validated-earlier	bad signer (x/fibre/types/msgs.go:134-136); PP ante signer decode rejects the block, app/process_proposal.go:148
-/celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/8	harness-gap	harness: signer pubkey != 33 bytes (msgs.go:94-96); PP shape check covers only PFF (app/check_tx.go:181)
+/celestia.fibre.v1.MsgPaymentPromiseTimeout	sdk/8	observed-ante	-
 /celestia.fibre.v1.MsgPaymentPromiseTimeout	undefined/1	observed	-
-/celestia.fibre.v1.MsgPaymentPromiseTimeout	undefined/111222	harness-gap	harness: escrow in non-utia denom: IsGTE panics (keeper.go:451); needs a non-utia deposit, filtered only in CheckTx/PrepareProposal (x/fibre/ante/ante.go:152-168)
+/celestia.fibre.v1.MsgPaymentPromiseTimeout	undefined/111222	observed-ante	-
 /celestia.fibre.v1.MsgRequestWithdrawal	ok	observed	-
 /celestia.fibre.v1.MsgRequestWithdrawal	sdk/10	observed-ante	-
 /celestia.fibre.v1.MsgRequestWithdrawal	sdk/18	observed	-
@@ -76,7 +76,7 @@ type	outcome	class	reason
 /celestia.signal.v1.MsgTryUpgrade	ok	observed	-
 /celestia.signal.v1.MsgTryUpgrade	sdk/9	validated-earlier	signer with empty/over-long payload (msgs.go:49); PP ante signer decode rejects the block, app/process_proposal.go:148
 /celestia.signal.v1.MsgTryUpgrade	signal/2	observed	-
-/celestia.signal.v1.MsgTryUpgrade	signal/3	harness-gap	harness: quorum signals version 0: header app version is 0 in FinalizeBlock so version <= 0 fails (keeper.go:119-123)
+/celestia.signal.v1.MsgTryUpgrade	signal/3	observed	-
 /celestia.signal.v1.MsgTryUpgrade	undefined/1	observed	-
 /celestia.signal.v1.MsgTryUpgrade	undefined/111222	defensive	threshold.Int64() panics only if 5/6 of last total power exceeds int64 (keeper.go:114); bounded by supply
 /celestia.valaddr.v1.MsgSetFibreProviderInfo	ok	observed	-
@@ -84,7 +84,7 @@ type	outcome	class	reason
 /celestia.valaddr.v1.MsgSetFibreProviderInfo	valaddr/1	observed-ante	-
 /celestia.valaddr.v1.MsgSetFibreProviderInfo	valaddr/2	observed	-
 /celestia.zkism.v1.MsgCreateInterchainSecurityModule	ok	observed	-
-/celestia.zkism.v1.MsgCreateInterchainSecurityModule	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; GetNextSequence/isms.Set/event errors defensive (x/zkism/keeper/msg_server.go:27-48)
+/celestia.zkism.v1.MsgCreateInterchainSecurityModule	undefined/1	observed	-
 /celestia.zkism.v1.MsgCreateInterchainSecurityModule	zkism/3	observed-ante	-
 /celestia.zkism.v1.MsgCreateInterchainSecurityModule	zkism/7	observed-ante	-
 /celestia.zkism.v1.MsgCreateInterchainSecurityModule	zkism/9	observed-ante	-
@@ -117,7 +117,7 @@ type	outcome	class	reason
 /cosmos.authz.v1beta1.MsgExec	07-tendermint/5	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	authz/2	observed	-
 /cosmos.authz.v1beta1.MsgExec	authz/5	state-invariant	DeleteGrant->removeFromGrantQueue missing queue item (authz keeper.go:382-384); queue is maintained with every grant write/delete
-/cosmos.authz.v1beta1.MsgExec	authz/6	harness-gap	harness: grant expired but not yet pruned: needs >200 grant-queue items expiring before the block, BeginBlocker prunes 200 (x/authz/module/abci.go; keeper.go:133)
+/cosmos.authz.v1beta1.MsgExec	authz/6	observed	-
 /cosmos.authz.v1beta1.MsgExec	authz/9	observed	-
 /cosmos.authz.v1beta1.MsgExec	channel/15	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	channel/16	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
@@ -152,13 +152,13 @@ type	outcome	class	reason
 /cosmos.authz.v1beta1.MsgExec	sdk/37	validated-earlier	NestedMsgDecorator rejects MsgPayForBlobs, fibre msgs, MsgExec or MsgSubmitProposal inside MsgExec (app/ante/nested_msg.go:52-66); PP runs the same ante and rejects, app/process_proposal.go:150
 /cosmos.authz.v1beta1.MsgExec	sdk/4	observed	-
 /cosmos.authz.v1beta1.MsgExec	sdk/5	observed	-
-/cosmos.authz.v1beta1.MsgExec	sdk/6	harness-gap	harness: inner msg registered but unrouted (e.g. ICA controller MsgRegisterInterchainAccount, owner=grantee): router.Handler nil (keeper.go:161-163)
+/cosmos.authz.v1beta1.MsgExec	sdk/6	observed	-
 /cosmos.authz.v1beta1.MsgExec	sdk/7	observed	-
 /cosmos.authz.v1beta1.MsgExec	sdk/9	observed	-
 /cosmos.authz.v1beta1.MsgExec	staking/3	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	transfer/10	observed	-
 /cosmos.authz.v1beta1.MsgExec	undefined/1	observed	-
-/cosmos.authz.v1beta1.MsgExec	undefined/111222	harness-gap	harness: recovered panic: inner MsgSend/MsgTransfer amount invalid (dup/neg/bad denom) panics in NewCoins inside Accept, or unsorted stored spend limit panics in safeAdd (types/coin.go)
+/cosmos.authz.v1beta1.MsgExec	undefined/111222	observed-ante	-
 /cosmos.authz.v1beta1.MsgExec	valaddr/1	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	zkism/5	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	zkism/7	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
@@ -268,7 +268,7 @@ type	outcome	class	reason
 /cosmos.distribution.v1beta1.MsgFundCommunityPool	undefined/111222	observed-ante	-
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	distribution/8	observed	-
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	ok	observed	-
-/cosmos.distribution.v1beta1.MsgSetWithdrawAddress	sdk/18	harness-gap	harness: Signer is a vesting account, created by enabled MsgCreateVestingAccount (msg_server.go:36-40).
+/cosmos.distribution.v1beta1.MsgSetWithdrawAddress	sdk/18	observed	-
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	sdk/4	observed	-
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	sdk/7	observed	-
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	undefined/1	observed-ante	-
@@ -338,11 +338,11 @@ type	outcome	class	reason
 /cosmos.gov.v1.MsgDeposit	undefined/111222	observed-ante	-
 /cosmos.gov.v1.MsgExecLegacyContent	gov/13	observed	-
 /cosmos.gov.v1.MsgExecLegacyContent	gov/5	validated-earlier	LegacyContentFromMessage failure (msg_server.go:157-160) needs a non-Content cached value, rejected by decoder (msgs.go:97-100); legacy handler wrap (167-170) go-disabled (no routes).
-/cosmos.gov.v1.MsgExecLegacyContent	gov/9	harness-gap	harness: Only nested in a v1 or v1beta1 MsgSubmitProposal: pre-executed in a cache ctx at submit (keeper/proposal.go:77-84); every content fails (empty router).
+/cosmos.gov.v1.MsgExecLegacyContent	gov/9	harness-gap	harness: the enclosing MsgSubmitProposal outcome is observed; the harness attributes submit-time pre-execution of the nested message to MsgSubmitProposal, not to MsgExecLegacyContent. Only nested in a v1 or v1beta1 MsgSubmitProposal: pre-executed in a cache ctx at submit (keeper/proposal.go:77-84); every content fails (empty router).
 /cosmos.gov.v1.MsgExecLegacyContent	ok	go-disabled	Legacy router has no routes (app:app/app.go:372), so HasRoute fails (msg_server.go:163-165); a proposal cannot even be submitted (gov/9).
-/cosmos.gov.v1.MsgExecLegacyContent	sdk/9	harness-gap	harness: authority bech32 with empty or >255-byte payload (types/address.go:172-178 via msgs.go:88).
+/cosmos.gov.v1.MsgExecLegacyContent	sdk/9	harness-gap	harness: the enclosing MsgSubmitProposal outcome is observed; the harness attributes submit-time pre-execution of the nested message to MsgSubmitProposal, not to MsgExecLegacyContent. authority bech32 with empty or >255-byte payload (types/address.go:172-178 via msgs.go:88).
 /cosmos.gov.v1.MsgExecLegacyContent	undefined/1	observed	-
-/cosmos.gov.v1.MsgExecLegacyContent	undefined/111222	harness-gap	harness: Nested in MsgSubmitProposal with content omitted: GetCachedValue on nil Any panics (types/v1/content.go:32) in submit pre-exec; recovered by runTx.
+/cosmos.gov.v1.MsgExecLegacyContent	undefined/111222	harness-gap	harness: the enclosing MsgSubmitProposal outcome is observed; the harness attributes submit-time pre-execution of the nested message to MsgSubmitProposal, not to MsgExecLegacyContent. Nested in MsgSubmitProposal with content omitted: GetCachedValue on nil Any panics (types/v1/content.go:32) in submit pre-exec; recovered by runTx.
 /cosmos.gov.v1.MsgSubmitProposal	gov/10	observed	-
 /cosmos.gov.v1.MsgSubmitProposal	gov/11	validated-earlier	No messages (msg_server.go:45-47) is rejected first by the ante param filter with sdk/18 (app:app/ante/params.go:66-68).
 /cosmos.gov.v1.MsgSubmitProposal	gov/12	observed	-
@@ -390,8 +390,8 @@ type	outcome	class	reason
 /cosmos.gov.v1beta1.MsgDeposit	sdk/7	validated-earlier	depositor is the signer; ante GetSigners decodes it first (msg_server.go:242-245).
 /cosmos.gov.v1beta1.MsgDeposit	undefined/1	observed	-
 /cosmos.gov.v1beta1.MsgDeposit	undefined/111222	observed-ante	-
-/cosmos.gov.v1beta1.MsgSubmitProposal	client/27	harness-gap	harness: ClientUpdateProposal subject == substitute (ibc:02-client/types/legacy_proposal.go:66-68).
-/cosmos.gov.v1beta1.MsgSubmitProposal	client/28	harness-gap	harness: IBC UpgradeProposal with nil or non-zeroed upgraded_client_state (legacy_proposal.go:119-130).
+/cosmos.gov.v1beta1.MsgSubmitProposal	client/27	observed	-
+/cosmos.gov.v1beta1.MsgSubmitProposal	client/28	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/15	validated-earlier	Title capped at 140 by ValidateAbstract (v1beta1/proposal.go:156,201-203) below 255 limit (proposal.go:33-36); metadata is empty.
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/16	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/22	validated-earlier	Description capped at 10000 by ValidateAbstract (v1beta1/proposal.go:155,209-211), below the 10200 summary limit (proposal.go:27-30).
@@ -399,7 +399,7 @@ type	outcome	class	reason
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/5	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/6	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/9	observed	-
-/cosmos.gov.v1beta1.MsgSubmitProposal	host/2	harness-gap	harness: ClientUpdateProposal client id not {type}-{N} (ibc:modules/core/02-client/types/keys.go:64-74).
+/cosmos.gov.v1beta1.MsgSubmitProposal	host/2	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	ok	go-disabled	Content is wrapped in MsgExecLegacyContent and pre-executed; empty legacy router (app:app/app.go:372) makes every submission fail gov/9 (proposal.go:77-82).
 /cosmos.gov.v1beta1.MsgSubmitProposal	params/4	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	params/5	observed	-
@@ -445,7 +445,7 @@ type	outcome	class	reason
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/24	validated-earlier	Shares capped at delegation shares (delegation.go:1383-1385), so Unbond LT (990-992) cannot fire.
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/29	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/3	observed	-
-/cosmos.staking.v1beta1.MsgBeginRedelegate	staking/30	harness-gap	harness: Unbond returns 0 tokens (delegation.go:1262-1264); needs exchange rate != 1, i.e. a prior slash (downtime slash fraction raised by passed proposal).
+/cosmos.staking.v1beta1.MsgBeginRedelegate	staking/30	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/31	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/32	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/33	observed	-
@@ -587,25 +587,25 @@ type	outcome	class	reason
 /hyperlane.core.post_dispatch.v1.MsgPayForGas	ok	observed	-
 /hyperlane.core.post_dispatch.v1.MsgPayForGas	sdk/5	observed	-
 /hyperlane.core.post_dispatch.v1.MsgPayForGas	undefined/1	observed	-
-/hyperlane.core.post_dispatch.v1.MsgPayForGas	undefined/111222	harness-gap	harness: panic: nil amount/gas_limit (Int.IsZero/Add), invalid amount denom or negative amount in sdk.NewCoins (msg_igp.go:98), or Int overflow in quote
+/hyperlane.core.post_dispatch.v1.MsgPayForGas	undefined/111222	observed-ante	-
 /hyperlane.core.post_dispatch.v1.MsgSetDestinationGasConfig	ok	observed	-
 /hyperlane.core.post_dispatch.v1.MsgSetDestinationGasConfig	undefined/1	observed	-
-/hyperlane.core.post_dispatch.v1.MsgSetDestinationGasConfig	undefined/111222	harness-gap	harness: destination_gas_config omitted (nil pointer) -> nil dereference at logic_gas_payment.go:69 after the owner check
+/hyperlane.core.post_dispatch.v1.MsgSetDestinationGasConfig	undefined/111222	observed-ante	-
 /hyperlane.core.post_dispatch.v1.MsgSetIgpOwner	ok	observed	-
 /hyperlane.core.post_dispatch.v1.MsgSetIgpOwner	post_dispatch/5	observed	-
 /hyperlane.core.post_dispatch.v1.MsgSetIgpOwner	undefined/1	observed	-
 /hyperlane.core.v1.MsgCreateMailbox	ok	observed	-
 /hyperlane.core.v1.MsgCreateMailbox	undefined/1	observed	-
 /hyperlane.core.v1.MsgProcessMessage	hyperlane/4	validated-earlier	hyperlane-cosmos@v1.3.3/x/core/keeper/keeper.go:160-164: needs meter limit MaxUint64; tx gas is capped at 2^63-1 (types/tx/types.go:60) so a cycle hits out-of-gas first; only gov EndBlock
-/hyperlane.core.v1.MsgProcessMessage	ism/1	harness-gap	harness: default/token ISM id with type 0/4/5 but internal id of a routing ISM: keeper Verify calls RoutingISM.Verify (types/routing_ism.go:27)
-/hyperlane.core.v1.MsgProcessMessage	ism/6	harness-gap	harness: ISM id with routing type 1 but internal id of a non-routing ISM: Route type assertion fails (routing_ism_handler.go:40-43)
-/hyperlane.core.v1.MsgProcessMessage	ism/8	harness-gap	harness: routing ISM has no route for message origin
+/hyperlane.core.v1.MsgProcessMessage	ism/1	observed	-
+/hyperlane.core.v1.MsgProcessMessage	ism/6	observed	-
+/hyperlane.core.v1.MsgProcessMessage	ism/8	observed	-
 /hyperlane.core.v1.MsgProcessMessage	ok	observed	-
-/hyperlane.core.v1.MsgProcessMessage	sdk/4	harness-gap	harness: warp payload recipient is a blocked module account (bank keeper.go:268) on collateral or synthetic receive
+/hyperlane.core.v1.MsgProcessMessage	sdk/4	observed	-
 /hyperlane.core.v1.MsgProcessMessage	sdk/5	defensive	hyperlane-cosmos@v1.3.3/x/warp/keeper/logic_collateral.go:90-105: per-token collateral_balance check (warp/1) keeps the warp module balance sufficient
 /hyperlane.core.v1.MsgProcessMessage	undefined/1	observed	-
-/hyperlane.core.v1.MsgProcessMessage	undefined/111222	harness-gap	harness: panic: synthetic mint pushes supply/balance over 256 bits (repeat 2^256-1 amounts), or native synthetic token with invalid origin_denom in sdk.NewCoin
-/hyperlane.core.v1.MsgProcessMessage	warp/1	harness-gap	harness: collateral token receive amount > collateral_balance
+/hyperlane.core.v1.MsgProcessMessage	undefined/111222	observed-ante	-
+/hyperlane.core.v1.MsgProcessMessage	warp/1	observed	-
 /hyperlane.core.v1.MsgProcessMessage	warp/2	observed	-
 /hyperlane.core.v1.MsgProcessMessage	zkism/2	state-invariant	celestia-app x/zkism/keeper/keeper.go:69-72: zk ISM ids are existence-checked when referenced and ISMs are never deleted
 /hyperlane.core.v1.MsgSetMailbox	ok	observed	-
@@ -618,14 +618,14 @@ type	outcome	class	reason
 /hyperlane.warp.v1.MsgCreateSyntheticToken	undefined/1	observed	-
 /hyperlane.warp.v1.MsgEnrollRemoteRouter	ok	observed	-
 /hyperlane.warp.v1.MsgEnrollRemoteRouter	undefined/1	observed	-
-/hyperlane.warp.v1.MsgRemoteTransfer	hyperlane/2	harness-gap	harness: token's mailbox created without required_hook (logic_message.go:123-125)
-/hyperlane.warp.v1.MsgRemoteTransfer	hyperlane/3	harness-gap	harness: mailbox has required_hook but no default_hook and no custom_hook_id (logic_message.go:126-128)
+/hyperlane.warp.v1.MsgRemoteTransfer	hyperlane/2	observed	-
+/hyperlane.warp.v1.MsgRemoteTransfer	hyperlane/3	observed	-
 /hyperlane.warp.v1.MsgRemoteTransfer	ok	observed	-
 /hyperlane.warp.v1.MsgRemoteTransfer	post_dispatch/2	observed	-
-/hyperlane.warp.v1.MsgRemoteTransfer	post_dispatch/3	harness-gap	harness: custom_hook_id of noop type (0) with no stored noop hook
+/hyperlane.warp.v1.MsgRemoteTransfer	post_dispatch/3	observed	-
 /hyperlane.warp.v1.MsgRemoteTransfer	sdk/5	observed	-
 /hyperlane.warp.v1.MsgRemoteTransfer	undefined/1	observed	-
-/hyperlane.warp.v1.MsgRemoteTransfer	undefined/111222	harness-gap	harness: panic: negative or nil amount in sdk.NewCoin, nil gas_limit, invalid/negative max_fee in sdk.NewCoins, or native synthetic token with invalid denom
+/hyperlane.warp.v1.MsgRemoteTransfer	undefined/111222	observed-ante	-
 /hyperlane.warp.v1.MsgSetToken	ok	observed	-
 /hyperlane.warp.v1.MsgSetToken	undefined/1	observed	-
 /hyperlane.warp.v1.MsgSetTokenResponse	ok	go-disabled	hyperlane-cosmos@v1.3.3/x/warp/types/codec.go:14 registers it as sdk.Msg but it is no Msg service method (no route) and has no signer option, so GetSigners fails (x/tx signing/context.go:136)
@@ -742,7 +742,7 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgChannelCloseConfirm	port/5	state-invariant	capability owner routed (core/keeper/msg_server.go:415-418)
 /ibc.core.channel.v1.MsgChannelCloseConfirm	undefined/1	harness-gap	harness: type URL tripped by gov MsgTripCircuitBreaker: circuit ante (x/circuit ante/circuit_breaker.go:35-37); also solo machine proof unmarshal error (06-solomachine/client_state.go:234-237)
 /ibc.core.channel.v1.MsgChannelCloseInit	capability/2	state-invariant	capability name is a non-empty ICS-24 path (capability/keeper/keeper.go:446-447)
-/ibc.core.channel.v1.MsgChannelCloseInit	capability/7	harness-gap	harness: no capability for the port/channel, i.e. unknown channel or unbound port (capability keeper LookupModules; core/keeper/msg_server.go:373-377)
+/ibc.core.channel.v1.MsgChannelCloseInit	capability/7	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): no capability for the port/channel, i.e. unknown channel or unbound port (capability keeper LookupModules; core/keeper/msg_server.go:373-377)
 /ibc.core.channel.v1.MsgChannelCloseInit	capability/8	defensive	capability owners missing for an existing capability (capability/keeper/keeper.go:454-456)
 /ibc.core.channel.v1.MsgChannelCloseInit	channel/18	observed-ante	-
 /ibc.core.channel.v1.MsgChannelCloseInit	channel/3	validated-earlier	ChanCloseInit channel lookup (core/04-channel/keeper/handshake.go:375-415) runs after the callback, which always rejects (core/keeper/msg_server.go:386-389)
@@ -821,10 +821,10 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgChannelOpenInit	channel/5	observed-ante	-
 /ibc.core.channel.v1.MsgChannelOpenInit	channel/6	observed-ante	-
 /ibc.core.channel.v1.MsgChannelOpenInit	channel/7	harness-gap	harness: counterparty channel ID non-empty (04-channel/types/msgs.go:81-83)
-/ibc.core.channel.v1.MsgChannelOpenInit	client/29	harness-gap	harness: connection client frozen or expired (core/04-channel/keeper/handshake.go:60-62)
+/ibc.core.channel.v1.MsgChannelOpenInit	client/29	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): connection client frozen or expired (core/04-channel/keeper/handshake.go:60-62)
 /ibc.core.channel.v1.MsgChannelOpenInit	client/4	state-invariant	connection client always exists (core/04-channel/keeper/handshake.go:55-58)
 /ibc.core.channel.v1.MsgChannelOpenInit	connection/3	observed	-
-/ibc.core.channel.v1.MsgChannelOpenInit	connection/9	harness-gap	harness: negotiated connection version lacks the ordering feature (core/04-channel/keeper/handshake.go:47-53); the len(versions)!=1 branch (:39-45) is state-invariant
+/ibc.core.channel.v1.MsgChannelOpenInit	connection/9	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): negotiated connection version lacks the ordering feature (core/04-channel/keeper/handshake.go:47-53); the len(versions)!=1 branch (:39-45) is state-invariant
 /ibc.core.channel.v1.MsgChannelOpenInit	host/2	observed-ante	-
 /ibc.core.channel.v1.MsgChannelOpenInit	ibc/5	validated-earlier	signer not bech32; decoder parses signer first (x/tx decode/decode.go:107-109)
 /ibc.core.channel.v1.MsgChannelOpenInit	interchainaccounts/5	harness-gap	harness: port icahost: host rejects OnChanOpenInit (27-interchain-accounts/host/ibc_module.go:39-50)
@@ -852,8 +852,8 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgChannelOpenTry	commitment/3	state-invariant	counterparty prefix validated non-empty at connection handshake; ApplyPrefix 23-commitment/types/merkle.go:95-97 cannot fail
 /ibc.core.channel.v1.MsgChannelOpenTry	commitment/4	harness-gap	harness: ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
 /ibc.core.channel.v1.MsgChannelOpenTry	connection/3	harness-gap	harness: connection hop does not exist (core/04-channel/keeper/handshake.go:129-132)
-/ibc.core.channel.v1.MsgChannelOpenTry	connection/6	harness-gap	harness: connection not OPEN (core/04-channel/keeper/handshake.go:134-139)
-/ibc.core.channel.v1.MsgChannelOpenTry	connection/8	harness-gap	harness: icahost metadata controller/host connection IDs do not match (types/metadata.go validateConnectionParams)
+/ibc.core.channel.v1.MsgChannelOpenTry	connection/6	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): connection not OPEN (core/04-channel/keeper/handshake.go:134-139)
+/ibc.core.channel.v1.MsgChannelOpenTry	connection/8	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): ica_try_wrong_controller_conn/ica_try_wrong_host_conn: icahost metadata controller/host connection IDs do not match (types/metadata.go validateConnectionParams)
 /ibc.core.channel.v1.MsgChannelOpenTry	connection/9	harness-gap	harness: connection version lacks ordering feature (core/04-channel/keeper/handshake.go:150-156); len(versions)!=1 (:142-148) is state-invariant
 /ibc.core.channel.v1.MsgChannelOpenTry	host/2	observed-ante	-
 /ibc.core.channel.v1.MsgChannelOpenTry	host/3	state-invariant	ICS-24 paths always have prefix + one key, so 06-solomachine/client_state.go:132-140 cannot fail
@@ -862,12 +862,12 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgChannelOpenTry	ibc/9	harness-gap	harness: tendermint proof height above client latest height (07-tendermint/client_state.go:220-224)
 /ibc.core.channel.v1.MsgChannelOpenTry	icahost/2	harness-gap	harness: icahost port while host params HostEnabled=false (host/ibc_module.go:63-65)
 /ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/10	observed	-
-/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/12	harness-gap	harness: icahost metadata version != ics27-1 (types/metadata.go ValidateHostMetadata)
-/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/13	harness-gap	harness: icahost metadata address non-alphanumeric or too long (types/account.go ValidateAccountAddress)
+/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/12	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): ica_try_version_other: icahost metadata version != ics27-1 (types/metadata.go ValidateHostMetadata)
+/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/13	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): ica_try_bad_address/ica_try_long_address: icahost metadata address non-alphanumeric or too long (types/account.go ValidateAccountAddress)
 /ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/16	state-invariant	icahost route is reached only for port icahost (host/keeper/handshake.go:33-35)
-/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/18	harness-gap	harness: icahost metadata with unsupported encoding (27-interchain-accounts/types/metadata.go ValidateHostMetadata)
+/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/18	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): ica_try_encoding_json: icahost metadata with unsupported encoding (27-interchain-accounts/types/metadata.go ValidateHostMetadata)
 /ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/19	state-invariant	registered ICA address always holds an InterchainAccount (host/keeper/handshake.go:80-84)
-/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/2	harness-gap	harness: icahost metadata with unsupported tx_type (types/metadata.go ValidateHostMetadata); unparsable version falls back to default metadata
+/ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/2	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): ica_try_tx_type_other: icahost metadata with unsupported tx_type (types/metadata.go ValidateHostMetadata)
 /ibc.core.channel.v1.MsgChannelOpenTry	interchainaccounts/3	harness-gap	harness: derived ICA address already has an account, e.g. funded by a prior bank send (host/keeper/account.go createInterchainAccount)
 /ibc.core.channel.v1.MsgChannelOpenTry	ok	observed	-
 /ibc.core.channel.v1.MsgChannelOpenTry	port/4	state-invariant	port capability from the same lookup (core/04-channel/keeper/handshake.go:125-127); transfer/icahost port checks also always pass
@@ -1210,7 +1210,7 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	client/10	validated-earlier	handler unpack failure (core/keeper/msg_server.go:125-127) cannot happen after VB unpack (02-client/types/msgs.go:333, ibc/14)
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	client/25	harness-gap	harness: upgraded client state is not tendermint (02-client/types/msgs.go:340)
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	ibc/14	harness-gap	harness: upgraded_client_state Any omitted (02-client/types/msgs.go:333)
-/ibc.core.client.v1.MsgIBCSoftwareUpgrade	ibc/2	harness-gap	harness: signer != gov authority; only after gov resets the circuit breaker (core/keeper/msg_server.go:121)
+/ibc.core.client.v1.MsgIBCSoftwareUpgrade	ibc/2	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): signer != gov authority; only after gov resets the circuit breaker (core/keeper/msg_server.go:121)
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	ibc/5	harness-gap	harness: signer is not bech32 (02-client/types/msgs.go:330)
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	ok	observed	Go success in the recorded corpus (1 by a passed proposal; ibc-upgrades); the generated campaigns do not reach it
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	sdk/18	harness-gap	harness: plan time set/upgraded_client_state set/empty name/height<=0 (x/upgrade types/plan.go:16-27); handler: plan height in past or name done (x/upgrade keeper.go:196,206)
@@ -1227,14 +1227,14 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgRecoverClient	client/7	validated-earlier	substitute without consensus at latest height (07-tendermint/proposal_handle.go:53) is Expired (client_state.go:93-97), so client/29 fires first
 /ibc.core.client.v1.MsgRecoverClient	client/8	defensive	solomachine consensus pubkey nil/not PubKey (06-solomachine/proposal_handle.go:34,39 via consensus_state.go:31,36); validated non-empty at create/update
 /ibc.core.client.v1.MsgRecoverClient	host/2	observed-ante	-
-/ibc.core.client.v1.MsgRecoverClient	ibc/2	harness-gap	harness: signer != gov authority, direct tx (core/keeper/msg_server.go:107)
+/ibc.core.client.v1.MsgRecoverClient	ibc/2	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): signer != gov authority, direct tx (core/keeper/msg_server.go:107)
 /ibc.core.client.v1.MsgRecoverClient	ibc/5	harness-gap	harness: signer is not bech32 (02-client/types/msgs.go:285)
 /ibc.core.client.v1.MsgRecoverClient	ok	observed	-
 /ibc.core.client.v1.MsgSubmitMisbehaviour	06-solomachine/2	harness-gap	harness: field holds a solomachine header whose signature fails (06-solomachine/update.go:74)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	06-solomachine/4	harness-gap	harness: solomachine SignatureAndData empty signature/data/path or timestamp 0 (06-solomachine/misbehaviour.go:53-64)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	06-solomachine/5	harness-gap	harness: solomachine misbehaviour signature fails or sig data type mismatch (06-solomachine/proof.go:21,35,39)
-/ibc.core.client.v1.MsgSubmitMisbehaviour	07-tendermint/11	harness-gap	harness: trusted consensus state older than trusting_period while client active (misbehaviour_handle.go:149)
-/ibc.core.client.v1.MsgSubmitMisbehaviour	07-tendermint/14	harness-gap	harness: trusted_validators nil (misbehaviour.go:60); handler: trusted validators hash mismatch (update.go:223)
+/ibc.core.client.v1.MsgSubmitMisbehaviour	07-tendermint/11	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): trusted consensus state older than trusting_period while client active (misbehaviour_handle.go:149)
+/ibc.core.client.v1.MsgSubmitMisbehaviour	07-tendermint/14	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): trusted_validators nil (misbehaviour.go:60); handler: trusted validators hash mismatch (update.go:223)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	07-tendermint/5	harness-gap	harness: zero trusted revision height (misbehaviour.go:54) or header trusted_height >= height; handler: header revision mismatch (update.go:62)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	07-tendermint/6	harness-gap	harness: tm misbehaviour header_1 or header_2 nil (07-tendermint/misbehaviour.go:48,51)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	client/10	harness-gap	harness: message of the other light client type (07-tendermint/update.go:32, 06-solomachine/update.go:26)
@@ -1242,7 +1242,7 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgSubmitMisbehaviour	client/13	harness-gap	harness: tm misbehaviour chain-id mismatch/bad header/height order/bad commit; sm seq 0, equal sigs; handler: VerifyCommitLightTrusting fails (misbehaviour_handle.go:169)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	client/29	observed	-
 /ibc.core.client.v1.MsgSubmitMisbehaviour	client/4	harness-gap	harness: client_id not in store (02-client/keeper/client.go:61)
-/ibc.core.client.v1.MsgSubmitMisbehaviour	client/7	harness-gap	harness: no consensus state at a trusted height (07-tendermint/misbehaviour_handle.go:99,104, update.go:53)
+/ibc.core.client.v1.MsgSubmitMisbehaviour	client/7	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): no consensus state at a trusted height (07-tendermint/misbehaviour_handle.go:99,104, update.go:53)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	client/8	defensive	sm stored consensus pubkey nil/not PubKey (06-solomachine/consensus_state.go:31,36); always set non-empty (consensus_state.go:53, header.go:57)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	host/2	harness-gap	harness: client_id invalid (msgs.go:256) or tm misbehaviour client_id invalid (07-tendermint/misbehaviour.go:70)
 /ibc.core.client.v1.MsgSubmitMisbehaviour	ibc/14	observed-ante	-
@@ -1250,14 +1250,14 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgSubmitMisbehaviour	ok	observed	-
 /ibc.core.client.v1.MsgSubmitMisbehaviour	undefined/1	harness-gap	harness: cometbft proto/ValidateBasic errors; handler: light.Verify fails, sm sig/path unmarshal errors, multisig verify errors
 /ibc.core.client.v1.MsgSubmitMisbehaviour	undefined/111222	harness-gap	harness: Go panic: tm header with nil signed_header/header (misbehaviour.go:66); sm nil signature_one/two; handler: sm signature data with no sum
-/ibc.core.client.v1.MsgUpdateClient	06-solomachine/2	harness-gap	harness: solomachine header signature does not verify against consensus pubkey (06-solomachine/update.go:74)
+/ibc.core.client.v1.MsgUpdateClient	06-solomachine/2	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): solomachine header signature does not verify against consensus pubkey (06-solomachine/update.go:74)
 /ibc.core.client.v1.MsgUpdateClient	06-solomachine/4	harness-gap	harness: solomachine misbehaviour SignatureAndData with empty signature/data/path or timestamp 0 (06-solomachine/misbehaviour.go:53-64)
-/ibc.core.client.v1.MsgUpdateClient	06-solomachine/5	harness-gap	harness: solomachine misbehaviour signature fails, or sig data type does not match key type (06-solomachine/proof.go:21,35,39)
+/ibc.core.client.v1.MsgUpdateClient	06-solomachine/5	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): solomachine misbehaviour signature fails, or sig data type does not match key type (06-solomachine/proof.go:21,35,39)
 /ibc.core.client.v1.MsgUpdateClient	07-tendermint/11	harness-gap	harness: tm misbehaviour trusts a consensus state older than trusting_period while the client is still active (misbehaviour_handle.go:149)
-/ibc.core.client.v1.MsgUpdateClient	07-tendermint/14	harness-gap	harness: tm misbehaviour trusted_validators nil (misbehaviour.go:60); handler: trusted validators do not hash to consensus next_validators_hash (update.go:223)
-/ibc.core.client.v1.MsgUpdateClient	07-tendermint/5	harness-gap	harness: tm header trusted_height >= height (header.go:67) or misbehaviour zero trusted revision height; handler: header revision != trusted revision (update.go:62)
+/ibc.core.client.v1.MsgUpdateClient	07-tendermint/14	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): tm misbehaviour trusted_validators nil (misbehaviour.go:60); handler: trusted validators do not hash to consensus next_validators_hash (update.go:223)
+/ibc.core.client.v1.MsgUpdateClient	07-tendermint/5	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): tm header trusted_height >= height (header.go:67) or misbehaviour zero trusted revision height; handler: header revision != trusted revision (update.go:62)
 /ibc.core.client.v1.MsgUpdateClient	07-tendermint/6	harness-gap	harness: tm misbehaviour header_1 or header_2 nil (07-tendermint/misbehaviour.go:48,51)
-/ibc.core.client.v1.MsgUpdateClient	client/10	harness-gap	harness: client message of the other light client type, e.g. solomachine header to a tm client (07-tendermint/update.go:32, 06-solomachine/update.go:26)
+/ibc.core.client.v1.MsgUpdateClient	client/10	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): client message of the other light client type, e.g. solomachine header to a tm client (07-tendermint/update.go:32, 06-solomachine/update.go:26)
 /ibc.core.client.v1.MsgUpdateClient	client/12	observed-ante	-
 /ibc.core.client.v1.MsgUpdateClient	client/13	harness-gap	harness: tm misbehaviour chain-id mismatch/bad header/height order/bad commit; sm misbehaviour seq 0, equal sigs; handler: VerifyCommitLightTrusting fails (misbehaviour_handle.go:169)
 /ibc.core.client.v1.MsgUpdateClient	client/29	observed	-
@@ -1279,9 +1279,9 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgUpgradeClient	07-tendermint/3	harness-gap	harness: new client Validate (upgrade.go:109): old trusting_period >= committed unbonding_period; needs mock counterparty to commit it
 /ibc.core.client.v1.MsgUpgradeClient	07-tendermint/4	harness-gap	harness: new client Validate (upgrade.go:109): committed unbonding_period <= 0; needs mock counterparty to commit it
 /ibc.core.client.v1.MsgUpgradeClient	07-tendermint/5	harness-gap	harness: new client Validate (upgrade.go:109): committed latest revision != chain-id revision; needs mock counterparty to commit it
-/ibc.core.client.v1.MsgUpgradeClient	client/10	harness-gap	harness: upgraded client/consensus pair is solomachine for a tm client (07-tendermint/upgrade.go:52)
-/ibc.core.client.v1.MsgUpgradeClient	client/25	harness-gap	harness: types differ or empty proofs (msgs.go:190-198); handler: tm client has no upgrade_path (upgrade.go:36), solomachine cannot upgrade (06-solomachine/client_state.go:106)
-/ibc.core.client.v1.MsgUpgradeClient	client/29	harness-gap	harness: client frozen, expired, or 09-localhost (Unauthorized) (02-client/keeper/client.go:127)
+/ibc.core.client.v1.MsgUpgradeClient	client/10	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): upgraded client/consensus pair is solomachine for a tm client (07-tendermint/upgrade.go:52)
+/ibc.core.client.v1.MsgUpgradeClient	client/25	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): types differ or empty proofs (msgs.go:190-198); handler: tm client has no upgrade_path (upgrade.go:36), solomachine cannot upgrade (06-solomachine/client_state.go:106)
+/ibc.core.client.v1.MsgUpgradeClient	client/29	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): client frozen, expired, or 09-localhost (Unauthorized) (02-client/keeper/client.go:127)
 /ibc.core.client.v1.MsgUpgradeClient	client/3	harness-gap	harness: new client Validate: committed upgrade_path has blank key (07-tendermint/client_state.go:169); MarshalInterface failure (upgrade.go:81) is defensive
 /ibc.core.client.v1.MsgUpgradeClient	client/4	harness-gap	harness: client_id not in store (02-client/keeper/client.go:122)
 /ibc.core.client.v1.MsgUpgradeClient	client/7	validated-earlier	no consensus at latest height (07-tendermint/upgrade.go:75) makes Status Expired (client_state.go:93-97), so client/29 fires first
@@ -1291,10 +1291,10 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgUpgradeClient	host/2	harness-gap	harness: client_id invalid (02-client/types/msgs.go:204)
 /ibc.core.client.v1.MsgUpgradeClient	ibc/14	observed-ante	-
 /ibc.core.client.v1.MsgUpgradeClient	ibc/5	harness-gap	harness: signer is not bech32 (02-client/types/msgs.go:200)
-/ibc.core.client.v1.MsgUpgradeClient	ibc/9	harness-gap	harness: upgraded latest height not greater than current latest height (07-tendermint/upgrade.go:43)
+/ibc.core.client.v1.MsgUpgradeClient	ibc/9	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): upgraded latest height not greater than current latest height (07-tendermint/upgrade.go:43)
 /ibc.core.client.v1.MsgUpgradeClient	ok	observed	-
-/ibc.core.connection.v1.MsgConnectionOpenAck	06-solomachine/5	harness-gap	harness: solomachine proof signature fails or sig data type mismatch (06-solomachine/proof.go:21,35,39)
-/ibc.core.connection.v1.MsgConnectionOpenAck	06-solomachine/6	harness-gap	harness: solomachine proof with empty signature data or timestamp below consensus timestamp (06-solomachine/client_state.go:241,250)
+/ibc.core.connection.v1.MsgConnectionOpenAck	06-solomachine/5	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): sm_conn_ack_bad_proof: solo machine connection proof whose signature fails (06-solomachine/proof.go:21,35,39)
+/ibc.core.connection.v1.MsgConnectionOpenAck	06-solomachine/6	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): sm_conn_ack_empty_proof: solo machine connection proof with empty signature data (06-solomachine/client_state.go:241)
 /ibc.core.connection.v1.MsgConnectionOpenAck	client/29	harness-gap	harness: connection's client frozen/expired, or its type removed from AllowedClients (03-connection/keeper/verify.go:120)
 /ibc.core.connection.v1.MsgConnectionOpenAck	client/4	state-invariant	stored connection's client always exists: Init checks it (handshake.go:38) and clients are never deleted (verify.go:473)
 /ibc.core.connection.v1.MsgConnectionOpenAck	client/7	harness-gap	harness: tm client has no consensus state at proof_height (07-tendermint/client_state.go:243)
@@ -1351,7 +1351,7 @@ type	outcome	class	reason
 /ibc.core.connection.v1.MsgConnectionOpenTry	commitment/2	observed	-
 /ibc.core.connection.v1.MsgConnectionOpenTry	commitment/3	validated-earlier	ApplyPrefix empty prefix (03-connection/keeper/verify.go:124, merkle.go:96) excluded by Counterparty VB (connection.go:104)
 /ibc.core.connection.v1.MsgConnectionOpenTry	commitment/4	harness-gap	harness: tm proof decodes to an empty MerkleProof or proof count != proof spec count (23-commitment/types/merkle.go:265,273)
-/ibc.core.connection.v1.MsgConnectionOpenTry	connection/10	harness-gap	harness: no counterparty version with identifier "1" and a shared feature (handshake.go:95, version.go:166)
+/ibc.core.connection.v1.MsgConnectionOpenTry	connection/10	observed	DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE (coverage.sh ibc-client-mutations-*): no counterparty version with identifier "1" and a shared feature (handshake.go:95, version.go:166)
 /ibc.core.connection.v1.MsgConnectionOpenTry	connection/11	observed-ante	-
 /ibc.core.connection.v1.MsgConnectionOpenTry	connection/7	harness-gap	harness: counterparty prefix empty (03-connection/types/connection.go:104)
 /ibc.core.connection.v1.MsgConnectionOpenTry	connection/9	observed-ante	-

@@ -33,7 +33,11 @@ excluded from the November audit. Local transaction-result commitments for
 those heights are missing from the retained evidence. C1.5 has
 alert-delivery evidence (2026-11-10) and needs a recheck on the candidate;
 F1 and Q1 remain open. The non-archival RPC suite
-has completed its bounded baseline. F1.8 still needs exact-candidate replay
+has completed its bounded baseline against v10.5.0. It now targets
+celestia-app v11.0.0 (ADR 0012; #1037), and target-aware recorders and
+verifiers exist for every package (#1044, #1048). Go-only v11.0.0 captures
+equal the v10.5.0 answers. Each package must still be regenerated on the
+frozen candidate, in less than 12 hours each. F1.8 still needs exact-candidate replay
 receipts for the required Mainnet and Mocha eras. [Replay coverage](https://github.com/celestiaorg/celestia-rs/issues/302) · [Validator recheck](docs/validator-track-record-2026-11-25.md) · [RPC readiness](conformance/mainnet-rpc/readiness.json)
 
 ## Remaining milestones
@@ -748,6 +752,25 @@ test), then start that harness's count again.
   the generator change that reaches them, so the exit stays open. Report:
   `docs/fuzz-coverage.md`, "Branch and per-message outcome review".
 
+  *Gap closing (2026-12-16):* five fixture sets now pin more handler and
+  ante outcomes against Go v10.6.0 and v11.0.0, with zero consensus
+  mismatches: `circuit-breaker-boundaries` and `handler-boundaries` (#1039);
+  `governed-boundaries`, which reaches errors that only a passed proposal
+  can return, slashed and jailed validators, v1beta1 content checks and
+  recovered panics (#1045); `power-boundaries` and `hyperlane-boundaries`,
+  which reach staking/30, authz `MsgExec` errors, vesting
+  `MsgSetWithdrawAddress`, signal/3, 12 Hyperlane rows, fibre escrow and
+  signature errors, and the PFB / PayForFibre circuit trips (#1049); and
+  the IBC fixtures in F1.4 (#1040, #1047). Two log-only differences were
+  fixed (`docs/security.md` findings 134, 135 and 137). On `main` after #1047,
+  276 outcome rows (263 IBC, 13 non-IBC) and 455 branch rows (185 IBC) are
+  still `harness-gap`. The 13 non-IBC rows are 8 zkISM proof errors (they need
+  real SP1 / Groth16 proofs), PayForFibre sdk/18 and 111222 (Go's
+  ProcessProposal rejects the block first) and 3 nested
+  `MsgExecLegacyContent` codes (the harness cannot yet attribute them).
+  Rows were removed by reading the code, so the next `COVERAGE_BRANCH=1`
+  profile on the frozen candidate must re-run both `--check` commands.
+
 - [ ] **F1.4 IBC with valid proofs and signed Hyperlane.** `DELIVER_IBC`
   already drives a mock counterparty (`crates/fuzz-diff/src/ibcmock.rs`)
   whose harness-held ed25519 validator signs headers committing to IAVL
@@ -887,6 +910,25 @@ test), then start that harness's count again.
   exact-candidate saturation as the rest of this harness. Exit: F1.2's
   exact-candidate volume and three-night criteria for this harness too, plus
   F1.3's coverage accounting.
+
+  *Proof-content and client campaigns (2026-12-16):* #1040 relays 127 fixed
+  cases at app versions 9, 10 and 11 with zero mismatches: wrong-content
+  membership and non-membership proofs, wrong proof heights, malformed
+  acknowledgements, ICS-20 and PFM edge packets, and ICA host errors.
+  #1047 adds `DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE=1`, 142 fixed relays
+  that must each finalize with their required outcome: 07-tendermint
+  headers changed in one field (one, three and mixed-key validators), trust
+  level and trusting period, misbehaviour, client create / update / upgrade
+  / recover / params and `MsgIBCSoftwareUpgrade` errors (app version 11
+  only), solo machine creates, headers and misbehaviour, and connection and
+  channel handshakes in the wrong state or with unsupported versions. Runs
+  at v9.0.8, v10.6.0 and v10 → v11.0.0 (360 blocks, seeds 8086 and 9123)
+  had zero mismatches; two log-only differences were fixed (finding 137).
+  A profile of these runs removed 114 branch rows. Remaining IBC gaps: the
+  custom proof-spec paths (`ics23go.rs`), ICA host error classes, channel
+  upgrades and packet states, delayed-connection and recovery light-client
+  paths, solo machine connection proofs, and about 10 rows to reclassify as
+  unreachable.
 
 - [ ] **F1.5 The v9 → v10 upgrade.** `deliver` supports `v9-upgrade` and
   `v9-upgrade-boundary`, switching the pinned Go binary after the upgrade
@@ -1031,6 +1073,22 @@ test), then start that harness's count again.
   store's root hash equal. Run the blocks in parallel shards so that the
   campaign ends within 12 hours (ADR 0013).
 
+  *Progress (2026-12-16, #1042):* `FUZZ_MAINNET=<scale>` gives `deliver`
+  and `pp` a seeded genesis with Mainnet's shape at height 16,850,191 (302
+  validators, 310,592 delegations, 17,394 unbonding delegations, 1.71 M
+  accounts, 183 IBC clients, 711 channels), and a nightly
+  `mainnet-<k>of<n>` job runs it. 10,200 generated blocks at scale 0.1 in
+  three shards and three v9 → v10 upgrade runs had zero mismatches. This
+  work found and fixed an x/ibc genesis parity bug. #1046 adds Go's
+  `InitChain` validator check (sort by public key, Go's error texts, sorted
+  response) to the v0.50 path, and `deliver` checks it against Go on every
+  run (`GENESIS_VALIDATORS`; genesis only, `docs/security.md` finding 136).
+  Design and 12-hour plan: `docs/mainnet-shaped-state.md`. Open: a real
+  snapshot restore, distribution history, a scale-1 run on a VM with at
+  least 32 GB, and the 10,000-block and v10 → v11 exit runs on the frozen
+  candidate. Owner decision: does the exit accept synthetic Mainnet-shaped
+  state in place of a restored snapshot?
+
 - [ ] **F1.7 Consensus-layer differential.** The consensus oracle ops
   listed below already compare celestia-core behavior under mutation and
   run in the nightly execution workflow. Qualification still needs the
@@ -1046,7 +1104,10 @@ test), then start that harness's count again.
   verification rules), secp256k1 (finding 25 was found by reading) and
   secp256r1, and mutated-proof differentials for ICS-23, NMT and SP1
   Groth16 verification (both must reject the same invalid proofs). Exit:
-  each op clean for at least 10⁸ inputs after its last fix.
+  each op clean for at least 10⁸ inputs after its last fix, on the frozen
+  candidate against core v0.42.8, shown by a qualified
+  `scripts/fuzz/consensus-cloud.sh collect` receipt (at most 12 hours,
+  ADR 0013).
 
   *Progress (2026-10-19):* `conformance/fuzzoracle/v10/consensus.go` and
   `crates/fuzz-diff/src/consensus.rs` add seventeen ops (`c_vote`,
@@ -1290,6 +1351,16 @@ test), then start that harness's count again.
   domain separation and a bounded mutation campaign only; other proposal
   branches and the 10⁸-input, exact-candidate, coverage and three-night gates
   remain open.
+
+  *Volume driver (2026-12-16, #1038):* `scripts/fuzz/consensus-cloud.sh`
+  runs every `c_*` op in seeded shards per op on cloud VMs, from one exact
+  commit, within a 12-hour VM life. Each VM writes a receipt (commit,
+  oracle hash, Go and core versions, and inputs, mismatches, crashes,
+  timeouts and seeds per shard). `consensus_receipt.py aggregate` qualifies
+  only if every op reaches the target with zero mismatches, crashes and
+  timeouts, on one clean commit and one core v0.42.8 oracle. The default
+  plan is 2 n2-standard-32 VMs with 16 shards per op, about 6.2 hours for
+  10⁸ inputs per op. The run on the frozen candidate is open.
 
 - [ ] **F1.8 Replay all real traffic available.** `follow` matched ~20 200
   mainnet heights (14,894,001 → 14,914,200) and ~86 600 Mocha heights.

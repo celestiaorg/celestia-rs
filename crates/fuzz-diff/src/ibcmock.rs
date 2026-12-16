@@ -553,6 +553,8 @@ pub struct Driver {
     a_client2: Option<String>,
     frozen: bool,
     recover_client_on: bool,
+    /// Counterparty channels of the ICS-27 try cases so far.
+    ica_try_seq: u32,
     recover_subject_ready: bool,
     recover_update_pending: bool,
     /// Exact rejection of a valid update after the second client freezes.
@@ -693,6 +695,10 @@ pub struct Driver {
     /// The proof-content mutation catalogue ([`crate::ibcproof`]).
     proof_required: bool,
     proof: ProofCampaign,
+    /// The light-client catalogue ([`crate::ibcclient`]) and its clients.
+    client_required: bool,
+    client: ProofCampaign,
+    clients: crate::ibcclient::Clients,
 }
 
 /// Memo of the transfers the proof-mutation catalogue acknowledges and times
@@ -784,9 +790,133 @@ struct ProofCampaign {
     next: usize,
     /// The case in flight: index, messages and the signed tx.
     pending: Option<(usize, Vec<Any>, Option<Vec<u8>>)>,
+    /// Go's `CheckTx` result of the signed tx in flight: code, codespace
+    /// and log.
+    check: Option<(u32, String, String)>,
     /// Finalized result per case: code, codespace and log.
     outcomes: BTreeMap<usize, (u32, String, String)>,
+    /// Event types of each finalized case.
+    event_types: BTreeMap<usize, Vec<String>>,
 }
+
+impl ProofCampaign {
+    /// Binds the signed transaction of the case in flight.
+    fn bind(&mut self, messages: &[Any], tx: &[u8]) {
+        if let Some((_, msgs, signed)) = self.pending.as_mut()
+            && signed.is_none()
+            && msgs.as_slice() == messages
+        {
+            *signed = Some(tx.to_vec());
+            self.check = None;
+        }
+    }
+
+    /// Records Go's `CheckTx` result when `tx` is the signed tx in flight.
+    fn observe_check(
+        &mut self,
+        tx: &[u8],
+        r: &celestia_proto::celestia_core_proto::abci::ResponseCheckTx,
+    ) {
+        if let Some((_, _, Some(signed))) = &self.pending
+            && signed.as_slice() == tx
+        {
+            self.check = Some((r.code, r.codespace.clone(), r.log.clone()));
+        }
+    }
+
+    /// Records the finalized result of the case in flight.
+    fn finalize<'r>(
+        &mut self,
+        txs: &[Vec<u8>],
+        results: &'r [celestia_proto::celestia_core_proto::abci::ExecTxResult],
+    ) -> Finalized<'r> {
+        let Some((case, _, Some(tx))) = self.pending.take() else {
+            return Finalized::Idle;
+        };
+        let check = self.check.take();
+        let Some(r) = txs
+            .iter()
+            .position(|t| *t == tx)
+            .and_then(|i| results.get(i))
+        else {
+            return Finalized::Retry(case, check);
+        };
+        self.outcomes
+            .insert(case, (r.code, r.codespace.clone(), r.log.clone()));
+        self.event_types
+            .insert(case, r.events.iter().map(|e| e.r#type.clone()).collect());
+        self.next = self.next.max(case + 1);
+        Finalized::Done(case, r)
+    }
+
+    /// The problems of the cases of `names` and `expects` (empty: done).
+    fn problems(
+        &self,
+        cases: impl Iterator<Item = (String, crate::ibcproof::Expect)>,
+    ) -> Vec<String> {
+        use crate::ibcproof::Expect;
+        let mut problems = Vec::new();
+        for (i, (name, expect)) in cases.enumerate() {
+            let Some((code, codespace, log)) = self.outcomes.get(&i) else {
+                problems.push(format!("{name}: not finalized"));
+                continue;
+            };
+            let events = self.event_types.get(&i).map_or(&[][..], Vec::as_slice);
+            let ok = match expect {
+                Expect::Fail => *code != 0,
+                Expect::Ok => *code == 0,
+                Expect::Any => true,
+                Expect::OkEvent(e) => *code == 0 && events.iter().any(|t| t == e),
+                Expect::FailWith(text) => *code != 0 && log.contains(text),
+                Expect::Dropped(_) => codespace == DROPPED,
+            };
+            if codespace == NOT_AT_VERSION {
+                continue;
+            }
+            if !ok || codespace == "skipped" {
+                problems.push(format!(
+                    "{name}: expected {expect:?}, finalized {codespace}/{code}: {log}"
+                ));
+            }
+        }
+        problems
+    }
+
+    /// One `<prefix> <case> <codespace>/<code>` line per finalized case.
+    fn report(&self, prefix: &str, names: impl Iterator<Item = String>) -> Vec<String> {
+        names
+            .enumerate()
+            .filter_map(|(i, name)| {
+                let (code, codespace, _) = self.outcomes.get(&i)?;
+                Some(format!("{prefix} {name} {codespace}/{code}"))
+            })
+            .collect()
+    }
+}
+
+/// What [`ProofCampaign::finalize`] found for the case in flight.
+enum Finalized<'r> {
+    /// No signed case was in flight.
+    Idle,
+    /// The transaction of this case is not in the block: build it again
+    /// (or, for an `Expect::Dropped` case, record it when Go's `CheckTx`
+    /// rejected this exact tx as expected). Carries Go's `CheckTx` result.
+    Retry(usize, Option<(u32, String, String)>),
+    /// The case index and its result.
+    Done(
+        usize,
+        &'r celestia_proto::celestia_core_proto::abci::ExecTxResult,
+    ),
+}
+
+/// The outcome of a catalogue case whose transaction the block left out.
+const DROPPED: &str = "dropped";
+/// Codespace recorded for a `CheckTx` that Go answered with an ABCI
+/// exception (a tx it cannot decode).
+const EXCEPTION: &str = "exception";
+
+/// The outcome of a catalogue case that does not run at the app version.
+const NOT_AT_VERSION: &str = "not-at-app-version";
 
 fn proof_height(h: i64) -> Option<Height> {
     Some(Cp::height_of(h))
@@ -1413,6 +1543,14 @@ impl Driver {
     #[must_use]
     pub fn with_proof_mutation_requirement(mut self, enabled: bool) -> Self {
         self.proof_required = enabled;
+        self
+    }
+
+    /// Requires every light-client catalogue case
+    /// ([`crate::ibcclient`]) to finalize as required.
+    #[must_use]
+    pub fn with_client_mutation_requirement(mut self, enabled: bool) -> Self {
+        self.client_required = enabled;
         self
     }
 
@@ -2095,6 +2233,8 @@ impl Driver {
                 }
                 let relay = if self.proof_required && !self.proof_campaign_complete() {
                     self.proof_step(c)
+                } else if self.client_required && !self.client_campaign_complete() {
+                    self.client_step(c)
                 } else if self.legacy_upgrade_fixture {
                     if self.legacy_upgrade_fixture_state_ready() {
                         None
@@ -2138,65 +2278,89 @@ impl Driver {
         self.proof.next >= crate::ibcproof::catalogue().len()
     }
 
-    /// Binds the signed transaction of the proof-mutation case in flight.
+    /// Binds the signed transaction of the catalogue case in flight.
     pub fn bind_proof_signed_tx(&mut self, messages: &[Any], tx: Vec<u8>) {
-        if let Some((_, msgs, signed)) = self.proof.pending.as_mut()
-            && signed.is_none()
-            && msgs.as_slice() == messages
-        {
-            *signed = Some(tx);
-        }
+        self.proof.bind(messages, &tx);
+        self.client.bind(messages, &tx);
     }
 
-    /// Records the finalized result of the case in flight; a case whose
-    /// transaction is not in the block is built again.
+    /// Records Go's `CheckTx` exception (an undecodable tx) for a signed
+    /// catalogue transaction.
+    pub fn observe_proof_check_exception(&mut self, tx: &[u8], error: &str) {
+        self.observe_proof_check(
+            tx,
+            &celestia_proto::celestia_core_proto::abci::ResponseCheckTx {
+                code: u32::MAX,
+                codespace: EXCEPTION.into(),
+                log: error.into(),
+                ..Default::default()
+            },
+        );
+    }
+
+    /// Records Go's `CheckTx` result of a signed catalogue transaction.
+    pub fn observe_proof_check(
+        &mut self,
+        tx: &[u8],
+        result: &celestia_proto::celestia_core_proto::abci::ResponseCheckTx,
+    ) {
+        self.proof.observe_check(tx, result);
+        self.client.observe_check(tx, result);
+    }
+
+    /// Records the finalized result of the catalogue cases in flight; a
+    /// case whose transaction is not in the block is built again.
     pub fn observe_proof_finalized(
         &mut self,
         txs: &[Vec<u8>],
         results: &[celestia_proto::celestia_core_proto::abci::ExecTxResult],
     ) {
-        let Some((case, _, Some(tx))) = self.proof.pending.take() else {
-            return;
-        };
-        match txs
-            .iter()
-            .position(|t| *t == tx)
-            .and_then(|i| results.get(i))
-        {
-            Some(r) => {
-                self.proof
-                    .outcomes
-                    .insert(case, (r.code, r.codespace.clone(), r.log.clone()));
-                self.proof.next = self.proof.next.max(case + 1);
-                self.bump("proof_case_finalized");
+        match self.proof.finalize(txs, results) {
+            Finalized::Done(..) => self.bump("proof_case_finalized"),
+            Finalized::Retry(..) => self.bump("proof_case_retry"),
+            Finalized::Idle => {}
+        }
+        match self.client.finalize(txs, results) {
+            Finalized::Done(i, r) => {
+                self.bump("client_case_finalized");
+                let created = r.events.iter().find_map(|e| match e.r#type.as_str() {
+                    "create_client" => attr(e, "client_id"),
+                    "connection_open_init" => attr(e, "connection_id"),
+                    _ => None,
+                });
+                if r.code == 0
+                    && let (Some(id), Some(case)) = (created, crate::ibcclient::catalogue().get(i))
+                {
+                    self.clients.created(case, &id);
+                }
             }
-            None => self.bump("proof_case_retry"),
+            Finalized::Retry(i, Some((code, _, log)))
+                if code != 0
+                    && crate::ibcclient::catalogue().get(i).is_some_and(|c| {
+                        matches!(c.expect, crate::ibcproof::Expect::Dropped(text) if log.contains(text))
+                    }) =>
+            {
+                // Go's CheckTx rejected this exact tx as expected: no block
+                // holds it.
+                self.bump("client_case_dropped");
+                self.client
+                    .outcomes
+                    .insert(i, (u32::MAX, DROPPED.into(), log));
+                self.client.next = self.client.next.max(i + 1);
+            }
+            Finalized::Retry(..) => self.bump("client_case_retry"),
+            Finalized::Idle => {}
         }
     }
 
     /// Fails unless every catalogue case finalized with its expected
     /// outcome (rejected proofs fail, valid wire variants succeed).
     pub fn require_proof_campaign(&self) -> anyhow::Result<()> {
-        use crate::ibcproof::{Expect, catalogue};
-        let mut problems = Vec::new();
-        for (i, (case, expect)) in catalogue().into_iter().enumerate() {
-            match self.proof.outcomes.get(&i) {
-                None => problems.push(format!("{}: not finalized", case.name())),
-                Some((code, codespace, log)) => {
-                    let ok = match expect {
-                        Expect::Fail => *code != 0,
-                        Expect::Ok => *code == 0,
-                        Expect::Any => true,
-                    };
-                    if !ok {
-                        problems.push(format!(
-                            "{}: expected {expect:?}, finalized {codespace}/{code}: {log}",
-                            case.name()
-                        ));
-                    }
-                }
-            }
-        }
+        let problems = self.proof.problems(
+            crate::ibcproof::catalogue()
+                .into_iter()
+                .map(|(c, e)| (c.name(), e)),
+        );
         anyhow::ensure!(
             problems.is_empty(),
             "incomplete DELIVER_IBC_PROOF_MUTATIONS_REQUIRE coverage: {}",
@@ -2208,14 +2372,142 @@ impl Driver {
     /// One line per finalized catalogue case (`IBC_PROOF <case> <codespace>/<code>`).
     #[must_use]
     pub fn proof_campaign_report(&self) -> Vec<String> {
-        crate::ibcproof::catalogue()
-            .iter()
-            .enumerate()
-            .filter_map(|(i, (case, _))| {
-                let (code, codespace, _) = self.proof.outcomes.get(&i)?;
-                Some(format!("IBC_PROOF {} {codespace}/{code}", case.name()))
-            })
-            .collect()
+        self.proof.report(
+            "IBC_PROOF",
+            crate::ibcproof::catalogue().iter().map(|(c, _)| c.name()),
+        )
+    }
+
+    /// Whether every case of the light-client catalogue finalized.
+    #[must_use]
+    pub fn client_campaign_complete(&self) -> bool {
+        self.client.next >= crate::ibcclient::catalogue().len()
+    }
+
+    /// Whether the required light-client campaign still has cases to send:
+    /// the deliver loop holds its random time jumps until then, since a
+    /// jump of days expires the campaign's clients between two cases.
+    #[must_use]
+    pub fn client_campaign_running(&self) -> bool {
+        self.client_required && !self.client_campaign_complete()
+    }
+
+    /// Fails unless every light-client case finalized with its required
+    /// outcome.
+    pub fn require_client_campaign(&self) -> anyhow::Result<()> {
+        let problems = self.client.problems(
+            crate::ibcclient::catalogue()
+                .into_iter()
+                .map(|c| (c.name.to_owned(), c.expect)),
+        );
+        anyhow::ensure!(
+            problems.is_empty(),
+            "incomplete DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE coverage: {}",
+            problems.join("; ")
+        );
+        Ok(())
+    }
+
+    /// One line per finalized light-client case (`IBC_CLIENT <case> <codespace>/<code>`).
+    #[must_use]
+    pub fn client_campaign_report(&self) -> Vec<String> {
+        self.client.report(
+            "IBC_CLIENT",
+            crate::ibcclient::catalogue()
+                .iter()
+                .map(|c| c.name.to_owned()),
+        )
+    }
+
+    /// The next relay of the light-client catalogue: one case at a time; a
+    /// case whose client was not created finalizes as skipped.
+    fn client_step(&mut self, c: &StepCtx<'_>) -> Option<Vec<Any>> {
+        if self.client.pending.is_some() {
+            return None;
+        }
+        let cases = crate::ibcclient::catalogue();
+        let env = crate::ibcclient::Env {
+            now: c.now,
+            signer: &c.signer,
+        };
+        loop {
+            let index = self.client.next;
+            let case = cases.get(index)?;
+            if !case.applies(c.app_version) {
+                self.client.outcomes.insert(
+                    index,
+                    (
+                        u32::MAX,
+                        NOT_AT_VERSION.into(),
+                        format!("app version {}", c.app_version),
+                    ),
+                );
+                self.client.next = index + 1;
+                continue;
+            }
+            let built = if let crate::ibcclient::Op::IcaTry(kind) = case.op {
+                Ok(Some(self.ica_try(c, kind)))
+            } else {
+                self.clients.build(case, &env)
+            };
+            match built {
+                Ok(Some(msgs)) => {
+                    self.client.pending = Some((index, msgs.clone(), None));
+                    self.bump("client_case_sent");
+                    return Some(msgs);
+                }
+                Ok(None) => return None,
+                Err(e) => {
+                    self.client
+                        .outcomes
+                        .insert(index, (u32::MAX, "skipped".into(), e));
+                    self.client.next = index + 1;
+                }
+            }
+        }
+    }
+
+    /// An ICS-27 host `MsgChannelOpenTry` (after an update of the main
+    /// client) proving a new counterparty INIT channel whose version is the
+    /// metadata of `kind`.
+    pub(crate) fn ica_try(&mut self, c: &StepCtx<'_>, kind: crate::ibcclient::IcaMeta) -> Vec<Any> {
+        let host = self.a_conn.clone().unwrap_or_default();
+        let md = crate::ibcclient::ica_metadata(kind, &host, CP_CONNECTION);
+        self.ica_try_seq += 1;
+        let chan = format!("channel-{}", 700 + self.ica_try_seq);
+        self.cp.put_channel(
+            CP_ICA_PORT,
+            &chan,
+            ch::State::Init as i32,
+            ch::Order::Unordered as i32,
+            "icahost",
+            "",
+            &md,
+        );
+        let h = self.cp.commit(c.now - 1);
+        let mut msgs: Vec<Any> = self.update(&c.signer).into_iter().collect();
+        msgs.push(Any::pack(&ch::MsgChannelOpenTry {
+            port_id: "icahost".into(),
+            previous_channel_id: String::new(),
+            channel: Some(ch::Channel {
+                state: ch::State::Tryopen as i32,
+                ordering: ch::Order::Unordered as i32,
+                counterparty: Some(ch::Counterparty {
+                    port_id: CP_ICA_PORT.into(),
+                    channel_id: chan.clone(),
+                }),
+                connection_hops: vec![host],
+                version: String::new(),
+                upgrade_sequence: 0,
+            }),
+            counterparty_version: md,
+            proof_init: self
+                .cp
+                .proof(&format!("channelEnds/ports/{CP_ICA_PORT}/channels/{chan}")),
+            proof_height: proof_height(h),
+            signer: c.signer.clone(),
+        }));
+        msgs
     }
 
     /// Sends the setup transfers, then waits for their packets.
@@ -5497,6 +5789,257 @@ mod tests {
         assert!(d.proof_step(&mut c).is_none());
         d.require_proof_campaign()
             .expect("every case finalized as expected");
+    }
+
+    #[test]
+    fn dropped_case_needs_the_expected_checktx_rejection_of_its_own_tx() {
+        use celestia_proto::celestia_core_proto::abci::ResponseCheckTx;
+        let mut d = Driver::default().with_client_mutation_requirement(true);
+        let i = crate::ibcclient::catalogue()
+            .iter()
+            .position(|c| matches!(c.expect, crate::ibcproof::Expect::Dropped(_)))
+            .expect("a dropped case");
+        d.client.next = i;
+        let mut rng = crate::mutate::Rng::new(7);
+        let c = StepCtx {
+            app_version: 10,
+            now: 1_800_000_000,
+            now_nanos: 0,
+            last_committed_nanos: 0,
+            rng: &mut rng,
+            signer: "relayer".into(),
+            accounts: Vec::new(),
+        };
+        let parse_error = "unable to resolve type URL : tx parse error";
+        let send = |d: &mut Driver, tx: &[u8]| {
+            let msgs = d.client_step(&c).expect("the dropped case is sent");
+            d.bind_proof_signed_tx(&msgs, tx.to_vec());
+        };
+        // Omitted without a CheckTx result: built again.
+        send(&mut d, b"a");
+        d.observe_proof_finalized(&[], &[]);
+        assert!(!d.client.outcomes.contains_key(&i));
+        // Another tx was rejected, and this one was accepted: built again.
+        send(&mut d, b"b");
+        d.observe_proof_check_exception(b"other", parse_error);
+        d.observe_proof_check(b"b", &ResponseCheckTx::default());
+        d.observe_proof_finalized(&[], &[]);
+        assert!(!d.client.outcomes.contains_key(&i));
+        // Rejected for another reason (a sequence mismatch): built again.
+        send(&mut d, b"c");
+        d.observe_proof_check(
+            b"c",
+            &ResponseCheckTx {
+                code: 32,
+                codespace: "sdk".into(),
+                ..Default::default()
+            },
+        );
+        d.observe_proof_finalized(&[], &[]);
+        assert!(!d.client.outcomes.contains_key(&i));
+        // Go could not decode it: dropped, as expected.
+        send(&mut d, b"d");
+        d.observe_proof_check_exception(b"d", parse_error);
+        d.observe_proof_finalized(&[], &[]);
+        assert_eq!(d.client.outcomes[&i].1, DROPPED);
+        assert!(d.client.next > i);
+    }
+
+    #[test]
+    fn client_campaign_relays_each_case_and_names_created_clients() {
+        use crate::ibcclient::{Op, catalogue};
+        use celestia_proto::celestia_core_proto::abci::{Event, EventAttribute, ExecTxResult};
+        let mut d = Driver::default().with_client_mutation_requirement(true);
+        let mut rng = crate::mutate::Rng::new(7);
+        let mut c = StepCtx {
+            app_version: 10,
+            now: 1_800_000_000,
+            now_nanos: 0,
+            last_committed_nanos: 0,
+            rng: &mut rng,
+            signer: "relayer".into(),
+            accounts: Vec::new(),
+        };
+        for (i, case) in catalogue().into_iter().enumerate() {
+            if !case.applies(c.app_version) {
+                // Not sent at app version 10, and not required.
+                continue;
+            }
+            c.now += 6;
+            let mut msgs = d.client_step(&c);
+            while msgs.is_none() {
+                // A case that waits on its client's clock.
+                assert!(case.wait > 0, "{} waits", case.name);
+                c.now += 6;
+                msgs = d.client_step(&c);
+            }
+            let msgs = msgs.unwrap_or_default();
+            assert_eq!(msgs.len(), 1, "{}", case.name);
+            let tx = vec![u8::try_from(i % 250).unwrap_or(0); 3];
+            d.bind_proof_signed_tx(&msgs, tx.clone());
+            if i == 0 {
+                d.observe_proof_finalized(&[], &[]);
+                assert_eq!(d.client_step(&c).as_deref(), Some(msgs.as_slice()));
+                d.bind_proof_signed_tx(&msgs, tx.clone());
+            }
+            if let crate::ibcproof::Expect::Dropped(text) = case.expect {
+                // CheckTx rejects it: the block does not hold it.
+                d.observe_proof_check_exception(&tx, text);
+                d.observe_proof_finalized(&[], &[]);
+                continue;
+            }
+            let fail = matches!(
+                case.expect,
+                crate::ibcproof::Expect::Fail | crate::ibcproof::Expect::FailWith(_)
+            );
+            let mut events = Vec::new();
+            let created = match case.op {
+                Op::Create(..) => Some(("create_client", "client_id", "07-tendermint")),
+                Op::SmCreate(..) => Some(("create_client", "client_id", "06-solomachine")),
+                Op::ConnInit { .. } => {
+                    Some(("connection_open_init", "connection_id", "connection"))
+                }
+                _ => None,
+            };
+            if let Some((ty, key, prefix)) = created.filter(|_| !fail) {
+                events.push(Event {
+                    r#type: ty.into(),
+                    attributes: vec![EventAttribute {
+                        key: key.into(),
+                        value: format!("{prefix}-{i}"),
+                        index: true,
+                    }],
+                });
+            }
+            if let crate::ibcproof::Expect::OkEvent(e) = case.expect {
+                events.push(Event {
+                    r#type: e.into(),
+                    attributes: Vec::new(),
+                });
+            }
+            let log = match case.expect {
+                crate::ibcproof::Expect::FailWith(t) => t.to_owned(),
+                _ => String::new(),
+            };
+            d.observe_proof_finalized(
+                &[tx],
+                &[ExecTxResult {
+                    code: u32::from(fail),
+                    log,
+                    events,
+                    ..Default::default()
+                }],
+            );
+        }
+        assert!(d.client_campaign_complete());
+        d.require_client_campaign().expect("every case as required");
+        let report = d.client_campaign_report();
+        assert_eq!(report.len(), catalogue().len());
+        assert!(
+            report.contains(&format!(
+                "IBC_CLIENT software_upgrade_time {NOT_AT_VERSION}/{}",
+                u32::MAX
+            )),
+            "{report:?}"
+        );
+    }
+
+    #[test]
+    fn ica_try_cases_prove_a_counterparty_channel_with_the_edited_metadata() {
+        use crate::ibcclient::IcaMeta;
+        let mut d = Driver {
+            a_client: Some("07-tendermint-0".into()),
+            a_conn: Some("connection-0".into()),
+            ..Default::default()
+        };
+        let mut rng = crate::mutate::Rng::new(7);
+        let c = StepCtx {
+            app_version: 10,
+            now: 1_800_000_000,
+            now_nanos: 0,
+            last_committed_nanos: 0,
+            rng: &mut rng,
+            signer: "relayer".into(),
+            accounts: Vec::new(),
+        };
+        for (kind, text) in [
+            (IcaMeta::EncodingJson, r#""encoding":"json""#),
+            (IcaMeta::TxTypeOther, r#""tx_type":"other""#),
+            (IcaMeta::VersionOther, r#""version":"ics27-2""#),
+            (IcaMeta::BadAddress, r#""address":"bad-addr""#),
+            (
+                IcaMeta::WrongControllerConn,
+                r#""controller_connection_id":"connection-7""#,
+            ),
+            (
+                IcaMeta::WrongHostConn,
+                r#""host_connection_id":"connection-7""#,
+            ),
+        ] {
+            let msgs = d.ica_try(&c, kind);
+            let tx = msgs.last().expect("a try");
+            let m = ch::MsgChannelOpenTry::decode(tx.value.as_slice()).expect("try");
+            assert!(
+                m.counterparty_version.contains(text),
+                "{kind:?}: {}",
+                m.counterparty_version
+            );
+            assert!(!m.proof_init.is_empty());
+            assert_eq!(m.port_id, "icahost");
+        }
+        let long = d.ica_try(&c, IcaMeta::LongAddress);
+        let m =
+            ch::MsgChannelOpenTry::decode(long.last().expect("try").value.as_slice()).expect("try");
+        assert!(m.counterparty_version.contains(&"a".repeat(129)));
+        let none = d.ica_try(&c, IcaMeta::NoAddressKey);
+        let m =
+            ch::MsgChannelOpenTry::decode(none.last().expect("try").value.as_slice()).expect("try");
+        assert!(!m.counterparty_version.contains("address"));
+    }
+
+    #[test]
+    fn client_campaign_holds_time_jumps_until_complete() {
+        assert!(!Driver::default().client_campaign_running());
+        let mut d = Driver::default().with_client_mutation_requirement(true);
+        assert!(d.client_campaign_running());
+        d.client.next = crate::ibcclient::catalogue().len();
+        assert!(!d.client_campaign_running());
+    }
+
+    #[test]
+    fn client_campaign_skips_cases_of_a_client_that_was_not_created() {
+        use celestia_proto::celestia_core_proto::abci::ExecTxResult;
+        let mut d = Driver::default().with_client_mutation_requirement(true);
+        let mut rng = crate::mutate::Rng::new(7);
+        let c = StepCtx {
+            app_version: 10,
+            now: 1_800_000_000,
+            now_nanos: 0,
+            last_committed_nanos: 0,
+            rng: &mut rng,
+            signer: "relayer".into(),
+            accounts: Vec::new(),
+        };
+        let create = d.client_step(&c).expect("create");
+        d.bind_proof_signed_tx(&create, vec![1]);
+        // The create fails: no client id.
+        d.observe_proof_finalized(
+            &[vec![1]],
+            &[ExecTxResult {
+                code: 2,
+                ..Default::default()
+            }],
+        );
+        // The cases of that client are skipped up to the next create.
+        let next = d.client_step(&c).expect("next create");
+        assert!(next[0].type_url.ends_with("MsgCreateClient"), "{next:?}");
+        let err = d.require_client_campaign().expect_err("incomplete");
+        assert!(err.to_string().contains("create_hdr: expected Ok"), "{err}");
+        assert!(
+            err.to_string()
+                .contains("hdr_update: expected Ok, finalized skipped"),
+            "{err}"
+        );
     }
 
     #[test]

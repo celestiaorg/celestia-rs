@@ -69,6 +69,26 @@ impl GoApp {
         Ok(resp)
     }
 
+    /// Sends `req` on a connection of its own and returns the first
+    /// response, or `None` when the connection closed before one came.
+    /// When Go's handler fails, the socket server buffers an `Exception`
+    /// and closes the connection; the buffer reaches the client only if
+    /// the flush is answered first, so the exception can be lost.
+    pub(crate) fn call_once(&self, req: &Request) -> anyhow::Result<Option<Response>> {
+        let mut s = TcpStream::connect(self.addr.as_str())
+            .with_context(|| format!("connecting to {}", self.addr))?;
+        s.set_nodelay(true)?;
+        let flush = Request {
+            value: Some(request::Value::Flush(RequestFlush {})),
+        };
+        write_frame(&mut s, &req.encode_to_vec())?;
+        write_frame(&mut s, &flush.encode_to_vec())?;
+        match read_frame(&mut s) {
+            Ok(frame) => Ok(Some(Response::decode(frame.as_slice())?)),
+            Err(_) => Ok(None),
+        }
+    }
+
     /// Like [`Self::call`], but when the Go app closes the connection (its
     /// handler returned an error, which the socket server answers by
     /// closing it) the result is an `Exception` and the connection is

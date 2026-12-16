@@ -532,6 +532,9 @@ fn main() -> anyhow::Result<()> {
         if let Some(m) = &st.mainnet {
             println!("MAINNET {m}");
         }
+        if let Some(g) = &st.genesis_validators {
+            println!("GENESIS_VALIDATORS {g}");
+        }
         for m in &st.mismatches {
             println!("MISMATCH {m}");
         }
@@ -539,6 +542,9 @@ fn main() -> anyhow::Result<()> {
             println!("LOG {m}");
         }
         for line in &st.ibc_proof_report {
+            println!("{line}");
+        }
+        for line in &st.ibc_client_report {
             println!("{line}");
         }
         for (t, (n, ok, rej)) in &st.per_type {

@@ -1,0 +1,242 @@
+[
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.core.interchain_security.v1.MsgCreateNoopIsm"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.core.interchain_security.v1.MsgCreateRoutingIsm"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.core.post_dispatch.v1.MsgCreateNoopHook"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.core.post_dispatch.v1.MsgCreateIgp"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.core.v1.MsgCreateMailbox"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.core.v1.MsgCreateMailbox"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.core.v1.MsgCreateMailbox"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.core.v1.MsgCreateMailbox"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.core.v1.MsgCreateMailbox"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.core.v1.MsgCreateMailbox"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.warp.v1.MsgCreateCollateralToken"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.warp.v1.MsgCreateSyntheticToken"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.warp.v1.MsgCreateCollateralToken"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.warp.v1.MsgCreateCollateralToken"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.warp.v1.MsgCreateSyntheticToken"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.warp.v1.MsgCreateSyntheticToken"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.warp.v1.MsgCreateSyntheticToken"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.warp.v1.MsgEnrollRemoteRouter"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.warp.v1.MsgEnrollRemoteRouter"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.warp.v1.MsgEnrollRemoteRouter"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.warp.v1.MsgEnrollRemoteRouter"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/hyperlane.core.post_dispatch.v1.MsgSetDestinationGasConfig"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/hyperlane.core.post_dispatch.v1.MsgPayForGas"
+  },
+  {
+    "code": 1,
+    "codespace": "ism",
+    "log_contains": "Verify should not be called on RoutingISM: unexpected error",
+    "type_url": "/hyperlane.core.v1.MsgProcessMessage"
+  },
+  {
+    "code": 6,
+    "codespace": "ism",
+    "log_contains": "invalid ism type",
+    "type_url": "/hyperlane.core.v1.MsgProcessMessage"
+  },
+  {
+    "code": 8,
+    "codespace": "ism",
+    "log_contains": "no route found",
+    "type_url": "/hyperlane.core.v1.MsgProcessMessage"
+  },
+  {
+    "code": 1,
+    "codespace": "warp",
+    "log_contains": "not enough collateral",
+    "type_url": "/hyperlane.core.v1.MsgProcessMessage"
+  },
+  {
+    "code": 4,
+    "codespace": "sdk",
+    "log_contains": "is not allowed to receive funds: unauthorized",
+    "type_url": "/hyperlane.core.v1.MsgProcessMessage"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/hyperlane.core.v1.MsgProcessMessage"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/hyperlane.core.v1.MsgProcessMessage"
+  },
+  {
+    "code": 2,
+    "codespace": "hyperlane",
+    "log_contains": "required hook not set",
+    "type_url": "/hyperlane.warp.v1.MsgRemoteTransfer"
+  },
+  {
+    "code": 3,
+    "codespace": "hyperlane",
+    "log_contains": "default hook not set",
+    "type_url": "/hyperlane.warp.v1.MsgRemoteTransfer"
+  },
+  {
+    "code": 3,
+    "codespace": "post_dispatch",
+    "log_contains": "hook does not exist or isn't registered",
+    "type_url": "/hyperlane.warp.v1.MsgRemoteTransfer"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/hyperlane.warp.v1.MsgRemoteTransfer"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.bank.v1beta1.MsgSend"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/celestia.fibre.v1.MsgDepositToEscrow"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/celestia.fibre.v1.MsgDepositToEscrow"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/celestia.fibre.v1.MsgDepositToEscrow"
+  },
+  {
+    "code": 111222,
+    "codespace": "undefined",
+    "log_contains": "panic",
+    "type_url": "/celestia.fibre.v1.MsgPaymentPromiseTimeout"
+  },
+  {
+    "code": 8,
+    "codespace": "sdk",
+    "log_contains": "signer public key must be 33 bytes, got 32: invalid pubkey",
+    "type_url": "/celestia.fibre.v1.MsgPaymentPromiseTimeout"
+  }
+]

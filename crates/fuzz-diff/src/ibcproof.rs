@@ -451,6 +451,14 @@ pub enum Expect {
     Ok,
     /// Either (the differential decides).
     Any,
+    /// Code 0 and an event of this type.
+    OkEvent(&'static str),
+    /// A non-zero code whose log contains this text.
+    FailWith(&'static str),
+    /// Never in a block: Go's `CheckTx` of the exact signed tx fails with a
+    /// log containing this text, so the proposal drops it. Any other
+    /// omission is retried.
+    Dropped(&'static str),
 }
 
 /// Acknowledgement bytes relayed for the transfer packets the chain under

@@ -197,7 +197,7 @@ for v in v10 v11; do
     DELIVER_TIME_JUMP_AT=5 DELIVER_TIME_JUMP_SECONDS=3600 \
     DELIVER_SCRIPT="$F/circuit-breaker-boundaries$SUF.script" \
     DELIVER_SCRIPT_REQUIRE="$F/circuit-breaker-boundaries$SUF.expected.json" -- \
-    crates/fuzz-diff/deliver-diff.sh "$CS" 12 0 17392
+    crates/fuzz-diff/deliver-diff.sh "$CS" 13 0 17392
   run "handler-boundaries-$v" "${C[@]}" \
     DELIVER_SCRIPT="$F/handler-boundaries$SUF.script" \
     DELIVER_SCRIPT_REQUIRE="$F/handler-boundaries$SUF.expected.json" -- \
@@ -208,6 +208,20 @@ for v in v10 v11; do
     DELIVER_TIME_JUMP_AT=5 DELIVER_TIME_JUMP_SECONDS=90000 \
     DELIVER_SCRIPT="$F/governed-boundaries$SUF.script" \
     DELIVER_SCRIPT_REQUIRE="$F/governed-boundaries$SUF.expected.json" -- \
+    crates/fuzz-diff/deliver-diff.sh "$CS" 12 0 17393
+  # Voting power held by a fuzz validator, a partial double-sign slash,
+  # expired grants left after BeginBlock's pruning and a scripted vesting
+  # account (power_fixtures.rs).
+  run "power-boundaries-$v" "${C[@]}" DELIVER_GOVPASS=1 DELIVER_SCRIPT_AT=1 \
+    DELIVER_TIME_JUMP_AT=2 DELIVER_TIME_JUMP_SECONDS=90000 \
+    DELIVER_SCRIPT="$F/power-boundaries$SUF.script" \
+    DELIVER_SCRIPT_REQUIRE="$F/power-boundaries$SUF.expected.json" -- \
+    crates/fuzz-diff/deliver-diff.sh "$CS" 12 0 17393
+  # A scripted Hyperlane mailbox, ISM, hook and token layout, and fibre
+  # escrows in its synthetic denom (hyperlane_fixtures.rs).
+  run "hyperlane-boundaries-$v" "${C[@]}" DELIVER_SCRIPT_AT=1 \
+    DELIVER_SCRIPT="$F/hyperlane-boundaries$SUF.script" \
+    DELIVER_SCRIPT_REQUIRE="$F/hyperlane-boundaries$SUF.expected.json" -- \
     crates/fuzz-diff/deliver-diff.sh "$CS" 12 0 17393
 done
 for scen in authz-feegrant v9-authz-feegrant; do
@@ -328,6 +342,16 @@ for scen in ibc v9-ibc; do
 done
 run "ibc-proof-mutations-v11-upgrade" GO_APPD="$V10" GO_APPD_NEXT="$V11" DELIVER_IBC=1 \
   DELIVER_IBC_PROOF_MUTATIONS_REQUIRE=1 -- crates/fuzz-diff/deliver-diff.sh upgrade 300 0 8085
+# Light-client, client-message, solo machine and handshake cases
+# (crates/fuzz-diff/src/ibcclient.rs) at app versions 9, 10 and 11.
+for scen in ibc v9-ibc; do
+  case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
+  run "ibc-client-mutations-$scen" GO_APPD="$A" DELIVER_IBC=1 \
+    DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE=1 -- \
+    crates/fuzz-diff/deliver-diff.sh "$scen" 360 0 8086
+done
+run "ibc-client-mutations-v11-upgrade" GO_APPD="$V10" GO_APPD_NEXT="$V11" DELIVER_IBC=1 \
+  DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE=1 -- crates/fuzz-diff/deliver-diff.sh upgrade 360 0 8086
 for scen in ibc v9-ibc; do
   case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
   run "upgrade-try-fast-forward-$scen" GO_APPD="$A" DELIVER_IBC=1 \

@@ -5,6 +5,7 @@ Each recorder takes the target from oracle.py. Each package verifier has a
 identity (oracle.py check-package) and the package semantics, never against
 the retained historical package. The historical verification stays unchanged.
 """
+import base64
 from datetime import datetime, timedelta, timezone
 import gzip
 import hashlib
@@ -472,6 +473,192 @@ class ProxyTlsFraming(TargetPackage):
             self.verify.verify_target(self.out)
 
 
+class CommittedPackage(unittest.TestCase):
+    """Mutate a copy of a committed target package; keep its receipt hashes consistent."""
+
+    committed = None
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.out = Path(self.directory.name) / "package"
+        shutil.copytree(self.committed, self.out)
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def read(self, name):
+        return json.loads((self.out / name).read_text())
+
+    def rewrite(self, name, value):
+        path = self.out / name
+        path.write_text(value if isinstance(value, str) else json.dumps(value, indent=2) + "\n")
+        receipt = json.loads((self.out / "receipt.json").read_text())
+        receipt["artifacts"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        (self.out / "receipt.json").write_text(json.dumps(receipt))
+
+
+class NodeMetadata(CommittedPackage):
+    """node-metadata/verify.py --target: runtime identity on the target oracle."""
+
+    committed = HERE / "v11.0.0/node-metadata"
+
+    def setUp(self):
+        super().setUp()
+        self.verify = load(ROOT / "conformance/node-metadata/verify.py", "node_metadata_target_test")
+        self.capture = self.read("consensus.json")
+
+    def body(self, route):
+        return json.loads(self.capture["responses"][route]["body"])
+
+    def set_body(self, route, value):
+        self.capture["responses"][route]["body"] = json.dumps(value)
+        self.rewrite("consensus.json", self.capture)
+
+    def test_committed_target_capture_verifies(self):
+        self.verify.verify_target(self.committed)
+
+    def test_retained_capture_is_not_a_target_package(self):
+        with self.assertRaises((OSError, ValueError)):
+            self.verify.verify_target(ROOT / "conformance/node-metadata/v10.5.0")
+
+    def test_every_route_is_recorded(self):
+        del self.capture["responses"]["dump_consensus_state"]
+        self.rewrite("consensus.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "route"):
+            self.verify.verify_target(self.out)
+
+    def test_failed_answers_are_refused(self):
+        self.set_body("consensus_state", {"jsonrpc": "2.0", "id": -1, "error": {"code": -32603}})
+        with self.assertRaisesRegex(ValueError, "answer"):
+            self.verify.verify_target(self.out)
+
+    def test_identity_is_the_target_release(self):
+        info = self.body("abci_info")
+        info["result"]["response"]["version"] = "10.5.0"
+        self.set_body("abci_info", info)
+        with self.assertRaisesRegex(ValueError, "identity"):
+            self.verify.verify_target(self.out)
+
+    def test_app_version_query_is_the_target_identity(self):
+        query = self.body("app_version")
+        query["result"]["response"]["value"] = base64.b64encode(b"10.5.0").decode()
+        self.set_body("app_version", query)
+        with self.assertRaisesRegex(ValueError, "identity"):
+            self.verify.verify_target(self.out)
+
+    def test_status_reports_the_target_app_version(self):
+        status = self.body("status")
+        status["result"]["node_info"]["protocol_version"]["app"] = "10"
+        self.set_body("status", status)
+        with self.assertRaisesRegex(ValueError, "identity"):
+            self.verify.verify_target(self.out)
+
+    def test_a_peer_is_recorded(self):
+        net = self.body("net_info")
+        net["result"].update(n_peers="0", peers=[])
+        self.set_body("net_info", net)
+        with self.assertRaisesRegex(ValueError, "peer"):
+            self.verify.verify_target(self.out)
+
+    def test_provenance_is_bound_to_the_receipt(self):
+        self.capture["provenance"]["binary_sha256"] = "0" * 64
+        self.rewrite("consensus.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "provenance"):
+            self.verify.verify_target(self.out)
+        self.capture = self.read("consensus.json")
+        self.capture["provenance"]["recorder_sha256"] = "0" * 64
+        self.rewrite("consensus.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "provenance"):
+            self.verify.verify_target(self.out)
+
+    def test_answers_come_from_the_genesis_chain(self):
+        genesis = self.read("genesis.json")
+        genesis["chain_id"] = "other-1"
+        self.rewrite("genesis.json", genesis)
+        with self.assertRaisesRegex(ValueError, "genesis"):
+            self.verify.verify_target(self.out)
+
+
+class GrpcReflection(CommittedPackage):
+    """grpc-reflection/verify.py --target: streaming reflection on the target oracle."""
+
+    committed = HERE / "v11.0.0/grpc-reflection"
+
+    def setUp(self):
+        super().setUp()
+        self.verify = load(ROOT / "conformance/grpc-reflection/verify.py", "grpc_reflection_target_test")
+
+    def transcript(self, name):
+        return json.loads(gzip.decompress((self.out / f"{name}.json.gz").read_bytes()))
+
+    def store(self, name, value):
+        path = self.out / f"{name}.json.gz"
+        path.write_bytes(gzip.compress(json.dumps(value).encode(), mtime=0))
+        receipt = json.loads((self.out / "receipt.json").read_text())
+        receipt["artifacts"][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        (self.out / "receipt.json").write_text(json.dumps(receipt))
+
+    def test_committed_target_capture_verifies(self):
+        self.verify.verify_target(self.committed)
+
+    def test_retained_capture_is_not_a_target_package(self):
+        with self.assertRaises((OSError, ValueError)):
+            self.verify.verify_target(ROOT / "conformance/grpc-reflection/v10.5.0")
+
+    def test_empty_transcripts_are_not_evidence(self):
+        app = self.transcript("app")
+        app.update(sessions=[], files={}, descriptor_sha256={})
+        self.store("app", app)
+        with self.assertRaises(ValueError):
+            self.verify.verify_target(self.out)
+
+    def test_descriptors_hash_to_their_digest(self):
+        app = self.transcript("app")
+        name = sorted(app["files"])[0]
+        app["descriptor_sha256"][name] = "0" * 64
+        self.store("app", app)
+        with self.assertRaisesRegex(ValueError, "descriptor"):
+            self.verify.verify_target(self.out)
+
+    def test_every_candidate_file_is_fetched(self):
+        app = self.transcript("app")
+        name = sorted(app["files"])[0]
+        del app["files"][name], app["descriptor_sha256"][name]
+        self.store("app", app)
+        with self.assertRaisesRegex(ValueError, "candidate"):
+            self.verify.verify_target(self.out)
+
+    def test_unavailable_listener_is_refused(self):
+        core = self.transcript("core")
+        core["sessions"][3].update(code=14, message="connection refused")
+        self.store("core", core)
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            self.verify.verify_target(self.out)
+
+    def test_every_service_is_resolved(self):
+        app = self.transcript("app")
+        app["services"].append("celestia.missing.v1.Query")
+        self.store("app", app)
+        with self.assertRaisesRegex(ValueError, "service"):
+            self.verify.verify_target(self.out)
+
+    def test_core_registers_both_reflection_versions(self):
+        core = self.transcript("core")
+        core["services"].remove("grpc.reflection.v1.ServerReflection")
+        self.store("core", core)
+        with self.assertRaisesRegex(ValueError, "reflection"):
+            self.verify.verify_target(self.out)
+
+    def test_limits_capture_hits_the_send_limit(self):
+        limits = self.transcript("app-limits")
+        for session in limits["sessions"]:
+            if session["code"] == 8:
+                session.update(code=0, message="")
+        self.store("app-limits", limits)
+        with self.assertRaisesRegex(ValueError, "limit"):
+            self.verify.verify_target(self.out)
+
+
 MUX_RETAINED = HERE / "persistence/closure-evidence/historical"
 
 
@@ -605,6 +792,83 @@ class HistoricalMultiplexer(unittest.TestCase):
             self.verify.verify(self.out)
 
 
+class LiveTx(CommittedPackage):
+    """live-tx/verify.py --target: the live transaction fixture on the target oracle."""
+
+    committed = ROOT / "conformance/fixtures/devnet/v110-live-tx"
+
+    def setUp(self):
+        super().setUp()
+        self.verify = load(HERE / "live-tx/verify.py", "live_tx_target_test")
+        self.metadata = self.read("capture/metadata.json")
+
+    def set_metadata(self):
+        self.rewrite("capture/metadata.json", self.metadata)
+
+    def rewrite(self, name, value):
+        # Keep the metadata hash too, so only the check under test fails.
+        super().rewrite(name, value)
+        if name in self.metadata["artifact_sha256"]:
+            self.metadata["artifact_sha256"][name] = hashlib.sha256((self.out / name).read_bytes()).hexdigest()
+            self.set_metadata()
+
+    def test_committed_target_capture_verifies(self):
+        self.verify.verify_target(self.committed)
+
+    def test_retained_capture_is_not_a_target_package(self):
+        with self.assertRaises((OSError, ValueError)):
+            self.verify.verify_target(ROOT / "conformance/fixtures/devnet/v105-live-tx")
+
+    def test_metadata_sources_are_the_receipt_copies(self):
+        name = "conformance/devnet/devnet.sh"
+        self.metadata["source_sha256"][name] = "0" * 64
+        self.set_metadata()
+        with self.assertRaisesRegex(ValueError, "sources are not the receipt"):
+            self.verify.verify_target(self.out)
+
+    def test_metadata_names_every_receipt_source(self):
+        del self.metadata["source_sha256"]["conformance/devnet/devnet.sh"]
+        self.set_metadata()
+        with self.assertRaisesRegex(ValueError, "sources are not the receipt"):
+            self.verify.verify_target(self.out)
+
+    def test_metadata_artifact_hashes_hold(self):
+        self.metadata["artifact_sha256"]["genesis.json"] = "0" * 64
+        self.set_metadata()
+        with self.assertRaisesRegex(ValueError, "artifact genesis.json"):
+            self.verify.verify_target(self.out)
+
+    def test_capture_builds_are_the_receipt_builds(self):
+        build = self.read("capture/core-build.json")
+        build["binary_sha256"] = "0" * 64
+        self.rewrite("capture/core-build.json", build)
+        with self.assertRaisesRegex(ValueError, "capture/core-build.json is not the receipt"):
+            self.verify.verify_target(self.out)
+
+    def test_devnet_names_the_target_release(self):
+        meta = self.read("meta.json")
+        meta["celestia_app"] = "v10.5.0"
+        self.rewrite("meta.json", meta)
+        with self.assertRaisesRegex(ValueError, "devnet release"):
+            self.verify.verify_target(self.out)
+
+    def test_generators_use_the_target_toolchain(self):
+        path = self.out / "capture/live-tx-build-info.txt"
+        text = path.read_text()
+        self.rewrite("capture/live-tx-build-info.txt", text.replace(oracle.target()["go_toolchain"], "go1.0.0", 1))
+        self.metadata["generator_binaries"]["live-tx"]["build_info_sha256"] = \
+            hashlib.sha256((self.out / "capture/live-tx-build-info.txt").read_bytes()).hexdigest()
+        self.set_metadata()
+        with self.assertRaisesRegex(ValueError, "live-tx was not built with"):
+            self.verify.verify_target(self.out)
+
+    def test_generator_receipts_hold(self):
+        self.metadata["generator_binaries"]["rpc-recorder"]["build_info_sha256"] = "0" * 64
+        self.set_metadata()
+        with self.assertRaisesRegex(ValueError, "rpc-recorder build receipt"):
+            self.verify.verify_target(self.out)
+
+
 # Recorders that write a new package for the target. Like the retargeted
 # capture scripts, they take the release from oracle.py only.
 RECORDERS = [
@@ -614,8 +878,11 @@ RECORDERS = [
     "conformance/mainnet-rpc/comet-http-boundaries/record.sh",
     "conformance/mainnet-rpc/proxy-tls-framing/record.sh",
     "conformance/mainnet-rpc/rest-post-boundaries/record.sh",
+    "conformance/node-metadata/record.sh",
+    "conformance/grpc-reflection/record.sh",
     "conformance/devnet/historical-multiplexer.sh",
     "conformance/devnet/workloads/signal-upgrade.sh",
+    "conformance/mainnet-rpc/live-tx/record.sh",
 ]
 
 
@@ -644,10 +911,15 @@ class Recorders(unittest.TestCase):
                 self.assertNotIn(literal, text, f"{name} repeats {literal}")
 
     def test_recorders_bind_and_check_their_package(self):
-        for name in RECORDERS[1:6]:
+        for name in RECORDERS[1:8]:
             text = (ROOT / name).read_text()
             self.assertIn("target_finish", text, name)
             self.assertRegex(text, r'verify(_target)?\.py"( --target)? "\$OUT"', name)
+
+    def test_live_tx_recorder_binds_and_checks_its_fixture(self):
+        text = (HERE / "live-tx/record.sh").read_text()
+        self.assertIn("write-receipt --package live-tx", text)
+        self.assertIn('live-tx/verify.py" --target "$OUT"', text)
 
     def test_websocket_recorder_names_no_default_oracle(self):
         text = (WS / "main.go").read_text()

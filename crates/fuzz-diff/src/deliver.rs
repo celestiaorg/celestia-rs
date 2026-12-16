@@ -56,6 +56,10 @@ mod gov_params;
 mod governed_fixtures;
 mod hyperlane;
 #[cfg(test)]
+mod hyperlane_fixtures;
+#[cfg(test)]
+mod power_fixtures;
+#[cfg(test)]
 mod script_fixtures;
 mod trace;
 mod upgrade;
@@ -169,6 +173,9 @@ pub struct Stats {
     pub replayed: u64,
     /// `FUZZ_MAINNET`: what the mainnet-shaped genesis added.
     pub mainnet: Option<String>,
+    /// The genesis validator probe ([`probe_genesis_validators`]): how
+    /// many mismatched `InitChain` requests both apps rejected alike.
+    pub genesis_validators: Option<String>,
     /// `DELIVER_UPGRADE_SWITCH_REQUIRE`: the run must switch Go binaries.
     pub upgrade_switch_required: Option<()>,
     /// The height after whose `Commit` Go switched binaries.
@@ -353,6 +360,12 @@ pub struct Stats {
     /// `DELIVER_IBC_PROOF_MUTATIONS_REQUIRE`: one `IBC_PROOF <case>
     /// <codespace>/<code>` line per finalized catalogue case.
     pub ibc_proof_report: Vec<String>,
+    /// `DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE`: the light-client cases that
+    /// did not finalize as required (empty when complete).
+    pub ibc_client_problems: Option<String>,
+    /// `DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE`: one `IBC_CLIENT <case>
+    /// <codespace>/<code>` line per finalized case.
+    pub ibc_client_report: Vec<String>,
     /// Selected `DELIVER_HL` ISM.
     pub hl_verification: Option<String>,
     /// Successful collateral / synthetic transfers verified by that ISM.
@@ -2383,6 +2396,9 @@ impl Stats {
     /// the mock driver.
     pub fn require_ibc_coverage(&self) -> anyhow::Result<()> {
         if let Some(problems) = &self.ibc_proof_problems {
+            anyhow::ensure!(problems.is_empty(), "{problems}");
+        }
+        if let Some(problems) = &self.ibc_client_problems {
             anyhow::ensure!(problems.is_empty(), "{problems}");
         }
         if self.ibc_ack_failure_required {
@@ -5310,6 +5326,82 @@ fn message_type_urls(messages: &[Any], proposal_contents: bool) -> Vec<String> {
     out
 }
 
+/// `BaseApp.InitChain`'s genesis validator check (cosmos-sdk v0.52.12):
+/// when `RequestInitChain` lists validators, the InitChainer must return
+/// the same set. Before the recorded `InitChain` (whose request lists no
+/// validators, as the devnet genesis has none), sends Go and fresh Rust
+/// apps the request with a wrong power, a wrong public key and one
+/// validator too many, and requires both to fail, with the same error
+/// text when Go's reaches the client.
+/// Then makes `ic` list the genesis validators in reverse order, so the
+/// recorded `InitChain` runs the check (and Go's sort) on both apps.
+/// A failed Go `InitChain` commits nothing: the next one starts from a
+/// fresh branch. Returns the probes sent, the error texts compared and
+/// the disagreements.
+fn probe_genesis_validators(
+    go: &GoApp,
+    ic: &mut abci::RequestInitChain,
+) -> anyhow::Result<(usize, usize, Vec<String>)> {
+    use celestia_proto::celestia_core_proto::tendermint::crypto::{PublicKey, public_key::Sum};
+    let mut expected = ic.validators.clone();
+    if expected.is_empty() {
+        expected = crate::rust_app()?
+            .init_chain(ic.clone())
+            .map_err(|e| anyhow::anyhow!("genesis validators: {e}"))?
+            .validators;
+    }
+    let Some(first) = expected.first().cloned() else {
+        return Ok((0, 0, Vec::new()));
+    };
+    let mut power = expected.clone();
+    power[0].power += 1;
+    let mut key = expected.clone();
+    key[0].pub_key = Some(PublicKey {
+        sum: Some(Sum::Ed25519(vec![0x7e; 32])),
+    });
+    let mut longer = expected.clone();
+    longer.push(abci::ValidatorUpdate {
+        pub_key: Some(PublicKey {
+            sum: Some(Sum::Ed25519(vec![0x7f; 32])),
+        }),
+        power: first.power,
+    });
+    let mut mismatches = Vec::new();
+    let mut texts = 0;
+    let probes = [("power", power), ("public key", key), ("length", longer)];
+    for (what, validators) in &probes {
+        let req = abci::RequestInitChain {
+            validators: validators.clone(),
+            ..ic.clone()
+        };
+        let ours = crate::rust_app()?
+            .init_chain(req.clone())
+            .map(|_| ())
+            .map_err(|e| e.log);
+        let req = Request {
+            value: Some(request::Value::InitChain(req)),
+        };
+        // Go's error text can be lost (`GoApp::call_once`): ask again a
+        // few times. A closed connection without a response is a failure.
+        let mut theirs = None;
+        for _ in 0..4 {
+            theirs = go.call_once(&req)?.map(|r| r.value);
+            if theirs.is_some() {
+                break;
+            }
+        }
+        match (&ours, &theirs) {
+            (Err(e), Some(Some(response::Value::Exception(g)))) if &g.error == e => texts += 1,
+            (Err(_), None) => {}
+            _ => mismatches.push(format!(
+                "InitChain with a different genesis validator {what}: go={theirs:?} rust={ours:?}"
+            )),
+        }
+    }
+    ic.validators = expected.into_iter().rev().collect();
+    Ok((probes.len(), texts, mismatches))
+}
+
 fn go_value(r: Response) -> anyhow::Result<response::Value> {
     r.value.ok_or_else(|| anyhow::anyhow!("empty Go response"))
 }
@@ -5760,6 +5852,8 @@ pub fn run(
     let ibc_ica_error_required = std::env::var_os("DELIVER_IBC_ICA_ERROR_REQUIRE").is_some();
     let ibc_proof_mutations_required =
         std::env::var_os("DELIVER_IBC_PROOF_MUTATIONS_REQUIRE").is_some();
+    let ibc_client_mutations_required =
+        std::env::var_os("DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE").is_some();
     let ibc_expired_client_required =
         std::env::var_os("DELIVER_IBC_EXPIRED_CLIENT_REQUIRE").is_some();
     let ibc_frozen_client_required =
@@ -5835,6 +5929,10 @@ pub fn run(
     anyhow::ensure!(
         !ibc_proof_mutations_required || ibc_on,
         "DELIVER_IBC_PROOF_MUTATIONS_REQUIRE requires DELIVER_IBC"
+    );
+    anyhow::ensure!(
+        !ibc_client_mutations_required || ibc_on,
+        "DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE requires DELIVER_IBC"
     );
     anyhow::ensure!(
         usize::from(ibc_ica_encodings_required)
@@ -6271,6 +6369,16 @@ pub fn run(
                 .as_ref()
                 .and_then(|c| c.version.as_ref())
                 .map_or(0, |v| v.app);
+            if app_version >= 4 {
+                let (probed, texts, mismatches) = probe_genesis_validators(&go, ic)?;
+                stats.genesis_validators = Some(format!(
+                    "{probed} mismatched requests rejected ({texts} with Go's error text compared), {} genesis validators requested",
+                    ic.validators.len()
+                ));
+                stats
+                    .mismatches
+                    .extend(mismatches.into_iter().map(|m| format!("{scenario} {m}")));
+            }
         }
         let g = go_value(go.call_or_exception(r.conn, &req)?)?;
         match (&req.value, g) {
@@ -6585,6 +6693,7 @@ pub fn run(
             .with_upgrade_open_flushcomplete_requirement(ibc_upgrade_open_flushcomplete_required)
             .with_ica_error_requirement(ibc_ica_error_required)
             .with_proof_mutation_requirement(ibc_proof_mutations_required)
+            .with_client_mutation_requirement(ibc_client_mutations_required)
             .with_expired_client_requirement(ibc_expired_client_required)
             .with_frozen_client_requirement(ibc_frozen_client_required)
             .with_legacy_upgrade_fixture(ibc_legacy_upgrade_fixture)
@@ -6598,6 +6707,9 @@ pub fn run(
         Some(path) => read_script(&std::fs::read_to_string(path)?, gn.accts.len())?,
         None => std::collections::VecDeque::new(),
     };
+    for k in 0..script_fresh_accounts(&script, gn.accts.len()) {
+        gn.accts.push(script_fresh_account(k));
+    }
     let mut legacy_upgrade_fixture_submit_tx = None;
     let mut legacy_upgrade_fixture_proposal_id = None;
     let transfer_authz_plan = transfer_authz_required
@@ -6740,7 +6852,12 @@ pub fn run(
             .unwrap_or_default()
             .saturating_mul(1_000_000_000)
             .saturating_add(u64::try_from(time.nanos).unwrap_or_default());
-        if gov_params_rejection_required || gov_handler_rejection_required {
+        if gov_params_rejection_required
+            || gov_handler_rejection_required
+            || ibc
+                .as_ref()
+                .is_some_and(crate::ibcmock::Driver::client_campaign_running)
+        {
             time.seconds += 5;
         } else if gn.m.rng.one_in(40) {
             time.seconds += [3600, 86_400, 90, 700_000, 1_300_000][gn.m.rng.below(5)];
@@ -6772,9 +6889,15 @@ pub fn run(
                 &rust, plan, height, time, &valsets,
             )?);
         }
-        // Sequences from the committed state.
+        // Sequences from the committed state; account numbers of fresh
+        // script accounts once they exist.
         for a in &mut gn.accts {
             a.seq = rust.query_sequence(&a.addr).sequence;
+            if a.number == u64::MAX
+                && let Some(n) = upgrade::account_number(&mut rust, &a.acc)
+            {
+                a.number = n;
+            }
         }
         let mut txs: Vec<Vec<u8>> = Vec::new();
         // Validators (by operator account) of `doublesign` script lines.
@@ -6860,6 +6983,10 @@ pub fn run(
             if let Some(v) = gn.validators.first().cloned() {
                 for i in 0..gn.accts.len() {
                     if hl_account_setup && i == HL_ACCT {
+                        continue;
+                    }
+                    // Fresh script accounts do not exist yet.
+                    if gn.accts[i].number == u64::MAX {
                         continue;
                     }
                     if (zero_threshold_multisig_required || p256_required)
@@ -7089,9 +7216,19 @@ pub fn run(
                         .context("legacy upgrade fixture dynamic proposal prerequisites")?;
                     msg = Any::pack(&proposal);
                 }
+                // A scripted `MsgPayForBlobs` goes out as a blob tx.
+                let blobs = if extra.is_empty() {
+                    script_blobs(&msg)
+                } else {
+                    None
+                };
                 let mut msgs = vec![msg];
                 msgs.extend(extra);
                 if let Some(t) = sign_simple(&gn, i, msgs, gas) {
+                    let t = match &blobs {
+                        Some(blobs) => txdecode::marshal_blob_tx(&t, blobs),
+                        None => t,
+                    };
                     gn.accts[i].seq += 1;
                     if is_legacy_fixture_submission {
                         legacy_upgrade_fixture_submit_tx = Some(t.clone());
@@ -7586,6 +7723,9 @@ pub fn run(
             }
             let response::Value::CheckTx(g) = g else {
                 // Go's CheckTx returned an error (undecodable tx, ...).
+                if let (Some(driver), response::Value::Exception(e)) = (ibc.as_mut(), &g) {
+                    driver.observe_proof_check_exception(t, &e.error);
+                }
                 check_rejected.push(true);
                 if let Ok(o) = &o {
                     stats.mismatches.push(format!(
@@ -7613,6 +7753,7 @@ pub fn run(
             }
             if let Some(driver) = ibc.as_mut() {
                 driver.observe_upgrade_timeout_check(t, &g);
+                driver.observe_proof_check(t, &g);
             }
             if let Some(fixture) = direct_aux_fixture.as_mut() {
                 if t == &fixture.bad {
@@ -9261,6 +9402,15 @@ pub fn run(
         {
             require_upgrade_timeout_recovery_state(&mut go, cons_conn, &mut rust, &d)?;
             *d.stats.entry("upgrade_timeout_recovery_state").or_default() += 1;
+        }
+        if ibc_client_mutations_required {
+            stats.ibc_client_report = d.client_campaign_report();
+            stats.ibc_client_problems = Some(
+                d.require_client_campaign()
+                    .err()
+                    .map(|e| e.to_string())
+                    .unwrap_or_default(),
+            );
         }
         if ibc_proof_mutations_required {
             stats.ibc_proof_report = d.proof_campaign_report();
@@ -11737,8 +11887,7 @@ fn read_script(text: &str, accounts: usize) -> anyhow::Result<Script> {
         }
         let f: Vec<&str> = line.split_whitespace().collect();
         if let [kind @ ("vote" | "voteall" | "doublesign"), i] = f.as_slice() {
-            let i: usize = i.parse()?;
-            anyhow::ensure!(i < accounts, "account index {i} out of range");
+            let i = script_signer(i, accounts)?;
             cur.push((
                 i,
                 Any {
@@ -11756,8 +11905,7 @@ fn read_script(text: &str, accounts: usize) -> anyhow::Result<Script> {
         let [i, url, val, rest @ ..] = f.as_slice() else {
             anyhow::bail!("bad script line {line:?}");
         };
-        let i: usize = i.parse()?;
-        anyhow::ensure!(i < accounts, "account index {i} out of range");
+        let i = script_signer(i, accounts)?;
         let gas = rest.first().map_or(Ok(4_000_000), |g| g.parse())?;
         cur.push((
             i,
@@ -11772,6 +11920,86 @@ fn read_script(text: &str, accounts: usize) -> anyhow::Result<Script> {
         out.push_back(cur);
     }
     Ok(out)
+}
+
+/// A `MsgPayForBlobs` for one blob of `size` zero bytes (share version 0)
+/// in the v0 namespace `id`. A script sends it as a blob tx that carries
+/// that blob ([`script_blobs`]).
+#[cfg(test)]
+fn zero_blob_pfb(signer: &str, id: [u8; 10], size: u32) -> Any {
+    let mut msg = celestia_proto::celestia::blob::v1::MsgPayForBlobs {
+        signer: signer.into(),
+        ..Default::default()
+    };
+    if let Ok(ns) = shares::Namespace::new_v0(&id)
+        && let Ok(blob) = shares::Blob::new_v0(ns, vec![0; size as usize])
+        && let Ok(commitment) = square::create_commitment(&blob, merkle::root_from_byte_slices, 64)
+    {
+        msg.namespaces.push(ns.as_bytes().to_vec());
+        msg.blob_sizes.push(size);
+        msg.share_commitments.push(commitment.to_vec());
+        msg.share_versions.push(0);
+    }
+    Any::pack(&msg)
+}
+
+/// The blobs of a scripted `MsgPayForBlobs`: zero bytes of each blob size,
+/// share version 0 ([`zero_blob_pfb`]). `None` for other messages.
+fn script_blobs(msg: &Any) -> Option<Vec<sdk::tx::Blob>> {
+    if msg.type_url != "/celestia.blob.v1.MsgPayForBlobs" {
+        return None;
+    }
+    let pfb =
+        celestia_proto::celestia::blob::v1::MsgPayForBlobs::decode(msg.value.as_slice()).ok()?;
+    pfb.namespaces
+        .iter()
+        .zip(&pfb.blob_sizes)
+        .map(|(ns, size)| {
+            let ns = shares::Namespace::from_slice(ns).ok()?;
+            Some(sdk::tx::Blob {
+                namespace_id: ns.id().to_vec(),
+                namespace_version: 0,
+                share_version: 0,
+                data: vec![0; *size as usize],
+                signer: Vec::new(),
+            })
+        })
+        .collect()
+}
+
+/// Fresh accounts a script may sign with (`fresh<k>`): keys with no
+/// account at genesis, created on chain by an earlier scripted transaction.
+const SCRIPT_FRESH_ACCOUNTS: usize = 2;
+
+/// A script signer: a fuzz account index, or `fresh<k>`, which follows the
+/// `accounts` fuzz accounts.
+fn script_signer(token: &str, accounts: usize) -> anyhow::Result<usize> {
+    if let Some(k) = token.strip_prefix("fresh") {
+        let k: usize = k.parse()?;
+        anyhow::ensure!(k < SCRIPT_FRESH_ACCOUNTS, "fresh account {k} out of range");
+        return Ok(accounts + k);
+    }
+    let i: usize = token.parse()?;
+    anyhow::ensure!(i < accounts, "account index {i} out of range");
+    Ok(i)
+}
+
+/// The number of fresh accounts a script signs with.
+fn script_fresh_accounts(script: &Script, accounts: usize) -> usize {
+    script
+        .iter()
+        .flatten()
+        .map(|(i, _, _)| (i + 1).saturating_sub(accounts))
+        .max()
+        .unwrap_or_default()
+}
+
+/// Fresh script account `k` (its account number is unknown until it
+/// exists on chain).
+fn script_fresh_account(k: usize) -> Acct {
+    let mut a = upgrade::new_acct(&format!("fuzz-diff script fresh {k}"));
+    a.number = u64::MAX;
+    a
 }
 
 /// A `genesis.json` for a scenario recorded without one (the ibctesting
@@ -14913,6 +15141,41 @@ pub fn coverage() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn script_pay_for_blobs_carries_zero_blobs_matching_its_commitments() {
+        let pfb = zero_blob_pfb("celestia1signer", *b"scriptblob", 600);
+        let blobs = script_blobs(&pfb).unwrap();
+        assert_eq!(blobs.len(), 1);
+        assert_eq!(blobs[0].data, vec![0u8; 600]);
+        let ns = shares::Namespace::new_v0(b"scriptblob").unwrap();
+        assert_eq!(blobs[0].namespace_id, ns.id().to_vec());
+        let msg = celestia_proto::celestia::blob::v1::MsgPayForBlobs::decode(pfb.value.as_slice())
+            .unwrap();
+        let blob = shares::Blob::new_v0(ns, blobs[0].data.clone()).unwrap();
+        let commitment =
+            square::create_commitment(&blob, merkle::root_from_byte_slices, 64).unwrap();
+        assert_eq!(msg.share_commitments, vec![commitment.to_vec()]);
+        assert!(
+            script_blobs(&Any::pack(
+                &celestia_proto::cosmos::bank::v1beta1::MsgSend::default()
+            ))
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn script_fresh_signers_follow_the_fuzz_accounts() {
+        let script = read_script("vote fresh0\nfresh1 /x 00 5\n3 /y 01\n", 14).unwrap();
+        let signers: Vec<usize> = script.iter().flatten().map(|(i, _, _)| *i).collect();
+        assert_eq!(signers, [14, 15, 3]);
+        assert_eq!(script_fresh_accounts(&script, 14), 2);
+        assert!(read_script("fresh9 /x 00\n", 14).is_err());
+        assert_eq!(
+            script_fresh_account(0).acc,
+            super::upgrade::new_acct("fuzz-diff script fresh 0").acc
+        );
+    }
+
     #[test]
     fn scripted_proposal_outcome_needs_the_message_and_the_error_suffix() {
         let expected = |code, log: &str| ProposalExpectation {
