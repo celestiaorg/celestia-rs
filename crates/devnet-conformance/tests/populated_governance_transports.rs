@@ -5,7 +5,12 @@
 //! height and app hashes, then sends each recorded protobuf request through
 //! direct ABCI, Comet JSON-RPC, Cosmos gRPC and REST.
 
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::unwrap_used
+)]
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
@@ -21,16 +26,18 @@ use kvdb::MemBackend;
 use rpc::{AppQuery, Environment, NodeInfo, NodeStatus};
 use serde_json::Value;
 
-const SCENARIO: &str = "v105-populated-governance";
+const HISTORICAL: &str = "v105-populated-governance";
+const TARGET_SUFFIX: &str = "populated-governance";
 
-fn capture() -> Value {
-    let path = devnet_conformance::scenario_dir(SCENARIO).join("capture/transports.json");
+fn capture(scenario: &str) -> Value {
+    let path = devnet_conformance::scenario_dir(scenario).join("capture/transports.json");
     serde_json::from_slice(&std::fs::read(path).expect("read admitted transport capture"))
         .expect("decode admitted transport capture")
 }
 
-fn assert_admitted_inputs() {
-    let root = devnet_conformance::scenario_dir(SCENARIO);
+fn assert_admitted_inputs(scenario: &str, capture: &Value) {
+    let root = devnet_conformance::scenario_dir(scenario);
+    let state = final_state_name(capture);
     let metadata: Value = serde_json::from_slice(
         &std::fs::read(root.join("capture/metadata.json")).expect("read admitted metadata"),
     )
@@ -39,7 +46,7 @@ fn assert_admitted_inputs() {
         "genesis.json",
         "abci.rec",
         "capture/transports.json",
-        "state/35.json",
+        state.as_str(),
     ] {
         let expected = metadata["artifact_sha256"][name]
             .as_str()
@@ -53,10 +60,10 @@ fn hex_bytes(value: &Value) -> Vec<u8> {
     hex::decode(value.as_str().expect("hex string")).expect("valid hex")
 }
 
-fn replayed_app(capture: &Value) -> app::App {
+fn replayed_app(scenario: &str, capture: &Value) -> app::App {
     let mut app = app::App::new();
     app.set_pruning(app::PruningOptions::nothing());
-    let report = devnet_conformance::replay::replay_into(SCENARIO, &mut app, 0, None)
+    let report = devnet_conformance::replay::replay_into(scenario, &mut app, 0, None)
         .expect("replay admitted ABCI stream");
     assert!(
         report.errors.is_empty(),
@@ -64,7 +71,10 @@ fn replayed_app(capture: &Value) -> app::App {
         report.errors
     );
     assert_eq!(report.first_mismatch, None, "{:#?}", report.store_diffs);
-    assert_eq!(report.matched_heights, (1_i64..=35).collect::<Vec<_>>());
+    assert_eq!(
+        report.matched_heights,
+        (1_i64..=capture["tip_height"].as_i64().expect("tip height")).collect::<Vec<_>>()
+    );
 
     let chain_id = capture["chain_id"].as_str().expect("chain id");
     let query_height = capture["query_height"].as_i64().expect("query height");
@@ -80,7 +90,7 @@ fn replayed_app(capture: &Value) -> app::App {
     assert_eq!(committed.as_slice(), query_root.as_slice());
 
     let final_state: Value = serde_json::from_slice(
-        &std::fs::read(devnet_conformance::scenario_dir(SCENARIO).join("state/35.json"))
+        &std::fs::read(devnet_conformance::scenario_dir(scenario).join(final_state_name(capture)))
             .expect("read final Go state dump"),
     )
     .expect("decode final Go state dump");
@@ -344,7 +354,7 @@ fn assert_comet_response(case: &Value, actual: &Value) {
     assert_response_value(case, &actual_value, "comet_rpc");
 }
 
-fn verify_rust_proof_against_admitted_root(app: &mut app::App, capture: &Value) {
+fn verify_rust_proof_against_admitted_root(scenario: &str, app: &mut app::App, capture: &Value) {
     assert!(
         capture["omissions"]
             .as_array()
@@ -353,7 +363,8 @@ fn verify_rust_proof_against_admitted_root(app: &mut app::App, capture: &Value) 
             .any(|item| item == "proof validity is not asserted by this transport capture")
     );
     let state: Value = serde_json::from_slice(
-        &std::fs::read(devnet_conformance::scenario_dir(SCENARIO).join("state/35.json")).unwrap(),
+        &std::fs::read(devnet_conformance::scenario_dir(scenario).join(final_state_name(capture)))
+            .unwrap(),
     )
     .unwrap();
     let governance = state["stores"]
@@ -415,8 +426,8 @@ fn assert_capture_policy(capture: &Value) {
     );
 }
 
-fn verify_direct_and_proof(capture: &Value) {
-    let mut direct = replayed_app(capture);
+fn verify_direct_and_proof(scenario: &str, capture: &Value) {
+    let mut direct = replayed_app(scenario, capture);
     for case in capture["cases"].as_array().unwrap() {
         let response = direct.query(&abci::RequestQuery {
             path: case["method"].as_str().unwrap().into(),
@@ -426,15 +437,15 @@ fn verify_direct_and_proof(capture: &Value) {
         });
         assert_abci_response(case, &response);
     }
-    verify_rust_proof_against_admitted_root(&mut direct, capture);
+    verify_rust_proof_against_admitted_root(scenario, &mut direct, capture);
 }
 
-async fn verify_comet(capture: &Value) {
+async fn verify_comet(scenario: &str, capture: &Value) {
     let rpc_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let rpc_addr = rpc_listener.local_addr().unwrap();
     tokio::spawn(rpc::server::serve(
         rpc_listener,
-        rpc_environment(replayed_app(capture), capture),
+        rpc_environment(replayed_app(scenario, capture), capture),
     ));
     for case in capture["cases"].as_array().unwrap() {
         let body = serde_json::json!({
@@ -457,8 +468,8 @@ async fn verify_comet(capture: &Value) {
     }
 }
 
-async fn verify_grpc_and_rest(capture: &Value) {
-    let api = Arc::new(app::AbciApp::new(replayed_app(capture)));
+async fn verify_grpc_and_rest(scenario: &str, capture: &Value) {
+    let api = Arc::new(app::AbciApp::new(replayed_app(scenario, capture)));
     let grpc_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let grpc_addr = grpc_listener.local_addr().unwrap();
     tokio::spawn(api_server::serve_grpc_on(grpc_listener, Arc::clone(&api)));
@@ -531,12 +542,33 @@ async fn verify_grpc_and_rest(capture: &Value) {
     }
 }
 
+fn final_state_name(capture: &Value) -> String {
+    format!(
+        "state/{}.json",
+        capture["tip_height"].as_i64().expect("tip height")
+    )
+}
+
+async fn check(scenario: &str) {
+    let capture = capture(scenario);
+    assert_admitted_inputs(scenario, &capture);
+    assert_capture_policy(&capture);
+    verify_direct_and_proof(scenario, &capture);
+    verify_comet(scenario, &capture).await;
+    verify_grpc_and_rest(scenario, &capture).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn admitted_populated_inputs_match_all_rust_transports() {
-    let capture = capture();
-    assert_admitted_inputs();
-    assert_capture_policy(&capture);
-    verify_direct_and_proof(&capture);
-    verify_comet(&capture).await;
-    verify_grpc_and_rest(&capture).await;
+    check(HISTORICAL).await;
+}
+
+/// The same inputs captured on the target oracle (`policy.json` `oracle`).
+/// Skips with a message while the capture is listed as pending.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn target_populated_inputs_match_all_rust_transports() {
+    match devnet_conformance::target_scenario(TARGET_SUFFIX).expect("target scenario") {
+        Some(scenario) => check(&scenario).await,
+        None => eprintln!("{}", devnet_conformance::skip_pending(TARGET_SUFFIX)),
+    }
 }

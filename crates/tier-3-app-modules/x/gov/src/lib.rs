@@ -765,7 +765,7 @@ mod tests {
         assert_eq!(failed.voting_end_time, Some(end));
         assert_eq!(
             failed.failed_reason,
-            "proposal failed because it cannot be processed by gov: collections: encoding error: value decode: no concrete type registered for type URL /review.Unregistered against interface *types.Msg"
+            "proposal failed because it cannot be processed by gov: collections: encoding error: value decode: no concrete type registered for type URL /review.Unregistered against interface *interface { ProtoMessage(); Reset(); String() string }"
         );
         assert!(!ctx.has(STORE_KEY, &queue_key(ACTIVE_QUEUE_PREFIX, &end, id))?);
         let mut voting_index = vec![VOTING_PERIOD_PROPOSAL_PREFIX];

@@ -1,0 +1,66 @@
+{
+  "artifacts": {
+    "absolute-app.toml.gz": "0dca8740fcdaf9b796af9b1bd9b36fc676d774edf362f2c7b281763ff42d5f7b",
+    "absolute-config.toml.gz": "ff9bb5b9a9d713cfd54b06e7533e2d6e88472ba243941e2caa42c4a03f6da72e",
+    "absolute-genesis.json.gz": "571bb4982519c161de0191a4f4201265b54edd57260ec9b5eb90a0e7199c317a",
+    "cert-only-app.toml.gz": "b48e431f14d847f40ce32475fa27942bab618d2925c8b08c2975419b68d371bb",
+    "cert-only-config.toml.gz": "c48aa88db7f9819404b4745774163fdc6eca940de766753cb7966480a3282678",
+    "cert-only-genesis.json.gz": "2bca34002c402e325ba0bce78227b615d1c9ce6f64694eb32dd10924704237fe",
+    "cert_only-identity.json": "a581bf56bad03e2b6e0bae649ae6bafbad02421453b11243ddfbea17f404d160",
+    "curl-binary.sha256": "ac67c9b67452cbe8986fccb57112f162162aa9c57766c86ab5a28ba525c7c41c",
+    "curl-version.txt": "048a941723f8105c1db0d866db02b4429541c9f43ed635375eedfa51437d306c",
+    "key-only-app.toml.gz": "fe40b3f4c0514e47fd4eeab57881bb641de05e31ab92f21a27e69ec7f8034a4b",
+    "key-only-config.toml.gz": "c93c343bd62b94a117ad58ed3298cc4a2082cce17b5e67a9a796f5744d045036",
+    "key-only-genesis.json.gz": "ff09da4a100d61ff25868ce08e027ae65a31b991274c66abc32885b3fcee7dd1",
+    "mismatch-app.toml.gz": "759c9811556cbd315d93f9018d8c9598d5a356d01ccf37a8ae8c0959f1a91d13",
+    "mismatch-config.toml.gz": "5974d2a9b16975cb8bc6a31b0bc81fa2309c90586a23e19146564f54290b2de2",
+    "mismatch-genesis.json.gz": "b3ce012f91c86363afcd185167d1a59981b013171f526b67b1cc36df39418c1a",
+    "missing-app.toml.gz": "af3c1db774baab39882287679a780673e8b112ea4623c3c5b0294a7391ceba4b",
+    "missing-config.toml.gz": "41e4f8be749035602feb155dd3b45d18240cc920f0e3f0bbb53820d4f17aacc8",
+    "missing-genesis.json.gz": "9cc6ce6c9e970856bbcc7a356a2335b955eea3c0d54755ff134b9c7177c9bfbe",
+    "proxy-tls-framing.json": "584fdc8243df0f42f24058ea7a578288f0e8517f7313047d86efd08401a7fc53",
+    "relative-app.toml.gz": "f38c74554b38e70208d9aeab1b486879646aa4ebff23386214a9571ab6a86d37",
+    "relative-config.toml.gz": "59f592ac0fd84b8a612cdc6f8bdb41a5fdfd5bcd607a56fa0f8fd9d72b86bb75",
+    "relative-genesis.json.gz": "b2e938fb528612e0d2ba6246aadcbadef3e5e0def6fd1cfa195f1be8b638eaf1",
+    "relative-identity.json": "1fc0b2a59cb2dac1f5dddbb463a0e35c0d60106becf5ff848db16c6498ef4142"
+  },
+  "captured_at": "2026-12-16T08:10:37.020905+00:00",
+  "inputs": {
+    "app_build": {
+      "path": "app-build.json",
+      "sha256": "88e5246a613ad469c8ef0583a72f3a358250689445699ff735ac84f6893b9533"
+    },
+    "app_build_info": {
+      "path": "app-build-info.txt",
+      "sha256": "91077358f7163624dd5f56529409015f70cbb2229e3fdb08329029621c906484"
+    },
+    "observation": {
+      "path": "mainnet-observation.json",
+      "sha256": "7603bc00e13507ce50f3ebb383e385dedb3e2e99afc51fe0d1612a4d845496d7"
+    }
+  },
+  "oracle": {
+    "api_identity": "11.0.0",
+    "app_version": 11,
+    "celestia_app": "v11.0.0",
+    "celestia_app_commit": "58be8ae90d00518800df5506b3a1e988f009c1c6",
+    "celestia_core": "v0.42.8",
+    "celestia_core_commit": "aa1b5ebeec1b9b0c1392ea2b625ad8874ce4db21",
+    "cosmos_sdk": "v0.52.12",
+    "go_toolchain": "go1.26.10",
+    "label": "v110"
+  },
+  "package": "proxy-tls-framing",
+  "schema_version": 1,
+  "sources": {
+    "conformance/mainnet-rpc/oracle.py": "6d54380c1fc43a987f3dc81b545b1b21131f37d9542e39bd99af879d026cc155",
+    "conformance/mainnet-rpc/proxy-tls-framing/record.sh": "f0511492339a947946caaea34c1dd4c1b58242d9be3e8c4a633f8a01efcee07d",
+    "conformance/mainnet-rpc/proxy-tls-framing/v10.5.0/aggregate-source.py": "56a44310754646e98b840d07efd8bf4a25c0f6c30e9b79d426d50a7403961ce5",
+    "conformance/mainnet-rpc/proxy-tls-framing/v10.5.0/campaign.json": "1830b1b7826348953804a8d68708cfadeb70eb35b18dc9eedbc83c071e4b4143",
+    "conformance/mainnet-rpc/proxy-tls-framing/v10.5.0/capture-source.py": "f1a843c3438c9dbcb4c8c6dd704ca4308b289b2a1e31af1e94cc7d6294178975",
+    "conformance/mainnet-rpc/proxy-tls-framing/v10.5.0/config-probe-source.py": "b76c2f4f19d50d73b331f821176275ea64d70521a94c06e9c3b22de378b931ab",
+    "conformance/mainnet-rpc/proxy-tls-framing/v10.5.0/observe-local-source.py": "c33907bc1513c90ac91c2b97091e660bafaacd37b3eabaddeea12143926aafaa",
+    "conformance/mainnet-rpc/simulation/capture-state.py": "c8a8c8560363e5f674571f75f0d27af56210afeccd34ed2d1c0329cc9f964b83",
+    "conformance/mainnet-rpc/target-node.sh": "7a72177600b678f97413288eeda7ba1e689819098e458b7dbc7ff78243acfb37"
+  }
+}

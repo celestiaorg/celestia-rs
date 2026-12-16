@@ -13,7 +13,9 @@ Observed, from the `deliver` outputs of `coverage.sh`:
   executed by a passed proposal (`GOV_EXECUTED`); with `--recorded`, also
   the recorded scenario columns of `fuzz-diff coverage`.
 * an error code: `HANDLER_ERROR` of the type at top level or nested in
-  `MsgExec` (`>` type).
+  `MsgExec` (`>` type), or the outcome of a message that a passed scripted
+  proposal executed (`GOV_HANDLER_OUTCOME`, checked against Go's
+  `failed on execution` log by the `deliver` script expectations).
 * `observed-ante` rows: the code finalized for a transaction whose first
   message is the type (`CODE`); for errors an ante decorator returns for that
   message, which carry no handler index.
@@ -105,6 +107,11 @@ def observe(out_dir, recorded=None):
                 handler[(parts[2].lstrip(">"), parts[3])] += int(parts[1])
             elif line.startswith("GOV_EXECUTED "):
                 ok[parts[1]] += int(parts[2])
+            elif line.startswith("GOV_HANDLER_OUTCOME ") and len(parts) == 4:
+                if parts[3] == "ok":
+                    ok[parts[2]] += int(parts[1])
+                else:
+                    handler[(parts[2], parts[3])] += int(parts[1])
             elif line.startswith("CODE ") and len(parts) >= 4:
                 first[(parts[2], parts[3])] += int(parts[1])
     if outputs and measured != outputs:
