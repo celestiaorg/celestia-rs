@@ -464,6 +464,27 @@ pub enum Up {
     TypesDiffer,
     /// A solo machine client and consensus state.
     ToSolomachine,
+    /// No client upgrade proof.
+    EmptyProofClient,
+    /// No consensus state upgrade proof.
+    EmptyProofConsensus,
+}
+
+/// A `MsgIBCSoftwareUpgrade` from the relayer (not the authority).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanKind {
+    /// A solo machine upgraded client state.
+    NonTendermint,
+    /// A plan with a real time.
+    Time,
+    /// A plan with Go's zero time (valid).
+    ZeroTime,
+    /// A plan with the deprecated upgraded client state.
+    UpgradedClientState,
+    /// A plan without a name.
+    NoName,
+    /// A plan at height 0.
+    HeightZero,
 }
 
 /// A solo machine `MsgCreateClient` (`06-solomachine`).
@@ -485,6 +506,8 @@ pub enum SmCreate {
     EmptyKey,
     /// Client sequence 0.
     SequenceZero,
+    /// The message consensus state differs from the client state's.
+    ConsensusMismatch,
 }
 
 /// A solo machine header in `MsgUpdateClient`.
@@ -595,6 +618,11 @@ pub enum Op {
     },
     /// transfer `MsgChannelOpenTry` over a named connection.
     ChanTry(&'static str),
+    /// `MsgIBCSoftwareUpgrade` from the relayer.
+    SoftwareUpgrade(PlanKind),
+    /// `MsgRecoverClient` from the relayer with these subject and
+    /// substitute ids.
+    Recover(&'static str, &'static str),
     /// transfer `MsgChannelOpenAck` of a channel id, sent once the named
     /// connection exists.
     ChanAck(&'static str, &'static str),
@@ -612,6 +640,16 @@ pub struct Case {
     pub expect: Expect,
     /// Seconds after the client's create.
     pub wait: i64,
+}
+
+impl Case {
+    /// Whether the case runs at `app_version`: the circuit breaker of
+    /// app versions 9 and 10 rejects `MsgIBCSoftwareUpgrade` in CheckTx
+    /// (before `ValidateBasic`), so those cases never reach a block there.
+    #[must_use]
+    pub const fn applies(&self, app_version: u64) -> bool {
+        !matches!(self.op, Op::SoftwareUpgrade(_)) || app_version >= 11
+    }
 }
 
 const fn case(name: &'static str, op: Op, expect: Expect) -> Case {
@@ -632,6 +670,10 @@ const fn update(client: &'static str, h: i64, trusted: i64, time: Time, edit: Ed
         edit,
     }
 }
+
+/// Seconds the trusted consensus state of the `short` client stays within
+/// its trusting period after the create.
+const SHORT: i64 = 120;
 
 /// The event a successful misbehaviour emits.
 pub const FROZEN: Expect = Expect::OkEvent("client_misbehaviour");
@@ -701,6 +743,16 @@ pub fn catalogue() -> Vec<Case> {
         case(
             "upgrade_types_differ",
             Op::Upgrade("hdr", Up::TypesDiffer),
+            F,
+        ),
+        case(
+            "upgrade_empty_proof_client",
+            Op::Upgrade("hdr", Up::EmptyProofClient),
+            F,
+        ),
+        case(
+            "upgrade_empty_proof_consensus",
+            Op::Upgrade("hdr", Up::EmptyProofConsensus),
             F,
         ),
         case(
@@ -1013,6 +1065,50 @@ pub fn catalogue() -> Vec<Case> {
             Op::Params(&["*", "07-tendermint"]),
             F,
         ),
+        case(
+            "conn_init_localhost",
+            Op::ConnInit {
+                name: "",
+                client: "09-localhost",
+                version: None,
+            },
+            F,
+        ),
+        case(
+            "recover_same_client",
+            Op::Recover("07-tendermint-0", "07-tendermint-0"),
+            F,
+        ),
+        case(
+            "software_upgrade_solomachine",
+            Op::SoftwareUpgrade(PlanKind::NonTendermint),
+            F,
+        ),
+        case(
+            "software_upgrade_time",
+            Op::SoftwareUpgrade(PlanKind::Time),
+            F,
+        ),
+        case(
+            "software_upgrade_zero_time",
+            Op::SoftwareUpgrade(PlanKind::ZeroTime),
+            F,
+        ),
+        case(
+            "software_upgrade_plan_client_state",
+            Op::SoftwareUpgrade(PlanKind::UpgradedClientState),
+            F,
+        ),
+        case(
+            "software_upgrade_no_name",
+            Op::SoftwareUpgrade(PlanKind::NoName),
+            F,
+        ),
+        case(
+            "software_upgrade_height_zero",
+            Op::SoftwareUpgrade(PlanKind::HeightZero),
+            F,
+        ),
         // Solo machine creates, headers and misbehaviour.
         case("sm_create", Op::SmCreate("sm", SmCreate::Single), O),
         case("sm_create_multi", Op::SmCreate("smm", SmCreate::Multi), O),
@@ -1035,6 +1131,11 @@ pub fn catalogue() -> Vec<Case> {
         case(
             "sm_create_empty_key",
             Op::SmCreate("", SmCreate::EmptyKey),
+            F,
+        ),
+        case(
+            "sm_create_consensus_mismatch",
+            Op::SmCreate("", SmCreate::ConsensusMismatch),
             F,
         ),
         case(
@@ -1098,15 +1199,15 @@ pub fn catalogue() -> Vec<Case> {
             F,
         ),
         case("sm_header_valid", Op::SmUpdate("sm", SmHeader::Valid), O),
-        // The trusted consensus state expires 60 s after the create; the
-        // latest stays fresh.
+        // The trusted consensus state expires `SHORT` s after the create
+        // (room for retries of `short_fresh`); the latest stays fresh.
         case(
             "create_short",
             Op::Create(
                 "short",
                 Chain {
                     age: DAYS10,
-                    trusting: DAYS10 + 60,
+                    trusting: DAYS10 + SHORT,
                     ..CP
                 },
             ),
@@ -1135,7 +1236,10 @@ pub fn catalogue() -> Vec<Case> {
             O,
         ),
     ] {
-        out.push(Case { wait: 61, ..c });
+        out.push(Case {
+            wait: SHORT + 1,
+            ..c
+        });
     }
     out
 }
@@ -1211,7 +1315,7 @@ fn multisig_any(keys: Vec<Any>) -> Any {
 pub fn sm_create(kind: SmCreate) -> solo::ClientState {
     let mut cons = sm_consensus(5);
     match kind {
-        SmCreate::Single | SmCreate::SequenceZero => {}
+        SmCreate::Single | SmCreate::SequenceZero | SmCreate::ConsensusMismatch => {}
         SmCreate::Multi => {
             cons.public_key = Some(multisig_any(vec![sm_key(), secp_any(Key::Secp(10))]))
         }
@@ -1726,7 +1830,7 @@ impl Clients {
                     ..c.chain
                 };
                 let (cs, cons) = match kind {
-                    Up::Plain => (
+                    Up::Plain | Up::EmptyProofClient | Up::EmptyProofConsensus => (
                         tm_any(&next.client_state(5)),
                         Any::pack(&next.consensus_state(5, env.now - 10)),
                     ),
@@ -1748,8 +1852,16 @@ impl Clients {
                     client_id: id,
                     client_state: Some(cs),
                     consensus_state: Some(cons),
-                    proof_upgrade_client: vec![1],
-                    proof_upgrade_consensus_state: vec![1],
+                    proof_upgrade_client: if kind == Up::EmptyProofClient {
+                        Vec::new()
+                    } else {
+                        vec![1]
+                    },
+                    proof_upgrade_consensus_state: if kind == Up::EmptyProofConsensus {
+                        Vec::new()
+                    } else {
+                        vec![1]
+                    },
                     signer,
                 })
             }
@@ -1759,11 +1871,42 @@ impl Clients {
                     allowed_clients: clients.iter().map(|c| (*c).to_owned()).collect(),
                 }),
             }),
+            Op::SoftwareUpgrade(kind) => {
+                let tm = tm_any(&CP.client_state(CREATED));
+                let mut plan = celestia_proto::cosmos::upgrade::v1beta1::Plan {
+                    name: "fuzz".into(),
+                    height: 1_000_000,
+                    ..Default::default()
+                };
+                let mut upgraded = tm.clone();
+                match kind {
+                    PlanKind::NonTendermint => upgraded = Any::pack(&sm_create(SmCreate::Single)),
+                    PlanKind::Time => plan.time = Some(ts(1)),
+                    PlanKind::ZeroTime => plan.time = Some(ts(light::GO_ZERO_TIME_SECONDS)),
+                    PlanKind::UpgradedClientState => plan.upgraded_client_state = Some(tm),
+                    PlanKind::NoName => plan.name = String::new(),
+                    PlanKind::HeightZero => plan.height = 0,
+                }
+                Any::pack(&cl::MsgIbcSoftwareUpgrade {
+                    plan: Some(plan),
+                    upgraded_client_state: Some(upgraded),
+                    signer,
+                })
+            }
+            Op::Recover(subject, substitute) => Any::pack(&cl::MsgRecoverClient {
+                subject_client_id: subject.into(),
+                substitute_client_id: substitute.into(),
+                signer,
+            }),
             Op::SmCreate(_, kind) => {
                 let cs = sm_create(kind);
+                let mut cons = cs.consensus_state.clone().unwrap_or_default();
+                if kind == SmCreate::ConsensusMismatch {
+                    cons.timestamp += 1;
+                }
                 Any::pack(&cl::MsgCreateClient {
                     client_state: Some(Any::pack(&cs)),
-                    consensus_state: cs.consensus_state.as_ref().map(Any::pack),
+                    consensus_state: Some(Any::pack(&cons)),
                     signer,
                 })
             }
@@ -1780,7 +1923,11 @@ impl Clients {
             Op::ConnInit {
                 client, version, ..
             } => Any::pack(&conn::MsgConnectionOpenInit {
-                client_id: self.get(client)?.1,
+                client_id: if client == "09-localhost" {
+                    client.to_owned()
+                } else {
+                    self.get(client)?.1
+                },
                 counterparty: Some(cp_conn("")),
                 version: version.map(ver),
                 delay_period: 0,
@@ -2094,6 +2241,70 @@ mod tests {
             assert!(smc::validate_consensus_state(&cons).is_err(), "{k:?}");
         }
         assert_eq!(sm_create(SmCreate::SequenceZero).sequence, 0);
+    }
+
+    #[test]
+    fn authority_and_proof_cases_fail_basic_validation() {
+        let mut clients = Clients::default();
+        let env = Env {
+            now: NOW,
+            signer: "celestia1relayer",
+        };
+        let vb = |clients: &mut Clients, op| {
+            let c = case("x", op, Expect::Fail);
+            let env = Env {
+                signer: "celestia1f4znva43r73c9806e0qkgcgzpdl2p8lzsu76kn",
+                ..env
+            };
+            let msgs = clients.build(&c, &env).ok().flatten().unwrap_or_default();
+            x_ibc::msgs::validate_basic(&msgs[0]).map(|r| r.map_err(|e| e.log))
+        };
+        clients
+            .build(&case("c", Op::Create("hdr", CP), Expect::Ok), &env)
+            .ok();
+        clients.created(
+            &case("c", Op::Create("hdr", CP), Expect::Ok),
+            "07-tendermint-0",
+        );
+        for (op, want) in [
+            (
+                Op::SoftwareUpgrade(PlanKind::NonTendermint),
+                "must be a Tendermint client",
+            ),
+            (Op::SoftwareUpgrade(PlanKind::Time), "time-based upgrades"),
+            (
+                Op::SoftwareUpgrade(PlanKind::UpgradedClientState),
+                "moved to the IBC module",
+            ),
+            (
+                Op::SoftwareUpgrade(PlanKind::NoName),
+                "name cannot be empty",
+            ),
+            (
+                Op::SoftwareUpgrade(PlanKind::HeightZero),
+                "height must be greater than 0",
+            ),
+            (
+                Op::Recover("07-tendermint-0", "07-tendermint-0"),
+                "must be different",
+            ),
+            (Op::Upgrade("hdr", Up::EmptyProofClient), "proof"),
+            (Op::Upgrade("hdr", Up::EmptyProofConsensus), "proof"),
+            (
+                Op::ConnInit {
+                    name: "",
+                    client: "09-localhost",
+                    version: None,
+                },
+                "localhost connection handshakes are disallowed",
+            ),
+        ] {
+            let r = vb(&mut clients, op);
+            let e = r.and_then(Result::err).unwrap_or_default();
+            assert!(e.contains(want), "{op:?}: {e}");
+        }
+        let r = vb(&mut clients, Op::SoftwareUpgrade(PlanKind::ZeroTime));
+        assert_eq!(r, Some(Ok(())));
     }
 
     #[test]

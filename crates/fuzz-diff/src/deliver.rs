@@ -6487,7 +6487,12 @@ pub fn run(
             .unwrap_or_default()
             .saturating_mul(1_000_000_000)
             .saturating_add(u64::try_from(time.nanos).unwrap_or_default());
-        if gov_params_rejection_required || gov_handler_rejection_required {
+        if gov_params_rejection_required
+            || gov_handler_rejection_required
+            || ibc
+                .as_ref()
+                .is_some_and(crate::ibcmock::Driver::client_campaign_running)
+        {
             time.seconds += 5;
         } else if gn.m.rng.one_in(40) {
             time.seconds += [3600, 86_400, 90, 700_000, 1_300_000][gn.m.rng.below(5)];

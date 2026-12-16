@@ -852,6 +852,9 @@ impl ProofCampaign {
                 Expect::OkEvent(e) => *code == 0 && events.iter().any(|t| t == e),
                 Expect::FailWith(text) => *code != 0 && log.contains(text),
             };
+            if codespace == NOT_AT_VERSION {
+                continue;
+            }
             if !ok || codespace == "skipped" {
                 problems.push(format!(
                     "{name}: expected {expect:?}, finalized {codespace}/{code}: {log}"
@@ -872,6 +875,9 @@ impl ProofCampaign {
             .collect()
     }
 }
+
+/// The outcome of a catalogue case that does not run at the app version.
+const NOT_AT_VERSION: &str = "not-at-app-version";
 
 fn proof_height(h: i64) -> Option<Height> {
     Some(Cp::height_of(h))
@@ -2301,6 +2307,14 @@ impl Driver {
         self.client.next >= crate::ibcclient::catalogue().len()
     }
 
+    /// Whether the required light-client campaign still has cases to send:
+    /// the deliver loop holds its random time jumps until then, since a
+    /// jump of days expires the campaign's clients between two cases.
+    #[must_use]
+    pub fn client_campaign_running(&self) -> bool {
+        self.client_required && !self.client_campaign_complete()
+    }
+
     /// Fails unless every light-client case finalized with its required
     /// outcome.
     pub fn require_client_campaign(&self) -> anyhow::Result<()> {
@@ -2342,6 +2356,18 @@ impl Driver {
         loop {
             let index = self.client.next;
             let case = cases.get(index)?;
+            if !case.applies(c.app_version) {
+                self.client.outcomes.insert(
+                    index,
+                    (
+                        u32::MAX,
+                        NOT_AT_VERSION.into(),
+                        format!("app version {}", c.app_version),
+                    ),
+                );
+                self.client.next = index + 1;
+                continue;
+            }
             match self.clients.build(case, &env) {
                 Ok(Some(msgs)) => {
                     self.client.pending = Some((index, msgs.clone(), None));
@@ -5656,6 +5682,10 @@ mod tests {
             accounts: Vec::new(),
         };
         for (i, case) in catalogue().into_iter().enumerate() {
+            if !case.applies(c.app_version) {
+                // Not sent at app version 10, and not required.
+                continue;
+            }
             c.now += 6;
             let mut msgs = d.client_step(&c);
             while msgs.is_none() {
@@ -5718,7 +5748,24 @@ mod tests {
         }
         assert!(d.client_campaign_complete());
         d.require_client_campaign().expect("every case as required");
-        assert_eq!(d.client_campaign_report().len(), catalogue().len());
+        let report = d.client_campaign_report();
+        assert_eq!(report.len(), catalogue().len());
+        assert!(
+            report.contains(&format!(
+                "IBC_CLIENT software_upgrade_time {NOT_AT_VERSION}/{}",
+                u32::MAX
+            )),
+            "{report:?}"
+        );
+    }
+
+    #[test]
+    fn client_campaign_holds_time_jumps_until_complete() {
+        assert!(!Driver::default().client_campaign_running());
+        let mut d = Driver::default().with_client_mutation_requirement(true);
+        assert!(d.client_campaign_running());
+        d.client.next = crate::ibcclient::catalogue().len();
+        assert!(!d.client_campaign_running());
     }
 
     #[test]

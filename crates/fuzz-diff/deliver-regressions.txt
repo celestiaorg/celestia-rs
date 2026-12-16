@@ -285,6 +285,11 @@ v9-staking 7 0 17367 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/create-validator-p
 # the required outcome on both apps.
 ibc 300 0 8085 DELIVER_IBC=1 DELIVER_IBC_PROOF_MUTATIONS_REQUIRE=1
 v9-ibc 300 0 8085 DELIVER_IBC=1 DELIVER_IBC_PROOF_MUTATIONS_REQUIRE=1
+# Light-client, client-message, solo machine and handshake cases
+# (crates/fuzz-diff/src/ibcclient.rs): every case must finalize with the
+# required outcome on both apps.
+ibc 360 0 8086 DELIVER_IBC=1 DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE=1
+v9-ibc 360 0 8086 DELIVER_IBC=1 DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE=1
 # Non-IBC circuit-breaker and handler error outcomes (script_fixtures.rs): each
 # scripted tx's codespace, code and log are pinned against Go. The app-version 11
 # variants run from coverage.sh (the upgrade scenario needs the v11 binary).
