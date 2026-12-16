@@ -1494,6 +1494,7 @@ fn build_crafted_cases() -> Vec<Case> {
         ),
         ("cr_nolen", "crleaf", Spec::IavlLeafNoLength, &[(0, O)][..]),
         ("cr_noleaf", "crleaf", Spec::NoLeaf, &[(0, F)][..]),
+        ("cr_noinner2", "crinner", Spec::NoInner, &[(1, F)][..]),
     ] {
         out.push(case(
             leak(format!("create_{name}")),

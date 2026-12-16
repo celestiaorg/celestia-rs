@@ -54,11 +54,11 @@ mod gov_errors;
 mod gov_params;
 #[cfg(test)]
 mod governed_fixtures;
-#[cfg(test)]
-mod ibc_governed_fixtures;
 mod hyperlane;
 #[cfg(test)]
 mod hyperlane_fixtures;
+#[cfg(test)]
+mod ibc_governed_fixtures;
 #[cfg(test)]
 mod power_fixtures;
 #[cfg(test)]

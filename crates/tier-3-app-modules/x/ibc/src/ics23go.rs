@@ -450,7 +450,8 @@ fn go_slice(backing: &[u8], from: i64, to: i64) -> R<Vec<u8>> {
     let cap = ilen(backing);
     if from < 0 || to < from || to > cap {
         return Err(Fail::Panic(format!(
-            "runtime error: slice bounds out of range [{from}:{to}] with capacity {cap}"
+            "runtime error: slice bounds out of range {}",
+            slice_bounds(from, to, cap)
         )));
     }
     let (from, to) = (
@@ -458,6 +459,18 @@ fn go_slice(backing: &[u8], from: i64, to: i64) -> R<Vec<u8>> {
         usize::try_from(to).unwrap_or_default(),
     );
     Ok(backing.get(from..to).unwrap_or_default().to_vec())
+}
+
+/// Go's `boundsError` text for `s[from:to]`: the high bound is checked
+/// first and named alone when it passes the capacity (`panicSliceAcap`);
+/// reversed bounds name both (`panicSliceB`). The callers never pass a
+/// negative bound.
+fn slice_bounds(from: i64, to: i64, cap: i64) -> String {
+    if to > cap {
+        format!("[:{to}] with capacity {cap}")
+    } else {
+        format!("[{from}:{to}]")
+    }
 }
 
 /// An `InnerOp` of a nonexistence path with the backing arrays of its
@@ -866,5 +879,25 @@ mod tests {
         go_append_reset(&mut b, &[2; 9]);
         assert_eq!(b, [vec![2; 9], vec![0; 7]].concat());
         assert_eq!(next_slice_cap(300, 256), 512);
+    }
+
+    /// Go's runtime names only the high bound when it passes the capacity
+    /// (`panicSliceAcap`), and both bounds when they are reversed
+    /// (`panicSliceB`), as Go v10.6.0 logged for a crafted spec.
+    #[test]
+    fn slice_panics_use_go_runtime_text() {
+        let text = |r: R<Vec<u8>>| match r {
+            Err(Fail::Panic(s)) => s,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            text(go_slice(&[0; 48], 33, 65)),
+            "runtime error: slice bounds out of range [:65] with capacity 48"
+        );
+        assert_eq!(
+            text(go_slice(&[0; 48], 40, 33)),
+            "runtime error: slice bounds out of range [40:33]"
+        );
+        assert_eq!(go_slice(&[1, 2, 3], 1, 3).ok(), Some(vec![2, 3]));
     }
 }

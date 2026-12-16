@@ -110,7 +110,10 @@ impl Tm {
         let mut cs = chain.client_state(self.latest);
         cs.unbonding_period = dur(UNBONDING);
         cs.max_clock_drift = dur(self.drift);
-        create(Any::pack(&cs), Any::pack(&chain.consensus_state(self.latest, BASE)))
+        create(
+            Any::pack(&cs),
+            Any::pack(&chain.consensus_state(self.latest, BASE)),
+        )
     }
 }
 
@@ -482,7 +485,13 @@ fn localhost() -> Vec<Tx> {
                 signer: signer(),
             }),
         ),
-        fail(RELAYER, try_with(2, "ics20-1"), "commitment", 2, "invalid proof"),
+        fail(
+            RELAYER,
+            try_with(2, "ics20-1"),
+            "commitment",
+            2,
+            "invalid proof",
+        ),
         fail(
             RELAYER,
             try_with(1, "ics20-2"),
@@ -619,8 +628,8 @@ mod tests {
         let october_2026 = 1_791_936_000;
         assert!(EXPIRY > october_2026 + 31 * 86_400);
         assert!(EXPIRY < october_2026 + 31_536_000);
-        assert!(EXPIRY - BASE < UNBONDING);
-        assert!(BASE + TRUSTING > 2_500_000_000);
+        const { assert!(EXPIRY - BASE < UNBONDING) };
+        const { assert!(BASE + TRUSTING > 2_500_000_000) };
     }
 
     /// The signed solo machine misbehaviour verifies under its key, and

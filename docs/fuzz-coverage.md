@@ -1191,11 +1191,85 @@ packet and upgrade states in `channel.rs` (18), the rest of the ICA host
 that need a delayed connection, a recovery proposal or a governance change
 of the allowed clients.
 
+## IBC proof specs, client recovery and allowed clients (2026-12-16)
+
+The client campaign above now has 230 cases and runs 480 blocks. The 71
+new ones are:
+
+- clients of synthetic chains whose first proof spec is not an SDK spec
+  (`crates/fuzz-diff/src/ibcspec.rs`): other depth limits, child sizes,
+  hash and length ops, no leaf or no inner spec, child order `[1, 0]` or
+  none, and a 32-byte empty child with prehashed key comparison. Each
+  proof is crafted for its spec and sent after a `MsgUpdateClient` whose
+  header carries the proof's root as app hash, so no counterparty store is
+  needed. `MsgConnectionOpenTry` proves memberships of each depth; four
+  clients open a transfer channel (`ConnOpenAck`, `ChanOpenAck`), send
+  packets and time them out with one-sided, two-sided and malformed
+  non-existence proofs. Go panics for four of them (slice past the
+  capacity, `invalid branch` 0 and -1, nil inner spec), and the Rust
+  mirror must panic with the same text;
+- an update signed by an ed25519 validator with more power than a
+  secp256k1 one, whose short signature the batch check meets first.
+
+The proof campaign has one more prefix repeat (3 bytes, then 10), which
+grows a small backing array within twice its capacity.
+
+A new script fixture, `ibc-governed-boundaries`
+(`crates/fuzz-diff/src/deliver/ibc_governed_fixtures.rs`), runs on the
+`v9-gov`, `gov` and `upgrade` scenarios with `DELIVER_GOVPASS=1` and two
+time jumps (a year, then a day). Its first block creates tendermint clients
+of synthetic chains with 1970 consensus states and a 95-year trusting
+period, one client that expires between the jumps, and solo machines, and
+freezes three of them with valid misbehaviour. Proposals of
+`MsgRecoverClient` then reach every recovery error (`client/3`, `/4`,
+`/10`, `/12`, `/23`, `/24`, `/26`, `/27`, `/29`) and three recoveries
+(frozen and expired tendermint subjects, a frozen solo machine). A client
+`MsgUpdateParams` proposal allows `*`: a channel handshake and two packets
+run over `connection-localhost` with the sentinel proof, another proof, a
+wrong proven value, a received and an unreceived packet. A second proposal
+allows only `07-tendermint`, so a solo machine create fails. The script
+also sends `MsgConnectionOpenInit` and `Try` with client `09-localhost`.
+The script expectations pin each code and Go's proposal log.
+
+All six runs (client campaign and fixture at v9.0.8, v10.6.0 and v10.6.0 to
+v11.0.0) finished with zero mismatches. One log-only difference was found
+and fixed: the text of a slice panic in `ics23go.rs` (`docs/security.md`
+finding 138).
+
+A branch-instrumented profile of the new runs covers both arms of 52
+regions classed `harness-gap`: 35 in `ics23go.rs`, 9 in `client.rs`, 3 in
+`tendermint.rs`, 2 in `solomachine.rs`, and one each in `connection.rs`,
+`light.rs` and `msgs.rs`. Their rows are removed. Six rows move to a
+reason with a source reference, because no transaction can reach them (a
+new row for `slice_bounds` cites the same reasons):
+
+- `go_slice` with `from < 0` or `to < from`, and `left_branches_are_empty`
+  / `right_branches_are_empty` with no branch on that side: the neighbour
+  checks before them exclude these values (ics23 `ops.go:165`,
+  `proof.go:285,299`);
+- `non_existence_verify` with both neighbours missing: the subroot
+  calculation rejects it first (ics23 `proof.go:176`);
+- the 09-localhost path length check: every path has two keys
+  (`merkle.go:98`);
+- `is_left_neighbor` with equal top prefixes and other suffixes: it needs
+  a hash collision.
+
+12 outcome rows are now `observed` or `observed-ante`: nine
+`MsgRecoverClient` codes, `MsgCreateClient` with `client/10`, and
+`MsgConnectionOpenInit` and `Try` with `client/10`. The ledgers now hold
+376 branch rows and 257 outcome rows classed `harness-gap`; 106 and 244 of
+them are IBC. The largest IBC groups left are channel upgrades
+(`upgrade.rs` 23), the ICA host (21), packet and upgrade states in
+`channel.rs` (18), and the delayed-connection rows in `tendermint.rs`
+(6). One `ics23go.rs` row is left: `key_for_comparison` without a leaf
+spec needs a channel opened under a spec with a leaf, then a client upgrade
+to a spec without one.
+
 ## Status against the F1.3 exit
 
 Not met yet. Every registered message type has a reviewed outcome list, and
 every uncovered branch arm of a message handler or ante decorator has a
 reason or names the harness change that reaches it (section above). The
 exit also needs every type executed successfully and with each of its error
-codes, so the 269 outcomes (256 of them IBC) and 435 branch rows classed
+codes, so the 257 outcomes (244 of them IBC) and 376 branch rows classed
 `harness-gap` remain open work.
