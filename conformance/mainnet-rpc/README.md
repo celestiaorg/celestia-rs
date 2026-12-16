@@ -290,7 +290,9 @@ run in parallel with distinct `DEVNET_PORT_OFFSET` values.
    ```
 
 2. Run the captures. These scripts take the target from `oracle.py` and refuse
-   any other build or observation. Fixture scenarios use the `v110-` prefix, so
+   any other build or observation (`oracle.py check-capture` checks a new
+   capture's observation and builds; each package's `verify.py` checks only
+   its retained historical package). Fixture scenarios use the `v110-` prefix, so
    the `v105-` evidence stays in place.
 
    | Package | Command |
@@ -299,7 +301,7 @@ run in parallel with distinct `DEVNET_PORT_OFFSET` values.
    | grpc-limits (#183) | `ORACLE_BIN=$DEVNET_BIN/celestia-appd OUT=<empty dir> conformance/grpc-limits/record.sh` |
    | grpc-lifecycle (#183) | `ORACLE_BIN=$DEVNET_BIN/celestia-appd CORE_BIN=$DEVNET_BIN/cometbft RS_BIN=... RS_BUILD_RECEIPT=... OUT=<empty dir> conformance/grpc-lifecycle/record.sh` (see its README) |
    | simulation (#185) | `APPD=$DEVNET_BIN/celestia-appd conformance/mainnet-rpc/simulation/record.sh <empty dir>` |
-   | empty-query (#186) | `conformance/mainnet-rpc/empty-query/record.sh <empty dir>` |
+   | empty-query (#186) | `conformance/mainnet-rpc/empty-query/record.sh <empty dir>` (a Go-only v11.0.0 capture is in `v11.0.0/`) |
    | live-transactions (#187) | `conformance/mainnet-rpc/live-tx/record.sh` |
    | populated-staking, populated-governance (#188) | `conformance/mainnet-rpc/populated-staking/record.sh`, `conformance/mainnet-rpc/populated-governance/record.sh` |
    | populated-authz (#188) | `bash conformance/mainnet-rpc/populated-authz/record.sh` |
@@ -317,8 +319,10 @@ run in parallel with distinct `DEVNET_PORT_OFFSET` values.
    whose capture sources live inside their `v10.5.0/` directories.
 
 3. Commit each new package under a `v11.0.0/` (or `v110-`) path, register it in
-   `scope_audit.py` `CONTRACTS` and `scope-audit.json` with `"oracle": "v11.0.0"`,
-   and set `readiness.json` `oracle` to `v11.0.0` only when every package is on
+   `scope_audit.py` `CONTRACTS` and `PACKAGE_ORACLES` (the oracle each package
+   was captured against; `scope_audit.py` rejects a declared `oracle` that a
+   package or its receipt does not match) and `scope-audit.json` with
+   `"oracle": "v11.0.0"`, and set `readiness.json` `oracle` to `v11.0.0` only when every package is on
    the target. Keep the v10.5.0 packages as historical evidence. Then run the
    offline gates; each finishes in minutes:
 
