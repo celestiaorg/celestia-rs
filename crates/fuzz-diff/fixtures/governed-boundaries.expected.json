@@ -1,0 +1,398 @@
+[
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 0,
+      "codespace": "",
+      "log_contains": "",
+      "type_url": "/cosmos.bank.v1beta1.MsgSetSendEnabled"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 18,
+      "codespace": "sdk",
+      "log_contains": "duplicate denom entries found for \"nosend\": invalid request",
+      "type_url": "/cosmos.bank.v1beta1.MsgSetSendEnabled"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 18,
+      "codespace": "sdk",
+      "log_contains": "cannot update base or bonus proposer reward because these are deprecated fields: invalid request",
+      "type_url": "/cosmos.distribution.v1beta1.MsgUpdateParams"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 0,
+      "codespace": "",
+      "log_contains": "",
+      "type_url": "/cosmos.distribution.v1beta1.MsgUpdateParams"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 9,
+      "codespace": "distribution",
+      "log_contains": "community pool does not have sufficient coins to distribute",
+      "type_url": "/cosmos.distribution.v1beta1.MsgCommunityPoolSpend"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 10,
+      "codespace": "sdk",
+      "log_contains": "amount cannot be nil: invalid coins",
+      "type_url": "/cosmos.distribution.v1beta1.MsgCommunityPoolSpend"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 35,
+      "codespace": "sdk",
+      "log_contains": "hrp does not match bech32 prefix: expected 'celestia' got 'cosmos': internal logic error",
+      "type_url": "/cosmos.distribution.v1beta1.MsgCommunityPoolSpend"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 4,
+      "codespace": "sdk",
+      "log_contains": "is not allowed to receive external funds: unauthorized",
+      "type_url": "/cosmos.distribution.v1beta1.MsgCommunityPoolSpend"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 9,
+      "codespace": "sdk",
+      "log_contains": "addresses cannot be empty: unknown address",
+      "type_url": "/cosmos.distribution.v1beta1.MsgCommunityPoolSpend"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 18,
+      "codespace": "sdk",
+      "log_contains": "block.MaxGas cannot be modified; current: -1, requested: 1000000: invalid request",
+      "type_url": "/cosmos.consensus.v1.MsgUpdateParams"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 18,
+      "codespace": "sdk",
+      "log_contains": "invalid parameters: gas per blob byte cannot be 0: invalid request",
+      "type_url": "/celestia.blob.v1.MsgUpdateBlobParams"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 18,
+      "codespace": "sdk",
+      "log_contains": "upgrade cannot be scheduled in the past: invalid request",
+      "type_url": "/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 0,
+      "codespace": "",
+      "log_contains": "",
+      "type_url": "/cosmos.slashing.v1beta1.MsgUpdateParams"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 0,
+      "codespace": "",
+      "log_contains": "",
+      "type_url": "/cosmos.gov.v1.MsgUpdateParams"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgCreateValidator"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgCreateValidator"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgCreateValidator"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgCreateValidator"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgDelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgDelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 20,
+    "codespace": "gov",
+    "log_contains": "voting period already ended",
+    "type_url": "/cosmos.gov.v1.MsgCancelProposal"
+  },
+  {
+    "code": 15,
+    "codespace": "staking",
+    "log_contains": "commission cannot be changed more than max change rate",
+    "type_url": "/cosmos.staking.v1beta1.MsgEditValidator"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgUndelegate"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.staking.v1beta1.MsgUndelegate"
+  },
+  {
+    "code": 5,
+    "codespace": "bank",
+    "log_contains": "nosend transfers are currently disabled",
+    "type_url": "/cosmos.bank.v1beta1.MsgSend"
+  },
+  {
+    "code": 5,
+    "codespace": "bank",
+    "log_contains": "nosend transfers are currently disabled",
+    "type_url": "/cosmos.bank.v1beta1.MsgMultiSend"
+  },
+  {
+    "code": 5,
+    "codespace": "bank",
+    "log_contains": "nosend transfers are currently disabled",
+    "type_url": "/cosmos.vesting.v1beta1.MsgCreateVestingAccount"
+  },
+  {
+    "code": 8,
+    "codespace": "distribution",
+    "log_contains": "set withdraw address disabled",
+    "type_url": "/cosmos.distribution.v1beta1.MsgSetWithdrawAddress"
+  },
+  {
+    "code": 7,
+    "codespace": "slashing",
+    "log_contains": "1999999 less than 2000000",
+    "type_url": "/cosmos.slashing.v1beta1.MsgUnjail"
+  },
+  {
+    "code": 19,
+    "codespace": "staking",
+    "log_contains": "no delegation",
+    "type_url": "/cosmos.slashing.v1beta1.MsgUnjail"
+  },
+  {
+    "code": 34,
+    "codespace": "staking",
+    "log_contains": "cannot delegate to validators with invalid (zero) ex-rate",
+    "type_url": "/cosmos.staking.v1beta1.MsgDelegate"
+  },
+  {
+    "code": 22,
+    "codespace": "staking",
+    "log_contains": "insufficient delegation shares",
+    "type_url": "/cosmos.staking.v1beta1.MsgUndelegate"
+  },
+  {
+    "code": 22,
+    "codespace": "staking",
+    "log_contains": "insufficient delegation shares",
+    "type_url": "/cosmos.staking.v1beta1.MsgBeginRedelegate"
+  },
+  {
+    "code": 34,
+    "codespace": "staking",
+    "log_contains": "cannot delegate to validators with invalid (zero) ex-rate",
+    "type_url": "/cosmos.staking.v1beta1.MsgBeginRedelegate"
+  },
+  {
+    "code": 34,
+    "codespace": "staking",
+    "log_contains": "cannot delegate to validators with invalid (zero) ex-rate",
+    "type_url": "/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation"
+  },
+  {
+    "code": 16,
+    "codespace": "gov",
+    "log_contains": "minimum deposit is too small",
+    "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
+  },
+  {
+    "code": 4,
+    "codespace": "params",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
+  },
+  {
+    "code": 5,
+    "codespace": "params",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
+  },
+  {
+    "code": 6,
+    "codespace": "params",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
+  },
+  {
+    "code": 7,
+    "codespace": "params",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
+  },
+  {
+    "code": 6,
+    "codespace": "gov",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
+  }
+]
