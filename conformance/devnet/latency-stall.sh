@@ -13,10 +13,14 @@
 # want that reached its peers after they had committed (normal wants are
 # only answered for the current height/round) is never retried: retryWants
 # subtracts the outstanding requests from every peer. celestia-core v0.42.3
-# has the same logic; this script checks whether a Go node gets stuck the
-# same way.
+# has the same logic, and a Go node gets stuck the same way. Rust fixed it
+# in #988 (requests to a peer expire and are sent again, as in
+# celestia-core v0.43): the nightly runs this script with node 3 on Rust.
 #
-# usage: [LAT_KINDS="go go go go"] [LAT_MS=1500] [LAT_SECS=60] [WAIT_S=90] [ATTEMPTS=5]
+# With FAIL_ON_STALL=1 the script exits 1 when node 3 got stuck. The
+# count also goes to $GITHUB_STEP_SUMMARY when that is set.
+#
+# usage: [LAT_KINDS="go go go go"] [LAT_MS=1500] [LAT_SECS=60] [WAIT_S=90] [ATTEMPTS=5] [FAIL_ON_STALL=1]
 #        [DEVNET_PORT_OFFSET=19000] [DEVNET_BIN=dir] [CELESTIA_RS=path]
 #        conformance/devnet/latency-stall.sh
 set -euo pipefail
@@ -94,3 +98,9 @@ for a in $(seq 1 "${ATTEMPTS:-5}"); do
 done
 cleanup
 echo "stuck: $stuck"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  echo "latency-stall.sh (kinds: $KINDS): $stuck stuck node(s), attempts up to ${ATTEMPTS:-5}" >>"$GITHUB_STEP_SUMMARY"
+fi
+if [ "${FAIL_ON_STALL:-0}" = 1 ] && [ "$stuck" -gt 0 ]; then
+  exit 1
+fi

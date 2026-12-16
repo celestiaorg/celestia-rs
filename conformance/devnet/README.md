@@ -459,15 +459,23 @@ two stuck validators so that their peers' prevotes arrive after their
 propose timeout.
 
 `latency-stall.sh` puts 1.5 s of latency on one validator's links (all
-through the soak proxy) and then removes it: an all-Go network leaves
-that validator in the commit step of a height without the block's parts
-for good (until a peer reconnects), as the long soak saw on a Rust
-validator after 700 ms of latency. Wants that reach peers after they have
-committed are not answered (normal wants only serve the current height),
-and the propagation reactor never re-requests parts from a peer it has
-already asked (`retryWants` subtracts outstanding requests, which only a
-commit or a peer removal clears). The long soak records such a stall and
-reconnects the node.
+through the soak proxy) and then removes it: an all-Go network
+(celestia-core v0.42) leaves that validator in the commit step of a height
+without the block's parts for good (until a peer reconnects), as the long
+soak saw on a Rust validator after 700 ms of latency. Wants that reach
+peers after they have committed are not answered (normal wants only serve
+the current height), and v0.42's `retryWants` never asks a peer it already
+asked again (it subtracts outstanding requests, which only a commit or a
+peer removal clears). A Rust validator no longer gets stuck: since #988 its
+requests to a peer expire after 3.75 s and are sent again with proofs, as
+in celestia-core v0.43 (`ExpireRequests`).
+
+The nightly `devnet-stalls` job runs both scripts on Rust validators and
+writes the stall count to the job summary: `latency-stall.sh` with node 3
+on Rust (`LAT_KINDS="go go go rs"`, strict), and `crash-restart.sh` with
+four Rust validators. The crash-restart job is not strict yet: the stall
+above is closed by items 6 and 7 of #1027, and the PR that closes it makes
+the job strict.
 
 `statesync-traffic.sh` state-syncs fresh Go nodes (from Go and from Rust
 snapshots) and a fresh Rust node while txs are broadcast to them: both Go

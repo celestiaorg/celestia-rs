@@ -1,6 +1,6 @@
 package main
 
-// Consensus-layer ops (MILESTONES.md F1.7): celestia-core v0.42.3's own
+// Consensus-layer ops (MILESTONES.md F1.7): celestia-core v0.42.8's own
 // validation of what peers send (votes, proposals, headers, blocks,
 // commits, evidence, part sets), of validator and consensus-parameter
 // updates, and its signature verification. Input: a protobuf message whose
@@ -661,7 +661,7 @@ func consensusOp(op string, in []byte) (o out) {
 	return out{Ok: true, Out: c.b.String()}
 }
 
-// validateValidatorUpdates: a copy of celestia-core v0.42.3
+// validateValidatorUpdates: a copy of celestia-core v0.42.8
 // state/execution.go's unexported function.
 func validateValidatorUpdates(abciUpdates []abci.ValidatorUpdate, params types.ValidatorParams) error {
 	for _, valUpdate := range abciUpdates {
@@ -682,8 +682,9 @@ func validateValidatorUpdates(abciUpdates []abci.ValidatorUpdate, params types.V
 	return nil
 }
 
-// validateBlockAt: a copy of celestia-core v0.42.3 state/validation.go's
-// unexported validateBlock, with the wall clock passed in.
+// validateBlockAt: a copy of celestia-core v0.42.8 state/validation.go's
+// unexported validateBlock (without its skip-LastCommit option), with the
+// wall clock passed in.
 func validateBlockAt(state sm.State, block *types.Block, now time.Time) error {
 	if err := block.ValidateBasic(); err != nil {
 		return err

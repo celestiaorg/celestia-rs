@@ -1,5 +1,5 @@
 //! Consensus-layer differential ops (MILESTONES.md F1.7): the Rust side of
-//! the version-matched `conformance/fuzzoracle/v{9,10}/consensus.go`. Each
+//! the version-matched `conformance/fuzzoracle/v{9,10,11}/consensus.go`. Each
 //! op's input is a protobuf message whose fields 1..n are its arguments; the
 //! output is the same `key=value` lines as Go's (`ok`, `err:<text>`,
 //! `panic:<text>` or data).
