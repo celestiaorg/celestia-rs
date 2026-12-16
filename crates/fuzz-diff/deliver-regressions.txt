@@ -280,6 +280,11 @@ v9-authz-feegrant 4 0 17390 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/ica-module-
 # staking/6 after Go reads the key's address and type (security.md S1).
 staking-lifecycle 7 0 17367 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/create-validator-pubkey-types.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/create-validator-pubkey-types.expected.json
 v9-staking 7 0 17367 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/create-validator-pubkey-types.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/create-validator-pubkey-types.expected.json
+# ICS-23 proof-content mutations, wrong proof heights and acknowledgement
+# shapes (crates/fuzz-diff/src/ibcproof.rs): every case must finalize with
+# the required outcome on both apps.
+ibc 300 0 8085 DELIVER_IBC=1 DELIVER_IBC_PROOF_MUTATIONS_REQUIRE=1
+v9-ibc 300 0 8085 DELIVER_IBC=1 DELIVER_IBC_PROOF_MUTATIONS_REQUIRE=1
 # Non-IBC circuit-breaker and handler error outcomes (script_fixtures.rs): each
 # scripted tx's codespace, code and log are pinned against Go. The app-version 11
 # variants run from coverage.sh (the upgrade scenario needs the v11 binary).

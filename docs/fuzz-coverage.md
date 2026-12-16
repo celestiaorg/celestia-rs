@@ -854,11 +854,59 @@ The 84 non-IBC outcomes still classed `harness-gap` are mostly:
 - Hyperlane routing ISM, warp collateral and hook errors, and signal
   `MsgTryUpgrade` (signal/3).
 
+## IBC proof-content campaign (2026-12-16)
+
+`DELIVER_IBC_PROOF_MUTATIONS_REQUIRE=1` (with `DELIVER_IBC=1`) runs a fixed
+catalogue of 127 relays (`crates/fuzz-diff/src/ibcproof.rs`) on the mock
+counterparty and fails the run unless each one finalizes with the required
+outcome:
+
+- `MsgRecvPacket` and `MsgAcknowledgement` with membership proofs that are
+  valid in shape but wrong in content: each leaf-op and inner-op field of
+  the IAVL and Tendermint specs, varint and prefix edge cases, one or three
+  proofs instead of two, a proof height above the client height or without
+  a consensus state;
+- `MsgTimeout` with non-membership proofs that drop a neighbour, change a
+  neighbour value, use non-adjacent or wrong neighbours, or repeat an
+  inner-op `prefix` field (gogoproto backing arrays), and valid wire
+  variants that must still succeed;
+- ICS-20 packet data with bad JSON, amounts, receivers and denoms
+  (non-ASCII, traced, invalid base), and 27 packet-forward memo shapes;
+- ICS-27 host packets with bad packet-data JSON, empty or non-`Msg` type
+  URLs, messages outside the allow list and other signers;
+- acknowledgements that are `null`, empty, not JSON, or carry both or
+  neither of `result` and `error`;
+- `MsgTransfer` with malformed `ibc/` denoms, a long memo and receiver,
+  and an unbounded amount.
+
+`coverage.sh` runs it at app versions 9, 10 and 11
+(`ibc-proof-mutations-*`), and `deliver-regressions.txt` pins the v9 and
+v10 runs. All three runs (300 blocks, seed 8085) finished with zero
+mismatches against v9.0.8, v10.6.0 and v11.0.0. They found two log-only
+differences, now fixed (`docs/security.md` finding 134).
+
+A branch-instrumented profile of only these three runs covers both arms of
+98 regions classed `harness-gap` on the 2026-12-15 profile: 36 in
+`ics23go.rs`, 22 in `transfer/src/relay.rs`, 22 in `packetforward/src/memo.rs`,
+11 in the ICA host, 3 in `commitment.rs`, 2 in `channel.rs`, 2 in
+`go_upper.rs` and 1 in `staking/src/types.rs`. Their rows are removed.
+`new_coin`'s check now has two conditions; the negative-amount one is
+`validated-earlier`. 11 outcome rows are now `observed` (for example
+`MsgRecvPacket`, `MsgAcknowledgement` and `MsgTimeout` with `client/7`,
+`commitment/4` and `ibc/9`), and two `MsgExec` inner codes have new rows.
+Merged with the non-IBC fixtures above, the ledgers now hold 603 branch
+rows and 366 outcome rows classed `harness-gap`; 299 and 282 of them are
+IBC. The largest IBC groups left
+are the Tendermint light client (`tendermint.rs` 44, `light.rs` 42), proof
+specs other than the SDK ones (`ics23go.rs` 42), the ICA host (29), client
+and upgrade messages (`client.rs` 24, `upgrade.rs` 23), channel handshakes
+in wrong states (`channel.rs` 23) and the solo machine (19).
+
 ## Status against the F1.3 exit
 
 Not met yet. Every registered message type has a reviewed outcome list, and
 every uncovered branch arm of a message handler or ante decorator has a
 reason or names the harness change that reaches it (section above). The
 exit also needs every type executed successfully and with each of its error
-codes, so the 375 outcomes (291 of them IBC) and 702 branch rows classed
+codes, so the 366 outcomes (282 of them IBC) and 603 branch rows classed
 `harness-gap` remain open work.

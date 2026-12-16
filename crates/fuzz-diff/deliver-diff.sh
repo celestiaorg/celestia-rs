@@ -118,6 +118,14 @@
 # forward:null transfer control. It requires the official Go Ack bytes,
 # committed Ack hashes and packet receipts, no forwarded packet or minted
 # balance for either failure, and the exact control voucher balance.
+# DELIVER_IBC_PROOF_MUTATIONS_REQUIRE=1 (with DELIVER_IBC) relays the
+# catalogue of crates/fuzz-diff/src/ibcproof.rs before the random relays:
+# packet, acknowledgement and timeout proofs changed in one field (leaf and
+# inner ops against the IAVL and Tendermint specs, IAVL varint prefixes,
+# one-sided, non-adjacent and wrong-key non-existence proofs, repeated and
+# group wire fields), proof heights without a consensus state, and null,
+# non-JSON and non-ASCII acknowledgements. Every case must finalize; the
+# rejected proofs must fail and the valid wire variants must succeed.
 # DELIVER_IBC_ICA_ORDER_REQUIRE=1 upgrades the ICA host channel from
 # Unordered to Ordered and back, requiring an exact successful baseline
 # packet and one after each transition. Both sequence-rewrite paths and all

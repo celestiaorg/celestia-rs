@@ -532,6 +532,9 @@ fn main() -> anyhow::Result<()> {
         for m in &st.log_mismatches {
             println!("LOG {m}");
         }
+        for line in &st.ibc_proof_report {
+            println!("{line}");
+        }
         for (t, (n, ok, rej)) in &st.per_type {
             println!("TYPE {t} delivered={n} go_ok={ok} check_rejected={rej}");
         }
