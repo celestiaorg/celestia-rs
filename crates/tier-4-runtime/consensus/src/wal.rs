@@ -248,9 +248,18 @@ pub fn decode_all(bz: &[u8]) -> (Vec<TimedWalMessage>, usize, Option<WalError>) 
         }
         let decoded = ctypes::gogo_decode::<pbc::TimedWalMessage>(data)
             .map_err(|e| e.to_string())
-            .and_then(|p| TimedWalMessage::from_proto(&p));
+            .and_then(|p| {
+                // A record of a type a newer build added is good: kept by
+                // repair, skipped on replay (see `WalDecoder::decode`).
+                if is_unknown_record_type(data, &p) {
+                    Ok(None)
+                } else {
+                    TimedWalMessage::from_proto(&p).map(Some)
+                }
+            });
         match decoded {
-            Ok(m) => out.push(m),
+            Ok(Some(m)) => out.push(m),
+            Ok(None) => {}
             Err(e) => {
                 return (
                     out,

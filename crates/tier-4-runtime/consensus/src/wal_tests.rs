@@ -1285,3 +1285,48 @@ fn an_empty_wal_message_is_still_corruption() {
         Err(WalError::Corruption(_))
     ));
 }
+
+/// Repair keeps a record of an unknown type and every valid record after
+/// it, and cuts only the torn tail (Codex review of #1029): otherwise a
+/// node moved back from a newer build after a crash would lose the records
+/// written after the newer build's first new record.
+#[test]
+fn repair_keeps_records_of_an_unknown_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cs.wal").join("wal");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let h7 = height_records(7);
+    let mut bytes = encode(&end(6)).unwrap();
+    bytes.extend(encode(&h7[0]).unwrap());
+    bytes.extend(lock_info_record(71));
+    for m in &h7[1..] {
+        bytes.extend(encode(m).unwrap());
+    }
+    let good = bytes.len();
+    // A torn last record.
+    let torn = encode(&end(7)).unwrap();
+    bytes.extend(&torn[..torn.len() - 3]);
+    fs::write(&path, &bytes).unwrap();
+
+    let mut wal = FileWal::open_with(&path, t(0), manual(1 << 20, 0)).unwrap();
+    assert!(matches!(
+        wal.search_for_end_height(6),
+        Err(WalError::Corruption(_))
+    ));
+    wal.repair().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), bytes[..good].to_vec());
+    assert_eq!(wal.search_for_end_height(6).unwrap(), Some(h7));
+}
+
+/// `decode_all` (repair's decoder) skips a record of an unknown type and
+/// counts its bytes as good.
+#[test]
+fn decode_all_skips_records_of_an_unknown_type() {
+    let mut bytes = encode(&end(6)).unwrap();
+    bytes.extend(lock_info_record(61));
+    bytes.extend(encode(&end(7)).unwrap());
+    let (msgs, good, err) = decode_all(&bytes);
+    assert_eq!(msgs, vec![end(6), end(7)]);
+    assert_eq!(good, bytes.len());
+    assert!(err.is_none(), "{err:?}");
+}
