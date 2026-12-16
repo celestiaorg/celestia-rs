@@ -960,6 +960,8 @@ impl App {
             }
         }
         drop(ctx);
+        // `BaseApp.InitChain` after the InitChainer.
+        legacy::check_genesis_validators(&req.validators, &mut validators)?;
 
         // An explicit v11 or v12 genesis selects its release without an upgrade plan.
         // Persist its release with the first commit so reopens retain it.
@@ -2975,5 +2977,150 @@ mod node_options_tests {
             x_upgrade::get_done_height(&mut ctx, "unknown-v11").expect("query applied plan"),
             0
         );
+    }
+}
+
+/// `BaseApp.InitChain` (cosmos-sdk v0.52.12, as celestia-app v11.0.0 pins
+/// it): when the request lists validators, InitGenesis must return the
+/// same set, compared after sorting each list by public key.
+#[cfg(test)]
+mod init_chain_validator_tests {
+    use super::*;
+    use abci::ValidatorUpdate;
+    use celestia_proto::celestia_core_proto::tendermint::crypto::{PublicKey, public_key::Sum};
+    use legacy::check_genesis_validators;
+
+    fn genesis_request(
+        app_version: u64,
+        validators: Vec<ValidatorUpdate>,
+    ) -> abci::RequestInitChain {
+        let genesis: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../conformance/fixtures/devnet/empty/genesis.json"
+        ))
+        .expect("devnet genesis");
+        abci::RequestInitChain {
+            chain_id: genesis["chain_id"].as_str().expect("chain id").into(),
+            consensus_params: Some(ConsensusParams {
+                version: Some(VersionParams { app: app_version }),
+                ..Default::default()
+            }),
+            validators,
+            app_state_bytes: serde_json::to_vec(&genesis["app_state"]).expect("app state"),
+            ..Default::default()
+        }
+    }
+
+    fn init(app_version: u64, validators: Vec<ValidatorUpdate>) -> Result<ResponseInitChain> {
+        App::new().init_chain(genesis_request(app_version, validators))
+    }
+
+    fn ed25519(key: u8, power: i64) -> ValidatorUpdate {
+        ValidatorUpdate {
+            pub_key: Some(PublicKey {
+                sum: Some(Sum::Ed25519(vec![key; 32])),
+            }),
+            power,
+        }
+    }
+
+    /// The validator the devnet genesis's gentx creates.
+    fn genesis_validators(app_version: u64) -> Vec<ValidatorUpdate> {
+        let vals = init(app_version, Vec::new())
+            .expect("InitChain without request validators")
+            .validators;
+        assert_eq!(vals.len(), 1);
+        vals
+    }
+
+    /// The app versions the main (v0.50) app runs a genesis at.
+    const VERSIONS: [u64; 3] = [4, 10, 11];
+
+    #[test]
+    fn matching_request_validators_are_accepted() {
+        for v in VERSIONS {
+            let vals = genesis_validators(v);
+            let res = init(v, vals.clone()).expect("matching validators");
+            assert_eq!(res.validators, vals, "v{v}");
+        }
+    }
+
+    #[test]
+    fn a_different_power_fails_like_go() {
+        for v in VERSIONS {
+            let mut vals = genesis_validators(v);
+            vals[0].power += 1;
+            let e = init(v, vals).unwrap_err();
+            assert_eq!(e.log, "genesisValidators[0] != req.Validators[0] ", "v{v}");
+            assert_eq!((e.codespace, e.code), ("undefined", 1), "v{v}");
+        }
+    }
+
+    #[test]
+    fn a_different_public_key_fails_like_go() {
+        for v in VERSIONS {
+            let power = genesis_validators(v)[0].power;
+            let e = init(v, vec![ed25519(7, power)]).unwrap_err();
+            assert_eq!(e.log, "genesisValidators[0] != req.Validators[0] ", "v{v}");
+        }
+    }
+
+    #[test]
+    fn a_different_length_fails_like_go() {
+        for v in VERSIONS {
+            let mut vals = genesis_validators(v);
+            vals.push(ed25519(7, 1));
+            let e = init(v, vals).unwrap_err();
+            assert_eq!(
+                e.log, "len(RequestInitChain.Validators) != len(GenesisValidators) (2 != 1)",
+                "v{v}"
+            );
+        }
+    }
+
+    /// Go's `ValidatorUpdates` order: public keys without a key type
+    /// first, then ed25519 before secp256k1, then the key bytes; a missing
+    /// public key equals an empty one (gogoproto's non-nullable field).
+    #[test]
+    fn validators_sort_and_compare_as_go_does() {
+        let secp = |k: u8| ValidatorUpdate {
+            pub_key: Some(PublicKey {
+                sum: Some(Sum::Secp256k1(vec![k; 33])),
+            }),
+            power: 1,
+        };
+        let none = ValidatorUpdate {
+            pub_key: None,
+            power: 1,
+        };
+        let empty = ValidatorUpdate {
+            pub_key: Some(PublicKey { sum: None }),
+            power: 1,
+        };
+        let mut returned = vec![secp(1), ed25519(9, 1), empty.clone(), ed25519(2, 1)];
+        check_genesis_validators(
+            &[ed25519(2, 1), secp(1), none, ed25519(9, 1)],
+            &mut returned,
+        )
+        .expect("same set");
+        assert_eq!(
+            returned,
+            vec![empty, ed25519(2, 1), ed25519(9, 1), secp(1)],
+            "InitChain returns the validators sorted, as Go sorts them in place"
+        );
+        let mut returned = vec![ed25519(1, 1), ed25519(2, 1)];
+        let e =
+            check_genesis_validators(&[ed25519(1, 1), ed25519(2, 2)], &mut returned).unwrap_err();
+        assert_eq!(e.log, "genesisValidators[1] != req.Validators[1] ");
+        let mut returned = vec![ed25519(1, 1)];
+        check_genesis_validators(&[], &mut returned).expect("no request validators");
+    }
+
+    /// Without request validators, InitChain returns InitGenesis's list as
+    /// it is (no sort).
+    #[test]
+    fn empty_request_validators_skip_the_check() {
+        let mut returned = vec![ed25519(2, 1), ed25519(1, 1)];
+        check_genesis_validators(&[], &mut returned).expect("no check");
+        assert_eq!(returned, vec![ed25519(2, 1), ed25519(1, 1)]);
     }
 }

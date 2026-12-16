@@ -325,36 +325,53 @@ impl Modules for V1Modules {
     }
 }
 
-/// `BaseApp.InitChain`'s check of the genesis validators: when the request
-/// lists validators, InitGenesis must return the same set (compared after
-/// sorting each by public key).
+/// `BaseApp.InitChain`'s check of the genesis validators (cosmos-sdk
+/// v0.46 and v0.52.12 alike): when the request lists validators,
+/// InitGenesis must return the same set. Go sorts both lists in place
+/// (`abci.ValidatorUpdates`: by public key) and compares them with
+/// `proto.Equal`, so on success `returned` is left sorted, as Go's
+/// response carries it. v0.52 returns the error, v0.46 panics with it;
+/// both texts end in the same space as Go's.
 pub(crate) fn check_genesis_validators(
     requested: &[ValidatorUpdate],
-    returned: &[ValidatorUpdate],
+    returned: &mut [ValidatorUpdate],
 ) -> Result<()> {
     if requested.is_empty() {
         return Ok(());
     }
     if requested.len() != returned.len() {
-        return Err(sdk::error::sdk::logic(format!(
+        return Err(sdk::error::internal(format!(
             "len(RequestInitChain.Validators) != len(GenesisValidators) ({} != {})",
             requested.len(),
             returned.len()
         )));
     }
-    let key = |v: &ValidatorUpdate| v.pub_key.as_ref().map(prost::Message::encode_to_vec);
-    let mut a: Vec<&ValidatorUpdate> = requested.iter().collect();
-    let mut b: Vec<&ValidatorUpdate> = returned.iter().collect();
-    a.sort_by_key(|v| key(v));
-    b.sort_by_key(|v| key(v));
-    for (i, (x, y)) in a.iter().zip(&b).enumerate() {
-        if x != y {
-            return Err(sdk::error::sdk::logic(format!(
-                "genesisValidators[{i}] != req.Validators[{i}]"
+    let mut requested: Vec<&ValidatorUpdate> = requested.iter().collect();
+    requested.sort_by(|a, b| validator_order_key(a).cmp(&validator_order_key(b)));
+    returned.sort_by(|a, b| validator_order_key(a).cmp(&validator_order_key(b)));
+    for (i, (r, g)) in requested.iter().zip(returned.iter()).enumerate() {
+        if validator_order_key(r) != validator_order_key(g) || r.power != g.power {
+            return Err(sdk::error::internal(format!(
+                "genesisValidators[{i}] != req.Validators[{i}] "
             )));
         }
     }
     Ok(())
+}
+
+/// The order of `abci.ValidatorUpdates` (`PublicKey.Compare`): no key
+/// type first, then ed25519 before secp256k1, then the key bytes. A
+/// missing public key is gogoproto's empty one (the field is not
+/// nullable), so it equals a present key without a type. celestia-core
+/// v0.42.8's `PublicKey` has no ML-DSA-65 field: Go decodes such a key as
+/// one without a type.
+fn validator_order_key(v: &ValidatorUpdate) -> Option<(u8, &[u8])> {
+    use celestia_proto::celestia_core_proto::tendermint::crypto::public_key::Sum;
+    match v.pub_key.as_ref()?.sum.as_ref()? {
+        Sum::Ed25519(k) => Some((0, k)),
+        Sum::Secp256k1(k) => Some((1, k)),
+        Sum::Mldsa65(_) => None,
+    }
 }
 
 /// What `runTx` reports for one transaction.
@@ -570,13 +587,13 @@ impl<M: Modules> Driver<M> {
         consensus_params::store(&mut ctx, &cp)?;
         self.app_version = app_version;
         ctx.consensus_params = cp;
-        let validators = self.modules.init_genesis(&mut ctx, &req.app_state_bytes)?;
+        let mut validators = self.modules.init_genesis(&mut ctx, &req.app_state_bytes)?;
         if let Some(what) = take_not_ported() {
             return Err(sdk::error::sdk::not_supported(format!(
                 "app version {app_version}: InitChain not executed: InitGenesis reached a behavior that is not ported: {what}"
             )));
         }
-        check_genesis_validators(&req.validators, &validators)?;
+        check_genesis_validators(&req.validators, &mut validators)?;
         if app_version != 1 {
             consensus_params::set_initial_app_version(&mut ctx, app_version)?;
         }
