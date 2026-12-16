@@ -112,11 +112,10 @@ jobs:
   # Stall checks on Rust validators (#1027). Each script writes its stall
   # count to the step summary every night.
   # - latency-stall.sh: a Rust validator (node 3) behind 1.5 s of latency,
-  #   then healed, must catch up (#986, fixed by #988). Strict.
+  #   then healed, must catch up (#986, fixed by #988).
   # - crash-restart.sh: every validator SIGKILLed in the prevote step and
-  #   restarted. It still stalls until #1027 items 6 and 7 land, so
-  #   continue-on-error is TEMPORARY: the PR that closes the stall removes
-  #   it (https://github.com/celestiaorg/celestia-rs/issues/1027).
+  #   restarted, must catch up (fixed by #1033).
+  # Both are strict: a stall fails the job.
   devnet-stalls:
     needs: devnet-bins
     runs-on: ubuntu-latest
@@ -127,13 +126,9 @@ jobs:
         include:
           - name: latency-stall
             script: latency-stall.sh
-            strict: true
           - name: crash-restart
             script: crash-restart.sh
-            strict: false
     name: devnet-stalls (${{ matrix.name }})
-    # TEMPORARY for crash-restart only, see #1027.
-    continue-on-error: ${{ !matrix.strict }}
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
@@ -353,8 +348,6 @@ jobs:
   # log tails (or comments on the open one, so a red streak stays one
   # thread) and posts to #protocol-ci; the next green nightly closes it.
   report:
-    # devnet-stalls: a failed strict entry (latency-stall) fails the job
-    # result; the continue-on-error crash-restart entry does not.
     needs: [advisories, devnet-bins, devnet-interop, devnet-stalls, soak, fuzz-diff, cargo-fuzz, coverage, go-oracles]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest

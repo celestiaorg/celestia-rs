@@ -479,10 +479,9 @@ not reconnected, so the soak fails. The long profile reconnects both kinds
 
 The nightly `devnet-stalls` job runs both scripts on Rust validators and
 writes the stall count to the job summary: `latency-stall.sh` with node 3
-on Rust (`LAT_KINDS="go go go rs"`, strict), and `crash-restart.sh` with
-four Rust validators. The crash-restart job is not strict yet: the stall
-above is closed by items 6 and 7 of #1027, and the PR that closes it makes
-the job strict.
+on Rust (`LAT_KINDS="go go go rs"`), and `crash-restart.sh` with four
+Rust validators. Both jobs are strict: a stall fails the nightly. Since
+#1033 (#1027 items 5 and 6), Rust validators recover from the crash above.
 
 `statesync-traffic.sh` state-syncs fresh Go nodes (from Go and from Rust
 snapshots) and a fresh Rust node while txs are broadcast to them: both Go
