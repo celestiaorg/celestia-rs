@@ -2342,6 +2342,7 @@ impl Driver {
                 let created = r.events.iter().find_map(|e| match e.r#type.as_str() {
                     "create_client" => attr(e, "client_id"),
                     "connection_open_init" => attr(e, "connection_id"),
+                    "channel_open_init" => attr(e, "channel_id"),
                     _ => None,
                 });
                 let case = crate::ibcclient::catalogue().get(i).copied();
@@ -2349,6 +2350,17 @@ impl Driver {
                     && let (Some(id), Some(case)) = (created, case)
                 {
                     self.clients.created(&case, &id);
+                }
+                if r.code == 0
+                    && let Some(case) = case
+                {
+                    let sent = r
+                        .events
+                        .iter()
+                        .filter(|e| e.r#type == "send_packet")
+                        .filter_map(packet_of)
+                        .collect();
+                    self.clients.sent(&case, sent);
                 }
                 if let Some(crate::ibcclient::Op::Flow(w)) = case.map(|c| c.op)
                     && r.code == 0
@@ -5897,7 +5909,16 @@ mod tests {
                 msgs = d.client_step(&c);
             }
             let msgs = msgs.unwrap_or_default();
-            assert_eq!(msgs.len(), 1, "{}", case.name);
+            // A crafted proof goes with the update that commits to it.
+            let want = match case.op {
+                Op::CraftTry(..)
+                | Op::CraftConnAck(_)
+                | Op::CraftChanAck(_)
+                | Op::CraftTimeout(..) => 2,
+                Op::CraftSend(_, n) => n,
+                _ => 1,
+            };
+            assert_eq!(msgs.len(), want, "{}", case.name);
             let tx = vec![u8::try_from(i % 250).unwrap_or(0); 3];
             d.bind_proof_signed_tx(&msgs, tx.clone());
             if i == 0 {
@@ -5917,6 +5938,7 @@ mod tests {
             );
             let mut events = Vec::new();
             let created = match case.op {
+                Op::CraftChanInit(..) => Some(("channel_open_init", "channel_id", "channel")),
                 Op::Create(..) => Some(("create_client", "client_id", "07-tendermint")),
                 Op::SmCreate(..) => Some(("create_client", "client_id", "06-solomachine")),
                 Op::ConnInit { .. } => {
@@ -5939,6 +5961,28 @@ mod tests {
                     r#type: e.into(),
                     attributes: Vec::new(),
                 });
+            }
+            if let Op::CraftSend(_, n) = case.op {
+                for seq in 1..=n {
+                    let attr = |key: &str, value: String| EventAttribute {
+                        key: key.into(),
+                        value,
+                        index: true,
+                    };
+                    events.push(Event {
+                        r#type: "send_packet".into(),
+                        attributes: vec![
+                            attr("packet_timeout_height", "0-20".into()),
+                            attr("packet_sequence", seq.to_string()),
+                            attr("packet_src_port", "transfer".into()),
+                            attr("packet_src_channel", format!("channel-{i}")),
+                            attr("packet_dst_port", "transfer".into()),
+                            attr("packet_dst_channel", "channel-900".into()),
+                            attr("packet_data_hex", "7b7d".into()),
+                            attr("packet_timeout_timestamp", "0".into()),
+                        ],
+                    });
+                }
             }
             let log = match case.expect {
                 crate::ibcproof::Expect::FailWith(t) => t.to_owned(),

@@ -1197,7 +1197,7 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgCreateClient	07-tendermint/4	harness-gap	harness: tm unbonding_period <= 0 (07-tendermint/client_state.go:136)
 /ibc.core.client.v1.MsgCreateClient	07-tendermint/5	harness-gap	harness: tm latest_height revision != chain-id revision, or revision height 0 (07-tendermint/client_state.go:144,148)
 /ibc.core.client.v1.MsgCreateClient	07-tendermint/7	harness-gap	harness: tm max_clock_drift <= 0 (07-tendermint/client_state.go:139)
-/ibc.core.client.v1.MsgCreateClient	client/10	harness-gap	harness: client/consensus types differ (msgs.go:77; always for 09-localhost); handler: type removed from AllowedClients by gov (client.go:26). Localhost check client.go:21 never reached
+/ibc.core.client.v1.MsgCreateClient	client/10	observed	ibc-governed-boundaries (coverage.sh): solo machine create after a proposal allows only 07-tendermint (02-client/keeper/client.go:26)
 /ibc.core.client.v1.MsgCreateClient	client/29	observed	-
 /ibc.core.client.v1.MsgCreateClient	client/3	observed-ante	-
 /ibc.core.client.v1.MsgCreateClient	client/8	observed-ante	-
@@ -1215,15 +1215,15 @@ type	outcome	class	reason
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	ok	observed	Go success in the recorded corpus (1 by a passed proposal; ibc-upgrades); the generated campaigns do not reach it
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	sdk/18	harness-gap	harness: plan time set/upgraded_client_state set/empty name/height<=0 (x/upgrade types/plan.go:16-27); handler: plan height in past or name done (x/upgrade keeper.go:196,206)
 /ibc.core.client.v1.MsgIBCSoftwareUpgrade	undefined/1	harness-gap	harness: circuit breaker disables the type at genesis: "tx type not allowed" (x/circuit ante/circuit.go:36); nested via MsgExec/proposal the router fails (baseapp/msg_service_router.go:192)
-/ibc.core.client.v1.MsgRecoverClient	client/10	harness-gap	harness: solomachine subject with a non-solomachine substitute (06-solomachine/proposal_handle.go:29)
-/ibc.core.client.v1.MsgRecoverClient	client/12	harness-gap	harness: solomachine subject and substitute have the same public key (06-solomachine/proposal_handle.go:43)
-/ibc.core.client.v1.MsgRecoverClient	client/23	harness-gap	harness: subject 09-localhost (Unauthorized passes not-Active check) always rejected (09-localhost/client_state.go:187); tm missing processed height/time (proposal_handle.go:61,66) defensive
-/ibc.core.client.v1.MsgRecoverClient	client/24	harness-gap	harness: subject client is Active (02-client/keeper/client.go:169)
-/ibc.core.client.v1.MsgRecoverClient	client/26	harness-gap	harness: subject latest height >= substitute latest height (02-client/keeper/client.go:178)
-/ibc.core.client.v1.MsgRecoverClient	client/27	harness-gap	harness: subject == substitute (msgs.go:298); handler: tm substitute params do not match subject (07-tendermint/proposal_handle.go:39)
-/ibc.core.client.v1.MsgRecoverClient	client/29	harness-gap	harness: substitute not Active (frozen, expired, or 09-localhost Unauthorized) (02-client/keeper/client.go:184)
-/ibc.core.client.v1.MsgRecoverClient	client/3	harness-gap	harness: tm subject with a non-tm (solomachine) substitute (07-tendermint/proposal_handle.go:35)
-/ibc.core.client.v1.MsgRecoverClient	client/4	harness-gap	harness: subject or substitute not found (02-client/keeper/client.go:163,174)
+/ibc.core.client.v1.MsgRecoverClient	client/10	observed	ibc-governed-boundaries (coverage.sh): MsgRecoverClient proposal, Go proposal_log checked by the script expectation
+/ibc.core.client.v1.MsgRecoverClient	client/12	observed	ibc-governed-boundaries (coverage.sh): MsgRecoverClient proposal, Go proposal_log checked by the script expectation
+/ibc.core.client.v1.MsgRecoverClient	client/23	observed	ibc-governed-boundaries (coverage.sh): MsgRecoverClient proposal, Go proposal_log checked by the script expectation
+/ibc.core.client.v1.MsgRecoverClient	client/24	observed	ibc-governed-boundaries (coverage.sh): MsgRecoverClient proposal, Go proposal_log checked by the script expectation
+/ibc.core.client.v1.MsgRecoverClient	client/26	observed	ibc-governed-boundaries (coverage.sh): MsgRecoverClient proposal, Go proposal_log checked by the script expectation
+/ibc.core.client.v1.MsgRecoverClient	client/27	observed	ibc-governed-boundaries (coverage.sh): MsgRecoverClient proposal, Go proposal_log checked by the script expectation
+/ibc.core.client.v1.MsgRecoverClient	client/29	observed	ibc-governed-boundaries (coverage.sh): MsgRecoverClient proposal, Go proposal_log checked by the script expectation
+/ibc.core.client.v1.MsgRecoverClient	client/3	observed	ibc-governed-boundaries (coverage.sh): MsgRecoverClient proposal, Go proposal_log checked by the script expectation
+/ibc.core.client.v1.MsgRecoverClient	client/4	observed	ibc-governed-boundaries (coverage.sh): MsgRecoverClient proposal, Go proposal_log checked by the script expectation
 /ibc.core.client.v1.MsgRecoverClient	client/7	validated-earlier	substitute without consensus at latest height (07-tendermint/proposal_handle.go:53) is Expired (client_state.go:93-97), so client/29 fires first
 /ibc.core.client.v1.MsgRecoverClient	client/8	defensive	solomachine consensus pubkey nil/not PubKey (06-solomachine/proposal_handle.go:34,39 via consensus_state.go:31,36); validated non-empty at create/update
 /ibc.core.client.v1.MsgRecoverClient	host/2	observed-ante	-
@@ -1333,7 +1333,7 @@ type	outcome	class	reason
 /ibc.core.connection.v1.MsgConnectionOpenConfirm	ok	observed	-
 /ibc.core.connection.v1.MsgConnectionOpenConfirm	undefined/1	harness-gap	harness: solomachine proof bytes not TimestampedSignatureData/SignatureDescriptor.Data (client_state.go:236, codec.go:36) or multisig verify error
 /ibc.core.connection.v1.MsgConnectionOpenConfirm	undefined/111222	harness-gap	harness: Go panic: solomachine proof signature data decodes with no sum (SignatureDataFromProto, via 06-solomachine/codec.go:39)
-/ibc.core.connection.v1.MsgConnectionOpenInit	client/10	harness-gap	harness: client_id is 09-localhost (03-connection/types/msgs.go:53)
+/ibc.core.connection.v1.MsgConnectionOpenInit	client/10	observed-ante	ibc-governed-boundaries (coverage.sh): client_id 09-localhost fails ValidateBasic in FinalizeBlock (03-connection/types/msgs.go:53)
 /ibc.core.connection.v1.MsgConnectionOpenInit	client/29	observed	-
 /ibc.core.connection.v1.MsgConnectionOpenInit	client/4	harness-gap	harness: client not found (handshake.go:38); addConnectionToClient check (keeper.go:220) never fires after it
 /ibc.core.connection.v1.MsgConnectionOpenInit	connection/7	observed-ante	-
@@ -1343,7 +1343,7 @@ type	outcome	class	reason
 /ibc.core.connection.v1.MsgConnectionOpenInit	ok	observed	-
 /ibc.core.connection.v1.MsgConnectionOpenTry	06-solomachine/5	harness-gap	harness: solomachine proof signature fails or sig data type mismatch (06-solomachine/proof.go:21,35,39)
 /ibc.core.connection.v1.MsgConnectionOpenTry	06-solomachine/6	harness-gap	harness: solomachine proof with empty signature data or timestamp below consensus timestamp (06-solomachine/client_state.go:241,250)
-/ibc.core.connection.v1.MsgConnectionOpenTry	client/10	harness-gap	harness: client_id is 09-localhost (03-connection/types/msgs.go:114)
+/ibc.core.connection.v1.MsgConnectionOpenTry	client/10	observed-ante	ibc-governed-boundaries (coverage.sh): client_id 09-localhost fails ValidateBasic in FinalizeBlock (03-connection/types/msgs.go:114)
 /ibc.core.connection.v1.MsgConnectionOpenTry	client/29	harness-gap	harness: connection's client frozen/expired, or its type removed from AllowedClients (03-connection/keeper/verify.go:120)
 /ibc.core.connection.v1.MsgConnectionOpenTry	client/4	harness-gap	harness: client_id not in store (03-connection/keeper/verify.go:473); addConnectionToClient (keeper.go:220) never fires after it
 /ibc.core.connection.v1.MsgConnectionOpenTry	client/7	harness-gap	harness: tm client has no consensus state at proof_height (07-tendermint/client_state.go:243)

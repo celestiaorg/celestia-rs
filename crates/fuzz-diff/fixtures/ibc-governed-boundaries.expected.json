@@ -1,0 +1,494 @@
+[
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgCreateClient"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgCreateClient"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgCreateClient"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgCreateClient"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgCreateClient"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgCreateClient"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgCreateClient"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgCreateClient"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgCreateClient"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgCreateClient"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgCreateClient"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgUpdateClient"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgUpdateClient"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgUpdateClient"
+  },
+  {
+    "code": 10,
+    "codespace": "client",
+    "log_contains": "localhost connection handshakes are disallowed",
+    "type_url": "/ibc.core.connection.v1.MsgConnectionOpenInit"
+  },
+  {
+    "code": 10,
+    "codespace": "client",
+    "log_contains": "localhost connection handshakes are disallowed",
+    "type_url": "/ibc.core.connection.v1.MsgConnectionOpenTry"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 4,
+      "codespace": "client",
+      "log_contains": "subject client with ID 07-tendermint-99: light client not found",
+      "type_url": "/ibc.core.client.v1.MsgRecoverClient"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 24,
+      "codespace": "client",
+      "log_contains": "cannot recover Active subject client: invalid recovery client",
+      "type_url": "/ibc.core.client.v1.MsgRecoverClient"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 26,
+      "codespace": "client",
+      "log_contains": "subject client state latest height is greater or equal to substitute client state latest height (0-10 >= 0-5): invalid height",
+      "type_url": "/ibc.core.client.v1.MsgRecoverClient"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 29,
+      "codespace": "client",
+      "log_contains": "substitute client is not Active, status is Frozen: client state is not active",
+      "type_url": "/ibc.core.client.v1.MsgRecoverClient"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 3,
+      "codespace": "client",
+      "log_contains": "expected type *tendermint.ClientState, got *solomachine.ClientState: light client is invalid",
+      "type_url": "/ibc.core.client.v1.MsgRecoverClient"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 27,
+      "codespace": "client",
+      "log_contains": "subject client state does not match substitute client state: invalid client state substitute",
+      "type_url": "/ibc.core.client.v1.MsgRecoverClient"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 10,
+      "codespace": "client",
+      "log_contains": "substitute client state type *tendermint.ClientState, expected  *solomachine.ClientState: invalid client type",
+      "type_url": "/ibc.core.client.v1.MsgRecoverClient"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 12,
+      "codespace": "client",
+      "log_contains": "subject and substitute have the same public key: invalid client header",
+      "type_url": "/ibc.core.client.v1.MsgRecoverClient"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 23,
+      "codespace": "client",
+      "log_contains": "cannot update localhost client with a proposal: unable to update light client",
+      "type_url": "/ibc.core.client.v1.MsgRecoverClient"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 0,
+      "codespace": "",
+      "log_contains": "",
+      "type_url": "/ibc.core.client.v1.MsgRecoverClient"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 0,
+      "codespace": "",
+      "log_contains": "",
+      "type_url": "/ibc.core.client.v1.MsgRecoverClient"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 0,
+      "codespace": "",
+      "log_contains": "",
+      "type_url": "/ibc.core.client.v1.MsgRecoverClient"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 0,
+      "codespace": "",
+      "log_contains": "",
+      "type_url": "/ibc.core.client.v1.MsgUpdateParams"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgCreateClient"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.channel.v1.MsgChannelOpenInit"
+  },
+  {
+    "code": 2,
+    "codespace": "commitment",
+    "log_contains": "invalid proof",
+    "type_url": "/ibc.core.channel.v1.MsgChannelOpenTry"
+  },
+  {
+    "code": 30,
+    "codespace": "client",
+    "log_contains": "value provided does not equal value stored",
+    "type_url": "/ibc.core.channel.v1.MsgChannelOpenTry"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.channel.v1.MsgChannelOpenTry"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.channel.v1.MsgChannelOpenAck"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.channel.v1.MsgChannelOpenConfirm"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.applications.transfer.v1.MsgTransfer"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.applications.transfer.v1.MsgTransfer"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.channel.v1.MsgRecvPacket"
+  },
+  {
+    "code": 31,
+    "codespace": "client",
+    "log_contains": "value found for path",
+    "type_url": "/ibc.core.channel.v1.MsgTimeout"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.channel.v1.MsgTimeout"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "proposal": {
+      "code": 0,
+      "codespace": "",
+      "log_contains": "",
+      "type_url": "/ibc.core.client.v1.MsgUpdateParams"
+    },
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 10,
+    "codespace": "client",
+    "log_contains": "is not registered in the allowlist",
+    "type_url": "/ibc.core.client.v1.MsgCreateClient"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/ibc.core.client.v1.MsgCreateClient"
+  }
+]

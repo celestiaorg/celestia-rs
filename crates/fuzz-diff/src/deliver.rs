@@ -58,6 +58,8 @@ mod hyperlane;
 #[cfg(test)]
 mod hyperlane_fixtures;
 #[cfg(test)]
+mod ibc_governed_fixtures;
+#[cfg(test)]
 mod power_fixtures;
 #[cfg(test)]
 mod script_fixtures;
