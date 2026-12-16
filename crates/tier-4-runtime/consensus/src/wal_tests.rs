@@ -1207,3 +1207,150 @@ fn group_total_size_limit_skips_a_missing_file() {
     g.check_total_size_limit();
     assert_eq!(names(dir.path()), ["wal", "wal.005"]);
 }
+
+/// A framed WAL record (checksum, length, data) around raw `TimedWALMessage`
+/// bytes: `time`, then `msg` holding `msg_fields` as they are.
+fn framed_record(ms: i64, msg_fields: &[u8]) -> Vec<u8> {
+    use prost::Message as _;
+    let mut data = pbc::TimedWalMessage {
+        time: Some(t(ms).to_proto()),
+        msg: None,
+    }
+    .encode_to_vec();
+    // field 2 (msg), length-delimited
+    data.push(0x12);
+    prost::encoding::encode_varint(msg_fields.len() as u64, &mut data);
+    data.extend_from_slice(msg_fields);
+    let mut out = crc32c(&data).to_be_bytes().to_vec();
+    out.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+    out.extend_from_slice(&data);
+    out
+}
+
+/// A record of a type this build does not know, as a newer build writes
+/// it: celestia-core v0.43's `lock_info = 5` `{height: 7, round: 1}`.
+fn lock_info_record(ms: i64) -> Vec<u8> {
+    // field 5, length-delimited, 4 bytes: height (1) = 7, round (2) = 1
+    framed_record(ms, &[0x2a, 0x04, 0x08, 0x07, 0x10, 0x01])
+}
+
+/// #1028: a WAL record of a type a newer build added is skipped, before and
+/// after the `#ENDHEIGHT` of the height being replayed, so a node moved
+/// back to this build replays the rest of its WAL instead of cutting it
+/// at that record.
+#[test]
+fn records_of_an_unknown_type_are_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cs.wal").join("wal");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut bytes = Vec::new();
+    let mut stream = Vec::new();
+    for m in [end(5)].into_iter().chain(height_records(6)) {
+        bytes.extend(encode(&m).unwrap());
+        stream.push(m);
+    }
+    bytes.extend(lock_info_record(61));
+    bytes.extend(encode(&end(6)).unwrap());
+    stream.push(end(6));
+    let h7 = height_records(7);
+    bytes.extend(encode(&h7[0]).unwrap());
+    stream.push(h7[0].clone());
+    bytes.extend(lock_info_record(71));
+    for m in &h7[1..] {
+        bytes.extend(encode(m).unwrap());
+        stream.push(m.clone());
+    }
+    fs::write(&path, &bytes).unwrap();
+
+    let mut wal = FileWal::open_with(&path, t(0), manual(1 << 20, 0)).unwrap();
+    assert_eq!(wal.search_for_end_height(6).unwrap(), after(&stream, 6));
+    assert_eq!(wal.search_for_end_height(5).unwrap(), after(&stream, 5));
+}
+
+/// A `WALMessage` with no field at all is still corruption: only a record
+/// that carries a field this build does not know is skipped.
+#[test]
+fn an_empty_wal_message_is_still_corruption() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cs.wal").join("wal");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut bytes = encode(&end(6)).unwrap();
+    bytes.extend(encode(&height_records(7)[0]).unwrap());
+    bytes.extend(framed_record(71, &[]));
+    fs::write(&path, &bytes).unwrap();
+
+    let mut wal = FileWal::open_with(&path, t(0), manual(1 << 20, 0)).unwrap();
+    assert!(matches!(
+        wal.search_for_end_height(6),
+        Err(WalError::Corruption(_))
+    ));
+}
+
+/// Repair keeps a record of an unknown type and every valid record after
+/// it, and cuts only the torn tail (Codex review of #1029): otherwise a
+/// node moved back from a newer build after a crash would lose the records
+/// written after the newer build's first new record.
+#[test]
+fn repair_keeps_records_of_an_unknown_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cs.wal").join("wal");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let h7 = height_records(7);
+    let mut bytes = encode(&end(6)).unwrap();
+    bytes.extend(encode(&h7[0]).unwrap());
+    bytes.extend(lock_info_record(71));
+    for m in &h7[1..] {
+        bytes.extend(encode(m).unwrap());
+    }
+    let good = bytes.len();
+    // A torn last record.
+    let torn = encode(&end(7)).unwrap();
+    bytes.extend(&torn[..torn.len() - 3]);
+    fs::write(&path, &bytes).unwrap();
+
+    let mut wal = FileWal::open_with(&path, t(0), manual(1 << 20, 0)).unwrap();
+    assert!(matches!(
+        wal.search_for_end_height(6),
+        Err(WalError::Corruption(_))
+    ));
+    wal.repair().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), bytes[..good].to_vec());
+    assert_eq!(wal.search_for_end_height(6).unwrap(), Some(h7));
+}
+
+/// `decode_all` (repair's decoder) skips a record of an unknown type and
+/// counts its bytes as good.
+#[test]
+fn decode_all_skips_records_of_an_unknown_type() {
+    let mut bytes = encode(&end(6)).unwrap();
+    bytes.extend(lock_info_record(61));
+    bytes.extend(encode(&end(7)).unwrap());
+    let (msgs, good, err) = decode_all(&bytes);
+    assert_eq!(msgs, vec![end(6), end(7)]);
+    assert_eq!(good, bytes.len());
+    assert!(err.is_none(), "{err:?}");
+}
+
+/// `msg_field_len` steps over every wire type, sums repeated `msg` fields
+/// and gives up on groups and on truncated input.
+#[test]
+fn msg_field_len_reads_every_wire_type() {
+    // varint (field 3), fixed64 (field 4), fixed32 (field 5), then `msg`
+    // (field 2) twice: 2 + 1 bytes.
+    let mut buf = vec![0x18, 0x96, 0x01];
+    buf.push(0x21);
+    buf.extend_from_slice(&[0; 8]);
+    buf.push(0x2d);
+    buf.extend_from_slice(&[0; 4]);
+    buf.extend_from_slice(&[0x12, 0x02, 0x2a, 0x00, 0x12, 0x01, 0x00]);
+    assert_eq!(msg_field_len(&buf), Some(3));
+    assert_eq!(msg_field_len(&[]), Some(0));
+    // a group (start group, field 6)
+    assert_eq!(msg_field_len(&[0x33, 0x34]), None);
+    // fixed64 cut short
+    assert_eq!(msg_field_len(&[0x21, 0, 0]), None);
+    // length past the end
+    assert_eq!(msg_field_len(&[0x12, 0x05, 0x00]), None);
+    // a truncated varint
+    assert_eq!(msg_field_len(&[0x18, 0x96]), None);
+}
