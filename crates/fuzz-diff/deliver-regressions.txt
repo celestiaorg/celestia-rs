@@ -290,3 +290,7 @@ v9-ibc 300 0 8085 DELIVER_IBC=1 DELIVER_IBC_PROOF_MUTATIONS_REQUIRE=1
 # variants run from coverage.sh (the upgrade scenario needs the v11 binary).
 gov 12 0 17392 DELIVER_GOVPASS=1 DELIVER_SCRIPT_AT=4 DELIVER_TIME_JUMP_AT=5 DELIVER_TIME_JUMP_SECONDS=3600 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/circuit-breaker-boundaries.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/circuit-breaker-boundaries.expected.json
 authz-feegrant 12 0 17391 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/handler-boundaries.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/handler-boundaries.expected.json
+# Proposal-only errors (Go reports them only in proposal_log), send-disabled
+# denoms, slashed and zero-ex-rate validators, legacy content and recovered
+# panics (governed_fixtures.rs; docs/security.md row 135).
+gov 12 0 17393 DELIVER_GOVPASS=1 DELIVER_SCRIPT_AT=4 DELIVER_TIME_JUMP_AT=5 DELIVER_TIME_JUMP_SECONDS=90000 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/governed-boundaries.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/governed-boundaries.expected.json

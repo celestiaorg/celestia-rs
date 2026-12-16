@@ -52,6 +52,8 @@ use crate::pp::GoApp;
 mod gov_coverage;
 mod gov_errors;
 mod gov_params;
+#[cfg(test)]
+mod governed_fixtures;
 mod hyperlane;
 #[cfg(test)]
 mod script_fixtures;
@@ -220,6 +222,17 @@ pub struct Stats {
     pub script_outcomes: Vec<(String, abci::ExecTxResult)>,
     /// A required script must finalize every signed transaction in order.
     pub script_incomplete: Option<&'static str>,
+    /// Scripted proposals with a required end that has not been observed:
+    /// proposal id -> index of the submitting transaction.
+    pub script_proposals: BTreeMap<u64, usize>,
+    /// Scripted proposals that ended as required.
+    pub script_proposals_ended: usize,
+    /// Scripted proposals that ended otherwise than required.
+    pub script_proposal_problems: Vec<String>,
+    /// Handler outcomes of messages executed by scripted proposals, checked
+    /// against Go's `proposal_log` (`<type URL> <codespace>/<code>` or
+    /// `<type URL> ok`).
+    pub gov_handler_outcomes: BTreeMap<String, u64>,
     /// Whether the run requires the controlled direct-aux signer fixture.
     pub direct_aux_required: Option<()>,
     /// Controlled direct-aux fixtures that passed their exact CheckTx,
@@ -1580,7 +1593,34 @@ pub struct ScriptExpectation {
     /// Required substring of the Go result log, if specified.
     #[serde(default)]
     pub log_contains: String,
+    /// For a `MsgSubmitProposal` that Go accepts: how the proposal must end
+    /// once its voting period is over.
+    #[serde(default)]
+    pub proposal: Option<ProposalExpectation>,
 }
+
+/// Required end of a scripted proposal. Go reports a failed execution only
+/// as the `proposal_log` text `passed, but msg <index> (<type URL>) failed on
+/// execution: <error>`, without the error's code. The fixture names the
+/// code, and `log_contains` must end with that code's registered error
+/// description, so the text identifies it.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProposalExpectation {
+    /// The message whose execution ends the proposal: the failing message,
+    /// or for a passed proposal its only message.
+    pub type_url: String,
+    /// Codespace of the failing message's error; empty if the proposal passes.
+    pub codespace: String,
+    /// Code of the failing message's error; 0 if the proposal passes.
+    pub code: u32,
+    /// Required end of the error text in Go's `proposal_log` (it ends with
+    /// the code's registered description).
+    #[serde(default)]
+    pub log_contains: String,
+}
+
+const SUBMIT_PROPOSAL_URL: &str = "/cosmos.gov.v1.MsgSubmitProposal";
 
 fn script_expectations(text: &str) -> anyhow::Result<Vec<ScriptExpectation>> {
     let expected: Vec<ScriptExpectation> = serde_json::from_str(text)?;
@@ -1597,8 +1637,86 @@ fn script_expectations(text: &str) -> anyhow::Result<Vec<ScriptExpectation>> {
             (result.code == 0) == result.codespace.is_empty(),
             "DELIVER_SCRIPT_REQUIRE needs an empty codespace only for success"
         );
+        if let Some(proposal) = &result.proposal {
+            anyhow::ensure!(
+                result.type_url == SUBMIT_PROPOSAL_URL && result.code == 0,
+                "DELIVER_SCRIPT_REQUIRE proposal outcomes need a successful {SUBMIT_PROPOSAL_URL}"
+            );
+            anyhow::ensure!(
+                proposal.type_url.starts_with('/')
+                    && (proposal.code == 0) == proposal.codespace.is_empty()
+                    && (proposal.code != 0 || proposal.log_contains.is_empty()),
+                "DELIVER_SCRIPT_REQUIRE proposal outcome needs an exact payload type URL, \
+                 and a codespace and log only for a failure"
+            );
+        }
     }
     Ok(expected)
+}
+
+/// The proposal id of a finalized, successful `MsgSubmitProposal`
+/// transaction (its first typed response).
+fn submitted_proposal_id(result: &abci::ExecTxResult) -> Option<u64> {
+    if result.code != 0 {
+        return None;
+    }
+    let data =
+        celestia_proto::cosmos::base::abci::v1beta1::TxMsgData::decode(result.data.as_slice())
+            .ok()?;
+    let response = data
+        .msg_responses
+        .into_iter()
+        .find(|r| r.type_url == "/cosmos.gov.v1.MsgSubmitProposalResponse")?;
+    celestia_proto::cosmos::gov::v1::MsgSubmitProposalResponse::decode(response.value.as_slice())
+        .ok()
+        .map(|r| r.proposal_id)
+}
+
+/// Checks the end of a scripted proposal, from its `active_proposal`
+/// event, against its expectation; returns the handler outcome it proves
+/// (`<type URL> <codespace>/<code>`, or `<type URL> ok`).
+fn scripted_proposal_outcome(
+    expected: &ProposalExpectation,
+    event: &abci::Event,
+) -> Result<String, String> {
+    let attr = |key: &str| {
+        event
+            .attributes
+            .iter()
+            .find(|a| a.key == key)
+            .map(|a| a.value.as_str())
+    };
+    let result = attr("proposal_result").unwrap_or_default();
+    let log = attr("proposal_log").unwrap_or_default();
+    if expected.code == 0 {
+        return if result == "proposal_passed" {
+            Ok(format!("{} ok", expected.type_url))
+        } else {
+            Err(format!(
+                "expected proposal_passed, observed {result}: {log}"
+            ))
+        };
+    }
+    let failure = log
+        .strip_prefix("passed, but msg ")
+        .and_then(|rest| rest.split_once(" ("))
+        .and_then(|(_, rest)| rest.split_once(") failed on execution: "));
+    match failure {
+        Some((url, error))
+            if result == "proposal_failed"
+                && url == expected.type_url
+                && error.ends_with(&expected.log_contains) =>
+        {
+            Ok(format!(
+                "{} {}/{}",
+                expected.type_url, expected.codespace, expected.code
+            ))
+        }
+        _ => Err(format!(
+            "expected {} to fail with {:?}, observed {result}: {log}",
+            expected.type_url, expected.log_contains
+        )),
+    }
 }
 
 #[derive(Debug)]
@@ -2043,7 +2161,80 @@ impl Stats {
                 "DELIVER_SCRIPT_REQUIRE transaction {index}: expected {expected:?}, observed {url} {result:?}"
             );
         }
+        let proposals = self
+            .script_required
+            .iter()
+            .filter(|e| e.proposal.is_some())
+            .count();
+        anyhow::ensure!(
+            self.script_proposal_problems.is_empty()
+                && self.script_proposals.is_empty()
+                && self.script_proposals_ended == proposals,
+            "DELIVER_SCRIPT_REQUIRE proposals: {} of {proposals} ended as required; \
+             still open (id -> transaction): {:?}; problems: {:?}",
+            self.script_proposals_ended,
+            self.script_proposals,
+            self.script_proposal_problems
+        );
         Ok(())
+    }
+
+    /// Records a finalized scripted transaction that submits a proposal with
+    /// a required end.
+    fn observe_script_submission(&mut self, result: &abci::ExecTxResult) {
+        let index = self.script_outcomes.len().wrapping_sub(1);
+        if self
+            .script_required
+            .get(index)
+            .is_some_and(|e| e.proposal.is_some())
+        {
+            match submitted_proposal_id(result) {
+                Some(id) => {
+                    self.script
+                        .push(format!("transaction {index} submitted proposal {id}"));
+                    self.script_proposals.insert(id, index);
+                }
+                None => self
+                    .script_proposal_problems
+                    .push(format!("transaction {index} submitted no proposal")),
+            }
+        }
+    }
+
+    /// Checks the ends of scripted proposals in a block's events.
+    fn observe_script_proposals(&mut self, events: &[abci::Event]) {
+        for e in events {
+            if !matches!(e.r#type.as_str(), "active_proposal" | "inactive_proposal") {
+                continue;
+            }
+            let Some(index) = e
+                .attributes
+                .iter()
+                .find(|a| a.key == "proposal_id")
+                .and_then(|a| a.value.parse::<u64>().ok())
+                .and_then(|id| self.script_proposals.remove(&id))
+            else {
+                continue;
+            };
+            let Some(expected) = self
+                .script_required
+                .get(index)
+                .and_then(|e| e.proposal.as_ref())
+            else {
+                continue;
+            };
+            match scripted_proposal_outcome(expected, e) {
+                Ok(outcome) => {
+                    self.script_proposals_ended += 1;
+                    *self.gov_handler_outcomes.entry(outcome).or_default() += 1;
+                }
+                Err(problem) => {
+                    self.script.push(format!("transaction {index}: {problem}"));
+                    self.script_proposal_problems
+                        .push(format!("transaction {index}: {problem}"));
+                }
+            }
+        }
     }
 
     fn hl_rejection_setup(&self) -> bool {
@@ -6461,7 +6652,7 @@ pub fn run(
     }
     if !stats.script_required.is_empty() {
         anyhow::ensure!(
-            script.iter().map(Vec::len).sum::<usize>() == stats.script_required.len(),
+            script_tx_count(&script) == stats.script_required.len(),
             "DELIVER_SCRIPT_REQUIRE must list every script transaction exactly once"
         );
     }
@@ -6477,27 +6668,22 @@ pub fn run(
             .parse::<usize>()
             .context("DELIVER_SCRIPT_AT must be a generated block index")?,
     };
-    let time_jump_at = std::env::var_os("DELIVER_TIME_JUMP_AT")
-        .map(|value| {
-            value
-                .into_string()
-                .map_err(|_| anyhow::anyhow!("DELIVER_TIME_JUMP_AT must be UTF-8"))?
-                .parse::<usize>()
-                .context("DELIVER_TIME_JUMP_AT must be a generated block index")
-        })
-        .transpose()?;
-    let time_jump_seconds = match std::env::var_os("DELIVER_TIME_JUMP_SECONDS") {
-        None => 3600,
-        Some(value) => value
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("DELIVER_TIME_JUMP_SECONDS must be UTF-8"))?
-            .parse::<i64>()
-            .context("DELIVER_TIME_JUMP_SECONDS must be a positive number of seconds")?,
-    };
-    anyhow::ensure!(
-        time_jump_seconds > 0,
-        "DELIVER_TIME_JUMP_SECONDS must be a positive number of seconds"
-    );
+    let time_jumps = time_jumps(
+        std::env::var_os("DELIVER_TIME_JUMP_AT")
+            .map(|v| {
+                v.into_string()
+                    .map_err(|_| anyhow::anyhow!("DELIVER_TIME_JUMP_AT must be UTF-8"))
+            })
+            .transpose()?
+            .as_deref(),
+        std::env::var_os("DELIVER_TIME_JUMP_SECONDS")
+            .map(|v| {
+                v.into_string()
+                    .map_err(|_| anyhow::anyhow!("DELIVER_TIME_JUMP_SECONDS must be UTF-8"))
+            })
+            .transpose()?
+            .as_deref(),
+    )?;
     let mut sweeps: Vec<(usize, Vec<Any>, u64)> = Vec::new();
     let sim_on = std::env::var("DELIVER_SIM").is_ok();
     // `DELIVER_GOVPASS`: the fuzz accounts decide every proposal (deposit and
@@ -6570,10 +6756,12 @@ pub fn run(
                 .seconds
                 .max(crate::ibcmock::LEGACY_UPGRADE_FIXTURE_HEADER_TIME);
         }
-        if time_jump_at == Some(fixture_block) && !legacy_upgrade_fixture_setup {
+        if let Some(&(_, jump)) = time_jumps.iter().find(|(at, _)| *at == fixture_block)
+            && !legacy_upgrade_fixture_setup
+        {
             time.seconds = time
                 .seconds
-                .checked_add(time_jump_seconds)
+                .checked_add(jump)
                 .context("DELIVER_TIME_JUMP_SECONDS overflowed the block time")?;
         }
         if let Some(plan) = stake_lifecycle_plan.as_ref()
@@ -6589,6 +6777,8 @@ pub fn run(
             a.seq = rust.query_sequence(&a.addr).sequence;
         }
         let mut txs: Vec<Vec<u8>> = Vec::new();
+        // Validators (by operator account) of `doublesign` script lines.
+        let mut script_double_signs: Vec<usize> = Vec::new();
         // Complete mandatory signed transfers before unrelated governance can
         // change proposal capacity and starve the larger Merkle-root proof tx.
         // The requested block budget still bounds setup; missing coverage fails.
@@ -6809,8 +6999,30 @@ pub fn run(
                         .context("transfer authorization starting send sequence")?,
                 );
             }
-            let required_count = block.len();
+            let required_count = block
+                .iter()
+                .filter(|(_, msg, _)| !SCRIPT_DIRECTIVES.contains(&msg.type_url.as_str()))
+                .count();
             for (i, mut msg, gas) in block {
+                if msg.type_url == "doublesign" {
+                    script_double_signs.push(i);
+                    continue;
+                }
+                let mut extra = Vec::new();
+                if msg.type_url == "voteall" {
+                    let mut votes = stats.script_proposals.keys().map(|&proposal_id| {
+                        Any::pack(&celestia_proto::cosmos::gov::v1::MsgVote {
+                            proposal_id,
+                            voter: gn.accts[i].acc.clone(),
+                            option: 1,
+                            metadata: String::new(),
+                        })
+                    });
+                    msg = votes
+                        .next()
+                        .context("voteall: no scripted proposal is open")?;
+                    extra.extend(votes);
+                }
                 // `vote <account>`: a yes vote on the fixture's proposal, or
                 // the latest proposal for ordinary scripts.
                 if msg.type_url == "vote" {
@@ -6877,7 +7089,9 @@ pub fn run(
                         .context("legacy upgrade fixture dynamic proposal prerequisites")?;
                     msg = Any::pack(&proposal);
                 }
-                if let Some(t) = sign_simple(&gn, i, vec![msg], gas) {
+                let mut msgs = vec![msg];
+                msgs.extend(extra);
+                if let Some(t) = sign_simple(&gn, i, msgs, gas) {
                     gn.accts[i].seq += 1;
                     if is_legacy_fixture_submission {
                         legacy_upgrade_fixture_submit_tx = Some(t.clone());
@@ -7604,6 +7818,15 @@ pub fn run(
                 }
             }
         }
+        for &i in &script_double_signs {
+            misbehavior.push(scripted_double_sign(
+                &rust,
+                &gn.accts[i].val,
+                height,
+                &valsets,
+                &times,
+            )?);
+        }
         let evidence_state_before = evidence_requirement
             .filter(|r| {
                 !matches!(
@@ -8129,6 +8352,7 @@ pub fn run(
                         .next()
                         .unwrap_or_default();
                     stats.script_outcomes.push((url, res.clone()));
+                    stats.observe_script_submission(res);
                 }
                 stats.script.push(format!(
                     "h={height} {:?} code {}/{} gas {}: {}",
@@ -8204,6 +8428,7 @@ pub fn run(
             stats.gov_failure_type_required.as_deref(),
             stats.gov_failure_required.as_deref(),
         );
+        stats.observe_script_proposals(&g.events);
         if let Some(fixture) = upgrade_plan_fixture.as_mut()
             && let Some(completed) = fixture.observe_block(&g.events)?
         {
@@ -11156,6 +11381,44 @@ fn active_double_sign_misbehavior(
     })
 }
 
+/// Duplicate-vote evidence (`doublesign` script line) against the bonded
+/// validator `operator` at the previous height, with its power there.
+fn scripted_double_sign(
+    rust: &app::App,
+    operator: &str,
+    height: i64,
+    valsets: &BTreeMap<i64, ValSet>,
+    times: &BTreeMap<i64, protobuf_wkt::Timestamp>,
+) -> anyhow::Result<abci::Misbehavior> {
+    let infraction_height = height - 1;
+    let operator = x_staking::addr::val_from_string(operator)?;
+    let mut state = rust.create_query_context(0, false)?;
+    let mut ctx = state.context();
+    let consensus_address = x_staking::store::validator(&mut ctx, &operator)?.cons_addr()?;
+    let set = valsets
+        .get(&infraction_height)
+        .context("doublesign: no validator set at the infraction height")?;
+    let (_, power, _) = set
+        .iter()
+        .find(|(address, _, _)| *address == consensus_address)
+        .context("doublesign: the validator is not in the infraction validator set")?;
+    Ok(abci::Misbehavior {
+        r#type: 1,
+        validator: Some(abci::Validator {
+            address: consensus_address,
+            power: *power,
+        }),
+        height: infraction_height,
+        time: Some(
+            times
+                .get(&infraction_height)
+                .copied()
+                .context("doublesign: no time at the infraction height")?,
+        ),
+        total_voting_power: set.iter().map(|v| v.1).sum(),
+    })
+}
+
 fn stake_lifecycle_misbehavior(
     rust: &app::App,
     plan: &StakeLifecyclePlan,
@@ -11336,9 +11599,11 @@ fn learn(gn: &mut Gen, app_version: u64, tx: &[u8], res: &abci::ExecTxResult, he
 
 /// Blocks of scripted txs (`DELIVER_SCRIPT`), run before the generated
 /// ones: one tx per line, `<account index> <type URL> <hex value> [gas]`
-/// (one message, signed in direct mode), or `vote <account index>` (a yes
-/// vote on the latest proposal); a line `---` ends a block; `#` starts a
-/// comment.
+/// (one message, signed in direct mode), `vote <account index>` (a yes
+/// vote on the latest proposal), `voteall <account index>` (one tx with a
+/// yes vote on every scripted proposal whose required end is still open), or
+/// the directive `doublesign <account index>` ([`SCRIPT_DIRECTIVES`]); a
+/// line `---` ends a block; `#` starts a comment.
 type Script = std::collections::VecDeque<Vec<(usize, Any, u64)>>;
 
 #[derive(Debug, Clone)]
@@ -11411,6 +11676,53 @@ fn stake_lifecycle_plan(script: &Script) -> anyhow::Result<StakeLifecyclePlan> {
     })
 }
 
+/// `DELIVER_TIME_JUMP_AT` (generated block indexes, comma-separated) and
+/// `DELIVER_TIME_JUMP_SECONDS` (one positive number for every jump, or one
+/// per jump; default 3600): the block time jumps of a run.
+fn time_jumps(at: Option<&str>, seconds: Option<&str>) -> anyhow::Result<Vec<(usize, i64)>> {
+    let Some(at) = at else {
+        return Ok(Vec::new());
+    };
+    let at = at
+        .split(',')
+        .map(|b| b.trim().parse::<usize>())
+        .collect::<Result<Vec<_>, _>>()
+        .context("DELIVER_TIME_JUMP_AT must be generated block indexes")?;
+    let seconds = seconds
+        .unwrap_or("3600")
+        .split(',')
+        .map(|s| s.trim().parse::<i64>())
+        .collect::<Result<Vec<_>, _>>()
+        .context("DELIVER_TIME_JUMP_SECONDS must be positive numbers of seconds")?;
+    anyhow::ensure!(
+        seconds.iter().all(|s| *s > 0),
+        "DELIVER_TIME_JUMP_SECONDS must be positive numbers of seconds"
+    );
+    anyhow::ensure!(
+        seconds.len() == 1 || seconds.len() == at.len(),
+        "DELIVER_TIME_JUMP_SECONDS needs one value or one per DELIVER_TIME_JUMP_AT block"
+    );
+    Ok(at
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (*b, seconds[if seconds.len() == 1 { 0 } else { i }]))
+        .collect())
+}
+
+/// Script lines that are not transactions: `doublesign <account>` makes the
+/// block carry duplicate-vote evidence against the account's validator at
+/// the previous height.
+const SCRIPT_DIRECTIVES: [&str; 1] = ["doublesign"];
+
+/// The transactions of a script (its lines minus directives).
+fn script_tx_count(script: &Script) -> usize {
+    script
+        .iter()
+        .flatten()
+        .filter(|(_, msg, _)| !SCRIPT_DIRECTIVES.contains(&msg.type_url.as_str()))
+        .count()
+}
+
 fn read_script(text: &str, accounts: usize) -> anyhow::Result<Script> {
     let mut out = Script::new();
     let mut cur = Vec::new();
@@ -11424,16 +11736,20 @@ fn read_script(text: &str, accounts: usize) -> anyhow::Result<Script> {
             continue;
         }
         let f: Vec<&str> = line.split_whitespace().collect();
-        if let ["vote", i] = f.as_slice() {
+        if let [kind @ ("vote" | "voteall" | "doublesign"), i] = f.as_slice() {
             let i: usize = i.parse()?;
             anyhow::ensure!(i < accounts, "account index {i} out of range");
             cur.push((
                 i,
                 Any {
-                    type_url: "vote".into(),
+                    type_url: (*kind).to_owned(),
                     value: Vec::new(),
                 },
-                1_000_000,
+                if *kind == "voteall" {
+                    4_000_000
+                } else {
+                    1_000_000
+                },
             ));
             continue;
         }
@@ -14597,6 +14913,66 @@ pub fn coverage() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scripted_proposal_outcome_needs_the_message_and_the_error_suffix() {
+        let expected = |code, log: &str| ProposalExpectation {
+            type_url: "/cosmos.bank.v1beta1.MsgSetSendEnabled".into(),
+            codespace: if code == 0 {
+                String::new()
+            } else {
+                "sdk".into()
+            },
+            code,
+            log_contains: log.into(),
+        };
+        let event = |result: &str, log: &str| abci::Event {
+            r#type: "active_proposal".into(),
+            attributes: [("proposal_result", result), ("proposal_log", log)]
+                .into_iter()
+                .map(|(key, value)| abci::EventAttribute {
+                    key: key.into(),
+                    value: value.into(),
+                    index: true,
+                })
+                .collect(),
+        };
+        let failed = "passed, but msg 0 (/cosmos.bank.v1beta1.MsgSetSendEnabled) failed on \
+                      execution: duplicate denom: invalid request";
+        let want = expected(18, "duplicate denom: invalid request");
+        assert_eq!(
+            scripted_proposal_outcome(&want, &event("proposal_failed", failed)),
+            Ok("/cosmos.bank.v1beta1.MsgSetSendEnabled sdk/18".into())
+        );
+        // The required text must end Go's error, where the code's
+        // registered description is.
+        let prefix = expected(18, "duplicate denom");
+        assert!(scripted_proposal_outcome(&prefix, &event("proposal_failed", failed)).is_err());
+        let other = failed.replace("MsgSetSendEnabled", "MsgUpdateParams");
+        assert!(scripted_proposal_outcome(&want, &event("proposal_failed", &other)).is_err());
+        assert!(scripted_proposal_outcome(&want, &event("proposal_passed", "")).is_err());
+        assert_eq!(
+            scripted_proposal_outcome(&expected(0, ""), &event("proposal_passed", "")),
+            Ok("/cosmos.bank.v1beta1.MsgSetSendEnabled ok".into())
+        );
+    }
+
+    #[test]
+    fn time_jumps_take_one_seconds_value_or_one_per_jump() {
+        assert_eq!(time_jumps(None, Some("5")).unwrap(), vec![]);
+        assert_eq!(time_jumps(Some("5"), None).unwrap(), vec![(5, 3600)]);
+        assert_eq!(
+            time_jumps(Some("5, 8"), Some("90000")).unwrap(),
+            vec![(5, 90_000), (8, 90_000)]
+        );
+        assert_eq!(
+            time_jumps(Some("5,8"), Some("10,20")).unwrap(),
+            vec![(5, 10), (8, 20)]
+        );
+        assert!(time_jumps(Some("5,8"), Some("10,20,30")).is_err());
+        assert!(time_jumps(Some("5"), Some("0")).is_err());
+        assert!(time_jumps(Some("x"), None).is_err());
+    }
+
     #[test]
     fn direct_aux_fixture_has_exact_signer_and_fee_payer_shapes() {
         use celestia_proto::cosmos::bank::v1beta1::MsgSend;

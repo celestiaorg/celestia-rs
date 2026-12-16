@@ -58,6 +58,16 @@ class MsgReviewTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("2 message types", result.stdout)
 
+    def test_proposal_handler_errors_are_observed(self):
+        out = OUT + f"GOV_HANDLER_OUTCOME 1 {PARAMS} sdk/18\n"
+        rows = COMPLETE + [(PARAMS, "sdk/18", "harness-gap", "harness: needs a passed proposal")]
+        result = self.run_review(rows, out=out)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("sdk/18", result.stdout + result.stderr)
+        rows = COMPLETE + [(PARAMS, "sdk/18", "observed", "-")]
+        result = self.run_review(rows, out=out)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_observed_code_without_a_row_fails(self):
         result = self.run_review([r for r in COMPLETE if r[1] != "sdk/4"])
         self.assertNotEqual(result.returncode, 0)
