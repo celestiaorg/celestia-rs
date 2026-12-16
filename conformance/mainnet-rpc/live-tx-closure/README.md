@@ -26,6 +26,15 @@ with `git fetch --no-tags origin d2e72cbb676814746226224a27ea038fbbd8fcf2`.
 Missing history or a mismatched historical hash fails verification. This evidence
 describes the recorded candidate; current dependency updates still run CI.
 
+The verifier takes the release from the capture's Go build receipt. It must be
+the target oracle or a historical oracle of `policy.json` (`oracle.py`), and
+every identity check (observation, module, commits, ledger tag, Go toolchain,
+genesis) uses that oracle. The retained capture is a v10.5.0 capture; its
+capture-time `verify.py` is kept under `conformance/mainnet-rpc/v10.5.0/sources`
+so its source receipt still verifies. A new capture of the target fails
+closed until its semantic digest is reviewed and added to
+`REVIEWED_SEMANTIC_DIGESTS` in `verify.py`.
+
 The frozen inventory has 28 cases. It includes Cosmos gRPC and REST, core gRPC,
 Comet JSON-RPC/URI/WebSocket async, sync and commit forms, exact rejection and
 success behavior, mempool saturation and recovery, client disconnect and gRPC

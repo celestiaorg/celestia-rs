@@ -1,0 +1,45 @@
+{
+  "artifacts": {
+    "app.toml": "4dc63361ea14bf621aa12bad12fcab93676c7a9dbeb5998fe6b03503685929a1",
+    "go-state.json": "c5ecdc7ca4c4897c5bf8b7ce601445e80af45b0325fcfae3108adff16aa4188a",
+    "rest-post-boundaries.json": "f3f3d2431f8965cb884c0cf1d4a1dbcf6f4e0ac34c29707de6dd50be0ccd2492"
+  },
+  "captured_at": "2026-12-16T08:13:58.589410+00:00",
+  "inputs": {
+    "app_build": {
+      "path": "app-build.json",
+      "sha256": "88e5246a613ad469c8ef0583a72f3a358250689445699ff735ac84f6893b9533"
+    },
+    "app_build_info": {
+      "path": "app-build-info.txt",
+      "sha256": "91077358f7163624dd5f56529409015f70cbb2229e3fdb08329029621c906484"
+    },
+    "observation": {
+      "path": "mainnet-observation.json",
+      "sha256": "7603bc00e13507ce50f3ebb383e385dedb3e2e99afc51fe0d1612a4d845496d7"
+    }
+  },
+  "oracle": {
+    "api_identity": "11.0.0",
+    "app_version": 11,
+    "celestia_app": "v11.0.0",
+    "celestia_app_commit": "58be8ae90d00518800df5506b3a1e988f009c1c6",
+    "celestia_core": "v0.42.8",
+    "celestia_core_commit": "aa1b5ebeec1b9b0c1392ea2b625ad8874ce4db21",
+    "cosmos_sdk": "v0.52.12",
+    "go_toolchain": "go1.26.10",
+    "label": "v110"
+  },
+  "package": "rest-post",
+  "schema_version": 1,
+  "sources": {
+    "conformance/fixtures/devnet/empty/abci.rec": "d89d04f89b4ceaf90fb6b64697da07c0fd18bad8eeb6e22abc845de015a4089c",
+    "conformance/fixtures/devnet/empty/genesis.json": "73359842c6c0a36b9023942a4fb58a9c89452555a091f3e91dc53aebc45975e2",
+    "conformance/mainnet-rpc/oracle.py": "6d54380c1fc43a987f3dc81b545b1b21131f37d9542e39bd99af879d026cc155",
+    "conformance/mainnet-rpc/rest-post-boundaries/capture.py": "d82796e184060e5e2f085937ce6163dfef2c4972b5054e685c946417e154bdfb",
+    "conformance/mainnet-rpc/rest-post-boundaries/record.sh": "edae618eb8d2e1703b1da56d6d8e0af774ffd72d2c44b22e30f89bbc5fc28b67",
+    "conformance/mainnet-rpc/simulation/capture-state.py": "c8a8c8560363e5f674571f75f0d27af56210afeccd34ed2d1c0329cc9f964b83",
+    "conformance/mainnet-rpc/simulation/requests.json": "55a53eda607d712f1620ccb2ab2f76254fc60f173d7798d0f04b224e521ddfc9",
+    "conformance/mainnet-rpc/target-node.sh": "89d555e51f53cd0bf7b4f6b1ee2e118004c6aba9d6a2752d457375d779001dd4"
+  }
+}

@@ -108,7 +108,18 @@ func main() {
 	flag.StringVar(&o.chain, "chain-id", "", "chain id")
 	flag.StringVar(&o.node, "node", "", "Comet RPC node URL")
 	flag.BoolVar(&o.upgradesOnly, "upgrades-only", false, "capture only successful upgrade and active lifetime probes")
+	// The oracle identity comes from the recorder (record.sh reads
+	// conformance/mainnet-rpc/oracle.py); it is never a default here.
+	var identity baseline
+	flag.StringVar(&identity.App, "app", "", "celestia-app release of the oracle")
+	flag.StringVar(&identity.AppCommit, "app-commit", "", "celestia-app source commit of the oracle")
+	flag.StringVar(&identity.Core, "core", "", "celestia-core release of the oracle")
+	flag.StringVar(&identity.SDK, "sdk", "", "Cosmos SDK release of the oracle")
+	flag.StringVar(&identity.Go, "go", "", "Go toolchain of the oracle build")
 	flag.Parse()
+	if identity.App == "" || identity.AppCommit == "" || identity.Core == "" || identity.SDK == "" || identity.Go == "" {
+		must(fmt.Errorf("-app, -app-commit, -core, -sdk and -go name the oracle and are required"))
+	}
 	u, err := url.Parse(o.rpc)
 	must(err)
 	must(loopback(u))
@@ -116,11 +127,8 @@ func main() {
 	p, err := url.Parse(o.pprof)
 	must(err)
 	must(loopback(p))
-	c := capture{Baseline: baseline{
-		App: "v10.5.0", AppCommit: "6013e758d5dceb75827ad191c8d739d7c43cfa04",
-		Core: "v0.42.3", SDK: "v0.52.12", Go: "go1.26.9",
-		RPC: o.rpc,
-	}}
+	identity.RPC = o.rpc
+	c := capture{Baseline: identity}
 	c.Upgrade = captureUpgrades(o.ws)
 	if !o.upgradesOnly {
 		c.Sequence = captureSequence(o.ws)

@@ -406,6 +406,22 @@ mod app_envelope_tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn real_app_empty_query_and_flush_leave_abci_connection_usable() {
+        empty_query_and_flush(include_str!(
+            "../../../../conformance/mainnet-rpc/v10.5.0/empty-query-abci.json"
+        ))
+        .await;
+    }
+
+    /// The same ABCI frames, captured on the target oracle (`policy.json` `oracle`).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn real_app_empty_query_matches_target_go_abci_frames() {
+        empty_query_and_flush(include_str!(
+            "../../../../conformance/mainnet-rpc/v11.0.0/empty-query-abci.json"
+        ))
+        .await;
+    }
+
+    async fn empty_query_and_flush(fixture: &'static str) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(abci_server::serve(
@@ -417,10 +433,7 @@ mod app_envelope_tests {
             stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(2)))
                 .unwrap();
-            let fixture: Value = serde_json::from_str(include_str!(
-                "../../../../conformance/mainnet-rpc/v10.5.0/empty-query-abci.json"
-            ))
-            .unwrap();
+            let fixture: Value = serde_json::from_str(fixture).unwrap();
             for case in fixture["cases"].as_array().unwrap() {
                 stream
                     .write_all(&hex::decode(case["request_wire_hex"].as_str().unwrap()).unwrap())
