@@ -613,3 +613,27 @@ fn a_wal_without_lock_records_replays_as_before() {
     n.propose(&y);
     assert_eq!(n.our_vote(PREVOTE_TYPE, 1), Some(block_id(&y)));
 }
+
+/// `handleCompleteProposal` / `TestLockByIDFinalizesWhenBytesArrive`: a lock
+/// restored by ID gets its bytes back when the matching proposal completes,
+/// and the valid block follows. A relock then signs with the block, which a
+/// precommit needs when vote extensions are on.
+#[test]
+fn a_lock_restored_by_id_gets_its_bytes_when_the_proposal_completes() {
+    let f = Fixture::new(true);
+    f.lock_and_stop();
+
+    let mut n = f.node();
+    assert!(n.cs.round_state().locked_block.is_none());
+    n.propose(&f.x);
+    let rs = n.cs.round_state();
+    assert_eq!(rs.locked_round, 0);
+    assert_eq!(
+        rs.locked_block_parts.as_ref().map(PartSet::header),
+        Some(f.x.1.header()),
+        "the lock's bytes are back"
+    );
+    assert!(rs.locked_block.is_some());
+    assert_eq!(rs.valid_round, 0);
+    assert!(rs.valid_block.is_some());
+}

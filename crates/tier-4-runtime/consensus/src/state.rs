@@ -2106,6 +2106,22 @@ impl ConsensusState {
 
     /// `handleCompleteProposal`.
     fn handle_complete_proposal(&mut self, height: i64) {
+        // celestia-core v0.43: a lock restored from the WAL gets its bytes
+        // back, so a relock signs with the block.
+        if self.is_locked()
+            && self.rs.locked_block.is_none()
+            && block_matches(
+                self.rs.proposal_block.as_ref(),
+                self.rs.proposal_block_parts.as_ref(),
+                &self.rs.locked_block_id,
+            )
+            && let (Some(block), Some(parts)) = (
+                self.rs.proposal_block.clone(),
+                self.rs.proposal_block_parts.clone(),
+            )
+        {
+            self.fill_lock_bytes(block, parts);
+        }
         let round = self.rs.round;
         let polka = self
             .rs
