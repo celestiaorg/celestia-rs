@@ -114,6 +114,13 @@ class ShardTest(unittest.TestCase):
         self.assertEqual(receipt["status"], "crash")
         self.assertEqual(receipt["inputs"], 0)
 
+    def test_external_deadline_kill_is_a_timeout(self):
+        # consensus-vm-run.sh kills a shard that hangs past the deadline.
+        for code in (124, 137):
+            receipt = MODULE.shard_receipt(meta(), "app version 11\n", code)
+            self.assertEqual(receipt["status"], "timeout")
+            self.assertEqual(receipt["inputs"], 0)
+
     def test_exit_one_without_signatures_is_a_crash(self):
         # anyhow errors (the oracle died) also exit 1.
         self.assertEqual(MODULE.shard_receipt(meta(), "Error: oracle closed\n", 1)["status"], "crash")
@@ -177,6 +184,13 @@ class AggregateTest(unittest.TestCase):
         agg = MODULE.aggregate(receipts, 1000, self.OPS, "v0.42.8", COMMIT)
         self.assertEqual(agg["ops"]["c_vote"]["crashes"], 1)
         self.assertFalse(agg["ops"]["c_vote"]["reached"])
+
+    def test_a_timeout_fails_its_op_even_with_enough_inputs(self):
+        receipts = self.full()
+        receipts[0]["shards"].append(shard("c_vote", 2, 9, 500, 0, "timeout"))
+        vote = MODULE.aggregate(receipts, 1000, self.OPS, "v0.42.8", COMMIT)["ops"]["c_vote"]
+        self.assertEqual(vote["timeouts"], 1)
+        self.assertFalse(vote["reached"])
 
     def test_skipped_and_missing_shards_are_counted(self):
         receipts = self.full()

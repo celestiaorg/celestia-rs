@@ -333,6 +333,31 @@ eq "vm run: the longest shard first" c_groth16 "$(head -n 1 "$t/vr/shards.txt" |
 eq "vm run: the shortest shard last" c_params "$(tail -n 1 "$t/vr/shards.txt" | cut -d' ' -f1)"
 check "vm run: result archive" tar tzf "$t/vr/result.tgz" receipt.json
 check "vm run: finished" grep -q "^done .*mismatch=1 ok=18" "$t/vr/finished"
+# A shard that hangs past the deadline (it ignores SIGTERM, and so does its
+# oracle child) is killed with its process group; the other shards still
+# get their receipt.
+cat >"$t/hang-diff" <<'FAKE'
+#!/usr/bin/env bash
+while (($#)); do case $1 in --ops) op=$2 ;; --iters) n=$2 ;; esac; shift; done
+if [[ $op == c_vote ]]; then
+  trap '' TERM
+  bash -c "trap '' TERM; echo \$\$ >'$FAKE_CHILD'; sleep 300" &
+  wait; sleep 300
+fi
+echo "done: $n inputs in 1s; per op (inputs, Go accepts): {\"$op\": ($n, 1)}" >&2
+FAKE
+chmod +x "$t/hang-diff"
+start=$(date +%s)
+check "vm run with a hung shard" env CFUZZ_REPO="$here/../.." CFUZZ_OUT="$t/vh" CFUZZ_FUZZ_DIFF="$t/hang-diff" \
+  CFUZZ_ORACLE="$t/oracle-v11" CFUZZ_BUILD_INFO="$t/c/build-info.txt" CFUZZ_NO_UPLOAD=1 CFUZZ_GRACE=1 \
+  FAKE_CHILD="$t/child.pid" "$here/consensus-vm-run.sh" --run "$cvm" --vm "$cvm" --commit "$sha" \
+  --app-version 11 --inputs 10 --shards-per-op 1 --vms 1 --vm-index 0 --jobs 30 --seed 7 --deadline $((start + 6))
+check "vm run with a hung shard: ends near the deadline" test $(($(date +%s) - start)) -lt 15
+eq "vm run with a hung shard: timeout" timeout "$(jq -r '.shards[] | select(.op == "c_vote") | .status' "$t/vh/receipt.json")"
+eq "vm run with a hung shard: the others are ok" 18 "$(jq '[.shards[] | select(.status == "ok")] | length' "$t/vh/receipt.json")"
+# Killed processes may stay zombies until init reaps them.
+alive() { [[ -r /proc/$1/stat ]] && [[ $(awk '{ print $3 }' "/proc/$1/stat") != Z ]]; }
+refute "vm run with a hung shard: its oracle child is gone" alive "$(cat "$t/child.pid")"
 check "vm run after the deadline" vmrun "$t/vr2" "$(date +%s)"
 eq "vm run after the deadline: all skipped" 19 "$(jq '[.shards[] | select(.status == "skipped")] | length' "$t/vr2/receipt.json")"
 refute "vm run refuses another commit" env CFUZZ_REPO="$here/../.." CFUZZ_OUT="$t/vr3" "$here/consensus-vm-run.sh" --run "$cvm" --vm x \

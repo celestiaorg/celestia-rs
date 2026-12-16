@@ -9,12 +9,13 @@ Go accepts, mismatches and status:
 
   ok        exit 0 and a `done:` line, no mismatch
   mismatch  exit 1 and at least one mismatch signature
+  timeout   killed at the deadline (exit 124 or 137): an input hung
   crash     any other exit (panic, oracle stopped, signal)
   skipped   not started: the run's deadline had passed
   missing   started but left no exit status (the VM stopped)
 
 `aggregate` sums the shards of every VM receipt per op and says whether each
-op reached the input target with zero mismatches and zero crashes, on one
+op reached the input target with zero mismatches, crashes and timeouts, on one
 source commit, one oracle binary and the expected celestia-core release.
 It exits 0 when every op qualifies, 1 when not, 2 for invalid receipts.
 """
@@ -31,7 +32,8 @@ DONE = re.compile(r"^done: (\d+) inputs in ([0-9.]+)s; per op \(inputs, Go accep
                   re.MULTILINE)
 PER_OP = re.compile(r'"([^"]+)": \((\d+), (\d+)\)')
 SIGNATURE = re.compile(r"^ *(\d+)  (\S+: .*)$")
-STATUSES = ("ok", "mismatch", "crash", "skipped", "missing")
+STATUSES = ("ok", "mismatch", "timeout", "crash", "skipped", "missing")
+KILLED = (124, 137)
 
 
 def parse_run(stderr):
@@ -83,7 +85,9 @@ def shard_receipt(meta, stderr, exit_code, skipped=False):
         receipt.update(inputs=own["inputs"], go_accepts=own["go_accepts"], seconds=run["seconds"],
                        mismatches=sum(run["signatures"].values()),
                        mismatch_signatures=sorted(run["signatures"]))
-    if run is not None and exit_code == 0 and not run["signatures"]:
+    if exit_code in KILLED:
+        receipt["status"] = "timeout"
+    elif run is not None and exit_code == 0 and not run["signatures"]:
         receipt["status"] = "ok"
     elif run is not None and exit_code == 1 and run["signatures"]:
         receipt["status"] = "mismatch"
@@ -140,7 +144,7 @@ def aggregate(receipts, target, ops, expect_core, expect_commit=None):
         reasons.append(f"VMs ran different app versions: {versions}")
 
     per_op = {op: {"target": target, "inputs": 0, "go_accepts": 0, "mismatches": 0,
-                   "mismatch_signatures": set(), "crashes": 0, "shards": 0,
+                   "mismatch_signatures": set(), "crashes": 0, "timeouts": 0, "shards": 0,
                    "incomplete_shards": 0, "seeds": []} for op in ops}
     seen = set()
     for receipt in receipts:
@@ -159,6 +163,7 @@ def aggregate(receipts, target, ops, expect_core, expect_commit=None):
             op["mismatches"] += s["mismatches"]
             op["mismatch_signatures"].update(s["mismatch_signatures"])
             op["crashes"] += s["status"] == "crash"
+            op["timeouts"] += s["status"] == "timeout"
             op["incomplete_shards"] += s["status"] in ("skipped", "missing") or (
                 s["status"] == "ok" and s["inputs"] < s["iters"])
             op["shards"] += 1
@@ -166,7 +171,8 @@ def aggregate(receipts, target, ops, expect_core, expect_commit=None):
     for op in per_op.values():
         op["seeds"].sort()
         op["mismatch_signatures"] = sorted(op["mismatch_signatures"])
-        op["reached"] = (op["inputs"] >= target and op["mismatches"] == 0 and op["crashes"] == 0)
+        op["reached"] = (op["inputs"] >= target and op["mismatches"] == 0
+                         and op["crashes"] == 0 and op["timeouts"] == 0)
     first = receipts[0]
     return {
         "schema_version": 1,
@@ -197,12 +203,12 @@ def markdown(agg):
     lines += [f"- not qualified: {reason}" for reason in agg["reasons"]]
     lines += [
         "",
-        "| Op | Target | Inputs | Go accepts | Mismatches | Crashes | Shards | Reached |",
+        "| Op | Target | Inputs | Go accepts | Mismatches | Crashes or timeouts | Shards | Reached |",
         "|---|---:|---:|---:|---:|---:|---:|---|",
     ]
     for name, op in sorted(agg["ops"].items()):
         lines.append(f"| `{name}` | {op['target']} | {op['inputs']} | {op['go_accepts']} | "
-                     f"{op['mismatches']} | {op['crashes']} | {op['shards']} | "
+                     f"{op['mismatches']} | {op['crashes'] + op['timeouts']} | {op['shards']} | "
                      f"{'yes' if op['reached'] else 'no'} |")
     return "\n".join(lines) + "\n"
 

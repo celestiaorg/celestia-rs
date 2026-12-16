@@ -12,7 +12,8 @@
 #
 # Environment: CFUZZ_REPO (default /opt/celestia-rs), CFUZZ_OUT (default
 # /root/cfuzz), CFUZZ_FUZZ_DIFF and CFUZZ_ORACLE (prebuilt binaries: skip the
-# Go install and build, for tests), CFUZZ_BUILD_INFO (`go version -m` output
+# Go install and build, for tests), CFUZZ_GRACE (seconds, default 30, see
+# shard()), CFUZZ_BUILD_INFO (`go version -m` output
 # of CFUZZ_ORACLE, for tests), CFUZZ_NO_UPLOAD=1 (keep the results local).
 set -uo pipefail
 export HOME=${HOME:-/root}
@@ -88,19 +89,31 @@ fuzz_consensus_shards "$ops" "$per" "$inputs" "$seed" "$vms" "$index" |
   sort -k1,1nr -k3,3n | cut -d' ' -f2- >"$out/shards.txt"
 date -u +%s >"$out/started"
 
-# shard OP K SEED ITERS: one fuzz-diff process, stopped by the deadline.
+# shard OP K SEED ITERS: one fuzz-diff process. `--max-secs` stops it
+# between batches GRACE x 2 seconds before the deadline; a batch that hangs
+# is killed GRACE seconds before it, with its process group (the Go oracle
+# too), so the VM still writes and uploads its receipt (exit 124 / 137:
+# status `timeout`).
+grace=${CFUZZ_GRACE:-30}
 shard() {
   local dir=$out/shards/$1-$2 left
   mkdir -p "$dir"
   printf '{"op":"%s","shard":%d,"seed":%d,"iters":%d,"app_version":%d}\n' "$1" "$2" "$3" "$4" "$app" >"$dir/meta.json"
   left=$((deadline - $(date -u +%s)))
-  if ((left < 120)); then
+  if ((left < 4 * grace)); then
     echo "deadline" >"$dir/skipped"
     return
   fi
-  local rc=0
-  "$fuzz_diff" --app-version "$app" --ops "$1" --iters "$4" --seed "$3" --max-secs $((left - 60)) \
-    --findings "$dir/findings" >"$dir/out" 2>"$dir/err" || rc=$?
+  local rc=0 pid
+  # `timeout` signals its whole process group, the Go oracle included. The
+  # group is new (setsid; in a background job it does not fork, so its id is
+  # $!), and is killed once more after the wait for anything left in it.
+  setsid timeout --signal=TERM --kill-after="$grace" $((left - grace)) \
+    "$fuzz_diff" --app-version "$app" --ops "$1" --iters "$4" --seed "$3" --max-secs $((left - 2 * grace)) \
+    --findings "$dir/findings" >"$dir/out" 2>"$dir/err" &
+  pid=$!
+  wait "$pid" || rc=$?
+  kill -KILL -- "-$pid" 2>/dev/null || true
   echo "$rc" >"$dir/exit"
 }
 

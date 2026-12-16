@@ -149,11 +149,14 @@ $C delete $RUN                            # deletes the VMs and their transfer f
   oracle's size, SHA-256 and protobuf-go seed (`oracle_provenance.py`), its
   Go toolchain and celestia-core release (`go version -m`), and per shard
   the op, seed, input target, inputs, Go accepts, mismatches (with their
-  signatures) and status (`ok`, `mismatch`, `crash`, `skipped`,
-  `missing`). `collect` runs `consensus_receipt.py aggregate`: it sums the
+  signatures) and status (`ok`, `mismatch`, `timeout`, `crash`,
+  `skipped`, `missing`). `fuzz-diff --max-secs` stops a shard only between
+  batches, so a shard whose input hangs is killed with its Go oracle 30
+  seconds before the deadline (`timeout`); the other shards keep their
+  receipts. `collect` runs `consensus_receipt.py aggregate`: it sums the
   shards per op and writes `aggregate.json` and `aggregate.md`. An op
   reaches its target with N inputs or more, zero mismatches and zero
-  crashed shards. The run qualifies (exit status 0) only if every op
+  crashed or timed-out shards. The run qualifies (exit status 0) only if every op
   reaches it, all VMs ran the same clean commit and the same oracle binary,
   and the oracle is built on celestia-core v0.42.8. A seed or shard that
   appears twice is an error (exit status 2), so a receipt cannot count
