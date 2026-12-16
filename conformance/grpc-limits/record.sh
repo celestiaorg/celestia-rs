@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Fresh, bounded, loopback-only transport capture. Creates its own validator.
-# Requires a reviewed v10.5.0 ledger oracle and the matching .build.json stamp.
+# Requires the target ledger oracle (conformance/mainnet-rpc/oracle.py) and
+# the matching .build.json stamp.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 ORACLE_BIN=${ORACLE_BIN:?set ORACLE_BIN to the reviewed celestia-appd binary}
 OUT=${OUT:?set OUT to an empty capture directory}
 OFF=${DEVNET_PORT_OFFSET:-5000}
+# The one target oracle: APP_VERSION, CORE_VERSION, ORACLE_* (oracle.py).
+eval "$(python3 "$ROOT/conformance/mainnet-rpc/oracle.py" shell)"
 export GOTOOLCHAIN=${GOTOOLCHAIN:-go1.26.9}
 mkdir -p "$OUT"
 [ -z "$(ls -A "$OUT")" ] || { echo "OUT must be empty" >&2; exit 1; }
@@ -21,21 +24,15 @@ stop_node() {
 }
 cleanup() { stop_node; rm -rf "$WORK"; }
 trap cleanup EXIT
-python3 - "$ORACLE_BIN" <<'PY'
-import hashlib,json,pathlib,sys
-p=pathlib.Path(sys.argv[1]); meta=json.loads(pathlib.Path(str(p)+'.build.json').read_text())
-assert meta['module']=='github.com/celestiaorg/celestia-app/v10@v10.5.0'
-assert meta['source_commit']=='6013e758d5dceb75827ad191c8d739d7c43cfa04'
-assert meta['build_tags']==['ledger']
-assert meta['binary_sha256']==hashlib.sha256(p.read_bytes()).hexdigest()
-PY
+python3 "$ROOT/conformance/mainnet-rpc/oracle.py" check-app-build "$ORACLE_BIN"
 # Re-verify the selected release against a read-only mainnet endpoint; local
 # captures never submit to it. These observations are part of provenance.
 curl --fail --silent --show-error --max-time 30 "${MAINNET_RPC:-https://rpc.celestia.pops.one}/abci_info" > "$OUT/mainnet-abci-info.json"
 curl --fail --silent --show-error --max-time 30 "${MAINNET_RPC:-https://rpc.celestia.pops.one}/status" > "$OUT/mainnet-status.json"
 python3 - "$OUT" <<'PY'
-import json,pathlib,sys
-p=pathlib.Path(sys.argv[1]);assert json.loads((p/'mainnet-abci-info.json').read_text())['result']['response']['version']=='10.5.0'
+import json,os,pathlib,sys
+p=pathlib.Path(sys.argv[1]);info=json.loads((p/'mainnet-abci-info.json').read_text())['result']['response']
+assert info['version']==os.environ['ORACLE_API_IDENTITY'] and str(info['app_version'])==os.environ['ORACLE_APP_VERSION_NUMBER']
 assert json.loads((p/'mainnet-status.json').read_text())['result']['node_info']['network']=='celestia'
 PY
 HOME_DIR=$WORK/node

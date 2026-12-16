@@ -2,9 +2,11 @@
 # Generate fresh transaction-submission evidence on an isolated Go devnet.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+# The one target oracle: APP_VERSION, CORE_VERSION, ORACLE_* (oracle.py).
+eval "$(python3 "$ROOT/conformance/mainnet-rpc/oracle.py" shell)"
 BIN=${DEVNET_BIN:-$ROOT/target/live-tx-bin}
 OBSERVATION=${MAINNET_OBSERVATION:?set MAINNET_OBSERVATION to a fresh observation from observe-mainnet.py}
-OUT=$ROOT/conformance/fixtures/devnet/v105-live-tx
+OUT=$ROOT/conformance/fixtures/devnet/$ORACLE_LABEL-live-tx
 export DEVNET_BIN=$BIN
 "$ROOT/conformance/devnet/build-bins.sh"
 (cd "$ROOT/conformance/rpccorpus/recorder" && go build -buildvcs=false \
@@ -13,34 +15,13 @@ export DEVNET_BIN=$BIN
   go build -buildvcs=false -o "$BIN/rpc-recorder" .)
 (cd "$ROOT/conformance/devnet-oracle" && go build -buildvcs=false \
   -o "$BIN/devnet-oracle" .)
-python3 - "$BIN" "$OBSERVATION" <<'PY'
-import datetime,hashlib,json,pathlib,sys
-bin_dir,observation=map(pathlib.Path,sys.argv[1:])
-for name,module,commit in (
- ('celestia-appd','github.com/celestiaorg/celestia-app/v10@v10.5.0','6013e758d5dceb75827ad191c8d739d7c43cfa04'),
- ('cometbft','github.com/celestiaorg/celestia-core@v0.42.3','a5537d84a008d566abc503d2ea41e30f2301403d')):
- manifest=json.loads((bin_dir/(name+'.build.json')).read_text())
- assert manifest['module']==module and manifest['source_commit']==commit
- assert hashlib.sha256((bin_dir/name).read_bytes()).hexdigest()==manifest['binary_sha256']
-obs=json.loads(observation.read_text());now=datetime.datetime.now(datetime.timezone.utc)
-observed=datetime.datetime.fromisoformat(obs['observed_at'])
-assert obs['chain_id']=='celestia' and obs['version']=='10.5.0'
-assert observed.tzinfo is not None and observed <= now
-assert now-observed <= datetime.timedelta(hours=24)
-for route in ('status','abci_info'):
- raw=obs['responses'][route]['body'].encode()
- assert hashlib.sha256(raw).hexdigest()==obs['responses'][route]['sha256']
-status=json.loads(obs['responses']['status']['body'])['result']
-info=json.loads(obs['responses']['abci_info']['body'])['result']['response']
-assert status['node_info']['network']==obs['chain_id']
-assert info['version']==obs['version']
-assert status['node_info']['protocol_version']['app']==info['app_version']
-assert status['sync_info']['latest_block_height']==info['last_block_height']
-PY
+# Refuse a build or an observation of any release but the target oracle.
+python3 "$ROOT/conformance/mainnet-rpc/oracle.py" check-builds "$BIN"
+python3 "$ROOT/conformance/mainnet-rpc/oracle.py" check-observation "$OBSERVATION"
 DEVNET_CAPTURE="$ROOT/conformance/mainnet-rpc/live-tx/capture.sh" \
 DEVNET_DETERMINISTIC=1 DEVNET_KEYS_DIR="$ROOT/conformance/mainnet-rpc/live-tx/devnet-keys" \
 DEVNET_TX_INDEX=kv SAVE_BLOCKS=1 DEVNET_PORT_OFFSET=${DEVNET_PORT_OFFSET:-9000} \
-  "$ROOT/conformance/devnet/devnet.sh" v105-live-tx 4
+  "$ROOT/conformance/devnet/devnet.sh" "$ORACLE_LABEL-live-tx" 4
 cp "$OBSERVATION" "$OUT/capture/mainnet-observation.json"
 cp "$BIN/celestia-appd.build.json" "$OUT/capture/app-build.json"
 cp "$BIN/cometbft.build.json" "$OUT/capture/core-build.json"
@@ -50,7 +31,7 @@ for tool in abci-recorder live-tx rpc-recorder devnet-oracle; do
   go version -m "$BIN/$tool" > "$OUT/capture/$tool-build-info.txt"
 done
 python3 - "$ROOT" "$OUT" "$BIN" <<'PY'
-import datetime,hashlib,json,pathlib,sys
+import datetime,hashlib,json,os,pathlib,sys
 root,out,bin_dir=map(pathlib.Path,sys.argv[1:]);cap=out/'capture'
 last=json.loads((out/'meta.json').read_text())['committed_heights']
 sources=[
@@ -92,9 +73,9 @@ generators={name:{'sha256':digest(bin_dir/name),'module':module,'sources':files,
  'build_info':f'capture/{name}-build-info.txt','build_info_sha256':digest(cap/f'{name}-build-info.txt')}
  for name,(module,files) in groups.items()}
 tx=json.loads((cap/'transactions.json').read_text())
-covered=tx['covered']+['representative pay-for-blob transaction through Comet sync via the v10.5 CLI']
+covered=tx['covered']+['representative pay-for-blob transaction through Comet sync via the '+os.environ['APP_VERSION']+' CLI']
 metadata={'schema_version':1,'captured_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),
- 'method':'fresh tagged v10.5.0 live transaction submission on one isolated Go devnet',
+ 'method':'fresh tagged '+os.environ['APP_VERSION']+' live transaction submission on one isolated Go devnet',
  'state_identity':{'chain_id':tx['chain_id'],'initial_height':tx['initial_height'],
                    'final_height':tx['final_height'],'committed_heights':last},
  'source_sha256':{p:digest(root/p) for p in sources},

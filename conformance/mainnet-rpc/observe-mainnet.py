@@ -4,9 +4,13 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import oracle  # noqa: E402  (the suite's one target oracle)
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--endpoint", required=True, help="Public mainnet HTTPS Comet RPC base URL")
@@ -25,10 +29,10 @@ for route in ("status", "abci_info"):
     responses[route] = {"sha256": hashlib.sha256(body).hexdigest(), "body": body.decode("utf-8")}
 status = json.loads(responses["status"]["body"])["result"]
 info = json.loads(responses["abci_info"]["body"])["result"]["response"]
-policy = json.loads(Path(__file__).with_name("policy.json").read_text())
+target = oracle.target()
 if status["node_info"]["network"] != "celestia":
     raise ValueError("endpoint is not mainnet (chain ID celestia)")
-if info["version"] != policy["oracle"]["celestia_app"].removeprefix("v"):
+if info["version"] != target["api_identity"] or str(info["app_version"]) != str(target["app_version"]):
     raise ValueError("active mainnet version differs from policy: review oracle selection before capturing")
 if status["node_info"]["protocol_version"]["app"] != info["app_version"]:
     raise ValueError("status and abci_info disagree on the application protocol version")

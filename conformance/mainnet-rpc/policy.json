@@ -3,13 +3,151 @@
   "tracking_issue": 181,
   "reviewed_evidence": "conformance/mainnet-rpc/evidence-reviews.json",
   "oracle": {
-    "celestia_app": "v10.5.0",
-    "celestia_app_commit": "6013e758d5dceb75827ad191c8d739d7c43cfa04",
-    "celestia_core": "v0.42.3",
+    "celestia_app": "v11.0.0",
+    "celestia_app_commit": "58be8ae90d00518800df5506b3a1e988f009c1c6",
+    "celestia_core": "v0.42.8",
+    "celestia_core_commit": "aa1b5ebeec1b9b0c1392ea2b625ad8874ce4db21",
     "cosmos_sdk": "v0.52.12",
-    "selection": "Verify an active mainnet node before a new isolated capture; a version pin alone is not a mainnet observation. Record the actual compiler, including any difference from issue #181's go1.26.6 baseline.",
-    "celestia_core_commit": "a5537d84a008d566abc503d2ea41e30f2301403d",
-    "cosmos_sdk_commit": "2dd23a60cf34c3ab90c8a4f15a7f35d9b2ac69b4"
+    "cosmos_sdk_commit": "2dd23a60cf34c3ab90c8a4f15a7f35d9b2ac69b4",
+    "app_version": 11,
+    "api_identity": "11.0.0",
+    "go_toolchain": "go1.26.10",
+    "adr": "docs/adr/0012-app-v11-0.md",
+    "selection": "The one target for new captures (ADR 0012). Verify an active mainnet node before a new isolated capture (observe-mainnet.py); a version pin alone is not a mainnet observation. Record the actual compiler; conformance/devnet/build-bins.sh selects the toolchain pinned by conformance/fuzzoracle/v11/go.mod.",
+    "target_deltas": [
+      {
+        "id": "app-version-11",
+        "adr": "docs/adr/0012-app-v11-0.md",
+        "expectation": "identity",
+        "endpoints": [
+          {
+            "transport": "comet-uri",
+            "endpoint": "abci_info"
+          },
+          {
+            "transport": "comet-uri",
+            "endpoint": "status"
+          }
+        ],
+        "description": "abci_info app_version and status protocol_version.app are 11 on the oracle and on Rust executing release 11",
+        "rust_sources": [
+          {
+            "path": "crates/tier-4-runtime/app/src/upgrades/mod.rs",
+            "pattern": "pub const V11_APP_VERSION: u64 = 11;"
+          }
+        ]
+      },
+      {
+        "id": "api-identity-11.0.0",
+        "adr": "docs/adr/0012-app-v11-0.md",
+        "expectation": "identity",
+        "endpoints": [
+          {
+            "transport": "comet-uri",
+            "endpoint": "abci_info"
+          },
+          {
+            "transport": "cosmos-grpc",
+            "endpoint": "/cosmos.base.tendermint.v1beta1.Service/GetNodeInfo"
+          }
+        ],
+        "description": "The application API identity (COMPATIBILITY_VERSION, ABCI Info.version) is 11.0.0; the core identity stays v0.42.8. Build identity remains a separate, intentionally different field (runtime-identity package)",
+        "rust_sources": [
+          {
+            "path": "crates/tier-4-runtime/app/src/lib.rs",
+            "pattern": "pub const COMPATIBILITY_VERSION: &str = \"11\\.0\\.0\";"
+          },
+          {
+            "path": "crates/tier-5-node/celestia-rs/src/version.rs",
+            "pattern": "pub const CORE_COMPATIBILITY_VERSION: &str = \"0\\.42\\.8\";"
+          }
+        ]
+      },
+      {
+        "id": "inclusion-proof-querier-bounds",
+        "adr": "docs/adr/0012-app-v11-0.md",
+        "expectation": "go-capture",
+        "endpoints": [
+          {
+            "transport": "comet-jsonrpc",
+            "endpoint": "abci_query",
+            "paths": [
+              "/custom/txInclusionProof",
+              "/custom/shareInclusionProof"
+            ]
+          }
+        ],
+        "description": "From release 11 the inclusion-proof queriers count txs and check the index, share range and wire types before the block is decoded. The module-closure campaigns send the out-of-range, malformed and oversized cases; the Go v11.0.0 capture is the expectation",
+        "rust_sources": [
+          {
+            "path": "crates/tier-4-runtime/app/src/inclusion_proof.rs",
+            "pattern": "if release >= V11_QUERIER \\{"
+          },
+          {
+            "path": "crates/devnet-conformance/src/querycorpus/requests.rs",
+            "pattern": "pub fn inclusion_proofs\\("
+          }
+        ]
+      },
+      {
+        "id": "tx-status-batch-limit",
+        "adr": "docs/adr/0012-app-v11-0.md",
+        "expectation": "go-capture",
+        "endpoints": [
+          {
+            "transport": "cosmos-grpc",
+            "endpoint": "/celestia.core.v1.tx.Tx/TxStatusBatch"
+          }
+        ],
+        "description": "TxStatusBatch scans the encoded request and refuses more than 20 ids before decoding (InvalidArgument \"maximum of 20 tx ids allowed\"). The Comet-backed request set sends 21 ids; the Go v11.0.0 capture is the expectation",
+        "rust_sources": [
+          {
+            "path": "crates/tier-4-runtime/app/src/node_services.rs",
+            "pattern": "const MAX_TX_STATUS_BATCH_IDS: usize = 20;"
+          },
+          {
+            "path": "crates/devnet-conformance/src/querycorpus/requests.rs",
+            "pattern": "\\(0\\.\\.21\\)"
+          }
+        ]
+      },
+      {
+        "id": "cosmos-abci-query-inclusion-proof-permission-denied",
+        "adr": "docs/adr/0012-app-v11-0.md",
+        "expectation": "known-mismatch",
+        "endpoints": [
+          {
+            "transport": "cosmos-grpc",
+            "endpoint": "/cosmos.base.tendermint.v1beta1.Service/ABCIQuery"
+          }
+        ],
+        "description": "Rust executing release 11 refuses custom/txInclusionProof and custom/shareInclusionProof on the Cosmos ABCIQuery service with PermissionDenied (later v11.x commit 1336489d); Go v11.0.0 still serves them. Record the Go answer and the Rust refusal; never normalize them to a match",
+        "rust_sources": [
+          {
+            "path": "crates/tier-4-runtime/app/src/node_services.rs",
+            "pattern": "Code::PermissionDenied,"
+          },
+          {
+            "path": "crates/tier-4-runtime/app/src/node_services.rs",
+            "pattern": "use the CometBFT RPC routes tx, tx_search or prove_shares_v2"
+          }
+        ]
+      }
+    ]
+  },
+  "historical_oracles": {
+    "v10.5.0": {
+      "celestia_app": "v10.5.0",
+      "celestia_app_commit": "6013e758d5dceb75827ad191c8d739d7c43cfa04",
+      "celestia_core": "v0.42.3",
+      "celestia_core_commit": "a5537d84a008d566abc503d2ea41e30f2301403d",
+      "cosmos_sdk": "v0.52.12",
+      "cosmos_sdk_commit": "2dd23a60cf34c3ab90c8a4f15a7f35d9b2ac69b4",
+      "app_version": 10,
+      "api_identity": "10.5.0",
+      "go_toolchain": "go1.26.9",
+      "status": "historical: the bounded #181 baseline (READINESS.md) and every package in scope-audit.json were captured against this release. Keep that evidence under this identity; do not relabel it."
+    }
   },
   "behaviors": {
     "query-success-errors": {
@@ -92,6 +230,12 @@
       "issue": 185,
       "source": "crates/devnet-conformance/tests/query_corpus.rs",
       "description": "Legacy KNOWN_DIVERGENCES still defers malformed bank Params and Simulate bytes1203616263 (including a stale gas-zero rationale); these retained historical skips are separate from the merged current14-case Simulate contract and do not establish a current mismatch"
+    },
+    {
+      "issue": 188,
+      "oracle": "v11.0.0",
+      "source": "crates/tier-4-runtime/app/src/node_services.rs",
+      "description": "Cosmos ABCIQuery custom/txInclusionProof and custom/shareInclusionProof: Rust executing release 11 answers PermissionDenied (from later v11.x commit 1336489d, ADR 0012 deviation); Go v11.0.0 serves them. Clients use Comet tx, tx_search and prove_shares_v2"
     }
   ],
   "exclusions": [

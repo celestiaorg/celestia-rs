@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Long-running soak + chaos test of a mixed Go / Rust network.
 #
-# Topology: validators V0, V1 (Go celestia-appd v10.5.0) and V2, V3, V4
+# Topology: validators V0, V1 (Go celestia-appd, the target oracle of
+# conformance/mainnet-rpc/oracle.py) and V2, V3, V4
 # (Rust `celestia-rs start`) with equal power, a Go full node F5 and a Rust
 # full node F6. Every P2P link goes through `soak/netproxy.py` (one
 # listener per directed node pair), so links can be cut or slowed without

@@ -5,13 +5,53 @@ and its provider compatibility issues. It separates source declarations, histori
 regression fixtures, and admitted current-release comparisons. **A green inventory
 check does not establish provider readiness.**
 
-The selected oracle is celestia-app v10.5.0 at
-`6013e758d5dceb75827ad191c8d739d7c43cfa04`, celestia-core v0.42.3 and
-Cosmos SDK v0.52.12. Recheck an active mainnet node before each fresh isolated
-capture. Record the actual compiler; do not substitute the `go` language version
-from `go.mod` for the binary's toolchain. Issue #181 originally used Go 1.26.6;
-the repository's oracle build scripts now select Go 1.26.9. Evidence must state
-that difference rather than attributing a new capture to the older compiler.
+## Target oracle
+
+The target oracle for new captures is celestia-app v11.0.0 at
+`58be8ae90d00518800df5506b3a1e988f009c1c6`, celestia-core v0.42.8 at
+`aa1b5ebeec1b9b0c1392ea2b625ad8874ce4db21` and Cosmos SDK v0.52.12
+([ADR 0012](../../docs/adr/0012-app-v11-0.md)). It runs app version 11, and its
+API identity (ABCI `Info.version`) is `11.0.0`. `conformance/devnet/build-bins.sh`
+builds it with Go 1.26.10, the toolchain of `conformance/fuzzoracle/v11/go.mod`.
+
+`policy.json` `oracle` defines the target once. `oracle.py` reads it. The capture
+scripts take the target from `oracle.py shell` and check builds and mainnet
+observations with `oracle.py check-builds`, `check-app-build` and
+`check-observation`; they do not repeat a version literal
+(`tests/test_oracle_target.py` enforces this). To move to a later release,
+change `policy.json` `oracle` and move the old identity to `historical_oracles`.
+
+The retained evidence is **historical**. Every package in `scope-audit.json`
+and the bounded baseline in [READINESS.md](READINESS.md) were captured against
+celestia-app v10.5.0 at `6013e758d5dceb75827ad191c8d739d7c43cfa04`, celestia-core
+v0.42.3 and Cosmos SDK v0.52.12, with Go 1.26.9 (the official multiplexer used
+Go 1.26.6). `policy.json` `historical_oracles` keeps that identity, and
+`scope-audit.json` and `readiness.json` name it in their `oracle` field. Their
+verifiers still check the v10.5.0 receipts. Nothing is relabelled.
+`readiness.py`, `scope_audit.py` and `coverage.py` say that the baseline is
+historical until the packages are regenerated on the target.
+
+When a capture script moved to the target, its original bytes stay in
+`v10.5.0/sources/<repository path>`. The historical receipts bound those bytes,
+so their hashes still verify. `oracle.historical_source()` resolves such a path.
+
+### v11.0.0 RPC-visible changes
+
+`policy.json` `oracle.target_deltas` lists the ADR 0012 changes that the suite
+can see, and names the Rust source that implements each one. `coverage.py`
+checks that each source still contains the implementation.
+
+| Delta | Endpoint | Expectation |
+| --- | --- | --- |
+| App version 11 | `abci_info`, `status` | Identity: 11 on the oracle and on Rust |
+| API identity `11.0.0` | `abci_info`, `GetNodeInfo` | Identity; core stays v0.42.8, build identity stays separate |
+| Inclusion-proof querier bounds | `/custom/txInclusionProof`, `/custom/shareInclusionProof` (ABCI, Comet `abci_query`) | Go v11.0.0 capture; the module-closure request set sends the out-of-range, malformed and oversized cases |
+| `TxStatusBatch` 20-id limit | `/celestia.core.v1.tx.Tx/TxStatusBatch` | Go v11.0.0 capture; the Comet-backed request set sends 21 ids |
+| Custom inclusion-proof routes on Cosmos `ABCIQuery` | `/cosmos.base.tendermint.v1beta1.Service/ABCIQuery` | Known mismatch: Rust answers `PermissionDenied` (later v11.x commit `1336489d`); Go v11.0.0 serves them. Never normalize it to a match |
+
+Recheck an active mainnet node before each fresh isolated capture. Record the
+actual compiler; do not substitute the `go` language version from `go.mod` for
+the binary's toolchain.
 
 ## Offline inventory and CI
 
@@ -160,7 +200,8 @@ python3 conformance/mainnet-rpc/observe-mainnet.py \
 ```
 
 This records the raw `/status` and `/abci_info` bodies with hashes and time,
-checks chain ID `celestia`, and refuses a version different from policy. It does
+checks chain ID `celestia`, and refuses a version or app version different from
+the target oracle. It does
 not submit transactions or establish provider parity. If the active version
 changes, review the release commit, dependencies, compiler, capture tooling and
 policy before selecting a new oracle. Keep old evidence under its original
@@ -180,13 +221,13 @@ regression exists. Each manifest uses the following fields:
 ```json
 {
   "oracle": {
-    "celestia_app": "v10.5.0",
-    "celestia_app_commit": "6013e758d5dceb75827ad191c8d739d7c43cfa04",
-    "celestia_core": "v0.42.3",
-    "celestia_core_commit": "a5537d84a008d566abc503d2ea41e30f2301403d",
+    "celestia_app": "v11.0.0",
+    "celestia_app_commit": "58be8ae90d00518800df5506b3a1e988f009c1c6",
+    "celestia_core": "v0.42.8",
+    "celestia_core_commit": "aa1b5ebeec1b9b0c1392ea2b625ad8874ce4db21",
     "cosmos_sdk": "v0.52.12",
     "cosmos_sdk_commit": "2dd23a60cf34c3ab90c8a4f15a7f35d9b2ac69b4",
-    "compiler": "go1.26.9",
+    "compiler": "go1.26.10",
     "build_tags": []
   },
   "binary_sha256": {"go": "<SHA-256>", "rs": "<SHA-256>"},
@@ -225,6 +266,75 @@ For non-exact cases use outcome `normalized`, `mismatch`, or `excluded`, record 
 specific `reason`, and select a documented comparison policy. New semantic
 normalizations need their own narrow policy and linked issue. Exact comparisons
 may record mismatches; they must not be relabelled normalized successes.
+
+## Regenerate the packages on a frozen candidate
+
+Run this on the exact frozen candidate commit, on a host with Go, Cargo and
+free loopback ports. All writes go to isolated local devnets. No step needs more
+than 12 hours of wall-clock time: each capture is bounded by a fixed block
+count, request inventory or run time (`SOAK_SECS`), and independent captures
+run in parallel with distinct `DEVNET_PORT_OFFSET` values.
+
+1. Build the target oracle and the candidate, and select the oracle. A capture
+   must start within 24 hours of its observation; take a new one for each batch.
+
+   ```sh
+   eval "$(python3 conformance/mainnet-rpc/oracle.py shell)"   # v11.0.0 / v0.42.8
+   export DEVNET_BIN=$PWD/target/devnet-bin-v11
+   conformance/devnet/build-bins.sh                             # Go 1.26.10
+   python3 conformance/mainnet-rpc/oracle.py check-builds "$DEVNET_BIN"
+   cargo build --locked --release -p celestia-rs
+   python3 conformance/mainnet-rpc/observe-mainnet.py \
+     --endpoint https://rpc.celestia.pops.one --out "$PWD/target/mainnet-observation.json"
+   export MAINNET_OBSERVATION=$PWD/target/mainnet-observation.json
+   ```
+
+2. Run the captures. These scripts take the target from `oracle.py` and refuse
+   any other build or observation (`oracle.py check-capture` checks a new
+   capture's observation and builds; each package's `verify.py` checks only
+   its retained historical package). Fixture scenarios use the `v110-` prefix, so
+   the `v105-` evidence stays in place.
+
+   | Package | Command |
+   | --- | --- |
+   | runtime-identity (#184) | `python3 conformance/node-metadata/record.py --rpc <loopback Comet RPC> --binary "$DEVNET_BIN/celestia-appd" --genesis <genesis> --output <new file>` |
+   | grpc-limits (#183) | `ORACLE_BIN=$DEVNET_BIN/celestia-appd OUT=<empty dir> conformance/grpc-limits/record.sh` |
+   | grpc-lifecycle (#183) | `ORACLE_BIN=$DEVNET_BIN/celestia-appd CORE_BIN=$DEVNET_BIN/cometbft RS_BIN=... RS_BUILD_RECEIPT=... OUT=<empty dir> conformance/grpc-lifecycle/record.sh` (see its README) |
+   | simulation (#185) | `APPD=$DEVNET_BIN/celestia-appd conformance/mainnet-rpc/simulation/record.sh <empty dir>` |
+   | empty-query (#186) | `conformance/mainnet-rpc/empty-query/record.sh <empty dir>` (a Go-only v11.0.0 capture is in `v11.0.0/`) |
+   | live-transactions (#187) | `conformance/mainnet-rpc/live-tx/record.sh` |
+   | populated-staking, populated-governance (#188) | `conformance/mainnet-rpc/populated-staking/record.sh`, `conformance/mainnet-rpc/populated-governance/record.sh` |
+   | populated-authz (#188) | `bash conformance/mainnet-rpc/populated-authz/record.sh` |
+   | module-closure (#188) | `POPULATED_REQUESTS_BIN=... DEVNET_PORT_OFFSET=<per workload> conformance/mainnet-rpc/module-closure/record.sh <workload>` for each of the ten workloads in `module-closure/campaigns.json` |
+   | persistent-provider-closure (#189) | `RS_BIN=target/release/celestia-rs RPC_PERSISTENCE_OUT=<new dir> bash conformance/devnet/rpc-persistence-closure.sh` |
+   | provider-soak (#192) | `conformance/devnet/soak.sh` with `SOAK_PROVIDER_APIS=1 SOAK_SECS=300` and the other settings in the retained soak README |
+
+   These packages still pin v10.5.0 in their capture tooling. They need a
+   target-aware copy before they can be regenerated (open work):
+   `websocket-lifecycle/record.sh` (fixed oracle binary hash, writes its
+   `testdata` in place), `conformance/devnet/historical-multiplexer.sh` (a
+   v9 to v10 upgrade under the v10.5.0 multiplexer; v11.0.0 needs a v10 to v11
+   variant), `live-tx-closure` (its verifier pins the v10.5.0 receipts), and
+   the comet-http, proxy-tls-framing, rest-heights and rest-post packages,
+   whose capture sources live inside their `v10.5.0/` directories.
+
+3. Commit each new package under a `v11.0.0/` (or `v110-`) path, register it in
+   `scope_audit.py` `CONTRACTS` and `PACKAGE_ORACLES` (the oracle each package
+   was captured against; `scope_audit.py` rejects a declared `oracle` that a
+   package or its receipt does not match) and `scope-audit.json` with
+   `"oracle": "v11.0.0"`, and set `readiness.json` `oracle` to `v11.0.0` only when every package is on
+   the target. Keep the v10.5.0 packages as historical evidence. Then run the
+   offline gates; each finishes in minutes:
+
+   ```sh
+   python3 -m unittest discover -s conformance/mainnet-rpc/tests -v
+   python3 conformance/mainnet-rpc/readiness.py
+   python3 conformance/mainnet-rpc/scope_audit.py --verify
+   python3 conformance/mainnet-rpc/coverage.py --run-current --verify-scoped
+   ```
+
+   `readiness.py` reports `target_complete` only when the baseline oracle is the
+   target.
 
 ## Provider readiness review
 

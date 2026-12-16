@@ -16,6 +16,14 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = Path(__file__).with_name("policy.json")
+
+
+def oracle_module():
+    """The suite's one target oracle and its historical identities (oracle.py)."""
+    spec = importlib.util.spec_from_file_location("rpc_oracle", POLICY.with_name("oracle.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 TRANSPORTS = {"comet-uri", "comet-jsonrpc", "comet-websocket", "core-grpc", "cosmos-grpc", "rest"}
@@ -62,7 +70,7 @@ REVIEW_CONTRACTS = {
         "bindings": {
             "oracle_build": ("conformance/node-metadata/v10.5.0/consensus.json",),
             "dependency_receipts": (), "genesis": (), "workload": (),
-            "capture_source": ("conformance/node-metadata/record.py",),
+            "capture_source": ("conformance/mainnet-rpc/v10.5.0/sources/conformance/node-metadata/record.py",),
             "mainnet_observation": (),
             "go_responses": ("conformance/node-metadata/v10.5.0/consensus.json",),
             "rs_responses": (),
@@ -87,7 +95,7 @@ REVIEW_CONTRACTS = {
             ),
             "genesis": ("conformance/fixtures/devnet/empty/genesis.json",),
             "workload": ("conformance/fixtures/devnet/empty/abci.rec",),
-            "capture_source": ("conformance/mainnet-rpc/simulation/record.sh",),
+            "capture_source": ("conformance/mainnet-rpc/v10.5.0/sources/conformance/mainnet-rpc/simulation/record.sh",),
             "mainnet_observation": ("conformance/mainnet-rpc/simulation/mainnet-observation.json",),
             "go_responses": ("conformance/mainnet-rpc/simulation/go-errors.json",),
             "rs_responses": (),
@@ -102,7 +110,7 @@ REVIEW_CONTRACTS = {
             "oracle_build": ("conformance/mainnet-rpc/v10.5.0/empty-query-meta.json",),
             "dependency_receipts": ("conformance/mainnet-rpc/v10.5.0/empty-query-meta.json",),
             "genesis": (), "workload": (),
-            "capture_source": ("conformance/mainnet-rpc/empty-query/record.sh",),
+            "capture_source": ("conformance/mainnet-rpc/v10.5.0/sources/conformance/mainnet-rpc/empty-query/record.sh",),
             "mainnet_observation": (),
             "go_responses": (
                 "conformance/mainnet-rpc/v10.5.0/empty-query-abci.json",
@@ -143,7 +151,7 @@ REVIEW_CONTRACTS = {
             ),
             "genesis": ("conformance/fixtures/devnet/v105-populated-staking/genesis.json",),
             "workload": ("conformance/devnet/workloads/staking.sh",),
-            "capture_source": ("conformance/mainnet-rpc/populated-staking/record.sh",),
+            "capture_source": ("conformance/mainnet-rpc/v10.5.0/sources/conformance/mainnet-rpc/populated-staking/record.sh",),
             "mainnet_observation": ("conformance/fixtures/devnet/v105-populated-staking/capture/mainnet-observation.json",),
             "go_responses": ("conformance/fixtures/devnet/v105-populated-staking/capture/transports.json",),
             "rs_responses": (),
@@ -227,7 +235,7 @@ def binding_paths(bindings):
     return result
 
 
-def validate_review_semantics(review, root=ROOT):
+def validate_review_semantics(review, root=ROOT, release=None):
     """Parse the bound response and state receipts instead of trusting their paths."""
     issue = review["issue"]
     bindings = review["bindings"]
@@ -306,7 +314,7 @@ def validate_review_semantics(review, root=ROOT):
     observation = bindings["mainnet_observation"]
     if observation is not None:
         parsed = read_json(validate_artifact(observation, root))
-        if parsed["chain_id"] != "celestia" or parsed["version"] != "10.5.0":
+        if parsed["chain_id"] != "celestia" or release is None or parsed["version"] != release.removeprefix("v"):
             raise ValueError("reviewed mainnet observation disagrees with the selected oracle")
         for route in ("status", "abci_info"):
             response = parsed["responses"][route]
@@ -466,8 +474,12 @@ def validate_reviews(review_ledger, policy, root=ROOT):
         "celestia_app", "celestia_app_commit", "celestia_core",
         "celestia_core_commit", "cosmos_sdk", "cosmos_sdk_commit",
     )
+    oracles = oracle_module()
     for name, profile in profiles.items():
-        if any(profile[key] != policy["oracle"][key] for key in policy_oracle_keys):
+        # A review keeps the oracle it was captured against: the target or a
+        # historical identity in policy.json. It is never relabelled.
+        reference = oracles.lookup(policy, profile["celestia_app"])
+        if any(profile[key] != reference[key] for key in policy_oracle_keys):
             raise ValueError(f"review oracle profile disagrees with policy: {name}")
         if not re.fullmatch(r"go1\.[0-9]+\.[0-9]+", profile["compiler"]):
             raise ValueError(f"review oracle profile lacks an actual compiler: {name}")
@@ -561,8 +573,9 @@ def validate_reviews(review_ledger, policy, root=ROOT):
             if "missing-exact-oracle-identity" not in blockers and "missing-exact-dependency-commits" not in blockers:
                 raise ValueError("partial oracle identity needs an explicit blocker")
             observed = review.get("observed_release", {})
+            reference = oracles.lookup(policy, observed["celestia_app"]) if observed else {}
             for key, value in observed.items():
-                if key in policy["oracle"] and policy["oracle"][key] != value:
+                if key in policy_oracle_keys and reference[key] != value:
                     raise ValueError(f"observed release disagrees with policy: {key}")
                 values = value if isinstance(value, list) else [value]
                 if any(str(item) not in receipt_text for item in values):
@@ -609,20 +622,23 @@ def validate_reviews(review_ledger, policy, root=ROOT):
         if regression_set != contract["regressions"] or len(regression_set) != len(review["regressions"]):
             raise ValueError(f"review regression selector set changed for issue {review['issue']}")
         for test in review["regressions"]:
-            if set(test) != {"runner", "package", "target", "filter", "source", "source_sha256"}:
-                raise ValueError("reviewed regression must bind its exact source hash")
+            # The regression source is a living file: bound by path and by its
+            # selected function. A content hash would fail on every edit.
+            if set(test) != {"runner", "package", "target", "filter", "source"}:
+                raise ValueError("reviewed regression source is bound by path and selector only")
             if test["runner"] not in {"cargo", "python-unittest"}:
                 raise ValueError("unknown reviewed regression runner")
             if not all(re.fullmatch(r"[A-Za-z0-9_.:-]+", test[key])
                        for key in ("package", "target", "filter")):
                 raise ValueError("invalid reviewed regression selector")
-            test_source = validate_artifact(
-                {"path": test["source"], "sha256": test["source_sha256"]}, root)
+            test_source = checked_path(root, test["source"])
             function = re.split(r"::|\.", test["filter"])[-1]
             declaration = r"\bdef\s+" if test["runner"] == "python-unittest" else r"\b(?:async\s+)?fn\s+"
             if not re.search(declaration + re.escape(function) + r"\s*\(", test_source.read_text()):
                 raise ValueError("reviewed regression selector function absent from source")
-        validate_review_semantics(review, root)
+        release = (profiles[profile_name] if profile_name is not None
+                   else review.get("observed_release", {})).get("celestia_app")
+        validate_review_semantics(review, root, release)
     return reviews
 
 
@@ -636,6 +652,16 @@ def scope_module():
 def inventory(policy):
     if policy["schema_version"] != 1 or set(v["issue"] for v in policy["behaviors"].values()) != set(range(182, 193)):
         raise ValueError("policy must account for every tracked behavior issue #182–192")
+    oracles = oracle_module()
+    target = oracles.target(policy)
+    for name in policy.get("historical_oracles", {}):
+        oracles.lookup(policy, name)
+    deltas = oracles.target_deltas(policy, ROOT)
+    for delta in deltas:
+        if delta["expectation"] == "known-mismatch" and not any(
+                row.get("oracle") == target["celestia_app"] and delta["rust_sources"][0]["path"] == row["source"]
+                for row in policy["known_mismatches"]):
+            raise ValueError(f"target delta {delta['id']} needs its known mismatch in policy.json")
     reviews = validate_reviews(read_json(checked_path(ROOT, policy["reviewed_evidence"])), policy)
     scoped = scope_module().validate(read_json(checked_path(ROOT, policy["scoped_evidence"])), ROOT)
     admitted = []
@@ -659,6 +685,7 @@ def inventory(policy):
               "crates/devnet-conformance/src/querycorpus.rs", "crates/devnet-conformance/tests/query_corpus.rs",
               "crates/tier-4-runtime/rpc/tests/corpus.rs"]
     return {"schema_version": 1, "oracle": policy["oracle"],
+            "historical_oracles": policy.get("historical_oracles", {}), "target_deltas": deltas,
             "inventory_source_sha256": {name: digest(ROOT / name) for name in inputs},
             "legacy_skipped_query_prefixes": re.findall(r'"([^"]+)"', skipped),
             "provider_ready": False,
@@ -684,6 +711,11 @@ def main():
         print(f"{len(report['endpoints'])} source endpoint candidates; {report['current_evidence_manifests']} admitted current-release manifests; {len(report['legacy_fixtures'])} regression-only fixtures")
         print(f"{len(report.get('scoped_current_release', {}).get('packages', []))} scoped current-release packages; exact parity admission remains separate")
         print("Provider readiness: NOT ESTABLISHED (see #181 and policy.json)")
+        if "target_deltas" in report:
+            scoped_oracle = report["scoped_current_release"]["oracle"]
+            print(f"Target oracle {report['oracle']['celestia_app']} with {len(report['target_deltas'])} declared RPC deltas; "
+                  f"scoped packages were captured against {scoped_oracle}"
+                  + ("" if scoped_oracle == report["oracle"]["celestia_app"] else " (historical)"))
         if args.verify_scoped:
             scope_module().verify_scoped(report["scoped_current_release"], ROOT)
         if args.run_current:

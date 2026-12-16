@@ -1,0 +1,410 @@
+[
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgSubmitProposal"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.gov.v1.MsgVote"
+  },
+  {
+    "code": 18,
+    "codespace": "sdk",
+    "log_contains": "permissions cannot be nil",
+    "type_url": "/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker"
+  },
+  {
+    "code": 35,
+    "codespace": "sdk",
+    "log_contains": "hrp does not match bech32 prefix",
+    "type_url": "/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker"
+  },
+  {
+    "code": 9,
+    "codespace": "sdk",
+    "log_contains": "addresses cannot be empty",
+    "type_url": "/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "empty address string is not allowed",
+    "type_url": "/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.circuit.v1.MsgTripCircuitBreaker"
+  },
+  {
+    "code": 4,
+    "codespace": "sdk",
+    "log_contains": "does not have permission to reset circuit breaker",
+    "type_url": "/cosmos.circuit.v1.MsgResetCircuitBreaker"
+  },
+  {
+    "code": 6,
+    "codespace": "upgrade",
+    "log_contains": "expected authority account",
+    "type_url": "/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade"
+  },
+  {
+    "code": 6,
+    "codespace": "upgrade",
+    "log_contains": "expected authority account",
+    "type_url": "/cosmos.upgrade.v1beta1.MsgCancelUpgrade"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.circuit.v1.MsgTripCircuitBreaker"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/celestia.blob.v1.MsgUpdateBlobParams"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/celestia.fibre.v1.MsgDepositToEscrow"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/celestia.fibre.v1.MsgRequestWithdrawal"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/celestia.fibre.v1.MsgPaymentPromiseTimeout"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/celestia.minfee.v1.MsgUpdateMinfeeParams"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/celestia.signal.v1.MsgSignalVersion"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/celestia.signal.v1.MsgTryUpgrade"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/celestia.valaddr.v1.MsgSetFibreProviderInfo"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/celestia.zkism.v1.MsgSubmitMessages"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/celestia.zkism.v1.MsgUpdateInterchainSecurityModule"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.authz.v1beta1.MsgPruneExpiredGrants"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.circuit.v1.MsgTripCircuitBreaker"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.bank.v1beta1.MsgMultiSend"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.bank.v1beta1.MsgSetSendEnabled"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.bank.v1beta1.MsgUpdateParams"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.consensus.v1.MsgUpdateParams"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.distribution.v1beta1.MsgCommunityPoolSpend"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.distribution.v1beta1.MsgUpdateParams"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.distribution.v1beta1.MsgWithdrawValidatorCommission"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.evidence.v1beta1.MsgSubmitEvidence"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.gov.v1.MsgExecLegacyContent"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.circuit.v1.MsgTripCircuitBreaker"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.gov.v1.MsgUpdateParams"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.gov.v1.MsgVoteWeighted"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.gov.v1beta1.MsgSubmitProposal"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.gov.v1beta1.MsgVote"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.slashing.v1beta1.MsgUnjail"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.slashing.v1beta1.MsgUpdateParams"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.staking.v1beta1.MsgBeginRedelegate"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.staking.v1beta1.MsgEditValidator"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.staking.v1beta1.MsgUpdateParams"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.vesting.v1beta1.MsgCreateVestingAccount"
+  },
+  {
+    "code": 0,
+    "codespace": "",
+    "log_contains": "",
+    "type_url": "/cosmos.circuit.v1.MsgTripCircuitBreaker"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.vesting.v1beta1.MsgCreatePeriodicVestingAccount"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.vesting.v1beta1.MsgCreatePermanentLockedAccount"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/hyperlane.core.interchain_security.v1.MsgAnnounceValidator"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/hyperlane.core.interchain_security.v1.MsgCreateMerkleRootMultisigIsm"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/hyperlane.core.interchain_security.v1.MsgCreateMessageIdMultisigIsm"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/hyperlane.core.interchain_security.v1.MsgCreateRoutingIsm"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/hyperlane.core.interchain_security.v1.MsgRemoveRoutingIsmDomain"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/hyperlane.core.interchain_security.v1.MsgSetRoutingIsmDomain"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/hyperlane.core.interchain_security.v1.MsgUpdateRoutingIsmOwner"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/hyperlane.core.post_dispatch.v1.MsgCreateMerkleTreeHook"
+  },
+  {
+    "code": 1,
+    "codespace": "undefined",
+    "log_contains": "circuit breaker disables execution of this message",
+    "type_url": "/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker"
+  }
+]

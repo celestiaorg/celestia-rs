@@ -26,18 +26,20 @@ class EvidenceAdmission(unittest.TestCase):
             coverage.ROOT / self.policy["reviewed_evidence"]
         )
         responses = {}
+        # A new admission is always against the target oracle (ADR 0012).
+        version = self.policy["oracle"]["api_identity"]
         for route, result in (("status", {"node_info": {"network": "celestia"}}),
-                              ("abci_info", {"response": {"version": "10.5.0"}})):
+                              ("abci_info", {"response": {"version": version}})):
             body = json.dumps({"result": result})
             responses[route] = {"body": body, "sha256": coverage.hashlib.sha256(body.encode()).hexdigest()}
-        observation = {"version": "10.5.0", "endpoint": "https://rpc.example.org", "observed_at": "2026-10-30T20:00:00+00:00", "responses": responses}
+        observation = {"version": version, "endpoint": "https://rpc.example.org", "observed_at": "2026-10-30T20:00:00+00:00", "responses": responses}
         (self.root / "observation.json").write_text(json.dumps(observation))
         (self.root / "input").write_bytes(b"test input")
         (self.root / "test.rs").write_text("#[test]\nfn regression() {}\n")
         def artifact(path):
             return {"path": path, "sha256": coverage.digest(self.root / path)}
         self.manifest = {
-            "oracle": {**self.policy["oracle"], "compiler": "go1.26.9", "build_tags": []},
+            "oracle": {**self.policy["oracle"], "compiler": "go1.26.10", "build_tags": []},
             "binary_sha256": {"go": "a" * 64, "rs": "b" * 64},
             "inputs": {key: artifact("observation.json" if key == "mainnet_observation" else "input")
                        for key in ("genesis", "workload", "capture_source", "mainnet_observation")},
@@ -155,9 +157,15 @@ class EvidenceAdmission(unittest.TestCase):
         self.review_ledger = coverage.read_json(
             coverage.ROOT / self.policy["reviewed_evidence"]
         )
+        # Regression sources are living files (AGENTS.md): bound by path and
+        # by the selected function, never by a content hash.
         review = next(item for item in self.review_ledger["reviews"] if item["issue"] == 187)
         review["regressions"][0]["source_sha256"] = "f" * 64
-        with self.assertRaisesRegex(ValueError, "review artifact hash mismatch"):
+        with self.assertRaisesRegex(ValueError, "bound by path"):
+            coverage.validate_reviews(self.review_ledger, self.policy)
+        del review["regressions"][0]["source_sha256"]
+        review["regressions"][0]["source"] = "conformance/mainnet-rpc/tests/absent.py"
+        with self.assertRaisesRegex(ValueError, "selector set changed|absent"):
             coverage.validate_reviews(self.review_ledger, self.policy)
 
     def test_review_cannot_hide_missing_matched_state(self):

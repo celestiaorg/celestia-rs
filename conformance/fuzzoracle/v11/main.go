@@ -10,7 +10,7 @@
 //	tx        encoding.MakeConfig(app.ModuleEncodingRegisters...).TxConfig.TxDecoder()
 //	          (panics recovered into ErrPanic like BaseApp), plus GetSigners
 //	blobtx    go-square v4.0.1 tx.UnmarshalBlobTx
-//	iw        celestia-core v0.42.3 types.UnmarshalIndexWrapper
+//	iw        celestia-core v0.42.8 types.UnmarshalIndexWrapper
 //	amino_dec authtx TxServer.TxDecodeAmino (input: amino binary)
 //	amino_enc authtx TxServer.TxEncodeAmino (input: hex of the JSON)
 //	anysigners codec.GetMsgAnySigners on an encoded Any
@@ -25,7 +25,7 @@
 //	          input: protobuf {repeated bytes txs = 1; uint32 max_square_size = 2}
 //	          (0: SquareSizeUpperBound); out: "<square width> <data root hex>"
 //	json_*    the JSON decodes of consensus execution (jsondecode.go)
-//	c_*       celestia-core v0.42.3 consensus-layer validation (consensus.go)
+//	c_*       celestia-core v0.42.8 consensus-layer validation (consensus.go)
 //
 // The v9 oracle (`../v9`) follows the same protocol against celestia-app
 // v9.0.8, celestia-core v0.40.9 and go-square v4.0.0-rc4. Keep shared

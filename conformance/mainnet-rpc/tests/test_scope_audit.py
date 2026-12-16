@@ -22,6 +22,33 @@ class ScopedEvidenceAudit(unittest.TestCase):
         self.assertFalse(result["provider_ready"])
         self.assertEqual({row["issue"] for row in result["behaviors"]}, set(range(182, 193)))
 
+    def test_audit_names_the_oracle_its_packages_were_captured_against(self):
+        result = audit.validate(self.value)
+        # Every retained package is v10.5.0 evidence; the target is ADR 0012's v11.0.0.
+        self.assertEqual(result["oracle"], "v10.5.0")
+        self.assertEqual(audit.oracle_status(result), "historical")
+        self.value["oracle"] = "v10.4.0"
+        with self.assertRaisesRegex(ValueError, "unknown oracle"):
+            audit.validate(self.value)
+        del self.value["oracle"]
+        with self.assertRaisesRegex(ValueError, "unknown scoped audit fields"):
+            audit.validate(self.value)
+
+    def test_declared_oracle_is_bound_to_the_captured_packages(self):
+        # Relabelling the audit (or readiness.json) cannot promote v10.5.0
+        # evidence to the target: each package's capture oracle is fixed in code
+        # and its receipt may not name another known oracle's release commit.
+        self.value["oracle"] = "v11.0.0"
+        with self.assertRaisesRegex(ValueError, "captured against"):
+            audit.validate(self.value)
+
+    def test_receipt_naming_another_oracle_is_rejected(self):
+        # Even a code relabel fails where the receipt records its release commit.
+        self.value["oracle"] = "v11.0.0"
+        with patch.dict(audit.PACKAGE_ORACLES, {key: "v11.0.0" for key in audit.PACKAGE_ORACLES}):
+            with self.assertRaisesRegex(ValueError, "receipt names v10.5.0"):
+                audit.validate(self.value)
+
     def test_package_deletion_and_duplicate_are_rejected(self):
         for packages in (self.value["packages"][:-1], self.value["packages"] + [self.value["packages"][0]]):
             self.value["packages"] = packages
