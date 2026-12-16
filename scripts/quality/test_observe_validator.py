@@ -17,6 +17,12 @@ AUDIT_SPEC.loader.exec_module(AUDIT)
 
 
 class ObserverTest(unittest.TestCase):
+    def test_default_lifetime_covers_the_twelve_hour_window(self):
+        # ADR 0013: the C1.1 window is 12 hours; the observer runs one more
+        # hour so both interval edges are inside its lifetime.
+        self.assertEqual(MODULE.ACCEPTANCE_WINDOW_SECONDS, 12*3600)
+        self.assertEqual(MODULE.DEFAULT_SECONDS, 13*3600)
+
     def test_results_reject_invalid_data_and_preserve_large_signed_gas(self):
         row = {"height": "42", "txs_results": [{"gas_wanted": "9223372036854775807", "gas_used": "-1"}]}
         self.assertEqual(MODULE.results(row, 42)[0]["gas_wanted"], "9223372036854775807")
