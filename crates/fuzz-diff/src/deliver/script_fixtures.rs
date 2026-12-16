@@ -235,6 +235,19 @@ fn tripped_message(type_url: &str, acc: &str, val: &str) -> Any {
             public_values: vec![1],
             signer: acc.into(),
         }),
+        "/celestia.zkism.v1.MsgCreateInterchainSecurityModule" => {
+            Any::pack(&zkism::MsgCreateInterchainSecurityModule {
+                creator: acc.into(),
+                state: vec![1; 32],
+                merkle_tree_address: vec![2; 32],
+                groth16_vkey: include_bytes!(
+                    "../../../tier-3-app-modules/x/zkism/testdata/groth16_vk.bin"
+                )
+                .to_vec(),
+                state_transition_vkey: vec![3; 32],
+                state_membership_vkey: vec![4; 32],
+            })
+        }
         "/celestia.zkism.v1.MsgUpdateInterchainSecurityModule" => {
             Any::pack(&zkism::MsgUpdateInterchainSecurityModule {
                 id: HEX_ID.into(),
@@ -487,7 +500,9 @@ fn tripped_message(type_url: &str, acc: &str, val: &str) -> Any {
 /// The tripped types, in trip batches. `MsgSoftwareUpgrade` is in a batch
 /// after its genesis breaker is reset; `MsgAuthorizeCircuitBreaker` is in
 /// the fourth batch because the admin needs it until then. The last batch
-/// trips `MsgPayForBlobs`, sent as a blob tx.
+/// trips zkISM creation (with the zkism crate's test verifying key, which
+/// `ValidateBasic` parses) and `MsgPayForBlobs`, sent as a blob tx, which
+/// `PrepareProposal` puts after the other transactions.
 pub(super) const TRIP_BATCHES: [&[&str]; 5] = [
     &[
         "/celestia.blob.v1.MsgUpdateBlobParams",
@@ -541,7 +556,10 @@ pub(super) const TRIP_BATCHES: [&[&str]; 5] = [
         "/hyperlane.core.post_dispatch.v1.MsgCreateMerkleTreeHook",
         "/cosmos.circuit.v1.MsgAuthorizeCircuitBreaker",
     ],
-    &["/celestia.blob.v1.MsgPayForBlobs"],
+    &[
+        "/celestia.zkism.v1.MsgCreateInterchainSecurityModule",
+        "/celestia.blob.v1.MsgPayForBlobs",
+    ],
 ];
 
 /// Blocks of the fixture, each with a comment.
