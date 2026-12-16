@@ -353,7 +353,9 @@ jobs:
   # log tails (or comments on the open one, so a red streak stays one
   # thread) and posts to #protocol-ci; the next green nightly closes it.
   report:
-    needs: [advisories, devnet-bins, devnet-interop, soak, fuzz-diff, cargo-fuzz, coverage, go-oracles]
+    # devnet-stalls: a failed strict entry (latency-stall) fails the job
+    # result; the continue-on-error crash-restart entry does not.
+    needs: [advisories, devnet-bins, devnet-interop, devnet-stalls, soak, fuzz-diff, cargo-fuzz, coverage, go-oracles]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
