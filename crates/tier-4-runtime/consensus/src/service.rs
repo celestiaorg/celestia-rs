@@ -8,8 +8,9 @@
 //! turned into reactor broadcasts (`NewRoundStep`, `NewValidBlock`,
 //! `HasVote`) and the round state snapshot is republished.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ctypes::BlockId;
@@ -172,7 +173,52 @@ pub fn run(
     cs: &mut ConsensusState,
     reactor: &Arc<Reactor>,
     inputs: &Receiver<Input>,
-    mut on_event: impl FnMut(&ConsensusState, &Event) -> Flow,
+    on_event: impl FnMut(&ConsensusState, &Event) -> Flow + Send + 'static,
+) -> Result<(), String> {
+    let on_event: Arc<Mutex<OnEvent>> = Arc::new(Mutex::new(on_event));
+    let stop = Arc::new(AtomicBool::new(false));
+    // Before the delayed-precommit wait (#1035): the same publishing as
+    // after a batch, so the reactor and the RPC see the polka during it.
+    let hook = {
+        let (reactor, on_event, stop) = (reactor.clone(), on_event.clone(), stop.clone());
+        move |cs: &ConsensusState, events: Vec<Event>| {
+            reactor.set_snapshot(snapshot_of(cs));
+            publish(&reactor, cs, &events, &on_event, &stop);
+        }
+    };
+    cs.set_before_wait(Some(Box::new(hook)));
+    let res = run_loop(cs, reactor, inputs, &on_event, &stop);
+    cs.set_before_wait(None);
+    res
+}
+
+/// The caller's event callback of [`run`].
+type OnEvent = dyn FnMut(&ConsensusState, &Event) -> Flow + Send;
+
+/// Dispatches `events` to the reactor and to `on_event`; records a
+/// [`Flow::Stop`].
+fn publish(
+    reactor: &Reactor,
+    cs: &ConsensusState,
+    events: &[Event],
+    on_event: &Mutex<OnEvent>,
+    stop: &AtomicBool,
+) {
+    let mut on_event = on_event.lock().unwrap_or_else(PoisonError::into_inner);
+    for ev in events {
+        dispatch(reactor, ev);
+        if on_event(cs, ev) == Flow::Stop {
+            stop.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+fn run_loop(
+    cs: &mut ConsensusState,
+    reactor: &Arc<Reactor>,
+    inputs: &Receiver<Input>,
+    on_event: &Mutex<OnEvent>,
+    stop: &AtomicBool,
 ) -> Result<(), String> {
     const MAX_WAIT_NS: i64 = 100_000_000;
     reactor.set_snapshot(snapshot_of(cs));
@@ -204,17 +250,11 @@ pub fn run(
         if dirty || !events.is_empty() || steps != cs.n_steps {
             reactor.set_snapshot(snapshot_of(cs));
         }
-        let mut stop = false;
-        for ev in &events {
-            dispatch(reactor, ev);
-            if on_event(cs, ev) == Flow::Stop {
-                stop = true;
-            }
-        }
+        publish(reactor, cs, &events, on_event, stop);
         if let Some(f) = cs.failure() {
             return Err(format!("CONSENSUS FAILURE: {f}"));
         }
-        if stop {
+        if stop.load(Ordering::SeqCst) {
             return Ok(());
         }
     }

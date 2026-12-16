@@ -16,7 +16,7 @@ type	outcome	class	reason
 /celestia.blob.v1.MsgPayForBlobs	sdk/9	validated-earlier	signer bech32 empty/over-long payload (payforblob.go:126); PP ValidateBlobTx + ante signer decode reject, app/process_proposal.go:188,198
 /celestia.blob.v1.MsgPayForBlobs	undefined/1	harness-gap	harness: type tripped by MsgTripCircuitBreaker earlier in the block (PP skips msgs), app/ante/ante.go:40; VB bad signer (payforblob.go:126) validated-earlier; event error defensive (x/blob/keeper/keeper.go:58-62)
 /celestia.blob.v1.MsgUpdateBlobParams	ok	observed	-
-/celestia.blob.v1.MsgUpdateBlobParams	sdk/18	harness-gap	harness: invalid params, e.g. gas_per_blob_byte=0 or non-power-of-2 square (keeper.go:76-78); no ValidateBasic, so a proposal carries it and fails in EndBlock
+/celestia.blob.v1.MsgUpdateBlobParams	sdk/18	observed	-
 /celestia.blob.v1.MsgUpdateBlobParams	sdk/4	observed	-
 /celestia.blob.v1.MsgUpdateBlobParams	undefined/1	observed	-
 /celestia.fibre.v1.MsgDepositToEscrow	ok	observed	-
@@ -52,15 +52,15 @@ type	outcome	class	reason
 /celestia.fibre.v1.MsgRequestWithdrawal	sdk/5	observed	-
 /celestia.fibre.v1.MsgRequestWithdrawal	sdk/7	validated-earlier	bad signer (x/fibre/types/msgs.go:36-38); PP ante signer decode rejects the block, app/process_proposal.go:148
 /celestia.fibre.v1.MsgRequestWithdrawal	undefined/1	observed	-
-/celestia.fibre.v1.MsgRequestWithdrawal	undefined/111222	harness-gap	harness: amount denom differs from escrow denom: AvailableBalance.IsLT panics (msg_server.go:83)
+/celestia.fibre.v1.MsgRequestWithdrawal	undefined/111222	observed-ante	-
 /celestia.fibre.v1.MsgUpdateFibreParams	ok	observed	-
 /celestia.fibre.v1.MsgUpdateFibreParams	sdk/18	validated-earlier	invalid params (msg_server.go:277-279); ValidateBasic runs the same Params.Validate first (msgs.go:151), also at gov submit
-/celestia.fibre.v1.MsgUpdateFibreParams	sdk/4	harness-gap	harness: direct tx with authority = signer != gov module (x/fibre/keeper/msg_server.go:272-274)
+/celestia.fibre.v1.MsgUpdateFibreParams	sdk/4	observed	-
 /celestia.fibre.v1.MsgUpdateFibreParams	sdk/7	validated-earlier	bad authority address (x/fibre/types/msgs.go:147-149); authority is the signer: PP ante signer decode rejects the block, app/process_proposal.go:148
 /celestia.fibre.v1.MsgUpdateFibreParams	undefined/1	observed-ante	-
 /celestia.forwarding.v1.MsgForward	forwarding/3	observed	-
 /celestia.forwarding.v1.MsgForward	ok	observed	Go success in the recorded corpus (8 recorded; v105-closure-zkism-forwarding,v9-zkism-forwarding,zkism-forwarding); the generated campaigns do not reach it
-/celestia.forwarding.v1.MsgForward	sdk/9	harness-gap	harness: forward_addr bech32 with empty or >255-byte payload (x/forwarding/types/msgs.go:34-36, VerifyAddressFormat); signer variant validated-earlier by PP ante
+/celestia.forwarding.v1.MsgForward	sdk/9	observed-ante	-
 /celestia.forwarding.v1.MsgForward	undefined/1	observed	-
 /celestia.forwarding.v1.MsgForward	undefined/111222	defensive	SpendableCoin SubAmount panics only if locked > balance (msg_server.go:101; bank view.go:204-208); vesting accounting keeps locked <= balance
 /celestia.minfee.v1.MsgUpdateMinfeeParams	ok	observed	-
@@ -126,9 +126,11 @@ type	outcome	class	reason
 /cosmos.authz.v1beta1.MsgExec	channel/5	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	channel/6	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	client/12	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
+/cosmos.authz.v1beta1.MsgExec	client/8	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	commitment/2	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	connection/11	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	connection/7	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
+/cosmos.authz.v1beta1.MsgExec	distribution/7	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	gov/12	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	gov/13	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
 /cosmos.authz.v1beta1.MsgExec	gov/3	observed	an inner handler error returned through authz DispatchActions (MsgExec with more than one inner message)
@@ -147,7 +149,7 @@ type	outcome	class	reason
 /cosmos.authz.v1beta1.MsgExec	sdk/29	state-invariant	SendAuthorization type mismatch (send_authorization.go:35) and Grant.GetAuthorization: grants are keyed by the authorization's own MsgTypeURL, so stored type always matches
 /cosmos.authz.v1beta1.MsgExec	sdk/33	defensive	update() ErrPackAny when Updated authorization is not proto.Message (authz keeper.go:88); all registered authorizations are protos
 /cosmos.authz.v1beta1.MsgExec	sdk/35	observed	-
-/cosmos.authz.v1beta1.MsgExec	sdk/37	harness-gap	harness: NestedMsgDecorator rejects MsgPayForBlobs, fibre msgs, MsgExec or MsgSubmitProposal inside MsgExec (app/ante/nested_msg.go:52-66)
+/cosmos.authz.v1beta1.MsgExec	sdk/37	validated-earlier	NestedMsgDecorator rejects MsgPayForBlobs, fibre msgs, MsgExec or MsgSubmitProposal inside MsgExec (app/ante/nested_msg.go:52-66); PP runs the same ante and rejects, app/process_proposal.go:150
 /cosmos.authz.v1beta1.MsgExec	sdk/4	observed	-
 /cosmos.authz.v1beta1.MsgExec	sdk/5	observed	-
 /cosmos.authz.v1beta1.MsgExec	sdk/6	harness-gap	harness: inner msg registered but unrouted (e.g. ICA controller MsgRegisterInterchainAccount, owner=grantee): router.Handler nil (keeper.go:161-163)
@@ -174,11 +176,11 @@ type	outcome	class	reason
 /cosmos.authz.v1beta1.MsgGrant	sdk/10	observed	-
 /cosmos.authz.v1beta1.MsgGrant	sdk/29	observed	-
 /cosmos.authz.v1beta1.MsgGrant	sdk/33	defensive	NewGrant ErrPackAny if authorization not proto.Message (authorization_grant.go:23); all registered authorizations are protos
-/cosmos.authz.v1beta1.MsgGrant	sdk/4	harness-gap	harness: grantee is a blocked module address with no account yet (msg_server.go:40-42); seen by fuzz-exec, docs/security.md row 122
+/cosmos.authz.v1beta1.MsgGrant	sdk/4	observed	-
 /cosmos.authz.v1beta1.MsgGrant	sdk/7	observed	-
 /cosmos.authz.v1beta1.MsgGrant	transfer/10	observed	-
 /cosmos.authz.v1beta1.MsgGrant	undefined/1	observed	-
-/cosmos.authz.v1beta1.MsgGrant	undefined/111222	harness-gap	harness: recovered panic: StakeAuthorization with out-of-range authorization_type passes ValidateBasic, MsgTypeURL panics in normalizeAuthzType (staking authz.go)
+/cosmos.authz.v1beta1.MsgGrant	undefined/111222	observed-ante	-
 /cosmos.authz.v1beta1.MsgPruneExpiredGrants	ok	observed	-
 /cosmos.authz.v1beta1.MsgPruneExpiredGrants	undefined/1	observed	-
 /cosmos.authz.v1beta1.MsgRevoke	authz/2	observed	-
@@ -191,7 +193,7 @@ type	outcome	class	reason
 /cosmos.bank.v1beta1.MsgMultiSend	bank/2	observed	-
 /cosmos.bank.v1beta1.MsgMultiSend	bank/3	observed	-
 /cosmos.bank.v1beta1.MsgMultiSend	bank/4	observed	-
-/cosmos.bank.v1beta1.MsgMultiSend	bank/5	harness-gap	harness: denom send-disabled by a passed gov MsgSetSendEnabled (send.go IsSendEnabledCoins)
+/cosmos.bank.v1beta1.MsgMultiSend	bank/5	observed	-
 /cosmos.bank.v1beta1.MsgMultiSend	bank/9	observed	-
 /cosmos.bank.v1beta1.MsgMultiSend	ok	observed	-
 /cosmos.bank.v1beta1.MsgMultiSend	sdk/10	observed	-
@@ -202,7 +204,7 @@ type	outcome	class	reason
 /cosmos.bank.v1beta1.MsgMultiSend	sdk/7	observed	-
 /cosmos.bank.v1beta1.MsgMultiSend	sdk/9	validated-earlier	raw codec empty/too-long address (msg_server.go:113, send.go:150,170) preceded by Output/Input.ValidateBasic sdk/7
 /cosmos.bank.v1beta1.MsgMultiSend	undefined/1	observed	-
-/cosmos.bank.v1beta1.MsgSend	bank/5	harness-gap	harness: denom send-disabled by a passed gov MsgSetSendEnabled (msg_server.go:57-59)
+/cosmos.bank.v1beta1.MsgSend	bank/5	observed	-
 /cosmos.bank.v1beta1.MsgSend	ok	observed	-
 /cosmos.bank.v1beta1.MsgSend	sdk/10	observed	-
 /cosmos.bank.v1beta1.MsgSend	sdk/18	defensive	invalid keeper type (msg_server.go:45): app always wires BaseKeeper
@@ -212,11 +214,11 @@ type	outcome	class	reason
 /cosmos.bank.v1beta1.MsgSend	undefined/1	observed-ante	-
 /cosmos.bank.v1beta1.MsgSetSendEnabled	gov/13	observed	-
 /cosmos.bank.v1beta1.MsgSetSendEnabled	ok	observed	-
-/cosmos.bank.v1beta1.MsgSetSendEnabled	sdk/18	harness-gap	harness: via gov proposal: duplicate denom, invalid SendEnabled denom or invalid use_default_for denom (msg_server.go:157-170)
+/cosmos.bank.v1beta1.MsgSetSendEnabled	sdk/18	observed	-
 /cosmos.bank.v1beta1.MsgSetSendEnabled	undefined/1	observed	-
 /cosmos.bank.v1beta1.MsgUpdateParams	gov/13	observed	-
 /cosmos.bank.v1beta1.MsgUpdateParams	ok	observed	-
-/cosmos.bank.v1beta1.MsgUpdateParams	sdk/4	harness-gap	harness: inside MsgSubmitProposal/MsgExec with send_enabled set or default_send_enabled=false: bankParamFilter (app/param_filters.go:35-36)
+/cosmos.bank.v1beta1.MsgUpdateParams	sdk/4	validated-earlier	inside MsgSubmitProposal/MsgExec with send_enabled set or default_send_enabled=false: ParamFilterDecorator (app/ante/params.go:31, app/param_filters.go:35-36); PP runs the same ante and rejects, app/process_proposal.go:150
 /cosmos.bank.v1beta1.MsgUpdateParams	undefined/1	observed	-
 /cosmos.circuit.v1.MsgAuthorizeCircuitBreaker	ok	observed	-
 /cosmos.circuit.v1.MsgAuthorizeCircuitBreaker	sdk/18	observed	-
@@ -236,18 +238,18 @@ type	outcome	class	reason
 /cosmos.circuit.v1.MsgTripCircuitBreaker	undefined/1	observed	-
 /cosmos.consensus.v1.MsgUpdateParams	gov/13	observed	-
 /cosmos.consensus.v1.MsgUpdateParams	ok	observed	-
-/cosmos.consensus.v1.MsgUpdateParams	sdk/18	harness-gap	harness: via gov proposal changing block.max_gas (celestia fork, consensus keeper.go:92-93; app v10 only)
-/cosmos.consensus.v1.MsgUpdateParams	sdk/4	harness-gap	harness: inside MsgSubmitProposal/MsgExec with non-default validator or evidence params: consensusParamFilter (app/param_filters.go:73-80)
+/cosmos.consensus.v1.MsgUpdateParams	sdk/18	observed	-
+/cosmos.consensus.v1.MsgUpdateParams	sdk/4	validated-earlier	inside MsgSubmitProposal/MsgExec with non-default validator or evidence params: ParamFilterDecorator (app/ante/params.go:31, app/param_filters.go:73-80); PP runs the same ante and rejects, app/process_proposal.go:150
 /cosmos.consensus.v1.MsgUpdateParams	undefined/1	observed	-
-/cosmos.distribution.v1beta1.MsgCommunityPoolSpend	distribution/9	harness-gap	harness: Via proposal: amount above community pool (keeper/fee_pool.go:21-24).
+/cosmos.distribution.v1beta1.MsgCommunityPoolSpend	distribution/9	observed	-
 /cosmos.distribution.v1beta1.MsgCommunityPoolSpend	gov/13	observed	-
 /cosmos.distribution.v1beta1.MsgCommunityPoolSpend	ok	observed	-
-/cosmos.distribution.v1beta1.MsgCommunityPoolSpend	sdk/10	harness-gap	harness: Via proposal: empty or zero/unsorted amount (msg_server.go:155-157). Nil Int amounts are stored as 0, so no panic.
-/cosmos.distribution.v1beta1.MsgCommunityPoolSpend	sdk/35	harness-gap	harness: Via proposal: recipient with wrong bech32 prefix, raw codec error (msg_server.go:159-162).
-/cosmos.distribution.v1beta1.MsgCommunityPoolSpend	sdk/4	harness-gap	harness: Via proposal: blocked module-account recipient (msg_server.go:164-166).
+/cosmos.distribution.v1beta1.MsgCommunityPoolSpend	sdk/10	observed	-
+/cosmos.distribution.v1beta1.MsgCommunityPoolSpend	sdk/35	observed	-
+/cosmos.distribution.v1beta1.MsgCommunityPoolSpend	sdk/4	observed	-
 /cosmos.distribution.v1beta1.MsgCommunityPoolSpend	sdk/5	defensive	Module balance backs the community pool accounting (fee_pool.go:28-31).
 /cosmos.distribution.v1beta1.MsgCommunityPoolSpend	sdk/7	validated-earlier	authority is the signer, and in proposals must equal gov (gov keeper/proposal.go:53-64) (msg_server.go:252-254).
-/cosmos.distribution.v1beta1.MsgCommunityPoolSpend	sdk/9	harness-gap	harness: Via proposal: recipient bech32 with empty or >255-byte payload (types/address.go:172-178).
+/cosmos.distribution.v1beta1.MsgCommunityPoolSpend	sdk/9	observed	-
 /cosmos.distribution.v1beta1.MsgCommunityPoolSpend	undefined/1	observed	-
 /cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool	distribution/12	state-invariant	staking Validator never returns a nil interface without error (msg_server.go:199-201).
 /cosmos.distribution.v1beta1.MsgDepositValidatorRewardsPool	ok	observed	-
@@ -264,7 +266,7 @@ type	outcome	class	reason
 /cosmos.distribution.v1beta1.MsgFundCommunityPool	sdk/7	validated-earlier	depositor is the signer; ante GetSigners decodes it first (msg_server.go:113-116).
 /cosmos.distribution.v1beta1.MsgFundCommunityPool	undefined/1	observed-ante	-
 /cosmos.distribution.v1beta1.MsgFundCommunityPool	undefined/111222	observed-ante	-
-/cosmos.distribution.v1beta1.MsgSetWithdrawAddress	distribution/8	harness-gap	harness: After a passed distribution MsgUpdateParams sets withdraw_addr_enabled=false (keeper.go:104-106).
+/cosmos.distribution.v1beta1.MsgSetWithdrawAddress	distribution/8	observed	-
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	ok	observed	-
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	sdk/18	harness-gap	harness: Signer is a vesting account, created by enabled MsgCreateVestingAccount (msg_server.go:36-40).
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	sdk/4	observed	-
@@ -272,7 +274,7 @@ type	outcome	class	reason
 /cosmos.distribution.v1beta1.MsgSetWithdrawAddress	undefined/1	observed-ante	-
 /cosmos.distribution.v1beta1.MsgUpdateParams	gov/13	observed	-
 /cosmos.distribution.v1beta1.MsgUpdateParams	ok	observed	-
-/cosmos.distribution.v1beta1.MsgUpdateParams	sdk/18	harness-gap	harness: Via proposal: non-zero base or bonus proposer reward (msg_server.go:134-137).
+/cosmos.distribution.v1beta1.MsgUpdateParams	sdk/18	observed	-
 /cosmos.distribution.v1beta1.MsgUpdateParams	sdk/7	validated-earlier	authority is the signer; in proposals it must equal gov (msg_server.go:252-254).
 /cosmos.distribution.v1beta1.MsgUpdateParams	undefined/1	observed	-
 /cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward	distribution/5	observed	-
@@ -295,7 +297,7 @@ type	outcome	class	reason
 /cosmos.evidence.v1beta1.MsgSubmitEvidence	ok	go-disabled	evidence keeper built without a router (app/app.go:400-404); a new basic-valid evidence reaches the nil router (evidence keeper.go:104) and panics
 /cosmos.evidence.v1beta1.MsgSubmitEvidence	sdk/7	validated-earlier	invalid submitter (evidence msg_server.go:27-28): submitter is the signer; decoder GetSigners fails first (x/tx decode.go:107-109)
 /cosmos.evidence.v1beta1.MsgSubmitEvidence	undefined/1	observed	-
-/cosmos.evidence.v1beta1.MsgSubmitEvidence	undefined/111222	harness-gap	harness: recovered panic: new basic-valid Equivocation reaches nil evidence router (keeper.go:104; app/app.go:400-404)
+/cosmos.evidence.v1beta1.MsgSubmitEvidence	undefined/111222	observed-ante	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	feegrant/4	observed	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	feegrant/5	observed	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	feegrant/6	observed	-
@@ -304,11 +306,11 @@ type	outcome	class	reason
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	sdk/18	observed	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	sdk/33	defensive	NewGrant ErrPackAny if allowance is not proto.Message (grant.go:16-20); all registered allowances are protos
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	sdk/35	observed	-
-/cosmos.feegrant.v1beta1.MsgGrantAllowance	sdk/4	harness-gap	harness: grantee is a blocked module address with no account yet (keeper GrantAllowance BlockedAddr)
+/cosmos.feegrant.v1beta1.MsgGrantAllowance	sdk/4	observed	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	sdk/7	observed	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	sdk/9	observed	-
 /cosmos.feegrant.v1beta1.MsgGrantAllowance	undefined/1	observed	-
-/cosmos.feegrant.v1beta1.MsgGrantAllowance	undefined/111222	harness-gap	harness: recovered panic: nil allowance Any dereferenced in GetFeeAllowanceI (msgs.go:38; codec/types/any.go:130)
+/cosmos.feegrant.v1beta1.MsgGrantAllowance	undefined/111222	observed-ante	-
 /cosmos.feegrant.v1beta1.MsgPruneAllowances	ok	observed	-
 /cosmos.feegrant.v1beta1.MsgPruneAllowances	undefined/1	observed-ante	-
 /cosmos.feegrant.v1beta1.MsgRevokeAllowance	feegrant/5	defensive	stored grant Any not a FeeAllowanceI (grant.go:57-59) during GetAllowance/ExpiresAt; module-written state
@@ -319,7 +321,7 @@ type	outcome	class	reason
 /cosmos.feegrant.v1beta1.MsgRevokeAllowance	sdk/9	observed	-
 /cosmos.feegrant.v1beta1.MsgRevokeAllowance	undefined/1	observed	-
 /cosmos.gov.v1.MsgCancelProposal	gov/18	observed	-
-/cosmos.gov.v1.MsgCancelProposal	gov/20	harness-gap	harness: voting_end_time before block time but EndBlocker has not yet tallied it (proposal.go:159-161).
+/cosmos.gov.v1.MsgCancelProposal	gov/20	observed	-
 /cosmos.gov.v1.MsgCancelProposal	gov/21	observed	-
 /cosmos.gov.v1.MsgCancelProposal	ok	observed	-
 /cosmos.gov.v1.MsgCancelProposal	sdk/5	defensive	ChargeDeposit refunds from gov module balance that always backs deposits (keeper/deposit.go:222-228).
@@ -356,7 +358,7 @@ type	outcome	class	reason
 /cosmos.gov.v1.MsgSubmitProposal	sdk/18	observed	-
 /cosmos.gov.v1.MsgSubmitProposal	sdk/29	defensive	Param filter type assertion (param_filters.go:30,46,64); filters are keyed by the matching type URL.
 /cosmos.gov.v1.MsgSubmitProposal	sdk/35	observed	-
-/cosmos.gov.v1.MsgSubmitProposal	sdk/37	harness-gap	harness: Nested PFB, fibre msg, MsgExec or MsgSubmitProposal (app:app/ante/nested_msg.go:52-67).
+/cosmos.gov.v1.MsgSubmitProposal	sdk/37	validated-earlier	nested PFB, fibre msg, MsgExec or MsgSubmitProposal: NestedMsgDecorator (app/ante/nested_msg.go:52-67); PP runs the same ante and rejects, app/process_proposal.go:150
 /cosmos.gov.v1.MsgSubmitProposal	sdk/4	observed-ante	-
 /cosmos.gov.v1.MsgSubmitProposal	sdk/5	observed	-
 /cosmos.gov.v1.MsgSubmitProposal	sdk/7	validated-earlier	proposer is the signer; ante GetSigners decodes it first (msg_server.go:39-42).
@@ -391,23 +393,23 @@ type	outcome	class	reason
 /cosmos.gov.v1beta1.MsgSubmitProposal	client/27	harness-gap	harness: ClientUpdateProposal subject == substitute (ibc:02-client/types/legacy_proposal.go:66-68).
 /cosmos.gov.v1beta1.MsgSubmitProposal	client/28	harness-gap	harness: IBC UpgradeProposal with nil or non-zeroed upgraded_client_state (legacy_proposal.go:119-130).
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/15	validated-earlier	Title capped at 140 by ValidateAbstract (v1beta1/proposal.go:156,201-203) below 255 limit (proposal.go:33-36); metadata is empty.
-/cosmos.gov.v1beta1.MsgSubmitProposal	gov/16	harness-gap	harness: Only after a passed gov MsgUpdateParams sets min_initial_deposit_ratio > 0 (deposit.go:294-310; genesis ratio 0).
+/cosmos.gov.v1beta1.MsgSubmitProposal	gov/16	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/22	validated-earlier	Description capped at 10000 by ValidateAbstract (v1beta1/proposal.go:155,209-211), below the 10200 summary limit (proposal.go:27-30).
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/23	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/5	observed	-
-/cosmos.gov.v1beta1.MsgSubmitProposal	gov/6	harness-gap	harness: CommunityPoolSpendProposal content: registered Content, unregistered type (msg_server.go:305-307; v1beta1/proposal.go:216-246).
+/cosmos.gov.v1beta1.MsgSubmitProposal	gov/6	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	gov/9	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	host/2	harness-gap	harness: ClientUpdateProposal client id not {type}-{N} (ibc:modules/core/02-client/types/keys.go:64-74).
 /cosmos.gov.v1beta1.MsgSubmitProposal	ok	go-disabled	Content is wrapped in MsgExecLegacyContent and pre-executed; empty legacy router (app:app/app.go:372) makes every submission fail gov/9 (proposal.go:77-82).
-/cosmos.gov.v1beta1.MsgSubmitProposal	params/4	harness-gap	harness: ParameterChangeProposal with no changes (x/params/types/proposal/proposal.go:52-54).
-/cosmos.gov.v1beta1.MsgSubmitProposal	params/5	harness-gap	harness: ParameterChangeProposal change with empty subspace (proposal.go:57-59).
-/cosmos.gov.v1beta1.MsgSubmitProposal	params/6	harness-gap	harness: ParameterChangeProposal change with empty key (proposal.go:60-62).
-/cosmos.gov.v1beta1.MsgSubmitProposal	params/7	harness-gap	harness: ParameterChangeProposal change with empty value (proposal.go:63-65).
+/cosmos.gov.v1beta1.MsgSubmitProposal	params/4	observed	-
+/cosmos.gov.v1beta1.MsgSubmitProposal	params/5	observed	-
+/cosmos.gov.v1beta1.MsgSubmitProposal	params/6	observed	-
+/cosmos.gov.v1beta1.MsgSubmitProposal	params/7	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	sdk/10	observed	-
-/cosmos.gov.v1beta1.MsgSubmitProposal	sdk/18	harness-gap	harness: Software/IBC UpgradeProposal plan: time set, upgraded_client_state set, empty name, height<=0 (upg:types/plan.go:17-26).
+/cosmos.gov.v1beta1.MsgSubmitProposal	sdk/18	observed	-
 /cosmos.gov.v1beta1.MsgSubmitProposal	sdk/7	validated-earlier	proposer is the signer; ante GetSigners decodes it first (msg_server.go:39-42 via 330).
 /cosmos.gov.v1beta1.MsgSubmitProposal	undefined/1	observed	-
-/cosmos.gov.v1beta1.MsgSubmitProposal	undefined/111222	harness-gap	harness: initial_deposit coin with omitted amount: IsValid nil deref (deposit.go:286); recovered.
+/cosmos.gov.v1beta1.MsgSubmitProposal	undefined/111222	observed-ante	-
 /cosmos.gov.v1beta1.MsgVote	gov/15	validated-earlier	Legacy server passes empty metadata (msg_server.go:339-343), so assertMetadataLength (vote.go:27-30) never fires.
 /cosmos.gov.v1beta1.MsgVote	gov/3	observed	-
 /cosmos.gov.v1beta1.MsgVote	gov/7	observed	-
@@ -427,8 +429,8 @@ type	outcome	class	reason
 /cosmos.slashing.v1beta1.MsgUnjail	slashing/4	observed	-
 /cosmos.slashing.v1beta1.MsgUnjail	slashing/5	observed	-
 /cosmos.slashing.v1beta1.MsgUnjail	slashing/6	state-invariant	staking Delegation returns an error, never nil without error (unjail.go:29-31).
-/cosmos.slashing.v1beta1.MsgUnjail	slashing/7	harness-gap	harness: Self-delegation tokens below min_self_delegation (unjail.go:33-39).
-/cosmos.slashing.v1beta1.MsgUnjail	staking/19	harness-gap	harness: Operator undelegated all self-delegation (Delegation returns ErrNoDelegation) (unjail.go:24-27).
+/cosmos.slashing.v1beta1.MsgUnjail	slashing/7	observed	-
+/cosmos.slashing.v1beta1.MsgUnjail	staking/19	observed	-
 /cosmos.slashing.v1beta1.MsgUnjail	staking/3	observed	-
 /cosmos.slashing.v1beta1.MsgUnjail	undefined/1	observed	-
 /cosmos.slashing.v1beta1.MsgUpdateParams	gov/13	observed	-
@@ -439,7 +441,7 @@ type	outcome	class	reason
 /cosmos.staking.v1beta1.MsgBeginRedelegate	sdk/7	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/19	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/21	validated-earlier	Unbond missing delegation (delegation.go:978-979) preceded by staking/19 in ValidateUnbondAmount.
-/cosmos.staking.v1beta1.MsgBeginRedelegate	staking/22	harness-gap	harness: Source validator tokens zero (types/validator.go:324-327); slash-to-zero route as on MsgDelegate staking/34.
+/cosmos.staking.v1beta1.MsgBeginRedelegate	staking/22	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/24	validated-earlier	Shares capped at delegation shares (delegation.go:1383-1385), so Unbond LT (990-992) cannot fire.
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/29	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/3	observed	-
@@ -447,7 +449,7 @@ type	outcome	class	reason
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/31	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/32	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/33	observed	-
-/cosmos.staking.v1beta1.MsgBeginRedelegate	staking/34	harness-gap	harness: Destination validator 0 tokens >0 shares (delegation.go:870-872); slash-to-zero route as on MsgDelegate.
+/cosmos.staking.v1beta1.MsgBeginRedelegate	staking/34	observed	-
 /cosmos.staking.v1beta1.MsgBeginRedelegate	staking/44	validated-earlier	Source existence is checked first by ValidateUnbondAmount (staking/3) (delegation.go:1231-1233).
 /cosmos.staking.v1beta1.MsgBeginRedelegate	undefined/1	observed	-
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	ok	observed	-
@@ -455,7 +457,7 @@ type	outcome	class	reason
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	sdk/38	observed	-
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	sdk/7	observed	-
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	staking/3	observed	-
-/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	staking/34	harness-gap	harness: Validator 0 tokens >0 shares (msg_server.go:519-521); slash-to-zero route as on MsgDelegate.
+/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	staking/34	observed	-
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	staking/7	observed	-
 /cosmos.staking.v1beta1.MsgCancelUnbondingDelegation	undefined/1	observed	-
 /cosmos.staking.v1beta1.MsgCreateValidator	ok	observed	-
@@ -481,7 +483,7 @@ type	outcome	class	reason
 /cosmos.staking.v1beta1.MsgDelegate	sdk/5	observed	-
 /cosmos.staking.v1beta1.MsgDelegate	sdk/7	observed	-
 /cosmos.staking.v1beta1.MsgDelegate	staking/3	observed	-
-/cosmos.staking.v1beta1.MsgDelegate	staking/34	harness-gap	harness: Validator with 0 tokens and >0 shares (keeper/delegation.go:870-872). Needs a passed slashing MsgUpdateParams with slash_fraction_downtime=1 then a downtime jail (fork ignores equivocation).
+/cosmos.staking.v1beta1.MsgDelegate	staking/34	observed	-
 /cosmos.staking.v1beta1.MsgDelegate	undefined/1	observed-ante	-
 /cosmos.staking.v1beta1.MsgEditValidator	ok	observed	-
 /cosmos.staking.v1beta1.MsgEditValidator	sdk/18	observed	-
@@ -489,19 +491,19 @@ type	outcome	class	reason
 /cosmos.staking.v1beta1.MsgEditValidator	sdk/7	validated-earlier	validator_address is the signer; ante GetSigners decodes it first (msg_server.go:165-168).
 /cosmos.staking.v1beta1.MsgEditValidator	staking/11	observed	-
 /cosmos.staking.v1beta1.MsgEditValidator	staking/12	observed	-
-/cosmos.staking.v1beta1.MsgEditValidator	staking/15	harness-gap	harness: Rate increase > max_change_rate (commission.go:83-84); same >=24h-since-update_time precondition as staking/11.
+/cosmos.staking.v1beta1.MsgEditValidator	staking/15	observed	-
 /cosmos.staking.v1beta1.MsgEditValidator	staking/16	observed	-
 /cosmos.staking.v1beta1.MsgEditValidator	staking/17	observed	-
 /cosmos.staking.v1beta1.MsgEditValidator	staking/3	observed	-
 /cosmos.staking.v1beta1.MsgEditValidator	staking/9	validated-earlier	Negative new rate (commission.go:75-76) is rejected as sdk/18 first (msg_server.go:182-183).
 /cosmos.staking.v1beta1.MsgEditValidator	undefined/1	observed	-
-/cosmos.staking.v1beta1.MsgEditValidator	undefined/111222	harness-gap	harness: commission_rate or min_self_delegation present with empty bytes -> non-nil pointer to nil LegacyDec/Int (tx.pb.go:2347-2349,2383-2385); IsPositive/GT nil deref (msg_server.go:174,182).
+/cosmos.staking.v1beta1.MsgEditValidator	undefined/111222	observed-ante	-
 /cosmos.staking.v1beta1.MsgUndelegate	ok	observed	-
 /cosmos.staking.v1beta1.MsgUndelegate	sdk/18	observed	-
 /cosmos.staking.v1beta1.MsgUndelegate	sdk/7	observed	-
 /cosmos.staking.v1beta1.MsgUndelegate	staking/19	observed	-
 /cosmos.staking.v1beta1.MsgUndelegate	staking/21	validated-earlier	Unbond's missing-delegation error (delegation.go:978-979) is preceded by staking/19 in ValidateUnbondAmount.
-/cosmos.staking.v1beta1.MsgUndelegate	staking/22	harness-gap	harness: Validator tokens zero with a remaining delegation (types/validator.go:324-327); same slash-to-zero route as staking/34 on MsgDelegate.
+/cosmos.staking.v1beta1.MsgUndelegate	staking/22	observed	-
 /cosmos.staking.v1beta1.MsgUndelegate	staking/24	validated-earlier	ValidateUnbondAmount caps shares at delegation shares (delegation.go:1383-1385) so Unbond's LT check (990-992) cannot fire.
 /cosmos.staking.v1beta1.MsgUndelegate	staking/27	observed	-
 /cosmos.staking.v1beta1.MsgUndelegate	staking/3	observed	-
@@ -513,7 +515,7 @@ type	outcome	class	reason
 /cosmos.upgrade.v1beta1.MsgCancelUpgrade	undefined/1	observed	-
 /cosmos.upgrade.v1beta1.MsgCancelUpgrade	upgrade/6	observed	-
 /cosmos.upgrade.v1beta1.MsgSoftwareUpgrade	ok	observed	-
-/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade	sdk/18	harness-gap	harness: after circuit reset, proposal plan with time set, upgraded_client_state, empty name, height<=0, past height, or done name (plan.go ValidateBasic; keeper ScheduleUpgrade)
+/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade	sdk/18	observed	-
 /cosmos.upgrade.v1beta1.MsgSoftwareUpgrade	undefined/1	observed	-
 /cosmos.upgrade.v1beta1.MsgSoftwareUpgrade	upgrade/6	observed	-
 /cosmos.vesting.v1beta1.MsgCreatePeriodicVestingAccount	ok	go-disabled	handler always returns ErrInvalidRequest (cosmos-sdk x/auth/vesting/msg_server.go:116-117)
@@ -522,7 +524,7 @@ type	outcome	class	reason
 /cosmos.vesting.v1beta1.MsgCreatePermanentLockedAccount	ok	go-disabled	handler always returns ErrInvalidRequest (cosmos-sdk x/auth/vesting/msg_server.go:112-113)
 /cosmos.vesting.v1beta1.MsgCreatePermanentLockedAccount	sdk/18	observed	-
 /cosmos.vesting.v1beta1.MsgCreatePermanentLockedAccount	undefined/1	observed	-
-/cosmos.vesting.v1beta1.MsgCreateVestingAccount	bank/5	harness-gap	harness: denom send-disabled by a passed gov MsgSetSendEnabled (msg_server.go:59-61)
+/cosmos.vesting.v1beta1.MsgCreateVestingAccount	bank/5	observed	-
 /cosmos.vesting.v1beta1.MsgCreateVestingAccount	ok	observed	-
 /cosmos.vesting.v1beta1.MsgCreateVestingAccount	sdk/10	observed	-
 /cosmos.vesting.v1beta1.MsgCreateVestingAccount	sdk/18	observed	-
@@ -693,11 +695,11 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgAcknowledgement	channel/8	state-invariant	capability from the same lookup (core/04-channel/keeper/packet.go:385-391)
 /ibc.core.channel.v1.MsgAcknowledgement	client/29	harness-gap	harness: client frozen by misbehaviour or tendermint client expired (03-connection/keeper/verify.go client status check)
 /ibc.core.channel.v1.MsgAcknowledgement	client/4	state-invariant	connection client always exists (checked at connection open, clients never deleted): 03-connection/keeper/verify.go:471-474
-/ibc.core.channel.v1.MsgAcknowledgement	client/7	harness-gap	harness: no tendermint consensus state at proof height (07-tendermint/client_state.go:242-244)
+/ibc.core.channel.v1.MsgAcknowledgement	client/7	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): no tendermint consensus state at proof height (07-tendermint/client_state.go:242-244)
 /ibc.core.channel.v1.MsgAcknowledgement	client/8	state-invariant	solo machine consensus PublicKey validated non-nil at create/update (06-solomachine/consensus_state.go:29-37)
 /ibc.core.channel.v1.MsgAcknowledgement	commitment/2	observed-ante	-
 /ibc.core.channel.v1.MsgAcknowledgement	commitment/3	state-invariant	counterparty prefix validated non-empty at connection handshake; ApplyPrefix 23-commitment/types/merkle.go:95-97 cannot fail
-/ibc.core.channel.v1.MsgAcknowledgement	commitment/4	harness-gap	harness: ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
+/ibc.core.channel.v1.MsgAcknowledgement	commitment/4	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
 /ibc.core.channel.v1.MsgAcknowledgement	connection/3	state-invariant	channel connection always exists (core/04-channel/keeper/packet.go:408-411)
 /ibc.core.channel.v1.MsgAcknowledgement	connection/6	state-invariant	OPEN/FLUSHING channel implies OPEN connection (core/04-channel/keeper/packet.go:413-418)
 /ibc.core.channel.v1.MsgAcknowledgement	host/2	observed-ante	-
@@ -705,12 +707,12 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgAcknowledgement	ibc/12	validated-earlier	transfer ack re-marshal check (transfer/ibc_module.go:248-251) equals core check core/04-channel/keeper/packet.go:433-440; light-client path/value type checks are state-invariant
 /ibc.core.channel.v1.MsgAcknowledgement	ibc/4	harness-gap	harness: ack bytes not JSON for a non-forwarded transfer packet (transfer/ibc_module.go:240-242)
 /ibc.core.channel.v1.MsgAcknowledgement	ibc/5	validated-earlier	signer not bech32; decoder parses signer first (x/tx decode/decode.go:107-109)
-/ibc.core.channel.v1.MsgAcknowledgement	ibc/9	harness-gap	harness: tendermint proof height above client latest height (07-tendermint/client_state.go:220-224)
+/ibc.core.channel.v1.MsgAcknowledgement	ibc/9	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): tendermint proof height above client latest height (07-tendermint/client_state.go:220-224)
 /ibc.core.channel.v1.MsgAcknowledgement	interchainaccounts/5	state-invariant	icahost channels never hold commitments, so acks there are NOOP before the callback (host/ibc_module.go:143-151)
 /ibc.core.channel.v1.MsgAcknowledgement	ok	observed	-
 /ibc.core.channel.v1.MsgAcknowledgement	port/5	state-invariant	capability owner routed (core/keeper/msg_server.go:683-686)
 /ibc.core.channel.v1.MsgAcknowledgement	sdk/5	defensive	refund from escrow lacks funds; escrow always covers outstanding packets (transfer/keeper/relay.go refundPacketToken)
-/ibc.core.channel.v1.MsgAcknowledgement	sdk/6	harness-gap	harness: ack bytes not JSON for a packet forwarded by PFM (packetforward/ibc_middleware.go:329-331)
+/ibc.core.channel.v1.MsgAcknowledgement	sdk/6	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): ack bytes not JSON for a packet forwarded by PFM (packetforward/ibc_middleware.go:329-331)
 /ibc.core.channel.v1.MsgAcknowledgement	transfer/5	state-invariant	packet data was written by this chain, so the amount parses (transfer/keeper/relay.go:349-352)
 /ibc.core.channel.v1.MsgAcknowledgement	undefined/1	harness-gap	harness: type URL tripped by gov MsgTripCircuitBreaker: circuit ante (x/circuit ante/circuit_breaker.go:35-37); also solo machine proof unmarshal error (06-solomachine/client_state.go:234-237)
 /ibc.core.channel.v1.MsgChannelCloseConfirm	06-solomachine/5	harness-gap	harness: solo machine signature over sign bytes does not verify (06-solomachine/proof.go:33-40)
@@ -1100,18 +1102,18 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgRecvPacket	channel/8	state-invariant	capability comes from the same lookup (core/04-channel/keeper/packet.go:139-145, 314-319)
 /ibc.core.channel.v1.MsgRecvPacket	client/29	harness-gap	harness: client frozen by misbehaviour or tendermint client expired (03-connection/keeper/verify.go client status check)
 /ibc.core.channel.v1.MsgRecvPacket	client/4	state-invariant	connection client always exists (checked at connection open, clients never deleted): 03-connection/keeper/verify.go:471-474
-/ibc.core.channel.v1.MsgRecvPacket	client/7	harness-gap	harness: no tendermint consensus state at proof height (07-tendermint/client_state.go:242-244)
+/ibc.core.channel.v1.MsgRecvPacket	client/7	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): no tendermint consensus state at proof height (07-tendermint/client_state.go:242-244)
 /ibc.core.channel.v1.MsgRecvPacket	client/8	state-invariant	solo machine consensus PublicKey validated non-nil at create/update (06-solomachine/consensus_state.go:29-37)
 /ibc.core.channel.v1.MsgRecvPacket	commitment/2	observed	-
 /ibc.core.channel.v1.MsgRecvPacket	commitment/3	state-invariant	counterparty prefix validated non-empty at connection handshake; ApplyPrefix 23-commitment/types/merkle.go:95-97 cannot fail
-/ibc.core.channel.v1.MsgRecvPacket	commitment/4	harness-gap	harness: ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
+/ibc.core.channel.v1.MsgRecvPacket	commitment/4	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
 /ibc.core.channel.v1.MsgRecvPacket	connection/3	state-invariant	channel connection always exists (core/04-channel/keeper/packet.go:165-168)
 /ibc.core.channel.v1.MsgRecvPacket	connection/6	state-invariant	OPEN/FLUSHING channel implies an OPEN connection; connections never leave OPEN (core/04-channel/keeper/packet.go:170-175)
 /ibc.core.channel.v1.MsgRecvPacket	host/2	observed-ante	-
 /ibc.core.channel.v1.MsgRecvPacket	host/3	state-invariant	ICS-24 paths always have prefix + one key, so 06-solomachine/client_state.go:132-140 cannot fail
 /ibc.core.channel.v1.MsgRecvPacket	ibc/12	state-invariant	merkle path and channel/packet value types are fixed by the caller (03-connection/keeper/verify.go:177-180; 07-tendermint/client_state.go:236-239)
 /ibc.core.channel.v1.MsgRecvPacket	ibc/5	validated-earlier	signer not bech32; decoder parses signer first (x/tx decode/decode.go:107-109)
-/ibc.core.channel.v1.MsgRecvPacket	ibc/9	harness-gap	harness: tendermint proof height above client latest height (07-tendermint/client_state.go:220-224)
+/ibc.core.channel.v1.MsgRecvPacket	ibc/9	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): tendermint proof height above client latest height (07-tendermint/client_state.go:220-224)
 /ibc.core.channel.v1.MsgRecvPacket	ok	observed	-
 /ibc.core.channel.v1.MsgRecvPacket	port/5	state-invariant	capability owner routed (core/keeper/msg_server.go:455-458)
 /ibc.core.channel.v1.MsgRecvPacket	undefined/1	harness-gap	harness: type URL tripped by gov MsgTripCircuitBreaker: circuit ante (x/circuit ante/circuit_breaker.go:35-37); also solo machine proof unmarshal error (06-solomachine/client_state.go:234-237)
@@ -1131,11 +1133,11 @@ type	outcome	class	reason
 /ibc.core.channel.v1.MsgTimeout	channel/9	state-invariant	capability from the same lookup (core/04-channel/keeper/timeout.go:144-148)
 /ibc.core.channel.v1.MsgTimeout	client/29	harness-gap	harness: client frozen by misbehaviour or tendermint client expired (03-connection/keeper/verify.go client status check)
 /ibc.core.channel.v1.MsgTimeout	client/4	state-invariant	connection client always exists (checked at connection open, clients never deleted): 03-connection/keeper/verify.go:471-474
-/ibc.core.channel.v1.MsgTimeout	client/7	harness-gap	harness: no tendermint consensus state at proof height (07-tendermint/client_state.go:242-244; also GetTimestampAtHeight client_state.go:69-72)
+/ibc.core.channel.v1.MsgTimeout	client/7	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): no tendermint consensus state at proof height (07-tendermint/client_state.go:242-244; also GetTimestampAtHeight client_state.go:69-72)
 /ibc.core.channel.v1.MsgTimeout	client/8	state-invariant	solo machine consensus PublicKey validated non-nil at create/update (06-solomachine/consensus_state.go:29-37)
 /ibc.core.channel.v1.MsgTimeout	commitment/2	observed-ante	-
 /ibc.core.channel.v1.MsgTimeout	commitment/3	state-invariant	counterparty prefix validated non-empty at connection handshake; ApplyPrefix 23-commitment/types/merkle.go:95-97 cannot fail
-/ibc.core.channel.v1.MsgTimeout	commitment/4	harness-gap	harness: ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
+/ibc.core.channel.v1.MsgTimeout	commitment/4	observed	DELIVER_IBC_PROOF_MUTATIONS_REQUIRE (coverage.sh ibc-proof-mutations-*): ICS-23 proof with empty proofs or proof count != spec count (23-commitment/types/merkle.go:264-275)
 /ibc.core.channel.v1.MsgTimeout	connection/3	state-invariant	channel connection always exists (core/04-channel/keeper/timeout.go:58-63)
 /ibc.core.channel.v1.MsgTimeout	host/2	observed-ante	-
 /ibc.core.channel.v1.MsgTimeout	host/3	state-invariant	ICS-24 paths always have prefix + one key, so 06-solomachine/client_state.go:132-140 cannot fail

@@ -1,14 +1,28 @@
 #!/usr/bin/env python3
-"""Verify the WebSocket evidence chain and relational capture invariants."""
+"""Verify the WebSocket evidence chain and relational capture invariants.
+
+Without arguments it checks the retained v10.5.0 capture in `testdata/`.
+`--target <dir>` checks a package that `record.sh` wrote for the target
+oracle (conformance/mainnet-rpc/oracle.py): the target identity and every hash
+(oracle.py check-package), then the same lifecycle invariants.
+"""
 
 from __future__ import annotations
 
+import argparse
 import hashlib
+import importlib.util
 import json
 import pathlib
+import sys
 from datetime import datetime, timedelta
 
 ROOT = pathlib.Path(__file__).resolve().parent
+REPO = ROOT.parents[1]
+PACKAGE = "websocket-lifecycle"
+# These moved to the target oracle after the v10.5.0 capture. The manifest
+# binds their capture-time bytes, kept under conformance/mainnet-rpc/v10.5.0/sources.
+RETARGETED = {"README.md", "main.go", "record.sh", "verify.py"}
 EXPECTED_ARTIFACTS = {
     "README.md", "go.mod", "go.sum", "main.go", "main_test.go", "record.sh",
     "verify.py", "testdata/go-v10.5.0.json",
@@ -66,28 +80,38 @@ def verify_inventory(root: pathlib.Path = ROOT) -> dict[str, str]:
         extra = sorted(set(artifacts) - EXPECTED_ARTIFACTS)
         raise ValueError(f"WebSocket manifest inventory changed; missing={missing}, extra={extra}")
     for name, want in artifacts.items():
-        got = hashlib.sha256((root / name).read_bytes()).hexdigest()
+        got = hashlib.sha256(bound_source(root, name).read_bytes()).hexdigest()
         if got != want:
             raise ValueError(f"{name}: {got} != {want}")
     return artifacts
+
+
+def oracle_module():
+    spec = importlib.util.spec_from_file_location("websocket_lifecycle_oracle", REPO / "conformance/mainnet-rpc/oracle.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def bound_source(root: pathlib.Path, name: str) -> pathlib.Path:
+    """The file a manifest entry binds: a retargeted source resolves to its v10.5.0 copy."""
+    if name in RETARGETED:
+        return oracle_module().historical_source(REPO, f"conformance/websocket-lifecycle/{name}")
+    return root / name
 
 
 def instant(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def main() -> None:
-    artifacts = verify_inventory()
-
-    full = load("testdata/go-v10.5.0.json")
-    disabled = load("testdata/go-v10.5.0-cors-disabled.json")
+def check_lifecycle(full: dict, disabled: dict, enabled_cfg: str, disabled_cfg: str, identity: dict) -> None:
+    """Invariants of the two CORS captures of one oracle, independent of its release."""
     for capture in (full, disabled):
         assert instant(capture["captured_at_start"]) <= instant(capture["captured_at_end"])
         baseline = capture["baseline"]
-        assert baseline["celestia_app"] == "v10.5.0"
-        assert baseline["celestia_app_commit"] == "6013e758d5dceb75827ad191c8d739d7c43cfa04"
-        assert baseline["celestia_core"] == "v0.42.3"
-        assert baseline["cosmos_sdk"] == "v0.52.12"
+        for key, value in identity.items():
+            if baseline[key] != value:
+                raise ValueError(f"capture baseline {key} is {baseline[key]}, not {value}")
         assert len(capture["upgrade"]) == 3
         for upgrade in capture["upgrade"]:
             assert upgrade["status"] == 101 and upgrade["active_block_seen"]
@@ -107,6 +131,46 @@ def main() -> None:
     assert "result" in per_client[6] and "result" in per_client[7]
     assert quota["goroutines_after_cleanup"] <= quota["goroutines_before"] + 10
     assert quota["heap_bytes_after_cleanup"] <= quota["heap_bytes_before"] + 32 * 1024 * 1024
+    # The Go server's nominal 27 s ping and 30 s read deadline (README).
+    assert 26000 <= full["timing"]["server_ping_ms"] <= 29000
+    assert 29000 <= full["timing"]["no_pong_close_ms"] <= 33000
+    for text in (enabled_cfg, disabled_cfg):
+        assert "max_subscription_clients = 3" in text
+        assert "max_subscriptions_per_client = 5" in text
+        assert "experimental_subscription_buffer_size = 100" in text
+        assert "experimental_websocket_write_buffer_size = 100" in text
+        assert "experimental_close_on_slow_client = true" in text
+        assert "max_body_bytes = 1000000" in text
+    assert 'cors_allowed_origins = ["https://allowed.example"]' in enabled_cfg
+    assert "cors_allowed_origins = []" in disabled_cfg
+
+
+def verify_target(directory: pathlib.Path) -> None:
+    """A package record.sh wrote for the target oracle."""
+    directory = pathlib.Path(directory)
+    oracle = oracle_module()
+    target = oracle.target()
+    oracle.check_package(directory, target, package=PACKAGE)
+    identity = {"celestia_app": target["celestia_app"], "celestia_app_commit": target["celestia_app_commit"],
+                "celestia_core": target["celestia_core"], "cosmos_sdk": target["cosmos_sdk"],
+                "go_builder": target["go_toolchain"]}
+    check_lifecycle(load("go.json", directory), load("go-cors-disabled.json", directory),
+                    (directory / "oracle/config-cors-enabled.toml").read_text(),
+                    (directory / "oracle/config-cors-disabled.toml").read_text(), identity)
+
+
+def main() -> None:
+    artifacts = verify_inventory()
+
+    full = load("testdata/go-v10.5.0.json")
+    disabled = load("testdata/go-v10.5.0-cors-disabled.json")
+    enabled_cfg = (ROOT / "testdata/oracle/config-cors-enabled.toml").read_text()
+    disabled_cfg = (ROOT / "testdata/oracle/config-cors-disabled.toml").read_text()
+    check_lifecycle(full, disabled, enabled_cfg, disabled_cfg, {
+        "celestia_app": "v10.5.0", "celestia_app_commit": "6013e758d5dceb75827ad191c8d739d7c43cfa04",
+        "celestia_core": "v0.42.3", "cosmos_sdk": "v0.52.12"})
+    full_start = instant(full["captured_at_start"])
+    full_end = instant(full["captured_at_end"])
 
     observation = load("testdata/mainnet-observation.json")
     started = instant(observation["started_at"])
@@ -136,19 +200,22 @@ def main() -> None:
     assert "eba70d65dde2f6082606e5e4c946a2c41736435e409bb8c69398ca5665847b38" in build
     genesis = load("testdata/oracle/genesis.json")
     assert genesis["chain_id"] == "ws190-105-1"
-    enabled = (ROOT / "testdata/oracle/config-cors-enabled.toml").read_text()
-    disabled_cfg = (ROOT / "testdata/oracle/config-cors-disabled.toml").read_text()
-    for text in (enabled, disabled_cfg):
-        assert "max_subscription_clients = 3" in text
-        assert "max_subscriptions_per_client = 5" in text
-        assert "experimental_subscription_buffer_size = 100" in text
-        assert "experimental_websocket_write_buffer_size = 100" in text
-        assert "experimental_close_on_slow_client = true" in text
-        assert "max_body_bytes = 1000000" in text
-    assert 'cors_allowed_origins = ["https://allowed.example"]' in enabled
-    assert "cors_allowed_origins = []" in disabled_cfg
     print(f"verified {len(artifacts)} hashed artifacts and WebSocket lifecycle invariants")
 
 
+def cli() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", type=pathlib.Path, help="a package record.sh wrote for the target oracle")
+    args = parser.parse_args()
+    if args.target is None:
+        main()
+        return
+    try:
+        verify_target(args.target)
+    except (AssertionError, KeyError, OSError, ValueError) as error:
+        sys.exit(f"target WebSocket lifecycle package failed: {error!r}")
+    print(f"verified the target WebSocket lifecycle package {args.target}")
+
+
 if __name__ == "__main__":
-    main()
+    cli()

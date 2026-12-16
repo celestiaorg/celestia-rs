@@ -13,6 +13,11 @@
 # through $DEVNET_BIN and $DEVNET_BIN/v9 by the differential CI build.
 # Environment: DELIVER_TYPES=<substr,...> narrows the synthesized message
 # types.
+# FUZZ_MAINNET=<scale in (0,1]> replaces the recorded genesis state with a
+# seeded mainnet-shaped one (docs/mainnet-shaped-state.md; pp-diff.sh reads
+# it too). DELIVER_UPGRADE_SWITCH_REQUIRE=1 (with DELIVER_UPGRADE) fails a
+# run in which Go never switched binaries, that is, the upgrade never
+# happened.
 # FUZZ_RUST_STORE=backend runs the Rust app on a storage-backed multi-store
 # (over an in-memory backend) with the latest-value cache in verify mode,
 # instead of the in-memory store. pp-diff.sh and exec-diff.sh read it too.
@@ -23,6 +28,15 @@
 # scripted transaction to finalize in order with the listed type_url,
 # codespace, code and optional log_contains. Missing or reordered transactions,
 # unfinished scripts and unexpected Go outcomes fail even when both apps agree.
+# A successful MsgSubmitProposal entry may add "proposal": {type_url, codespace,
+# code, log_contains}: the proposal must end in the run, and the message it
+# executes must give that outcome in Go's proposal_log, whose error text must
+# end with log_contains. Script lines
+# "voteall <acct>" (a yes vote on every scripted proposal) and
+# "doublesign <acct>" (duplicate-vote misbehavior of that account's validator,
+# reported in that block's FinalizeBlock) have no expectation entry.
+# DELIVER_TIME_JUMP_AT and DELIVER_TIME_JUMP_SECONDS take comma lists (one
+# seconds value for all jumps, or one per jump).
 # DELIVER_GOV_FAILURE_REQUIRE=<substring> requires that a tracked proposal fail
 # with that Go log marker. DELIVER_GOV_FAILURE_TYPE_REQUIRE=<type-url> further
 # binds the match to a proposal carrying that exact payload type.
@@ -118,6 +132,14 @@
 # forward:null transfer control. It requires the official Go Ack bytes,
 # committed Ack hashes and packet receipts, no forwarded packet or minted
 # balance for either failure, and the exact control voucher balance.
+# DELIVER_IBC_PROOF_MUTATIONS_REQUIRE=1 (with DELIVER_IBC) relays the
+# catalogue of crates/fuzz-diff/src/ibcproof.rs before the random relays:
+# packet, acknowledgement and timeout proofs changed in one field (leaf and
+# inner ops against the IAVL and Tendermint specs, IAVL varint prefixes,
+# one-sided, non-adjacent and wrong-key non-existence proofs, repeated and
+# group wire fields), proof heights without a consensus state, and null,
+# non-JSON and non-ASCII acknowledgements. Every case must finalize; the
+# rejected proofs must fail and the valid wire variants must succeed.
 # DELIVER_IBC_ICA_ORDER_REQUIRE=1 upgrades the ICA host channel from
 # Unordered to Ordered and back, requiring an exact successful baseline
 # packet and one after each transition. Both sequence-rewrite paths and all

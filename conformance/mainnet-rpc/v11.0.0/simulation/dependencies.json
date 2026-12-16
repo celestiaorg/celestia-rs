@@ -1,0 +1,26 @@
+[
+  {
+    "Path": "github.com/celestiaorg/celestia-core",
+    "Version": "v0.42.8",
+    "Sum": "h1:e05SbgQRRGkdVCZKb3zG+A0URI1XLS76iKMYdH+CcgE=",
+    "GoModSum": "h1:fF4DXT/LtQUud+/dGSsdly9V4EGgf9cNlZbHBZgWDFs=",
+    "Origin": {
+      "VCS": "git",
+      "URL": "https://github.com/celestiaorg/celestia-core",
+      "Hash": "aa1b5ebeec1b9b0c1392ea2b625ad8874ce4db21",
+      "Ref": "refs/tags/v0.42.8"
+    }
+  },
+  {
+    "Path": "github.com/celestiaorg/cosmos-sdk",
+    "Version": "v0.52.12",
+    "Sum": "h1:muIDlBLLXeuKiIrGA/t+k9ZLpjjRVs460XRzwh1dgqU=",
+    "GoModSum": "h1:skeian5w7HTw2jmUxjGudtu6wzKLcgBh8t+LYvVvzfI=",
+    "Origin": {
+      "VCS": "git",
+      "URL": "https://github.com/celestiaorg/cosmos-sdk",
+      "Hash": "2dd23a60cf34c3ab90c8a4f15a7f35d9b2ac69b4",
+      "Ref": "refs/tags/v0.52.12"
+    }
+  }
+]

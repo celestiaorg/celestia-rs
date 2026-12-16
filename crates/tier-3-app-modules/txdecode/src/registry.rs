@@ -45,7 +45,12 @@ include!("registry_table.rs");
 /// to it.
 pub(crate) fn iface_go_type(iface: u32) -> &'static str {
     match iface {
-        iface::MSG => "types.Msg",
+        // cosmos-sdk v0.46 (app version 1) declares the named interface
+        // `types.Msg`. From v0.50 `sdk.Msg` is an alias of gogoproto's
+        // anonymous `proto.Message` interface, so `%T` prints the literal
+        // (celestia-appd v10.6.0 and v11.0.0 `tx decode`).
+        iface::MSG if crate::v1() => "types.Msg",
+        iface::MSG => "interface { ProtoMessage(); Reset(); String() string }",
         iface::PUB_KEY => "types.PubKey",
         iface::AUTHORIZATION => "authz.Authorization",
         iface::FEE_ALLOWANCE => "feegrant.FeeAllowanceI",

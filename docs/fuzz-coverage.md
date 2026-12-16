@@ -854,11 +854,162 @@ The 84 non-IBC outcomes still classed `harness-gap` are mostly:
 - Hyperlane routing ISM, warp collateral and hook errors, and signal
   `MsgTryUpgrade` (signal/3).
 
+## IBC proof-content campaign (2026-12-16)
+
+`DELIVER_IBC_PROOF_MUTATIONS_REQUIRE=1` (with `DELIVER_IBC=1`) runs a fixed
+catalogue of 127 relays (`crates/fuzz-diff/src/ibcproof.rs`) on the mock
+counterparty and fails the run unless each one finalizes with the required
+outcome:
+
+- `MsgRecvPacket` and `MsgAcknowledgement` with membership proofs that are
+  valid in shape but wrong in content: each leaf-op and inner-op field of
+  the IAVL and Tendermint specs, varint and prefix edge cases, one or three
+  proofs instead of two, a proof height above the client height or without
+  a consensus state;
+- `MsgTimeout` with non-membership proofs that drop a neighbour, change a
+  neighbour value, use non-adjacent or wrong neighbours, or repeat an
+  inner-op `prefix` field (gogoproto backing arrays), and valid wire
+  variants that must still succeed;
+- ICS-20 packet data with bad JSON, amounts, receivers and denoms
+  (non-ASCII, traced, invalid base), and 27 packet-forward memo shapes;
+- ICS-27 host packets with bad packet-data JSON, empty or non-`Msg` type
+  URLs, messages outside the allow list and other signers;
+- acknowledgements that are `null`, empty, not JSON, or carry both or
+  neither of `result` and `error`;
+- `MsgTransfer` with malformed `ibc/` denoms, a long memo and receiver,
+  and an unbounded amount.
+
+`coverage.sh` runs it at app versions 9, 10 and 11
+(`ibc-proof-mutations-*`), and `deliver-regressions.txt` pins the v9 and
+v10 runs. All three runs (300 blocks, seed 8085) finished with zero
+mismatches against v9.0.8, v10.6.0 and v11.0.0. They found two log-only
+differences, now fixed (`docs/security.md` finding 134).
+
+A branch-instrumented profile of only these three runs covers both arms of
+98 regions classed `harness-gap` on the 2026-12-15 profile: 36 in
+`ics23go.rs`, 22 in `transfer/src/relay.rs`, 22 in `packetforward/src/memo.rs`,
+11 in the ICA host, 3 in `commitment.rs`, 2 in `channel.rs`, 2 in
+`go_upper.rs` and 1 in `staking/src/types.rs`. Their rows are removed.
+`new_coin`'s check now has two conditions; the negative-amount one is
+`validated-earlier`. 11 outcome rows are now `observed` (for example
+`MsgRecvPacket`, `MsgAcknowledgement` and `MsgTimeout` with `client/7`,
+`commitment/4` and `ibc/9`), and two `MsgExec` inner codes have new rows.
+Merged with the non-IBC fixtures above, the ledgers now hold 603 branch
+rows and 366 outcome rows classed `harness-gap`; 299 and 282 of them are
+IBC. The largest IBC groups left
+are the Tendermint light client (`tendermint.rs` 44, `light.rs` 42), proof
+specs other than the SDK ones (`ics23go.rs` 42), the ICA host (29), client
+and upgrade messages (`client.rs` 24, `upgrade.rs` 23), channel handshakes
+in wrong states (`channel.rs` 23) and the solo machine (19).
+
+## Governed, slashed and legacy-content outcomes (2026-12-16)
+
+`crates/fuzz-diff/src/deliver/governed_fixtures.rs` generates two more
+scripted fixtures, `governed-boundaries` (`gov` scenario, app version 10)
+and `governed-boundaries-v11` (`upgrade` scenario, app version 11). They
+run with `DELIVER_GOVPASS=1`, `DELIVER_SCRIPT_AT=4`, `DELIVER_TIME_JUMP_AT=5`
+and `DELIVER_TIME_JUMP_SECONDS=90000`:
+
+1. Account 0 submits 14 proposals with one message each, and four
+   validators and two delegations are created.
+2. The block time jumps 25 hours. Every account votes yes on every
+   scripted proposal (`voteall`), so all of them end in this block.
+3. The later blocks send the transactions that the executed proposals, the
+   time jump and a jail make reachable.
+4. A `doublesign` script line reports duplicate-vote misbehavior of one
+   validator. A proposal set the double-sign fraction to 1, so the
+   validator keeps its delegator shares but has no tokens.
+
+Go reports a failed proposal message only as text in the `proposal_log`
+event attribute (`passed, but msg N (<type URL>) failed on execution:
+<error>`). The script expectation of a `MsgSubmitProposal` can now name the
+message, codespace and code that the proposal must give when it executes.
+The run fails if the proposal does not end, or if Go's text does not end
+with the registered description of that code. `fuzz-diff` prints each
+checked outcome as `GOV_HANDLER_OUTCOME`, and `msg-review.py` counts it
+as an observed handler outcome.
+
+What the fixtures reach:
+
+- through a passed proposal: `MsgSetSendEnabled` with a duplicate denom,
+  distribution `MsgUpdateParams` with a proposer reward,
+  `MsgCommunityPoolSpend` (more than the pool, no amount, wrong prefix,
+  blocked and empty recipients), consensus `MsgUpdateParams` that changes
+  `block.max_gas`, `MsgUpdateBlobParams` with `gas_per_blob_byte` 0 and
+  `MsgSoftwareUpgrade` at a past height;
+- after the executed proposals: bank/5 for `MsgSend`, `MsgMultiSend` and
+  `MsgCreateVestingAccount` of a send-disabled denom, distribution/8 for
+  `MsgSetWithdrawAddress`, and v1beta1 `MsgSubmitProposal` below the new
+  minimum initial deposit (gov/16);
+- after the time jump: `MsgCancelProposal` of an ended proposal (gov/20)
+  and a commission increase above the maximum change rate (staking/15);
+- `MsgUnjail` below the minimum self-delegation (slashing/7) and with no
+  self-delegation (staking/19);
+- on the slashed validator: staking/34 for `MsgDelegate`,
+  `MsgBeginRedelegate` and `MsgCancelUnbondingDelegation`, and staking/22
+  for `MsgUndelegate` and `MsgBeginRedelegate`;
+- v1beta1 content: `ParameterChangeProposal` checks (params/4 to 7),
+  `CommunityPoolSpendProposal` (gov/6), each `Plan.ValidateBasic` check
+  (sdk/18) and valid contents that the empty legacy router fails (gov/9);
+- transactions that `CheckTx` rejects but `ProcessProposal` accepts:
+  recovered panics (an omitted deposit amount, a nil fee allowance, a
+  `StakeAuthorization` with an unknown type, evidence that reaches the nil
+  evidence router, an empty `min_self_delegation` in `MsgEditValidator`, a
+  fibre withdrawal in another denom) and `MsgForward` with an empty forward
+  address (sdk/9);
+- authz and feegrant grants to blocked module accounts that have no
+  account yet (sdk/4), and `MsgUpdateFibreParams` sent directly (sdk/4).
+
+Both runs report zero mismatches against celestia-app v10.6.0 and
+v11.0.0. The six log-only differences in each run are the Go stack traces
+of recovered panics, as for `handler-boundaries`. The fixtures found two
+log-only differences, now fixed (`docs/security.md` finding 135): the tx
+decoder named the `sdk.Msg` interface `*types.Msg`, and v1beta1
+`MsgSubmitProposal` named an invalid content by its type URL instead of
+its `ProposalType()`. `coverage.sh` runs both fixtures, and
+`deliver-regressions.txt` runs the app-version-10 fixture nightly.
+
+The review ledgers change as follows:
+
+- `msg-review.tsv`: 44 non-IBC outcomes leave `harness-gap`. 33 are now
+  `observed` and 7 `observed-ante` (recovered panics and `ValidateBasic`
+  failures carry no message index). 4 are `validated-earlier`: the bank and
+  consensus parameter filters and the nested-message decorator are ante
+  decorators, and `ProcessProposal` runs the same ante, so a transaction
+  that fails them never reaches `FinalizeBlock`. The counts are now
+  observed 541, observed-ante 128, validated-earlier 113 and harness-gap
+  322, of which 40 are non-IBC.
+- `branch-review.tsv`: 26 `harness-gap` rows are removed. Code reading
+  shows that the fixtures run the missing arm and the campaigns already ran
+  the other one: the bank send-enabled checks, the blob gas check, the
+  distribution pool, withdraw-address and blocked-recipient checks, the
+  authz and feegrant blocked grantees, the gov cancel, initial-deposit,
+  legacy-content, parameter-change and plan checks, the fibre authority
+  check, and the zero-token and maximum-rate checks of staking. A
+  branch-instrumented profile was not run for this change; the next one
+  recounts the regions. 577 `harness-gap` rows remain.
+
+The 40 non-IBC outcomes still classed `harness-gap` are:
+
+- zkISM proof errors (8) and its circuit outcome, which need real SP1 or
+  Groth16 proofs;
+- the circuit outcome of `MsgPayForBlobs` and `MsgPayForFibre`, and fibre
+  outcomes that need a non-utia escrow, a malformed validator signature
+  after the quorum or a signer key of the wrong length;
+- Hyperlane routing ISM, warp collateral, hook and panic outcomes (12),
+  which need a mailbox, ISM and token set up by script;
+- `MsgBeginRedelegate` staking/30, which needs a second slash with a
+  fraction below 1;
+- authz `MsgExec` with an expired but unpruned grant, an unrouted inner
+  message or an inner panic; `MsgSetWithdrawAddress` from a vesting
+  account; nested `MsgExecLegacyContent` codes; IBC client content in
+  v1beta1 proposals; and signal `MsgTryUpgrade` (signal/3).
+
 ## Status against the F1.3 exit
 
 Not met yet. Every registered message type has a reviewed outcome list, and
 every uncovered branch arm of a message handler or ante decorator has a
 reason or names the harness change that reaches it (section above). The
 exit also needs every type executed successfully and with each of its error
-codes, so the 375 outcomes (291 of them IBC) and 702 branch rows classed
+codes, so the 322 outcomes (282 of them IBC) and 577 branch rows classed
 `harness-gap` remain open work.

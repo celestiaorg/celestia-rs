@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "observed_at": "2026-12-16T08:10:11.479313+00:00",
+  "endpoint": "http://127.0.0.1:6340",
+  "network": "rs-proxy-cert-only-1",
+  "comet_version": "0.38.17",
+  "protocol_app": "11",
+  "height": "2",
+  "app_version": "11.0.0",
+  "abci_app_version": "11",
+  "responses": {
+    "status": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":-1,\"result\":{\"node_info\":{\"protocol_version\":{\"p2p\":\"8\",\"block\":\"11\",\"app\":\"11\"},\"id\":\"b6fba5714f8bb53732bbf2a8a19f990473d8e9d3\",\"listen_addr\":\"tcp://127.0.0.1:6341\",\"network\":\"rs-proxy-cert-only-1\",\"version\":\"0.38.17\",\"channels\":\"40202223303860613231505100\",\"moniker\":\"cert-only\",\"other\":{\"tx_index\":\"off\",\"rpc_address\":\"tcp://127.0.0.1:6340\"}},\"sync_info\":{\"latest_block_hash\":\"ECF21E853D63A9DC9CB9D310D03A77A1D821424311A2C16B15890EEA0C009429\",\"latest_app_hash\":\"CA9B7484299ADCA5099455CA8AC4A1EA8BEA56B13302714EEC6D7675E2739190\",\"latest_block_height\":\"2\",\"latest_block_time\":\"2026-12-16T08:10:07.23108556Z\",\"earliest_block_hash\":\"E3C234F4745CF0F130640E01E9B8FE9E1CA7E65AF39152BF5F56113A2ABE7198\",\"earliest_app_hash\":\"E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855\",\"earliest_block_height\":\"1\",\"earliest_block_time\":\"2026-12-16T08:10:00.324286866Z\",\"catching_up\":false},\"validator_info\":{\"address\":\"6181E76DC48E25C4B3F11D066A2794F3EFAD106D\",\"pub_key\":{\"type\":\"tendermint/PubKeyEd25519\",\"value\":\"Afjbuw/D4/0pnw4vMtr/orGbjN6btwhKx3uly5Cs/bc=\"},\"voting_power\":\"5000\"}}}",
+      "sha256": "f4cd52349daf6e719c24e129f40fe6f52beb8b865170e1d6acbec6c6e64dd4ef"
+    },
+    "abci_info": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":-1,\"result\":{\"response\":{\"data\":\"celestia-app\",\"version\":\"11.0.0\",\"app_version\":\"11\",\"last_block_height\":\"2\",\"last_block_app_hash\":\"5CaPzssYHf0wmBbiHR8yGIP3h2BmzlAy8yo7tF6Xk2o=\",\"timeout_info\":{\"timeout_propose\":\"3000000000\",\"timeout_propose_delta\":\"500000000\",\"timeout_prevote\":\"2000000000\",\"timeout_prevote_delta\":\"500000000\",\"timeout_precommit\":\"3000000000\",\"timeout_precommit_delta\":\"500000000\",\"timeout_commit\":\"500000000\",\"delayed_precommit_timeout\":\"2100000000\"}}}}",
+      "sha256": "324041d35cc64d4d82c92f2b0616cf11407f8ca8c6aa5ed18b2f529baece3df9"
+    }
+  }
+}

@@ -184,7 +184,8 @@ for scen in authz-feegrant v9-authz-feegrant; do
     DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/authz-grant-validation.expected.json -- \
     crates/fuzz-diff/deliver-diff.sh "$scen" 5 1 9173
 done
-# Non-IBC circuit-breaker and handler error outcomes (script_fixtures.rs),
+# Non-IBC circuit-breaker, handler and governed error outcomes
+# (script_fixtures.rs, governed_fixtures.rs),
 # at app version 10 and, through the upgrade scenario, at app version 11.
 F=crates/fuzz-diff/fixtures
 for v in v10 v11; do
@@ -201,6 +202,13 @@ for v in v10 v11; do
     DELIVER_SCRIPT="$F/handler-boundaries$SUF.script" \
     DELIVER_SCRIPT_REQUIRE="$F/handler-boundaries$SUF.expected.json" -- \
     crates/fuzz-diff/deliver-diff.sh "$HS" 12 0 17391
+  # Proposal-only errors, send-disabled denoms, slashed validators, legacy
+  # content and recovered panics (governed_fixtures.rs).
+  run "governed-boundaries-$v" "${C[@]}" DELIVER_GOVPASS=1 DELIVER_SCRIPT_AT=4 \
+    DELIVER_TIME_JUMP_AT=5 DELIVER_TIME_JUMP_SECONDS=90000 \
+    DELIVER_SCRIPT="$F/governed-boundaries$SUF.script" \
+    DELIVER_SCRIPT_REQUIRE="$F/governed-boundaries$SUF.expected.json" -- \
+    crates/fuzz-diff/deliver-diff.sh "$CS" 12 0 17393
 done
 for scen in authz-feegrant v9-authz-feegrant; do
   case $scen in
@@ -310,6 +318,16 @@ for scen in ibc v9-ibc; do
     DELIVER_IBC_PFM_METADATA_REQUIRE=1 -- \
     crates/fuzz-diff/deliver-diff.sh "$scen" "$BLOCKS" 8 8083
 done
+# Proof-content mutations (crates/fuzz-diff/src/ibcproof.rs) at app versions
+# 9, 10 and 11: every catalogue case must finalize as required.
+for scen in ibc v9-ibc; do
+  case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
+  run "ibc-proof-mutations-$scen" GO_APPD="$A" DELIVER_IBC=1 \
+    DELIVER_IBC_PROOF_MUTATIONS_REQUIRE=1 -- \
+    crates/fuzz-diff/deliver-diff.sh "$scen" 300 0 8085
+done
+run "ibc-proof-mutations-v11-upgrade" GO_APPD="$V10" GO_APPD_NEXT="$V11" DELIVER_IBC=1 \
+  DELIVER_IBC_PROOF_MUTATIONS_REQUIRE=1 -- crates/fuzz-diff/deliver-diff.sh upgrade 300 0 8085
 for scen in ibc v9-ibc; do
   case $scen in v9-*) A=$V9 ;; *) A=$V10 ;; esac
   run "upgrade-try-fast-forward-$scen" GO_APPD="$A" DELIVER_IBC=1 \

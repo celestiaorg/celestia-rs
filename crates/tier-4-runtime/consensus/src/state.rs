@@ -207,7 +207,15 @@ pub struct ConsensusState {
     /// (`EnableLegacyBlockProp`); a failed `ProposeBlock` aborts the
     /// proposal otherwise.
     pub gossip_data_enabled: bool,
+    /// Called with the pending events right before the delayed-precommit
+    /// wait (see [`ConsensusState::set_before_wait`]).
+    before_wait: Option<BeforeWait>,
 }
+
+/// Publishes the events of the state machine while it waits for the
+/// delayed precommit (#1035). It gets the state read-only: it cannot change
+/// it or handle inputs, only publish (reactor, RPC).
+pub type BeforeWait = Box<dyn FnMut(&ConsensusState, Vec<Event>) + Send>;
 
 impl std::fmt::Debug for ConsensusState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -306,6 +314,7 @@ impl ConsensusState {
             propagator: Arc::new(NoOpPropagator),
             synced_hr: (0, -1, RoundStep::NewHeight, false),
             gossip_data_enabled: false,
+            before_wait: None,
         };
         if let Some(pv) = priv_validator {
             cs.set_priv_validator(pv)?;
@@ -376,6 +385,22 @@ impl ConsensusState {
     #[must_use]
     pub fn next_timeout(&self) -> Option<Time> {
         self.ticker.deadline()
+    }
+
+    /// Sets (or with `None` removes) the hook that gets the pending events
+    /// right before the delayed-precommit wait, so the reactor and the RPC
+    /// see the state that the node waits in. Events it gets are not
+    /// returned again by [`Self::take_events`].
+    pub fn set_before_wait(&mut self, hook: Option<BeforeWait>) {
+        self.before_wait = hook;
+    }
+
+    fn publish_before_wait(&mut self) {
+        if let Some(mut hook) = self.before_wait.take() {
+            let events = std::mem::take(&mut self.events);
+            hook(self, events);
+            self.before_wait = Some(hook);
+        }
     }
 
     /// Drains the events produced so far.
@@ -1382,12 +1407,18 @@ impl ConsensusState {
         if let Some(until) = self.precommit_delay_until()
             && !self.replay_mode
             && until > self.now()
-            && !self.clock.sleep_until(until)
         {
-            // Stopping (`case <-cs.Quit(): return`): neither sign nor move
-            // to the precommit step, so the restarted node can still cast
-            // this precommit without the privval seeing conflicting data.
-            return;
+            // Go fires the vote events in `addVote` and calls `unlockAll`
+            // before the timer, so the reactors and the RPC see the polka
+            // during the wait: publish the pending events first (#1035).
+            self.publish_before_wait();
+            if !self.clock.sleep_until(until) {
+                // Stopping (`case <-cs.Quit(): return`): neither sign nor
+                // move to the precommit step, so the restarted node can
+                // still cast this precommit without the privval seeing
+                // conflicting data.
+                return;
+            }
         }
         let polka = self
             .rs
