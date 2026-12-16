@@ -218,6 +218,79 @@ class WebsocketLifecycle(TargetPackage):
         subprocess.run([sys.executable, str(WS / "verify.py"), "--target", str(self.out)], check=True)
 
 
+COMET = HERE / "comet-http-boundaries"
+
+
+def identity(target, name, port):
+    status = json.dumps({"result": {"node_info": {"network": f"rs-{name}-1", "version": "0.38.17",
+                                                  "protocol_version": {"app": str(target["app_version"])}},
+                                    "sync_info": {"latest_block_height": "5"}}})
+    abci = json.dumps({"result": {"response": {"version": target["api_identity"],
+                                               "app_version": str(target["app_version"]),
+                                               "last_block_height": "5"}}})
+    return {"schema_version": 1, "observed_at": datetime.now(timezone.utc).isoformat(),
+            "endpoint": f"http://127.0.0.1:{port}", "network": f"rs-{name}-1", "comet_version": "0.38.17",
+            "protocol_app": str(target["app_version"]), "height": "5", "app_version": target["api_identity"],
+            "abci_app_version": str(target["app_version"]),
+            "responses": {"status": {"body": status, "sha256": hashlib.sha256(status.encode()).hexdigest()},
+                          "abci_info": {"body": abci, "sha256": hashlib.sha256(abci.encode()).hexdigest()}}}
+
+
+class CometHttp(TargetPackage):
+    package = "comet-http"
+    sources = ("conformance/mainnet-rpc/comet-http-boundaries/capture.py",
+               "conformance/mainnet-rpc/comet-http-boundaries/record.sh",
+               "conformance/mainnet-rpc/comet-http-boundaries/observe-local.py")
+
+    def setUp(self):
+        super().setUp()
+        self.verify = load(COMET / "verify_target.py", "comet_http_target_test")
+        self.capture = json.loads((COMET / "v10.5.0/comet-http-boundaries.json").read_text())
+        self.capture["sources_sha256"] = {
+            "/tmp/capture.py": hashlib.sha256((COMET / "capture.py").read_bytes()).hexdigest()}
+        (self.out / "comet-http-boundaries.json").write_text(json.dumps(self.capture))
+        for name, port in (("zero", 6320), ("custom", 6330)):
+            (self.out / f"{name}-identity.json").write_text(json.dumps(identity(self.target, name, port)))
+
+    def test_target_package_passes(self):
+        self.bind()
+        self.verify.verify_target(self.out)
+
+    def test_retained_package_is_not_a_target_package(self):
+        with self.assertRaises((OSError, ValueError)):
+            self.verify.verify_target(COMET / "v10.5.0")
+
+    def test_committed_target_capture_verifies(self):
+        self.verify.verify_target(HERE / "v11.0.0/comet-http")
+
+    def test_case_inventory_is_complete(self):
+        self.bind()
+        self.capture["cases"] = [case for case in self.capture["cases"] if case["name"] != "post-normal-cors"]
+        self.rewrite("comet-http-boundaries.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            self.verify.verify_target(self.out)
+
+    def test_header_search_must_bracket_the_cutoff(self):
+        self.bind()
+        self.capture["header_search"]["first_rejected_pad"] += 2
+        self.rewrite("comet-http-boundaries.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "header"):
+            self.verify.verify_target(self.out)
+
+    def test_capture_source_is_the_bound_copy(self):
+        self.bind()
+        self.capture["sources_sha256"] = {"/tmp/capture.py": "0" * 64}
+        self.rewrite("comet-http-boundaries.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "source"):
+            self.verify.verify_target(self.out)
+
+    def test_local_identity_is_the_target_release(self):
+        self.bind()
+        self.rewrite("zero-identity.json", dict(identity(self.target, "zero", 6320), app_version="10.5.0"))
+        with self.assertRaisesRegex(ValueError, "identity"):
+            self.verify.verify_target(self.out)
+
+
 class HistoricalMultiplexer(unittest.TestCase):
     """verify-historical-multiplexer.py: pre-upgrade heights through the target multiplexer."""
 
@@ -301,6 +374,7 @@ RECORDERS = [
     "conformance/mainnet-rpc/target-node.sh",
     "conformance/mainnet-rpc/rest-boundaries/record.sh",
     "conformance/websocket-lifecycle/record.sh",
+    "conformance/mainnet-rpc/comet-http-boundaries/record.sh",
     "conformance/devnet/historical-multiplexer.sh",
     "conformance/devnet/workloads/signal-upgrade.sh",
 ]
@@ -315,10 +389,10 @@ class Recorders(unittest.TestCase):
                 self.assertNotIn(literal, text, f"{name} repeats {literal}")
 
     def test_recorders_bind_and_check_their_package(self):
-        for name in RECORDERS[1:3]:
+        for name in RECORDERS[1:4]:
             text = (ROOT / name).read_text()
             self.assertIn("target_finish", text, name)
-            self.assertIn("verify.py\" --target", text, name)
+            self.assertRegex(text, r'verify(_target)?\.py"( --target)? "\$OUT"', name)
 
     def test_websocket_recorder_names_no_default_oracle(self):
         text = (WS / "main.go").read_text()

@@ -1,0 +1,48 @@
+{
+  "artifacts": {
+    "app.toml.gz": "cf4f87f36cbf5ed1aeb567eed7a54ea42cdfd1d7eb634db15359bf94869bb35f",
+    "comet-http-boundaries.json": "a6f374a2dad64f80716be9910bb3cfb71faabdca4c6c70be90c543a52213c65a",
+    "custom-config.toml.gz": "01f6bc4b2968cf0ba10e45f32d1e40502b64668e428c793c797b1e6883c461b0",
+    "custom-genesis.json.gz": "8f4e5c76104b9d291078269be683f58435a695d58ff75b6cce7fe39a098289c1",
+    "custom-identity.json": "297b30554f5ce5daf11cd6c6c7f76a8274b7746a0ed8a6277ad88b12c333773c",
+    "zero-config.toml.gz": "9a0f2f698e5a1f7c97bda028f1c0837f608927878ee20a23d7b5f51b6d84c086",
+    "zero-genesis.json.gz": "07c53d30c98d28faf4bff7390478a89e7290c8dad7b4113963744e291dd32123",
+    "zero-identity.json": "9161cf2c77b6162346786005d9420acf2c52bed3ee320e4e1c17fd20336688da"
+  },
+  "captured_at": "2026-12-16T08:05:13.891434+00:00",
+  "inputs": {
+    "app_build": {
+      "path": "app-build.json",
+      "sha256": "88e5246a613ad469c8ef0583a72f3a358250689445699ff735ac84f6893b9533"
+    },
+    "app_build_info": {
+      "path": "app-build-info.txt",
+      "sha256": "91077358f7163624dd5f56529409015f70cbb2229e3fdb08329029621c906484"
+    },
+    "observation": {
+      "path": "mainnet-observation.json",
+      "sha256": "7603bc00e13507ce50f3ebb383e385dedb3e2e99afc51fe0d1612a4d845496d7"
+    }
+  },
+  "oracle": {
+    "api_identity": "11.0.0",
+    "app_version": 11,
+    "celestia_app": "v11.0.0",
+    "celestia_app_commit": "58be8ae90d00518800df5506b3a1e988f009c1c6",
+    "celestia_core": "v0.42.8",
+    "celestia_core_commit": "aa1b5ebeec1b9b0c1392ea2b625ad8874ce4db21",
+    "cosmos_sdk": "v0.52.12",
+    "go_toolchain": "go1.26.10",
+    "label": "v110"
+  },
+  "package": "comet-http",
+  "schema_version": 1,
+  "sources": {
+    "conformance/mainnet-rpc/comet-http-boundaries/capture.py": "c5d94af626ba9ebf85a3159458ada4e48974421359a92408d1e6a5a492d33c35",
+    "conformance/mainnet-rpc/comet-http-boundaries/observe-local.py": "f379f3251e410abdaca7a0ab8a430caeb8050c041d10b95ab32290668a8030ce",
+    "conformance/mainnet-rpc/comet-http-boundaries/record.sh": "612734a2fb4deab195c906e1fd43440453c0c0d494daef006334a1debaf5b0f9",
+    "conformance/mainnet-rpc/oracle.py": "6d54380c1fc43a987f3dc81b545b1b21131f37d9542e39bd99af879d026cc155",
+    "conformance/mainnet-rpc/simulation/capture-state.py": "c8a8c8560363e5f674571f75f0d27af56210afeccd34ed2d1c0329cc9f964b83",
+    "conformance/mainnet-rpc/target-node.sh": "7a72177600b678f97413288eeda7ba1e689819098e458b7dbc7ff78243acfb37"
+  }
+}
