@@ -47,6 +47,17 @@ const NOT_ALLOWED: &str = "circuit breaker disables execution of this message";
 
 /// One scripted line: a transaction and its required Go outcome, a
 /// generated vote, or a directive.
+/// Signer indexes from `FRESH` on are the script's fresh accounts
+/// (`fresh<k>`, [`super::script_fresh_account`]).
+pub(super) const FRESH: usize = 1000;
+
+fn signer_token(signer: usize) -> String {
+    match signer.checked_sub(FRESH) {
+        Some(k) => format!("fresh{k}"),
+        None => signer.to_string(),
+    }
+}
+
 pub(super) struct Tx {
     pub signer: usize,
     pub msg: Option<Any>,
@@ -1334,6 +1345,7 @@ pub(super) fn fixtures() -> Vec<Fixture> {
         });
     }
     out.extend(super::governed_fixtures::fixtures());
+    out.extend(super::power_fixtures::fixtures());
     out
 }
 
@@ -1357,13 +1369,13 @@ pub(super) fn render(header: &str, blocks: Vec<(&'static str, Vec<Tx>)>) -> (Str
                     let _ = writeln!(
                         script,
                         "{} {} {}",
-                        tx.signer,
+                        signer_token(tx.signer),
                         msg.type_url,
                         hex::encode(&msg.value)
                     );
                 }
                 None => {
-                    let _ = writeln!(script, "{} {}", tx.line, tx.signer);
+                    let _ = writeln!(script, "{} {}", tx.line, signer_token(tx.signer));
                 }
             }
             if tx.line == "doublesign" {
@@ -1420,7 +1432,7 @@ mod tests {
                 );
             }
             // The deliver driver accepts both files.
-            let parsed = read_script(&f.script, ACCOUNTS).unwrap();
+            let parsed = read_script(&f.script, accounts(0).len()).unwrap();
             let outcomes = script_expectations(&f.expected).unwrap();
             assert_eq!(script_tx_count(&parsed), outcomes.len());
         }
