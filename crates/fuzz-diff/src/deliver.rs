@@ -331,6 +331,12 @@ pub struct Stats {
     /// `DELIVER_IBC_PROOF_MUTATIONS_REQUIRE`: one `IBC_PROOF <case>
     /// <codespace>/<code>` line per finalized catalogue case.
     pub ibc_proof_report: Vec<String>,
+    /// `DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE`: the light-client cases that
+    /// did not finalize as required (empty when complete).
+    pub ibc_client_problems: Option<String>,
+    /// `DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE`: one `IBC_CLIENT <case>
+    /// <codespace>/<code>` line per finalized case.
+    pub ibc_client_report: Vec<String>,
     /// Selected `DELIVER_HL` ISM.
     pub hl_verification: Option<String>,
     /// Successful collateral / synthetic transfers verified by that ISM.
@@ -2160,6 +2166,9 @@ impl Stats {
     /// the mock driver.
     pub fn require_ibc_coverage(&self) -> anyhow::Result<()> {
         if let Some(problems) = &self.ibc_proof_problems {
+            anyhow::ensure!(problems.is_empty(), "{problems}");
+        }
+        if let Some(problems) = &self.ibc_client_problems {
             anyhow::ensure!(problems.is_empty(), "{problems}");
         }
         if self.ibc_ack_failure_required {
@@ -5536,6 +5545,8 @@ pub fn run(
     let ibc_ica_error_required = std::env::var_os("DELIVER_IBC_ICA_ERROR_REQUIRE").is_some();
     let ibc_proof_mutations_required =
         std::env::var_os("DELIVER_IBC_PROOF_MUTATIONS_REQUIRE").is_some();
+    let ibc_client_mutations_required =
+        std::env::var_os("DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE").is_some();
     let ibc_expired_client_required =
         std::env::var_os("DELIVER_IBC_EXPIRED_CLIENT_REQUIRE").is_some();
     let ibc_frozen_client_required =
@@ -5611,6 +5622,10 @@ pub fn run(
     anyhow::ensure!(
         !ibc_proof_mutations_required || ibc_on,
         "DELIVER_IBC_PROOF_MUTATIONS_REQUIRE requires DELIVER_IBC"
+    );
+    anyhow::ensure!(
+        !ibc_client_mutations_required || ibc_on,
+        "DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE requires DELIVER_IBC"
     );
     anyhow::ensure!(
         usize::from(ibc_ica_encodings_required)
@@ -6311,6 +6326,7 @@ pub fn run(
             .with_upgrade_open_flushcomplete_requirement(ibc_upgrade_open_flushcomplete_required)
             .with_ica_error_requirement(ibc_ica_error_required)
             .with_proof_mutation_requirement(ibc_proof_mutations_required)
+            .with_client_mutation_requirement(ibc_client_mutations_required)
             .with_expired_client_requirement(ibc_expired_client_required)
             .with_frozen_client_requirement(ibc_frozen_client_required)
             .with_legacy_upgrade_fixture(ibc_legacy_upgrade_fixture)
@@ -8937,6 +8953,15 @@ pub fn run(
         {
             require_upgrade_timeout_recovery_state(&mut go, cons_conn, &mut rust, &d)?;
             *d.stats.entry("upgrade_timeout_recovery_state").or_default() += 1;
+        }
+        if ibc_client_mutations_required {
+            stats.ibc_client_report = d.client_campaign_report();
+            stats.ibc_client_problems = Some(
+                d.require_client_campaign()
+                    .err()
+                    .map(|e| e.to_string())
+                    .unwrap_or_default(),
+            );
         }
         if ibc_proof_mutations_required {
             stats.ibc_proof_report = d.proof_campaign_report();

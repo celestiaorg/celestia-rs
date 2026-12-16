@@ -1,0 +1,1375 @@
+//! Light-client and client-message cases of the mock counterparty
+//! (`DELIVER_IBC_CLIENT_MUTATIONS_REQUIRE`, [`crate::ibcmock`]).
+//!
+//! The random IBC relays update one 07-tendermint client with valid
+//! headers of one ed25519 validator. The cases here create their own
+//! clients of synthetic chains (any chain ID, revision, validator set,
+//! trusting period and consensus time) and send headers, misbehaviour and
+//! client messages that reach the light client's checks: each header and
+//! commit field (`light.rs`), batch and single commit verification with
+//! several validators (ed25519 and secp256k1), trust-level, trusting-period
+//! and adjacency rules, consensus states between two stored heights,
+//! misbehaviour detection and its basic validation, chain IDs without a
+//! revision, upgrades of frozen or unsuitable clients and invalid creates.
+//! Only signatures matter to the light client, so a synthetic chain needs
+//! no store: its headers carry a hash of the height as app hash.
+
+#![allow(deprecated)]
+
+use celestia_proto::Any;
+use celestia_proto::celestia_core_proto::tendermint::crypto::{PublicKey, public_key};
+use celestia_proto::celestia_core_proto::tendermint::types as tm;
+use celestia_proto::celestia_core_proto::tendermint::version::Consensus;
+use celestia_proto::ibc::core::client::v1 as cl;
+use celestia_proto::ibc::lightclients::tendermint::v1 as tmlc;
+use std::collections::BTreeMap;
+use x_ibc::lightclients::light;
+
+use crate::ibcproof::Expect;
+
+/// A validator key of a synthetic chain (index of a fixed seed).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    /// An ed25519 key.
+    Ed(u8),
+    /// A secp256k1 key.
+    Secp(u8),
+}
+
+impl Key {
+    fn seed(self) -> [u8; 32] {
+        let (Self::Ed(i) | Self::Secp(i)) = self;
+        hash::sha256(&[b"fuzz-diff ibc client key ".as_slice(), &[i]].concat())
+    }
+
+    /// The CometBFT public key.
+    #[must_use]
+    pub fn public(self) -> PublicKey {
+        let sum = match self {
+            Self::Ed(_) => public_key::Sum::Ed25519(self.ed_public().to_vec()),
+            Self::Secp(_) => public_key::Sum::Secp256k1(self.secp_public().to_vec()),
+        };
+        PublicKey { sum: Some(sum) }
+    }
+
+    fn ed_public(self) -> [u8; 32] {
+        let sk = crypto::ed25519::private_key_from_seed(&self.seed());
+        crypto::ed25519::public_key_from_private_key(&sk).unwrap_or([0; 32])
+    }
+
+    fn secp_secret(self) -> [u8; 32] {
+        crypto::secp256k1::secret_key_from_secret(&self.seed())
+    }
+
+    fn secp_public(self) -> [u8; 33] {
+        crypto::secp256k1::public_key_from_secret_key(&self.secp_secret()).unwrap_or([0; 33])
+    }
+
+    /// The validator address.
+    #[must_use]
+    pub fn address(self) -> Vec<u8> {
+        match self {
+            Self::Ed(_) => crypto::ed25519::address(&self.ed_public()).to_vec(),
+            Self::Secp(_) => crypto::secp256k1::address(&self.secp_public()).to_vec(),
+        }
+    }
+
+    /// A signature of `msg`.
+    #[must_use]
+    pub fn sign(self, msg: &[u8]) -> Vec<u8> {
+        match self {
+            Self::Ed(_) => {
+                let sk = crypto::ed25519::private_key_from_seed(&self.seed());
+                crypto::ed25519::sign(&sk, msg)
+                    .map(|s| s.to_vec())
+                    .unwrap_or_default()
+            }
+            Self::Secp(_) => crypto::secp256k1::sign(&self.secp_secret(), msg)
+                .map(|s| s.to_vec())
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// A validator: key and voting power.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Val(pub Key, pub i64);
+
+/// One ed25519 validator.
+pub const SINGLE: &[Val] = &[Val(Key::Ed(0), 10)];
+/// Three ed25519 validators of equal power (batch verification).
+pub const MULTI: &[Val] = &[
+    Val(Key::Ed(1), 10),
+    Val(Key::Ed(2), 10),
+    Val(Key::Ed(3), 10),
+];
+/// Three validators that share only `Ed(1)` with [`MULTI`].
+pub const OTHER: &[Val] = &[
+    Val(Key::Ed(1), 10),
+    Val(Key::Ed(5), 10),
+    Val(Key::Ed(6), 10),
+];
+/// An ed25519 and a secp256k1 validator (single verification).
+pub const MIXED: &[Val] = &[Val(Key::Ed(1), 10), Val(Key::Secp(4), 10)];
+
+/// The `tendermint.types.Validator` of `v`.
+#[must_use]
+pub fn validator(v: &Val) -> tm::Validator {
+    tm::Validator {
+        address: v.0.address(),
+        pub_key: Some(v.0.public()),
+        voting_power: v.1,
+        proposer_priority: 0,
+    }
+}
+
+/// The validator set of `vals` (proposer: the first).
+#[must_use]
+pub fn valset(vals: &[Val]) -> tm::ValidatorSet {
+    tm::ValidatorSet {
+        validators: vals.iter().map(validator).collect(),
+        proposer: vals.first().map(validator),
+        total_voting_power: vals.iter().map(|v| v.1).sum(),
+    }
+}
+
+/// `ValidatorSet.Hash()` of `vals`.
+#[must_use]
+pub fn valset_hash(vals: &[Val]) -> Vec<u8> {
+    light::ValidatorSet::from_proto(Some(&valset(vals)))
+        .map(|v| v.hash())
+        .unwrap_or_default()
+}
+
+fn ts(secs: i64) -> protobuf_wkt::Timestamp {
+    protobuf_wkt::Timestamp {
+        seconds: secs,
+        nanos: 0,
+    }
+}
+
+fn dur(secs: i64) -> protobuf_wkt::Duration {
+    protobuf_wkt::Duration {
+        seconds: secs,
+        nanos: 0,
+    }
+}
+
+/// The app hash of a synthetic chain at `h` (`fork` > 0: a conflicting one).
+fn app_hash(h: i64, fork: u8) -> Vec<u8> {
+    hash::sha256(&[h.to_be_bytes().as_slice(), &[fork]].concat()).to_vec()
+}
+
+fn parts() -> tm::PartSetHeader {
+    tm::PartSetHeader {
+        total: 1,
+        hash: hash::sha256(b"parts").to_vec(),
+    }
+}
+
+/// An unsigned header of a synthetic chain.
+#[must_use]
+pub fn header(chain_id: &str, h: i64, secs: i64, vals: &[Val], fork: u8) -> tm::Header {
+    tm::Header {
+        version: Some(Consensus { block: 11, app: 0 }),
+        chain_id: chain_id.into(),
+        height: h,
+        time: Some(ts(secs)),
+        last_block_id: Some(tm::BlockId {
+            hash: hash::sha256(&h.to_be_bytes()).to_vec(),
+            part_set_header: Some(parts()),
+        }),
+        last_commit_hash: Vec::new(),
+        data_hash: Vec::new(),
+        validators_hash: valset_hash(vals),
+        next_validators_hash: valset_hash(vals),
+        consensus_hash: Vec::new(),
+        app_hash: app_hash(h, fork),
+        last_results_hash: Vec::new(),
+        evidence_hash: Vec::new(),
+        proposer_address: vals.first().map(|v| v.0.address()).unwrap_or_default(),
+    }
+}
+
+/// `header` with a commit every validator of `vals` signs; `edit` changes
+/// the commit before it is signed.
+#[must_use]
+pub fn sign(header: tm::Header, vals: &[Val], edit: impl FnOnce(&mut tm::Commit)) -> tm::SignedHeader {
+    let time = header.time;
+    let mut commit = tm::Commit {
+        height: header.height,
+        round: 0,
+        block_id: Some(tm::BlockId {
+            hash: light::header_hash(&header).unwrap_or_default(),
+            part_set_header: Some(parts()),
+        }),
+        signatures: vals
+            .iter()
+            .map(|v| tm::CommitSig {
+                block_id_flag: 2,
+                validator_address: v.0.address(),
+                timestamp: time,
+                signature: Vec::new(),
+            })
+            .collect(),
+    };
+    edit(&mut commit);
+    let chain_id = header.chain_id.clone();
+    for (i, v) in vals.iter().enumerate().take(commit.signatures.len()) {
+        let sb = light::vote_sign_bytes(&chain_id, &commit, i);
+        commit.signatures[i].signature = v.0.sign(&sb);
+    }
+    tm::SignedHeader {
+        header: Some(header),
+        commit: Some(commit),
+    }
+}
+
+/// A synthetic chain a dedicated client follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chain {
+    /// Chain ID.
+    pub chain_id: &'static str,
+    /// Revision of its heights (the chain ID's, or 0).
+    pub revision: u64,
+    /// Its validators.
+    pub vals: &'static [Val],
+    /// Age of the created consensus state (seconds before the create).
+    pub age: i64,
+    /// Trusting period (seconds).
+    pub trusting: i64,
+    /// Whether the client state has the default upgrade path.
+    pub upgrade_path: bool,
+}
+
+/// Height of the consensus state every dedicated client is created with.
+pub const CREATED: i64 = 10;
+const TRUSTING: i64 = 60 * 86_400;
+const DAYS10: i64 = 10 * 86_400;
+
+const fn chain(chain_id: &'static str, revision: u64, vals: &'static [Val]) -> Chain {
+    Chain {
+        chain_id,
+        revision,
+        vals,
+        age: 1000,
+        trusting: TRUSTING,
+        upgrade_path: true,
+    }
+}
+
+const CP: Chain = chain("cp-1", 1, SINGLE);
+
+impl Chain {
+    /// A height of this chain.
+    #[must_use]
+    pub const fn height(&self, h: i64) -> cl::Height {
+        cl::Height {
+            revision_number: self.revision,
+            revision_height: h.unsigned_abs(),
+        }
+    }
+
+    /// The client state at `latest`.
+    #[must_use]
+    pub fn client_state(&self, latest: i64) -> tmlc::ClientState {
+        tmlc::ClientState {
+            chain_id: self.chain_id.into(),
+            trust_level: Some(tmlc::Fraction {
+                numerator: 1,
+                denominator: 3,
+            }),
+            trusting_period: Some(dur(self.trusting)),
+            unbonding_period: Some(dur(self.trusting * 2)),
+            max_clock_drift: Some(dur(600)),
+            frozen_height: Some(cl::Height::default()),
+            latest_height: Some(self.height(latest)),
+            proof_specs: vec![ics23::iavl_spec(), ics23::tendermint_spec()],
+            upgrade_path: if self.upgrade_path {
+                vec!["upgrade".into(), "upgradedIBCState".into()]
+            } else {
+                Vec::new()
+            },
+            allow_update_after_expiry: false,
+            allow_update_after_misbehaviour: false,
+        }
+    }
+
+    /// The consensus state of height `h` at `secs`.
+    #[must_use]
+    pub fn consensus_state(&self, h: i64, secs: i64) -> tmlc::ConsensusState {
+        tmlc::ConsensusState {
+            timestamp: Some(ts(secs)),
+            root: Some(celestia_proto::ibc::core::commitment::v1::MerkleRoot {
+                hash: app_hash(h, 0),
+            }),
+            next_validators_hash: valset_hash(self.vals),
+        }
+    }
+}
+
+/// When a header is timed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Time {
+    /// The created consensus time plus seconds.
+    At(i64),
+    /// Five seconds before the block it goes into.
+    Fresh,
+}
+
+/// A change of an update header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edit {
+    /// None: a valid header.
+    None,
+    /// `last_block_id` without a part set header (signed).
+    NoPartSetHeader,
+    /// Empty `validators_hash` (no header hash).
+    ValidatorsHashEmpty,
+    /// Commit block ID with an empty hash and part set total 1.
+    CommitBlockIdEmptyHash,
+    /// The commit signature names another 20-byte address.
+    SigOtherAddress,
+    /// Header validator set above the maximum total voting power.
+    PowerOverflow,
+    /// Header validator set whose proposer is not in it.
+    ProposerNotInSet,
+    /// Header validator set with a negative voting power.
+    NegativePower,
+    /// Commit height -1.
+    CommitHeightNegative,
+    /// Commit height 0.
+    CommitHeightZero,
+    /// Commit round -1.
+    CommitRoundNegative,
+    /// 10001 commit signatures.
+    TooManySigs,
+    /// Absent (flag 1) signature that keeps its address.
+    AbsentWithAddress,
+    /// Absent signature that keeps its time.
+    AbsentWithTime,
+    /// Absent signature that keeps its signature.
+    AbsentWithSignature,
+    /// A clean absent signature.
+    AbsentClean,
+    /// A nil (flag 3) signature.
+    NilSig,
+    /// A commit signature with no signature bytes.
+    EmptySig,
+    /// A 65-byte commit signature.
+    LongSig,
+    /// A 19-byte commit signature address.
+    Address19,
+    /// Header height -1.
+    HeightNegative,
+    /// Header height 0.
+    HeightZero,
+    /// A 19-byte proposer address.
+    Proposer19,
+    /// Header (and its validator set) of these validators.
+    SignedBy(&'static [Val]),
+    /// Header of another chain ID (signed).
+    ChainId(&'static str),
+    /// Trusted validators [`MULTI`], their total power field 0.
+    TrustedMulti,
+    /// Trusted validator of zero power and non-zero priority.
+    TrustedZeroPower,
+    /// Signature `i` changed.
+    BadSig(usize),
+    /// Signature 1 is a copy of signature 0.
+    DoubleVote,
+    /// Signature `i` cut to 63 bytes.
+    ShortSig(usize),
+    /// Signature `i` nil (flag 3).
+    NilSigAt(usize),
+    /// The last signature dropped.
+    DropLastSig,
+}
+
+/// A misbehaviour (two headers trusting the created height).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mb {
+    /// Two valid headers of one height with different app hashes.
+    Conflict,
+    /// `header_1` missing.
+    NoHeader1,
+    /// `header_2` missing.
+    NoHeader2,
+    /// `header_1` trusted revision height 0.
+    TrustedZero1,
+    /// `header_2` trusted revision height 0.
+    TrustedZero2,
+    /// `header_1` without trusted validators.
+    NoTrustedVals1,
+    /// `header_2` without trusted validators.
+    NoTrustedVals2,
+    /// `header_1` without a signed header (a Go nil dereference).
+    NoSignedHeader,
+    /// `header_1`'s signed header without a header.
+    NoInnerHeader,
+    /// `header_2` of another chain ID.
+    ChainMismatch,
+    /// `header_1` lower than `header_2`.
+    Header1Lower,
+    /// A bad commit signature in `header_2`.
+    BadCommit,
+    /// Trusted height without a consensus state.
+    TrustedMissing,
+    /// Trusted validators of `header_1` that do not hash to the trusted ones.
+    TrustedValsMismatch,
+    /// The same header twice (valid, not misbehaviour).
+    Identical,
+    /// `header_1` higher but not later than `header_2` (BFT time).
+    BftTime,
+    /// One height, both commits with an empty part set hash.
+    EmptyPartSetHash,
+    /// An invalid misbehaviour client ID.
+    BadClientId,
+}
+
+/// A `MsgCreateClient` that must fail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BadCreate {
+    /// Trust level 1/4.
+    TrustQuarter,
+    /// Trust level 2/1.
+    TrustTwo,
+    /// Latest height {1, 0}.
+    LatestZero,
+    /// Tendermint client state, solo machine consensus state.
+    TmWithSmConsensus,
+    /// Localhost client state at height 0.
+    LocalhostZero,
+    /// Localhost client state at height 5.
+    LocalhostFive,
+}
+
+/// A `MsgUpgradeClient` that must fail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Up {
+    /// A valid-looking upgrade (the client decides).
+    Plain,
+    /// Upgraded latest height not above the client's.
+    NotHigher,
+    /// Tendermint client state, solo machine consensus state.
+    TypesDiffer,
+    /// A solo machine client and consensus state.
+    ToSolomachine,
+}
+
+/// One relay of the catalogue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    /// `MsgCreateClient` of a dedicated client.
+    Create(&'static str, Chain),
+    /// `MsgUpdateClient` of a dedicated client with a header at `h`
+    /// trusting `trusted`.
+    Update {
+        /// The dedicated client.
+        client: &'static str,
+        /// Header height.
+        h: i64,
+        /// Trusted height.
+        trusted: i64,
+        /// Header time.
+        time: Time,
+        /// The change.
+        edit: Edit,
+    },
+    /// A solo machine header to a dedicated tendermint client.
+    SoloHeader(&'static str),
+    /// Misbehaviour of a dedicated client (`MsgSubmitMisbehaviour` if
+    /// `submit`, else `MsgUpdateClient`).
+    Misbehaviour(&'static str, Mb, bool),
+    /// An invalid `MsgCreateClient`.
+    BadCreate(BadCreate),
+    /// `MsgUpgradeClient` of a dedicated client.
+    Upgrade(&'static str, Up),
+    /// 02-client `MsgUpdateParams` from the relayer with these clients.
+    Params(&'static [&'static str]),
+}
+
+/// A catalogue entry: name, relay, required outcome, and seconds to wait
+/// after its client's create before it is sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Case {
+    /// Unique name.
+    pub name: &'static str,
+    /// The relay.
+    pub op: Op,
+    /// The required outcome.
+    pub expect: Expect,
+    /// Seconds after the client's create.
+    pub wait: i64,
+}
+
+const fn case(name: &'static str, op: Op, expect: Expect) -> Case {
+    Case {
+        name,
+        op,
+        expect,
+        wait: 0,
+    }
+}
+
+const fn update(client: &'static str, h: i64, trusted: i64, time: Time, edit: Edit) -> Op {
+    Op::Update {
+        client,
+        h,
+        trusted,
+        time,
+        edit,
+    }
+}
+
+/// The event a successful misbehaviour emits.
+pub const FROZEN: Expect = Expect::OkEvent("client_misbehaviour");
+
+/// The whole catalogue, in relay order.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn catalogue() -> Vec<Case> {
+    use Edit as E;
+    use Expect::{Any as A, Fail as F, Ok as O};
+    let hdr = |name, edit| case(name, update("hdr", 31, 30, Time::At(110), edit), F);
+    let mb = |name, kind| case(name, Op::Misbehaviour("mb", kind, true), F);
+    let mut out = vec![
+        case("create_hdr", Op::Create("hdr", CP), O),
+        case("hdr_update", update("hdr", 30, CREATED, Time::At(100), E::None), O),
+        case(
+            "hdr_intermediate",
+            update("hdr", 20, CREATED, Time::At(50), E::None),
+            O,
+        ),
+        hdr("hdr_validators_hash_empty", E::ValidatorsHashEmpty),
+        hdr("hdr_commit_block_id_empty_hash", E::CommitBlockIdEmptyHash),
+        hdr("hdr_sig_other_address", E::SigOtherAddress),
+        hdr("hdr_power_overflow", E::PowerOverflow),
+        hdr("hdr_proposer_not_in_set", E::ProposerNotInSet),
+        hdr("hdr_negative_power", E::NegativePower),
+        hdr("hdr_commit_height_negative", E::CommitHeightNegative),
+        hdr("hdr_commit_height_zero", E::CommitHeightZero),
+        hdr("hdr_commit_round_negative", E::CommitRoundNegative),
+        hdr("hdr_too_many_sigs", E::TooManySigs),
+        hdr("hdr_absent_with_address", E::AbsentWithAddress),
+        hdr("hdr_absent_with_time", E::AbsentWithTime),
+        hdr("hdr_absent_with_signature", E::AbsentWithSignature),
+        hdr("hdr_absent_clean", E::AbsentClean),
+        hdr("hdr_nil_sig", E::NilSig),
+        hdr("hdr_empty_sig", E::EmptySig),
+        hdr("hdr_long_sig", E::LongSig),
+        hdr("hdr_address_19", E::Address19),
+        hdr("hdr_height_negative", E::HeightNegative),
+        hdr("hdr_height_zero", E::HeightZero),
+        hdr("hdr_proposer_19", E::Proposer19),
+        case(
+            "hdr_time_not_after_trusted",
+            update("hdr", 31, 30, Time::At(100), E::None),
+            F,
+        ),
+        hdr("hdr_adjacent_new_valset", E::SignedBy(MULTI)),
+        hdr("hdr_revision_mismatch", E::ChainId("cp-2")),
+        hdr("hdr_trusted_vals_multi", E::TrustedMulti),
+        hdr("hdr_trusted_vals_zero_power", E::TrustedZeroPower),
+        case(
+            "hdr_trusted_missing",
+            update("hdr", 31, 25, Time::At(110), E::None),
+            F,
+        ),
+        case(
+            "hdr_trusted_not_below",
+            update("hdr", 31, 31, Time::At(110), E::None),
+            F,
+        ),
+        case("hdr_solomachine_header", Op::SoloHeader("hdr"), F),
+        case("upgrade_not_higher", Op::Upgrade("hdr", Up::NotHigher), F),
+        case("upgrade_types_differ", Op::Upgrade("hdr", Up::TypesDiffer), F),
+        case(
+            "hdr_no_part_set_header",
+            update("hdr", 40, 30, Time::At(150), E::NoPartSetHeader),
+            A,
+        ),
+        // A header between two consensus states that is not later than the
+        // previous one, or not earlier than the next one: misbehaviour.
+        case("create_prev", Op::Create("prev", CP), O),
+        case("prev_update", update("prev", 30, CREATED, Time::At(100), E::None), O),
+        case("prev_freeze", update("prev", 40, CREATED, Time::At(50), E::None), FROZEN),
+        case("upgrade_frozen", Op::Upgrade("prev", Up::Plain), F),
+        case("create_next", Op::Create("next", CP), O),
+        case("next_update", update("next", 30, CREATED, Time::At(100), E::None), O),
+        case("next_freeze", update("next", 20, CREATED, Time::At(150), E::None), FROZEN),
+        case("create_mb", Op::Create("mb", CP), O),
+        mb("mb_no_header_1", Mb::NoHeader1),
+        mb("mb_no_header_2", Mb::NoHeader2),
+        mb("mb_trusted_zero_1", Mb::TrustedZero1),
+        mb("mb_trusted_zero_2", Mb::TrustedZero2),
+        mb("mb_no_trusted_vals_1", Mb::NoTrustedVals1),
+        mb("mb_no_trusted_vals_2", Mb::NoTrustedVals2),
+        mb("mb_no_signed_header", Mb::NoSignedHeader),
+        mb("mb_no_inner_header", Mb::NoInnerHeader),
+        mb("mb_chain_mismatch", Mb::ChainMismatch),
+        mb("mb_header_1_lower", Mb::Header1Lower),
+        mb("mb_bad_commit", Mb::BadCommit),
+        mb("mb_trusted_missing", Mb::TrustedMissing),
+        mb("mb_trusted_vals_mismatch", Mb::TrustedValsMismatch),
+        mb("mb_bad_client_id", Mb::BadClientId),
+        // ibc-go v8 routes the deprecated MsgSubmitMisbehaviour to
+        // UpdateClient: a valid non-misbehaviour is a no-op there too.
+        case(
+            "mb_identical_submit",
+            Op::Misbehaviour("mb", Mb::Identical, true),
+            A,
+        ),
+        case(
+            "mb_identical_update",
+            Op::Misbehaviour("mb", Mb::Identical, false),
+            A,
+        ),
+        case("mb_bft_time", Op::Misbehaviour("mb", Mb::BftTime, false), FROZEN),
+        case("create_psh", Op::Create("psh", CP), O),
+        case(
+            "psh_freeze",
+            Op::Misbehaviour("psh", Mb::EmptyPartSetHash, false),
+            FROZEN,
+        ),
+        case("create_multi", Op::Create("multi", chain("cp-1", 1, MULTI)), O),
+        case("multi_valid", update("multi", 20, CREATED, Time::At(50), E::None), O),
+        case(
+            "multi_low_trust",
+            update("multi", 30, CREATED, Time::At(60), E::SignedBy(OTHER)),
+            F,
+        ),
+        case(
+            "multi_bad_sig",
+            update("multi", 30, CREATED, Time::At(60), E::BadSig(1)),
+            F,
+        ),
+        case(
+            "multi_double_vote",
+            update("multi", 30, CREATED, Time::At(60), E::DoubleVote),
+            F,
+        ),
+        case(
+            "multi_short_sig",
+            update("multi", 30, CREATED, Time::At(60), E::ShortSig(0)),
+            F,
+        ),
+        case(
+            "multi_nil_sig",
+            update("multi", 30, CREATED, Time::At(60), E::NilSigAt(0)),
+            F,
+        ),
+        case(
+            "multi_wrong_set_size",
+            update("multi", 30, CREATED, Time::At(60), E::DropLastSig),
+            F,
+        ),
+        case("create_mixed", Op::Create("mixed", chain("cp-1", 1, MIXED)), O),
+        case("mixed_valid", update("mixed", 20, CREATED, Time::At(50), E::None), O),
+        case(
+            "mixed_short_sig",
+            update("mixed", 30, CREATED, Time::At(60), E::ShortSig(0)),
+            F,
+        ),
+        case("create_rev_mock", Op::Create("rev_mock", chain("mock", 0, SINGLE)), O),
+        case(
+            "upgrade_to_solomachine",
+            Op::Upgrade("rev_mock", Up::ToSolomachine),
+            F,
+        ),
+        case(
+            "rev_mock_freeze",
+            Op::Misbehaviour("rev_mock", Mb::Conflict, true),
+            FROZEN,
+        ),
+        case(
+            "create_rev_mock0",
+            Op::Create("rev_mock0", chain("mock-0", 0, SINGLE)),
+            O,
+        ),
+        case(
+            "rev_mock0_freeze",
+            Op::Misbehaviour("rev_mock0", Mb::Conflict, false),
+            FROZEN,
+        ),
+        case(
+            "create_rev_dashdash",
+            Op::Create("rev_dashdash", chain("a--1", 0, SINGLE)),
+            O,
+        ),
+        case(
+            "rev_dashdash_freeze",
+            Op::Misbehaviour("rev_dashdash", Mb::Conflict, false),
+            FROZEN,
+        ),
+        case(
+            "create_rev_newline",
+            Op::Create("rev_newline", chain("a\nb-1", 0, SINGLE)),
+            O,
+        ),
+        case(
+            "rev_newline_freeze",
+            Op::Misbehaviour("rev_newline", Mb::Conflict, false),
+            FROZEN,
+        ),
+        case(
+            "create_nopath",
+            Op::Create(
+                "nopath",
+                Chain {
+                    upgrade_path: false,
+                    ..CP
+                },
+            ),
+            O,
+        ),
+        case("upgrade_no_path", Op::Upgrade("nopath", Up::Plain), F),
+        case("create_trust_quarter", Op::BadCreate(BadCreate::TrustQuarter), F),
+        case("create_trust_two", Op::BadCreate(BadCreate::TrustTwo), F),
+        case("create_latest_zero", Op::BadCreate(BadCreate::LatestZero), F),
+        case(
+            "create_tm_sm_consensus",
+            Op::BadCreate(BadCreate::TmWithSmConsensus),
+            F,
+        ),
+        case("create_localhost_zero", Op::BadCreate(BadCreate::LocalhostZero), F),
+        case("create_localhost_five", Op::BadCreate(BadCreate::LocalhostFive), F),
+        case("params_allow_all", Op::Params(&["*"]), F),
+        case("params_allow_all_and_more", Op::Params(&["*", "07-tendermint"]), F),
+        // The trusted consensus state expires 60 s after the create; the
+        // latest stays fresh.
+        case(
+            "create_short",
+            Op::Create(
+                "short",
+                Chain {
+                    age: DAYS10,
+                    trusting: DAYS10 + 60,
+                    ..CP
+                },
+            ),
+            O,
+        ),
+        case("short_fresh", update("short", 20, CREATED, Time::Fresh, E::None), O),
+    ];
+    for c in [
+        case(
+            "short_expired_update",
+            update("short", 30, CREATED, Time::Fresh, E::None),
+            Expect::FailWith("old header has expired"),
+        ),
+        case(
+            "short_expired_misbehaviour",
+            Op::Misbehaviour("short", Mb::Conflict, true),
+            Expect::FailWith("greater than or equal to the trusting period"),
+        ),
+        case("short_prune", update("short", 30, 20, Time::Fresh, E::None), O),
+    ] {
+        out.push(Case { wait: 61, ..c });
+    }
+    out
+}
+
+/// A dedicated client: its chain, id (once created) and times.
+#[derive(Clone, Debug)]
+pub struct Client {
+    /// The chain it follows.
+    pub chain: Chain,
+    /// The id the create event named.
+    pub id: Option<String>,
+    /// Block time the create was built for.
+    pub created_at: i64,
+    /// Time of the created consensus state.
+    pub base: i64,
+    /// Time of each header sent (`Time::Fresh` resolved).
+    pub times: BTreeMap<i64, i64>,
+}
+
+/// The dedicated clients of the campaign.
+#[derive(Debug, Default)]
+pub struct Clients {
+    /// By name.
+    pub by_name: BTreeMap<&'static str, Client>,
+}
+
+/// What a case needs from the step: block time and signer.
+pub struct Env<'a> {
+    /// Block time (seconds).
+    pub now: i64,
+    /// Relayer address.
+    pub signer: &'a str,
+}
+
+fn tm_any(cs: &tmlc::ClientState) -> Any {
+    Any::pack(cs)
+}
+
+fn sm_key() -> Any {
+    Any::pack(&celestia_proto::cosmos::crypto::secp256k1::PubKey {
+        key: Key::Secp(9).secp_public().to_vec(),
+    })
+}
+
+fn sm_consensus(timestamp: u64) -> celestia_proto::ibc::lightclients::solomachine::v3::ConsensusState {
+    celestia_proto::ibc::lightclients::solomachine::v3::ConsensusState {
+        public_key: Some(sm_key()),
+        diversifier: "fuzz".into(),
+        timestamp,
+    }
+}
+
+/// The update header of `client` (`Op::Update`).
+#[must_use]
+pub fn update_header(chain: &Chain, h: i64, trusted: i64, secs: i64, edit: Edit) -> tmlc::Header {
+    let vals = match edit {
+        Edit::SignedBy(v) => v,
+        _ => chain.vals,
+    };
+    let chain_id = match edit {
+        Edit::ChainId(c) => c,
+        _ => chain.chain_id,
+    };
+    let mut th = header(chain_id, h, secs, vals, 0);
+    match edit {
+        Edit::NoPartSetHeader => {
+            if let Some(b) = th.last_block_id.as_mut() {
+                b.part_set_header = None;
+            }
+        }
+        Edit::ValidatorsHashEmpty => th.validators_hash.clear(),
+        Edit::HeightNegative => th.height = -1,
+        Edit::HeightZero => th.height = 0,
+        Edit::Proposer19 => th.proposer_address.truncate(19),
+        _ => {}
+    }
+    let mut sh = sign(th, vals, |_| {});
+    if let Some(c) = sh.commit.as_mut() {
+        let first = c.signatures.first().cloned().unwrap_or_default();
+        let sig0 = c.signatures.first_mut();
+        match (edit, sig0) {
+            (Edit::CommitBlockIdEmptyHash, _) => {
+                if let Some(b) = c.block_id.as_mut() {
+                    b.hash.clear();
+                }
+            }
+            (Edit::SigOtherAddress, Some(s)) => s.validator_address = vec![9; 20],
+            (Edit::CommitHeightNegative, _) => c.height = -1,
+            (Edit::CommitHeightZero, _) => c.height = 0,
+            (Edit::CommitRoundNegative, _) => c.round = -1,
+            (Edit::TooManySigs, _) => {
+                c.signatures = vec![tm::CommitSig::default(); light::MAX_VOTES_COUNT + 1];
+            }
+            (Edit::AbsentWithAddress, Some(s)) => s.block_id_flag = 1,
+            (Edit::AbsentWithTime, Some(s)) => {
+                s.block_id_flag = 1;
+                s.validator_address.clear();
+            }
+            (Edit::AbsentWithSignature, Some(s)) => {
+                s.block_id_flag = 1;
+                s.validator_address.clear();
+                s.timestamp = None;
+            }
+            (Edit::AbsentClean, Some(s)) => {
+                *s = tm::CommitSig {
+                    block_id_flag: 1,
+                    ..Default::default()
+                };
+            }
+            (Edit::NilSig, Some(s)) => s.block_id_flag = 3,
+            (Edit::EmptySig, Some(s)) => s.signature.clear(),
+            (Edit::LongSig, Some(s)) => s.signature.push(0),
+            (Edit::Address19, Some(s)) => s.validator_address.truncate(19),
+            (Edit::BadSig(i), _) => {
+                if let Some(b) = c.signatures.get_mut(i).and_then(|s| s.signature.first_mut()) {
+                    *b ^= 1;
+                }
+            }
+            (Edit::DoubleVote, _) => {
+                if c.signatures.len() > 1 {
+                    c.signatures[1] = first;
+                }
+            }
+            (Edit::ShortSig(i), _) => {
+                if let Some(s) = c.signatures.get_mut(i) {
+                    s.signature.truncate(63);
+                }
+            }
+            (Edit::NilSigAt(i), _) => {
+                if let Some(s) = c.signatures.get_mut(i) {
+                    s.block_id_flag = 3;
+                }
+            }
+            (Edit::DropLastSig, _) => {
+                c.signatures.pop();
+            }
+            _ => {}
+        }
+    }
+    let mut vs = valset(vals);
+    match edit {
+        Edit::PowerOverflow => {
+            if let Some(v) = vs.validators.first_mut() {
+                v.voting_power = light::MAX_TOTAL_VOTING_POWER + 1;
+            }
+        }
+        Edit::ProposerNotInSet => vs.proposer = Some(validator(&MULTI[0])),
+        Edit::NegativePower => {
+            if let Some(v) = vs.validators.first_mut() {
+                v.voting_power = -1;
+            }
+        }
+        _ => {}
+    }
+    let tvals = match edit {
+        Edit::TrustedMulti => tm::ValidatorSet {
+            total_voting_power: 0,
+            ..valset(MULTI)
+        },
+        Edit::TrustedZeroPower => {
+            let mut v = validator(&chain.vals[0]);
+            v.voting_power = 0;
+            v.proposer_priority = 7;
+            tm::ValidatorSet {
+                validators: vec![v.clone()],
+                proposer: Some(v),
+                total_voting_power: 99,
+            }
+        }
+        _ => valset(chain.vals),
+    };
+    tmlc::Header {
+        signed_header: Some(sh),
+        validator_set: Some(vs),
+        trusted_height: Some(chain.height(trusted)),
+        trusted_validators: Some(tvals),
+    }
+}
+
+/// The misbehaviour of `kind` against a client of `chain` whose created
+/// consensus time is `base` (`fresh`: the time of the first header).
+#[must_use]
+pub fn misbehaviour(chain: &Chain, client_id: &str, base: i64, kind: Mb) -> tmlc::Misbehaviour {
+    let at = |h: i64, secs: i64, fork: u8, edit: &dyn Fn(&mut tm::Commit)| {
+        let th = header(chain.chain_id, h, base + secs, chain.vals, fork);
+        tmlc::Header {
+            signed_header: Some(sign(th, chain.vals, edit)),
+            validator_set: Some(valset(chain.vals)),
+            trusted_height: Some(chain.height(CREATED)),
+            trusted_validators: Some(valset(chain.vals)),
+        }
+    };
+    let none = |_: &mut tm::Commit| {};
+    let (mut h1, mut h2) = match kind {
+        Mb::Header1Lower => (at(20, 50, 0, &none), at(30, 100, 1, &none)),
+        Mb::BftTime => (at(40, 50, 0, &none), at(30, 100, 0, &none)),
+        Mb::Identical => (at(30, 100, 0, &none), at(30, 100, 0, &none)),
+        Mb::EmptyPartSetHash => {
+            let empty = |c: &mut tm::Commit| {
+                if let Some(p) = c.block_id.as_mut().and_then(|b| b.part_set_header.as_mut()) {
+                    p.hash.clear();
+                }
+            };
+            (at(30, 100, 0, &empty), at(30, 100, 1, &empty))
+        }
+        _ => (at(30, 100, 0, &none), at(30, 100, 1, &none)),
+    };
+    match kind {
+        Mb::TrustedZero1 => h1.trusted_height = Some(chain.height(0)),
+        Mb::TrustedZero2 => h2.trusted_height = Some(chain.height(0)),
+        Mb::NoTrustedVals1 => h1.trusted_validators = None,
+        Mb::NoTrustedVals2 => h2.trusted_validators = None,
+        Mb::NoSignedHeader => h1.signed_header = None,
+        Mb::NoInnerHeader => {
+            if let Some(sh) = h1.signed_header.as_mut() {
+                sh.header = None;
+            }
+        }
+        Mb::ChainMismatch => {
+            let th = header("cp-2", 30, base + 100, chain.vals, 1);
+            h2.signed_header = Some(sign(th, chain.vals, |_| {}));
+        }
+        Mb::BadCommit => {
+            if let Some(b) = h2
+                .signed_header
+                .as_mut()
+                .and_then(|s| s.commit.as_mut())
+                .and_then(|c| c.signatures.first_mut())
+                .and_then(|s| s.signature.first_mut())
+            {
+                *b ^= 1;
+            }
+        }
+        Mb::TrustedMissing => {
+            h1.trusted_height = Some(chain.height(CREATED + 1));
+            h2.trusted_height = Some(chain.height(CREATED + 1));
+        }
+        Mb::TrustedValsMismatch => h1.trusted_validators = Some(valset(MULTI)),
+        _ => {}
+    }
+    tmlc::Misbehaviour {
+        client_id: if kind == Mb::BadClientId {
+            "x".into()
+        } else {
+            client_id.into()
+        },
+        header_1: (kind != Mb::NoHeader1).then_some(h1),
+        header_2: (kind != Mb::NoHeader2).then_some(h2),
+    }
+}
+
+impl Clients {
+    fn get(&self, name: &str) -> Result<(&Client, String), String> {
+        let c = self
+            .by_name
+            .get(name)
+            .ok_or_else(|| format!("client {name} not created"))?;
+        let id = c.id.clone().ok_or_else(|| format!("client {name} has no id"))?;
+        Ok((c, id))
+    }
+
+    /// The messages of `case` in a block at `env.now`: `Ok(None)` while it
+    /// waits, `Err` when a client it needs was not created.
+    #[allow(clippy::too_many_lines)]
+    pub fn build(&mut self, case: &Case, env: &Env<'_>) -> Result<Option<Vec<Any>>, String> {
+        let signer = env.signer.to_owned();
+        let msg = match case.op {
+            Op::Create(name, chain) => {
+                let base = env.now - chain.age;
+                self.by_name.insert(
+                    name,
+                    Client {
+                        chain,
+                        id: None,
+                        created_at: env.now,
+                        base,
+                        times: BTreeMap::from([(CREATED, base)]),
+                    },
+                );
+                Any::pack(&cl::MsgCreateClient {
+                    client_state: Some(tm_any(&chain.client_state(CREATED))),
+                    consensus_state: Some(Any::pack(&chain.consensus_state(CREATED, base))),
+                    signer,
+                })
+            }
+            Op::Update {
+                client,
+                h,
+                trusted,
+                time,
+                edit,
+            } => {
+                let (c, id) = self.get(client)?;
+                if env.now < c.created_at + case.wait {
+                    return Ok(None);
+                }
+                let secs = match time {
+                    Time::At(s) => c.base + s,
+                    Time::Fresh => env.now - 5,
+                };
+                let header = update_header(&c.chain, h, trusted, secs, edit);
+                if let Some(c) = self.by_name.get_mut(client) {
+                    c.times.insert(h, secs);
+                }
+                Any::pack(&cl::MsgUpdateClient {
+                    client_id: id,
+                    client_message: Some(Any::pack(&header)),
+                    signer,
+                })
+            }
+            Op::SoloHeader(client) => {
+                let (_, id) = self.get(client)?;
+                let h = celestia_proto::ibc::lightclients::solomachine::v3::Header {
+                    timestamp: 5,
+                    signature: vec![1; 64],
+                    new_public_key: Some(sm_key()),
+                    new_diversifier: "fuzz".into(),
+                };
+                Any::pack(&cl::MsgUpdateClient {
+                    client_id: id,
+                    client_message: Some(Any::pack(&h)),
+                    signer,
+                })
+            }
+            Op::Misbehaviour(client, kind, submit) => {
+                let (c, id) = self.get(client)?;
+                if env.now < c.created_at + case.wait {
+                    return Ok(None);
+                }
+                let m = Any::pack(&misbehaviour(&c.chain, &id, c.base, kind));
+                if submit {
+                    Any::pack(&cl::MsgSubmitMisbehaviour {
+                        client_id: id,
+                        misbehaviour: Some(m),
+                        signer,
+                    })
+                } else {
+                    Any::pack(&cl::MsgUpdateClient {
+                        client_id: id,
+                        client_message: Some(m),
+                        signer,
+                    })
+                }
+            }
+            Op::BadCreate(kind) => {
+                let chain = CP;
+                let base = env.now - chain.age;
+                let mut cs = chain.client_state(CREATED);
+                let mut consensus = Any::pack(&chain.consensus_state(CREATED, base));
+                let mut state = None;
+                match kind {
+                    BadCreate::TrustQuarter => {
+                        cs.trust_level = Some(tmlc::Fraction {
+                            numerator: 1,
+                            denominator: 4,
+                        });
+                    }
+                    BadCreate::TrustTwo => {
+                        cs.trust_level = Some(tmlc::Fraction {
+                            numerator: 2,
+                            denominator: 1,
+                        });
+                    }
+                    BadCreate::LatestZero => cs.latest_height = Some(chain.height(0)),
+                    BadCreate::TmWithSmConsensus => {
+                        consensus = Any::pack(&sm_consensus(5));
+                    }
+                    BadCreate::LocalhostZero | BadCreate::LocalhostFive => {
+                        let h = if kind == BadCreate::LocalhostZero { 0 } else { 5 };
+                        state = Some(Any::pack(
+                            &celestia_proto::ibc::lightclients::localhost::v2::ClientState {
+                                latest_height: Some(cl::Height {
+                                    revision_number: 0,
+                                    revision_height: h,
+                                }),
+                            },
+                        ));
+                    }
+                }
+                Any::pack(&cl::MsgCreateClient {
+                    client_state: Some(state.unwrap_or_else(|| tm_any(&cs))),
+                    consensus_state: Some(consensus),
+                    signer,
+                })
+            }
+            Op::Upgrade(client, kind) => {
+                let (c, id) = self.get(client)?;
+                let next = Chain {
+                    chain_id: "cp-2",
+                    revision: 2,
+                    ..c.chain
+                };
+                let (cs, cons) = match kind {
+                    Up::Plain => (
+                        tm_any(&next.client_state(5)),
+                        Any::pack(&next.consensus_state(5, env.now - 10)),
+                    ),
+                    Up::NotHigher => (
+                        tm_any(&c.chain.client_state(5)),
+                        Any::pack(&c.chain.consensus_state(5, env.now - 10)),
+                    ),
+                    Up::TypesDiffer => (tm_any(&next.client_state(5)), Any::pack(&sm_consensus(5))),
+                    Up::ToSolomachine => (
+                        Any::pack(&celestia_proto::ibc::lightclients::solomachine::v3::ClientState {
+                            sequence: 100,
+                            is_frozen: false,
+                            consensus_state: Some(sm_consensus(5)),
+                        }),
+                        Any::pack(&sm_consensus(5)),
+                    ),
+                };
+                Any::pack(&cl::MsgUpgradeClient {
+                    client_id: id,
+                    client_state: Some(cs),
+                    consensus_state: Some(cons),
+                    proof_upgrade_client: vec![1],
+                    proof_upgrade_consensus_state: vec![1],
+                    signer,
+                })
+            }
+            Op::Params(clients) => Any::pack(&cl::MsgUpdateParams {
+                signer,
+                params: Some(cl::Params {
+                    allowed_clients: clients.iter().map(|c| (*c).to_owned()).collect(),
+                }),
+            }),
+        };
+        Ok(Some(vec![msg]))
+    }
+
+    /// Records the id of a created client.
+    pub fn created(&mut self, case: &Case, client_id: &str) {
+        if let Op::Create(name, _) = case.op
+            && let Some(c) = self.by_name.get_mut(name)
+        {
+            c.id = Some(client_id.to_owned());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use x_ibc::lightclients::tendermint as tmc;
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn params(chain: &Chain, now: i64) -> light::Params {
+        light::Params {
+            trusting_period: i128::from(chain.trusting) * 1_000_000_000,
+            now: i128::from(now) * 1_000_000_000,
+            max_clock_drift: 600_000_000_000,
+            trust_numerator: 1,
+            trust_denominator: 3,
+        }
+    }
+
+    /// `light.Verify` of an update header against the consensus state at
+    /// `trusted` (time `trusted_secs`).
+    fn verify(chain: &Chain, h: &tmlc::Header, trusted: i64, trusted_secs: i64) -> Result<(), String> {
+        tmc::validate_header_basic(h).map_err(|e| e.log)?;
+        let tvals = light::ValidatorSet::from_proto(h.trusted_validators.as_ref())?;
+        if tvals.hash() != valset_hash(chain.vals) {
+            return Err("trusted validators".into());
+        }
+        let vals = light::ValidatorSet::from_proto(h.validator_set.as_ref())?;
+        let t = light::Trusted {
+            chain_id: chain.chain_id.into(),
+            height: trusted,
+            time: i128::from(trusted_secs) * 1_000_000_000,
+            next_validators_hash: valset_hash(chain.vals),
+        };
+        let sh = h.signed_header.clone().unwrap_or_default();
+        light::verify(&t, &tvals, &sh, &vals, &params(chain, NOW))
+    }
+
+    fn edits() -> Vec<(&'static str, Edit, i64, i64, i64)> {
+        catalogue()
+            .into_iter()
+            .filter_map(|c| match c.op {
+                Op::Update {
+                    client: "hdr",
+                    h,
+                    trusted,
+                    time: Time::At(s),
+                    edit,
+                } => Some((c.name, edit, h, trusted, s)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn valid_headers_verify_for_every_validator_set() {
+        let base = NOW - 1000;
+        for (chain, h, trusted) in [
+            (CP, 30, CREATED),
+            (CP, 11, CREATED),
+            (chain("cp-1", 1, MULTI), 20, CREATED),
+            (chain("cp-1", 1, MIXED), 20, CREATED),
+            (chain("mock", 0, SINGLE), 20, CREATED),
+        ] {
+            let hd = update_header(&chain, h, trusted, base + 50, Edit::None);
+            verify(&chain, &hd, trusted, base).unwrap_or_else(|e| panic!("{chain:?}: {e}"));
+        }
+    }
+
+    #[test]
+    fn every_failing_header_edit_is_rejected() {
+        let base = NOW - 1000;
+        let names: Vec<_> = catalogue().iter().map(|c| (c.name, c.expect)).collect();
+        for (name, edit, h, trusted, secs) in edits() {
+            let expect = names.iter().find(|n| n.0 == name).map(|n| n.1);
+            let trusted_secs = if trusted == 30 { base + 100 } else { base };
+            let hd = update_header(&CP, h, trusted, base + secs, edit);
+            let r = verify(&CP, &hd, trusted, trusted_secs);
+            match expect {
+                Some(Expect::Fail) if trusted == 30 && h > trusted => {
+                    assert!(r.is_err(), "{name} must be rejected");
+                }
+                Some(Expect::Ok | Expect::Any) => r.unwrap_or_else(|e| panic!("{name}: {e}")),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn batch_cases_fail_on_the_intended_check() {
+        let base = NOW - 1000;
+        let multi = chain("cp-1", 1, MULTI);
+        let cases = [
+            (Edit::SignedBy(OTHER), "cant trust new val set"),
+            (Edit::BadSig(1), "wrong signature (#1)"),
+            (Edit::DoubleVote, "double vote"),
+            (Edit::ShortSig(0), "invalid signature"),
+            (Edit::NilSigAt(0), "insufficient voting power"),
+            (Edit::DropLastSig, "wrong set size"),
+        ];
+        for (edit, want) in cases {
+            let hd = update_header(&multi, 30, CREATED, base + 60, edit);
+            let e = verify(&multi, &hd, CREATED, base).expect_err("rejected");
+            assert!(e.contains(want), "{edit:?}: {e}");
+        }
+        let mixed = chain("cp-1", 1, MIXED);
+        let hd = update_header(&mixed, 30, CREATED, base + 60, Edit::ShortSig(0));
+        let e = verify(&mixed, &hd, CREATED, base).expect_err("rejected");
+        assert!(e.contains("wrong signature (#0)"), "{e}");
+    }
+
+    #[test]
+    fn misbehaviour_kinds_pass_or_fail_basic_validation_as_intended() {
+        let base = NOW - 1000;
+        for kind in [Mb::Conflict, Mb::BftTime, Mb::Identical, Mb::EmptyPartSetHash] {
+            let m = misbehaviour(&CP, "07-tendermint-5", base, kind);
+            tmc::validate_misbehaviour_basic(&m).unwrap_or_else(|e| panic!("{kind:?}: {}", e.log));
+        }
+        for kind in [
+            Mb::NoHeader1,
+            Mb::NoHeader2,
+            Mb::TrustedZero1,
+            Mb::TrustedZero2,
+            Mb::NoTrustedVals1,
+            Mb::NoTrustedVals2,
+            Mb::NoSignedHeader,
+            Mb::NoInnerHeader,
+            Mb::ChainMismatch,
+            Mb::Header1Lower,
+            Mb::BadCommit,
+            Mb::BadClientId,
+        ] {
+            let m = misbehaviour(&CP, "07-tendermint-5", base, kind);
+            assert!(tmc::validate_misbehaviour_basic(&m).is_err(), "{kind:?}");
+        }
+        // ibc-go names both heights (misbehaviour.go `%s < %s`).
+        let m = misbehaviour(&CP, "07-tendermint-5", base, Mb::Header1Lower);
+        let e = tmc::validate_misbehaviour_basic(&m).expect_err("lower");
+        assert!(
+            e.log.starts_with("Header1 height is less than Header2 height (1-20 < 1-30)"),
+            "{}",
+            e.log
+        );
+        for chain_id in ["mock", "mock-0", "a--1", "a\nb-1"] {
+            let c = chain(chain_id, 0, SINGLE);
+            let m = misbehaviour(&c, "07-tendermint-5", base, Mb::Conflict);
+            tmc::validate_misbehaviour_basic(&m).unwrap_or_else(|e| panic!("{chain_id:?}: {}", e.log));
+        }
+    }
+
+    #[test]
+    fn catalogue_names_are_unique_and_clients_are_created_first() {
+        let cases = catalogue();
+        let names: std::collections::BTreeSet<_> = cases.iter().map(|c| c.name).collect();
+        assert_eq!(names.len(), cases.len());
+        let mut clients = Clients::default();
+        let env = Env {
+            now: NOW,
+            signer: "celestia1relayer",
+        };
+        for (i, c) in cases.iter().enumerate() {
+            let now = NOW + 100 * i64::try_from(i).unwrap_or(0);
+            let built = clients.build(c, &Env { now, ..env });
+            assert!(built.is_ok(), "{}: {built:?}", c.name);
+            assert!(built.unwrap_or_default().is_some(), "{} is sent", c.name);
+            clients.created(c, &format!("07-tendermint-{i}"));
+        }
+    }
+}
