@@ -291,6 +291,66 @@ class CometHttp(TargetPackage):
             self.verify.verify_target(self.out)
 
 
+PROXY = HERE / "proxy-tls-framing"
+
+
+class ProxyTlsFraming(TargetPackage):
+    package = "proxy-tls-framing"
+    sources = ("conformance/mainnet-rpc/proxy-tls-framing/record.sh",) + tuple(
+        f"conformance/mainnet-rpc/proxy-tls-framing/v10.5.0/{name}" for name in
+        ("capture-source.py", "config-probe-source.py", "observe-local-source.py", "aggregate-source.py",
+         "campaign.json"))
+
+    def setUp(self):
+        super().setUp()
+        self.verify = load(PROXY / "verify_target.py", "proxy_tls_target_test")
+        self.capture = json.loads((PROXY / "v10.5.0/proxy-tls-framing.json").read_text())
+        (self.out / "proxy-tls-framing.json").write_text(json.dumps(self.capture))
+        for name, node, endpoint in (("cert_only", "cert-only", "http://127.0.0.1:6340"),
+                                     ("relative", "relative", "https://localhost:6350")):
+            row = identity(self.target, f"proxy-{node}", 0)
+            row["endpoint"] = endpoint
+            (self.out / f"{name}-identity.json").write_text(json.dumps(row))
+
+    def test_target_package_passes(self):
+        self.bind()
+        self.verify.verify_target(self.out)
+
+    def test_retained_package_is_not_a_target_package(self):
+        with self.assertRaises((OSError, ValueError)):
+            self.verify.verify_target(PROXY / "v10.5.0")
+
+    def test_case_inventory_is_the_campaign(self):
+        self.bind()
+        self.capture["cases"] = self.capture["cases"][1:]
+        self.rewrite("proxy-tls-framing.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            self.verify.verify_target(self.out)
+
+    def test_receipt_binds_the_reviewed_programs(self):
+        self.sources = self.sources[:2]
+        self.bind()
+        with self.assertRaisesRegex(ValueError, "reviewed capture program"):
+            self.verify.verify_target(self.out)
+
+    def test_bad_tls_pair_must_fail_closed(self):
+        self.bind()
+        for case in self.capture["cases"]:
+            if case["name"] == "config-missing-pair-no-plaintext-fallback":
+                case["expected_transport"] = "plain"
+        self.rewrite("proxy-tls-framing.json", self.capture)
+        with self.assertRaisesRegex(ValueError, "fail closed"):
+            self.verify.verify_target(self.out)
+
+    def test_local_identity_is_the_target_release(self):
+        self.bind()
+        row = json.loads((self.out / "relative-identity.json").read_text())
+        row["abci_app_version"] = "10"
+        self.rewrite("relative-identity.json", row)
+        with self.assertRaisesRegex(ValueError, "identity"):
+            self.verify.verify_target(self.out)
+
+
 class HistoricalMultiplexer(unittest.TestCase):
     """verify-historical-multiplexer.py: pre-upgrade heights through the target multiplexer."""
 
@@ -375,6 +435,7 @@ RECORDERS = [
     "conformance/mainnet-rpc/rest-boundaries/record.sh",
     "conformance/websocket-lifecycle/record.sh",
     "conformance/mainnet-rpc/comet-http-boundaries/record.sh",
+    "conformance/mainnet-rpc/proxy-tls-framing/record.sh",
     "conformance/devnet/historical-multiplexer.sh",
     "conformance/devnet/workloads/signal-upgrade.sh",
 ]
@@ -389,7 +450,7 @@ class Recorders(unittest.TestCase):
                 self.assertNotIn(literal, text, f"{name} repeats {literal}")
 
     def test_recorders_bind_and_check_their_package(self):
-        for name in RECORDERS[1:4]:
+        for name in RECORDERS[1:5]:
             text = (ROOT / name).read_text()
             self.assertIn("target_finish", text, name)
             self.assertRegex(text, r'verify(_target)?\.py"( --target)? "\$OUT"', name)
