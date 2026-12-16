@@ -1616,8 +1616,17 @@ impl Propagator for Reactor {
         tracing::info!(height, round, psh = %psh, "adding commitment");
         {
             let mut st = lock(&self.state);
-            if let Some(existing) = st.cached(height, round) {
+            if let Some(existing) = st.cached_mut(height, round) {
                 if existing.block.original().header() == *psh {
+                    // celestia-core v0.43: a proposal held only in part
+                    // may be committed after the node moved on (or was
+                    // restored by a WAL replay, #1025): mark it for
+                    // catch-up and ask for the missing parts now.
+                    if !existing.catchup && !existing.block.is_complete() {
+                        existing.catchup = true;
+                        drop(st);
+                        self.retry_wants_async();
+                    }
                     return;
                 }
                 tracing::error!(height, round, "replacing existing proposal with new one");
@@ -1828,6 +1837,12 @@ impl Reactor {
         lock(&self.state)
             .cached(height, round)
             .map(|pd| pd.block.bit_array().clone())
+    }
+
+    /// Whether a cached proposal is marked for catch-up.
+    #[must_use]
+    pub fn cached_is_catchup(&self, height: i64, round: i32) -> Option<bool> {
+        lock(&self.state).cached(height, round).map(|pd| pd.catchup)
     }
 
     /// Replaces the budget for block parts loaded from the block store
