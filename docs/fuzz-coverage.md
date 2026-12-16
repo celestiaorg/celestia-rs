@@ -1141,11 +1141,59 @@ packet and upgrade states in `channel.rs` (18), and light-client rows that
 need a delayed connection, a recovery proposal or a governance change of
 the allowed clients (`tendermint.rs` 13, `client.rs` 10).
 
+## IBC host metadata and solo machine proofs (2026-12-16)
+
+The client campaign above now has 159 cases. The 17 new ones are:
+
+- eight `MsgChannelOpenTry` on the ICA host port. Each proves a
+  counterparty `INIT` channel whose version metadata has one bad field:
+  the encoding, the tx type, the version, the address (not alphanumeric,
+  or 129 characters), the controller or host connection, or no address
+  key;
+- a solo machine `MsgConnectionOpenInit`, then `MsgConnectionOpenAck`
+  with an empty and with a wrong proof signature;
+- a solo machine header signed by a multisig key, and misbehaviour whose
+  two signatures are for different paths;
+- headers whose commit block ID is zero or has only a part-set hash, and
+  an adjacent update from an expired trusted state;
+- a solo machine create with a multisig key whose sub-key has an empty
+  type URL. Go panics in `ValidateBasic` during `CheckTx`, so no block
+  carries it. The case expects the proposal to drop it (`Dropped`).
+
+The three runs (v9.0.8, v10.6.0 and v10.6.0 to v11.0.0; 360 blocks, seed
+8086) finished with zero mismatches and no new log-only differences.
+
+A branch-instrumented profile of these runs covers both arms of 13 IBC
+regions classed `harness-gap` (8 in the ICA host, 3 in the solo machine,
+2 in `light.rs`). Their rows are removed. Seven rows move to a reason
+with a source reference, because no transaction can reach them:
+
+- `has_empty_sub_key` (2): the transaction is dropped in `CheckTx`, as
+  above;
+- `light.rs` `commit_sig_string` with a year below zero, and the
+  proposer, address and key checks in `tendermint.rs`
+  `validator_set_text` and `validator_text`: the decoder rejects these
+  values first;
+- `tendermint.rs` `get_next_consensus_state` with a key equal to the
+  height's own key: it is called only when no consensus state exists at
+  that height.
+
+Seven outcome rows are now `observed`: `MsgChannelOpenTry` with
+`connection/8` and `interchainaccounts/2`, `/12`, `/13` and `/18`, and
+`MsgConnectionOpenAck` with `06-solomachine/5` and `/6`. The ledgers now
+hold 435 branch rows and 269 outcome rows classed `harness-gap`; 165 and
+256 of them are IBC. The largest IBC groups left are proof specs other
+than the SDK ones (`ics23go.rs` 42), channel upgrades (`upgrade.rs` 23),
+packet and upgrade states in `channel.rs` (18), the rest of the ICA host
+(reopen, governance changes of the host parameters), and light-client rows
+that need a delayed connection, a recovery proposal or a governance change
+of the allowed clients.
+
 ## Status against the F1.3 exit
 
 Not met yet. Every registered message type has a reviewed outcome list, and
 every uncovered branch arm of a message handler or ante decorator has a
 reason or names the harness change that reaches it (section above). The
 exit also needs every type executed successfully and with each of its error
-codes, so the 276 outcomes (263 of them IBC) and 455 branch rows classed
+codes, so the 269 outcomes (256 of them IBC) and 435 branch rows classed
 `harness-gap` remain open work.

@@ -5842,9 +5842,11 @@ mod tests {
     #[test]
     fn ica_try_cases_prove_a_counterparty_channel_with_the_edited_metadata() {
         use crate::ibcclient::IcaMeta;
-        let mut d = Driver::default();
-        d.a_client = Some("07-tendermint-0".into());
-        d.a_conn = Some("connection-0".into());
+        let mut d = Driver {
+            a_client: Some("07-tendermint-0".into()),
+            a_conn: Some("connection-0".into()),
+            ..Default::default()
+        };
         let mut rng = crate::mutate::Rng::new(7);
         let c = StepCtx {
             app_version: 10,
