@@ -13,6 +13,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def historical_source(name: str) -> Path:
+    """A retargeted capture script keeps its original bytes (mainnet-rpc/oracle.py)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("grpc_limits_oracle", ROOT / "conformance/mainnet-rpc/oracle.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.historical_source(ROOT, name)
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -36,7 +45,7 @@ def main() -> None:
     for name, expected in meta["sha256"].items():
         assert digest(capture / name) == expected, f"artifact hash mismatch: {name}"
     for name, expected in meta["capture_source_sha256"].items():
-        assert digest(ROOT / name) == expected, f"capture source hash mismatch: {name}"
+        assert digest(historical_source(name)) == expected, f"capture source hash mismatch: {name}"
 
     assert json.loads((capture / "mainnet-abci-info.json").read_text())["result"]["response"]["version"] == "10.5.0"
     assert json.loads((capture / "mainnet-status.json").read_text())["result"]["node_info"]["network"] == "celestia"

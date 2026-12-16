@@ -1,5 +1,12 @@
 # Current-release bounded baseline
 
+**Status: historical.** This baseline was captured against celestia-app v10.5.0.
+ADR 0012 makes celestia-app v11.0.0 / celestia-core v0.42.8 the target oracle,
+and evidence against v10.5.0 alone does not count for the v11.0.0 candidate.
+`readiness.json` names the baseline oracle, and `readiness.py` reports it as
+historical until the packages are regenerated on the frozen candidate. The
+commands are in [README.md](README.md#regenerate-the-packages-on-a-frozen-candidate).
+
 This closes the investigation tracked by #181 at a reproducible, bounded local
 baseline. It does **not** establish universal provider equivalence or silently
 promote the ledger's strict exact-admission class. The compatibility target is
@@ -59,5 +66,5 @@ python3 conformance/mainnet-rpc/coverage.py --run-current --verify-scoped
 ```
 
 The first command checks the bounded completion record and its validation/source
-bindings. The other commands execute the complete registered offline evidence
+bindings, and reports whether the baseline oracle is the target. The other commands execute the complete registered offline evidence
 suite. None performs a fresh network capture or upgrades a comparison claim.

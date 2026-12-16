@@ -19,9 +19,9 @@ class ProviderTests(unittest.TestCase):
     def observation(self):
         now = datetime.datetime(2026, 10, 31, 1, 0, tzinfo=datetime.timezone.utc)
         bodies = {"status": {"result": {"node_info": {"network": "celestia"}}},
-                  "abci_info": {"result": {"response": {"version": "10.5.0"}}}}
+                  "abci_info": {"result": {"response": {"version": provider.TARGET["api_identity"]}}}}
         observation = {"endpoint": "https://rpc.celestia.pops.one", "observed_at": now.isoformat(),
-                       "chain_id": "celestia", "version": "10.5.0", "responses": {}}
+                       "chain_id": "celestia", "version": provider.TARGET["api_identity"], "responses": {}}
         for name, body in bodies.items():
             text = json.dumps(body)
             observation["responses"][name] = {"body": text, "sha256": hashlib.sha256(text.encode()).hexdigest()}
@@ -41,7 +41,7 @@ class ProviderTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     provider.validate_mainnet_observation(invalid, now)
         with self.assertRaises(ValueError):
-            provider.validate_mainnet_observation({"result": {"response": {"version": "10.5.0"}}}, now)
+            provider.validate_mainnet_observation({"result": {"response": {"version": provider.TARGET["api_identity"]}}}, now)
 
     def test_mainnet_observation_requires_raw_hashes_and_matching_chain_version(self):
         observation, now = self.observation()

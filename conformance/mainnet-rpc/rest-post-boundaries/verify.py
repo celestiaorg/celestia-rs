@@ -14,6 +14,15 @@ from typing import Any
 
 HERE = pathlib.Path(__file__).parent / "v10.5.0"
 REPOSITORY = pathlib.Path(__file__).resolve().parents[3]
+
+
+def historical_source(root: pathlib.Path, name: str) -> pathlib.Path:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "rest_post_oracle", root / "conformance/mainnet-rpc/oracle.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.historical_source(root, name)
 DYNAMIC_HEADERS = {
     "connection",
     "content-length",
@@ -281,7 +290,9 @@ def verify_provenance(provenance: dict[str, Any]) -> None:
         if file_digest(HERE / name) != expected:
             fail(f"provenance hash mismatch: {name}")
     for name, expected in provenance["repository_inputs"].items():
-        if file_digest(REPOSITORY / name) != expected:
+        # A retargeted capture script keeps its original bytes under
+        # conformance/mainnet-rpc/v10.5.0/sources (see oracle.py).
+        if file_digest(historical_source(REPOSITORY, name)) != expected:
             fail(f"repository input hash mismatch: {name}")
     cross_checks = {
         "oracle build recipe": (

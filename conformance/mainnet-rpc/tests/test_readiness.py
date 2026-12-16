@@ -31,6 +31,21 @@ class Readiness(unittest.TestCase):
     def test_record_verifies(self):
         readiness.verify()
 
+    def test_baseline_is_historical_until_regenerated_on_the_target(self):
+        result = readiness.verify()
+        self.assertEqual(result["baseline_oracle"], "v10.5.0")
+        self.assertEqual(result["target_oracle"], "v11.0.0")
+        self.assertFalse(result["target_complete"])
+
+    def test_baseline_oracle_must_be_known_and_match_the_scope_audit(self):
+        record = json.loads((HERE / "readiness.json").read_text())
+        record["oracle"] = "v10.4.0"
+        with self.assertRaisesRegex(ValueError, "unknown oracle"):
+            readiness.verify(record)
+        record["oracle"] = "v11.0.0"
+        with self.assertRaisesRegex(ValueError, "scope audit"):
+            readiness.verify(record)
+
 
 if __name__ == "__main__":
     unittest.main()
