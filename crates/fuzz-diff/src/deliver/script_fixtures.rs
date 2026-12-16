@@ -1346,6 +1346,7 @@ pub(super) fn fixtures() -> Vec<Fixture> {
     }
     out.extend(super::governed_fixtures::fixtures());
     out.extend(super::power_fixtures::fixtures());
+    out.extend(super::hyperlane_fixtures::fixtures());
     out
 }
 

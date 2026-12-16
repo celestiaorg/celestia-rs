@@ -56,6 +56,8 @@ mod gov_params;
 mod governed_fixtures;
 mod hyperlane;
 #[cfg(test)]
+mod hyperlane_fixtures;
+#[cfg(test)]
 mod power_fixtures;
 #[cfg(test)]
 mod script_fixtures;
