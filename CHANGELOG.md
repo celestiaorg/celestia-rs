@@ -11,6 +11,11 @@
 
 ### Changed
 
+- A catch-up request for the block a node has just committed is served from
+  its block store at once (#1027 item 9), as celestia-core v0.43.2 does.
+  Before, the request waited until the node moved to the next height or
+  the peer asked again.
+
 - A peer's propagation data channel send queue holds at most 80 MiB
   (#1027 item 16), as in celestia-core v0.43.2. Before, the queue was
   bounded only by its message count (20,000 messages), so a peer that
