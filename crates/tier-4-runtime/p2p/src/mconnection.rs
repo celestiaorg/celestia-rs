@@ -184,7 +184,38 @@ struct Channel {
     recently_sent: AtomicI64,
 }
 
+/// Bytes reserved in a channel's send queue for a message not queued yet.
+/// Dropped without [`Reserved::keep`], it releases them: a send that fails
+/// or is cancelled after the reservation leaks nothing.
+struct Reserved<'a> {
+    channel: &'a Channel,
+    size: usize,
+}
+
+impl Reserved<'_> {
+    /// The message is queued: its bytes are released when it is written.
+    fn keep(self) {
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for Reserved<'_> {
+    fn drop(&mut self) {
+        self.channel.release_bytes(self.size);
+    }
+}
+
 impl Channel {
+    /// [`Self::reserve_bytes`] held by a guard.
+    fn reserve(&self, size: usize) -> Option<Reserved<'_>> {
+        // `then`, not `then_some`: a guard built for a refused reservation
+        // would release bytes it never reserved.
+        self.reserve_bytes(size).then(|| Reserved {
+            channel: self,
+            size,
+        })
+    }
+
     /// `reserveSendQueueBytes`: adds `size` to the queued bytes, or returns
     /// false if that would pass the channel's byte limit. An empty queue
     /// takes any message, so one bigger than the limit can still be sent.
@@ -236,10 +267,30 @@ struct Shared {
 impl Shared {
     fn stop_with(&self, mode: Quit, state: ConnState) {
         if self.running.swap(false, Ordering::SeqCst) {
+            // A plain stop sends nothing more: release the queued messages
+            // at once. The send routine may be stuck writing to a peer that
+            // does not read; the message it holds is released when it ends.
+            // A flush stop sends the queue first.
+            if mode == Quit::Stop {
+                self.drop_queued();
+            }
             // State first: the send routine wakes on `quit` and reads
             // `state` to choose between a FIN and a reset.
             self.state.send_replace(state);
             self.quit.send_replace(mode);
+        }
+    }
+
+    /// Drops the queued messages of every channel and releases their bytes
+    /// and count slots. Under the queue lock, after `running` is false, so
+    /// no `enqueue` adds one behind it.
+    fn drop_queued(&self) {
+        for c in &self.channels {
+            let dropped: Vec<usize> = lock(&c.queue).drain(..).map(|m| m.len()).collect();
+            for n in dropped {
+                c.release_bytes(n);
+                c.queue_size.fetch_sub(1, Ordering::SeqCst);
+            }
         }
     }
 
@@ -401,19 +452,24 @@ impl MConnection {
         let c = &self.shared.channels[i];
         let deadline = tokio::time::Instant::now() + DEFAULT_SEND_TIMEOUT;
         // `waitForSendQueueBytes`: recheck the byte room every 10 ms.
-        while !c.reserve_bytes(msg.len()) {
-            if tokio::time::Instant::now() + SEND_QUEUE_BYTES_POLL_INTERVAL > deadline {
+        let reserved = loop {
+            if let Some(r) = c.reserve(msg.len()) {
+                break r;
+            }
+            if !self.is_running()
+                || tokio::time::Instant::now() + SEND_QUEUE_BYTES_POLL_INTERVAL > deadline
+            {
                 return false;
             }
             tokio::time::sleep(SEND_QUEUE_BYTES_POLL_INTERVAL).await;
-        }
+        };
+        // `reserved` releases the bytes if this future is dropped or fails
+        // before the message is queued.
         let Ok(Ok(p)) = tokio::time::timeout_at(deadline, c.space.acquire()).await else {
-            c.release_bytes(msg.len());
             return false;
         };
         p.forget();
-        self.enqueue(i, msg);
-        true
+        self.enqueue(i, msg, reserved)
     }
 
     /// Queue `msg` without waiting (`TrySend`).
@@ -428,23 +484,38 @@ impl MConnection {
         };
         let c = &self.shared.channels[i];
         // A full queue is refused before the byte count is touched.
-        if c.space.available_permits() == 0 || !c.reserve_bytes(msg.len()) {
+        if c.space.available_permits() == 0 {
             return false;
         }
+        let Some(reserved) = c.reserve(msg.len()) else {
+            return false;
+        };
         let Ok(p) = c.space.try_acquire() else {
-            c.release_bytes(msg.len());
             return false;
         };
         p.forget();
-        self.enqueue(i, msg);
-        true
+        self.enqueue(i, msg, reserved)
     }
 
-    fn enqueue(&self, i: usize, msg: Vec<u8>) {
+    /// Queues `msg`, whose bytes and slot are reserved, unless the
+    /// connection stopped. The check is under the queue lock: the send
+    /// routine's final cleanup (`release_unsent`) drains the queue under it
+    /// once `running` is false, so a message is either drained or refused.
+    fn enqueue(&self, i: usize, msg: Vec<u8>, reserved: Reserved<'_>) -> bool {
         let c = &self.shared.channels[i];
-        lock(&c.queue).push_back(msg);
-        c.queue_size.fetch_add(1, Ordering::SeqCst);
+        {
+            let mut q = lock(&c.queue);
+            if !self.is_running() {
+                drop(q);
+                c.space.add_permits(1);
+                return false;
+            }
+            q.push_back(msg);
+            c.queue_size.fetch_add(1, Ordering::SeqCst);
+            reserved.keep();
+        }
         self.shared.wake.notify_one();
+        true
     }
 
     /// Heuristic: whether a send on `ch` would not block (`CanSend`; Go
@@ -624,13 +695,10 @@ impl<W: ByteWrite> SendRoutine<W> {
     /// taken by the writer and not finished) and releases their bytes and
     /// count slots. Sends are refused once the connection stops running.
     fn release_unsent(&mut self) {
+        self.shared.drop_queued();
         for (i, c) in self.shared.channels.iter().enumerate() {
-            let mut unsent: Vec<usize> = lock(&c.queue).drain(..).map(|m| m.len()).collect();
             if let Some((m, _)) = self.sending[i].take() {
-                unsent.push(m.len());
-            }
-            for n in unsent {
-                c.release_bytes(n);
+                c.release_bytes(m.len());
                 c.queue_size.fetch_sub(1, Ordering::SeqCst);
             }
         }
@@ -1274,6 +1342,72 @@ mod tests {
         let status = conn.status();
         assert_eq!(status.channels[0].send_queue_bytes, 0);
         assert_eq!(status.channels[0].send_queue_size, 0);
+    }
+
+    /// Codex review on #1063: a `send` cancelled while it waits for a
+    /// message slot (it already holds the byte room) releases that room.
+    #[tokio::test]
+    async fn a_cancelled_send_releases_its_byte_reservation() {
+        let (a, _b) = tokio::io::duplex(16);
+        let (ar, aw) = tokio::io::split(a);
+        let descs = [ChannelDescriptor {
+            send_queue_capacity: 1,
+            send_queue_capacity_bytes: 1_000_000,
+            ..ChannelDescriptor::new(1, 1)
+        }];
+        let (conn, _rx) = MConnection::start(Plain(ar), Plain(aw), &descs, cfg()).unwrap();
+        // Fill the message slot until the writer is blocked and the queue
+        // stays full.
+        let mut queued = -1;
+        for _ in 0..50 {
+            while conn.try_send(1, vec![0; 50_000]) {}
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let now = conn.status().channels[0].send_queue_bytes;
+            if now == queued {
+                break;
+            }
+            queued = now;
+        }
+        // Waits for a slot with its bytes reserved, then is cancelled.
+        let r = tokio::time::timeout(Duration::from_millis(100), conn.send(1, vec![0; 1000])).await;
+        assert!(r.is_err(), "the send waited for a slot");
+        assert_eq!(conn.status().channels[0].send_queue_bytes, queued);
+        conn.stop();
+    }
+
+    /// Codex review on #1063: a `send` waiting for byte room when the
+    /// connection stops is refused, and nothing is left counted.
+    #[tokio::test]
+    async fn a_send_waiting_for_room_is_refused_when_the_connection_stops() {
+        let (a, _b) = tokio::io::duplex(16);
+        let (ar, aw) = tokio::io::split(a);
+        let (conn, _rx) =
+            MConnection::start(Plain(ar), Plain(aw), &byte_capped(50_000), cfg()).unwrap();
+        let conn = std::sync::Arc::new(conn);
+        let mut queued = -1;
+        for _ in 0..50 {
+            while conn.try_send(1, vec![0; 10_000]) {}
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let now = conn.status().channels[0].send_queue_bytes;
+            if now == queued {
+                break;
+            }
+            queued = now;
+        }
+        let waiting = {
+            let conn = conn.clone();
+            tokio::spawn(async move { conn.send(1, vec![0; 10_000]).await })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        conn.stop();
+        assert!(!waiting.await.unwrap(), "refused after the stop");
+        // The queued messages are released at the stop. The writer is stuck
+        // on a peer that does not read and still holds one message, which
+        // is released when its routine ends.
+        let status = conn.status();
+        assert!(status.channels[0].send_queue_bytes <= 10_000, "{status:?}");
+        assert!(status.channels[0].send_queue_size <= 1, "{status:?}");
+        assert!(!conn.try_send(1, vec![0; 1]));
     }
 
     /// Written messages release their bytes, and a waiting `send` gets the
