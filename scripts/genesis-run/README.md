@@ -8,8 +8,9 @@ and node IDs travel only through instance metadata and the run's bucket.
 
 | File | Runs on | What it does |
 | --- | --- | --- |
-| `run.sh` | your machine (gcloud) | `plan` prints the commands and the price, `provision` creates the two VMs, `status` shows progress |
-| `vm-startup.sh` | both VMs | fetches celestia-rs at the pinned commit and runs `peer.sh` or `node.sh` from that commit |
+| `run.sh` | your machine (gcloud) | `plan` prints the commands and the price, `provision` creates the peer, waits for its address in the bucket, then creates the node; `status` shows progress |
+| `vm-startup.sh` | both VMs | fetches celestia-rs at the pinned commit and runs `peer.sh` or `node.sh` from that commit; uploads `startup-<role>.log`, and `ALERT-startup-<role>` on a failure |
+| `overlay-guard.sh` | archive peer VM | stops the archive service if the overlay upper dir passes 20 GiB |
 | `peer.sh` | archive peer VM | serves stored blocks from the archive disk (read-only) |
 | `node.sh` | node VM | builds celestia-rs, makes a fresh home, starts block sync, the watcher and the 5-minute samples |
 | `watcher.py` | node VM | compares every height with a reference and fails closed |
@@ -33,14 +34,21 @@ not attached elsewhere. The peer needs:
   (the default internal firewall rule). It writes `peer.txt`
   (`id@ip:26656`) and `archive-rpc.txt` to the run's bucket.
 
-If `blockstore-rpc` cannot open the read-only Pebble store (for example, a
-lock file needs a writable directory), `peer.sh` stops with a clear message
-and the tail of `archive.log`. It never remounts the disk read-write. Then
-attach a snapshot copy of the disk in read-write mode instead; the original
-disk stays untouched.
+Pebble opens its `LOCK` file read-write even in read-only mode, so
+`blockstore-rpc` reads the archive through an overlay at `/archive-overlay`:
+the read-only disk is the lower dir, and writes land in an upper dir on the
+boot disk (`/var/lib/genesis-run/overlay`). The disk itself is never written
+and never remounted read-write. `blockstore-rpc` opens Pebble with
+`ReadOnly`, so it does not compact or write a WAL; `overlay-guard.sh` still
+stops the service and writes `ALERT-overlay` if the upper dir passes 20 GiB.
+The service restarts at most 5 times in 10 minutes. If it does not report
+its node ID, `peer.sh` fails, and `vm-startup.sh` uploads
+`ALERT-startup-peer`, `startup-peer.log` and `archive-tail.log`.
 
 **Node** (`genesis-node-<run>`, `c4-standard-16-lssd`: 16 vCPU, 60 GB RAM,
-two local NVMe SSDs striped as RAID 0): an empty home, `celestia-rs init
+two local NVMe SSDs striped as RAID 0, created with
+`--discard-local-ssds-at-termination-timestamp=true`, which these machines
+require): an empty home, `celestia-rs init
 genesis-sync --network mainnet` (it writes the mainnet seeds and persistent
 peers), and `celestia-rs start`. `node.sh` adds the archive peer to the
 configured `p2p.persistent_peers`; it does not use the
@@ -92,7 +100,10 @@ and expected about 3.5 days on `main`. Then the node follows the tip for 24 hour
 scripts/genesis-run/run.sh plan --run-id g1 --commit <40-hex main commit> \
   --archive-disk archive-peer-1-data --node-usd-hour <c4-standard-16-lssd> \
   --peer-usd-hour <n2-standard-8>
-# 2. Create the peer, then the node (same flags; --dry-run prints only):
+# 2. Create the peer, wait for peer.txt in the bucket (--peer-wait-min,
+#    default 60), then create the node (same flags; --dry-run prints only).
+#    It refuses a run ID whose bucket already exists. If the peer fails,
+#    the node is not created; read startup-peer.log in the bucket.
 scripts/genesis-run/run.sh provision ...same flags...
 # 3. Progress:
 scripts/genesis-run/run.sh status --run-id g1
