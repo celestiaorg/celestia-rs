@@ -176,6 +176,9 @@ cleanup() {
   kill "${PIDS[@]}" 2>/dev/null || true
   # The v10 app started by an UPGRADE_TO_V10 switch (also on failure).
   if [ -f "$WORK/app-v10.pid" ]; then kill "$(cat "$WORK/app-v10.pid")" 2>/dev/null || true; fi
+  # Wait for them: a stopping node still writes under $WORK, and the
+  # `rm -rf "$WORK"` below fails on a directory that is not empty.
+  wait "${PIDS[@]}" 2>/dev/null || true
 }
 trap cleanup EXIT
 celestia-appd start --force-no-bbr --home "$H" --with-comet=false --address tcp://127.0.0.1:$P_APP > "$WORK/app.log" 2>&1 &

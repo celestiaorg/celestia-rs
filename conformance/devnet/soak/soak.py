@@ -76,6 +76,27 @@ def now():
     return time.time()
 
 
+# soak.sh sets snapshot-interval = 100 on the nodes that take snapshots.
+SNAPSHOT_INTERVAL = 100
+# How far past a snapshot height the state-sync event may still start.
+SNAPSHOT_WINDOW = 40
+
+
+def statesync_trust_height(h, interval=SNAPSHOT_INTERVAL, window=SNAPSHOT_WINDOW):
+    """The trust height for a state sync started when the chain is at `h`,
+    or None if it must not start yet. A syncer rejects a snapshot at S for
+    good if the light client cannot yet verify S+2 (celestia-core v0.43.2
+    statesync/syncer.go 283-289), and then waits a full interval for the
+    next one. So start only when S+2 is committed (h >= S+3) and S is
+    recent; trust S itself so that S is not below the minimum height."""
+    if h is None:
+        return None
+    s = h // interval * interval
+    if s <= 0 or not s + 3 <= h <= s + window:
+        return None
+    return s
+
+
 def get_json(url, timeout=10):
     return json.load(urllib.request.urlopen(url, timeout=timeout))
 
@@ -1348,9 +1369,26 @@ class Soak:
             self.fail("chain did not resume within 120 s after healing the split")
         return {"secs": round(secs), "resume_s": round(now() - t, 1)}
 
+    def wait_snapshot_window(self, height, until):
+        """Waits until `height()` is just past a snapshot height (see
+        statesync_trust_height) and returns the trust height, or None at
+        `until` or when chaos stops."""
+        while not self.chaos_stop.is_set():
+            th = statesync_trust_height(height())
+            if th is not None:
+                return th
+            if now() >= until:
+                return None
+            time.sleep(2)
+        return None
+
     def ev_statesync(self, nd):
         ref, rh = self.ref_node()
         if ref is None or rh < 230:
+            return None
+        th = self.wait_snapshot_window(lambda: self.ref_node()[1], self.deadline - 300)
+        ref, _ = self.ref_node()
+        if th is None or ref is None:
             return None
         nd.kill(signal.SIGKILL)
         data = f"{nd.home}/data"
@@ -1359,7 +1397,6 @@ class Soak:
                 continue
             p = f"{data}/{e}"
             shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
-        th = rh - 5
         thash = get_json(f"{ref.url}/commit?height={th}")["result"]["signed_header"]["commit"]["block_id"]["hash"]
         servers = ",".join(f"127.0.0.1:{x.rpc}" for x in self.up_nodes("go")[:2])
         extra = ["--statesync-rpc-servers", servers, "--statesync-trust-height", str(th),

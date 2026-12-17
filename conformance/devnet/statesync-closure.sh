@@ -78,7 +78,7 @@ VAL_ID=$(celestia-appd comet show-node-id --home "$V" 2>/dev/null)
 VAL_P2P="$VAL_ID@127.0.0.1:$(port 26656 0)"
 VAL_RPC="127.0.0.1:$(port 26657 0)"
 
-PIDS=(); cleanup() { kill "${PIDS[@]}" 2>/dev/null || true; }; trap cleanup EXIT
+PIDS=(); cleanup() { kill "${PIDS[@]}" 2>/dev/null || true; wait "${PIDS[@]}" 2>/dev/null || true; }; trap cleanup EXIT
 fail() { echo "FAILED: $*"; echo "logs: $W"; trap - EXIT; cleanup; exit 1; }
 h() { curl -s "localhost:$1/status" | sed -n 's/.*"latest_block_height":"\([0-9]*\)".*/\1/p'; }
 wait_height() { # rpc-port height log

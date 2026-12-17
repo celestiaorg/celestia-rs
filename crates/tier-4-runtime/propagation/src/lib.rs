@@ -49,6 +49,16 @@ pub use types::{CompactBlock, TxMetaData};
 pub const DATA_CHANNEL: u8 = 0x50;
 /// `WantChannel`: wants.
 pub const WANT_CHANNEL: u8 = 0x51;
+
+/// `DataChannelSendQueueBytes` (celestia-core v0.43.2): the most one peer's
+/// data channel send queue holds, even if the peer stops reading. Past it,
+/// sends are refused: the peer asks for parts again, but compact blocks and
+/// haves are not sent again, so the limit has to stay above what a reading
+/// peer queues. It fits two 32 MiB blocks (the celestia-app maximum; raise
+/// both together): a peer needs half of a block's parts, 32.2 MiB with
+/// proofs, and wants two blocks when a failed round is followed by a new
+/// block. The rest is room for retried parts, compact blocks and haves.
+pub const DATA_CHANNEL_SEND_QUEUE_BYTES: usize = 80 * 1024 * 1024;
 /// `CompactBlockUID`: the unique id of compact block raw-bytes signatures.
 pub const COMPACT_BLOCK_UID: &str = "compactBlock";
 /// Peer data key under which the consensus reactor stores its
