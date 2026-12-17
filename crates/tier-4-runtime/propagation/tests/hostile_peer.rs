@@ -2713,3 +2713,344 @@ async fn a_peer_whose_parts_came_from_elsewhere_is_asked_for_the_next_proposal()
     sw.stop();
     p.stop();
 }
+
+/// A seeded generator for the simulation (SplitMix64), so a failure can
+/// be replayed from its seed.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        usize::try_from(self.next() % n as u64).unwrap()
+    }
+
+    fn shuffle<T>(&mut self, v: &mut [T]) {
+        for i in (1..v.len()).rev() {
+            v.swap(i, self.below(i + 1));
+        }
+    }
+}
+
+/// The consensus peer state of every simulated peer: at the node's
+/// height, so the retry asks it.
+struct AtHeight(Arc<std::sync::atomic::AtomicI64>);
+
+impl propagation::PeerStateEditor for AtHeight {
+    fn set_has_proposal(&self, _: &Proposal) {}
+    fn set_has_proposal_block_part(&self, _: i64, _: i32, _: usize) {}
+    fn get_height(&self) -> i64 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// Gives each peer an [`AtHeight`] editor before the propagation reactor
+/// sees it, as the consensus reactor does.
+struct Editors(Arc<std::sync::atomic::AtomicI64>);
+
+impl p2p::Reactor for Editors {
+    fn name(&self) -> String {
+        "EDITORS".into()
+    }
+    fn channels(&self) -> Vec<ChannelDescriptor> {
+        Vec::new()
+    }
+    fn init_peer(&self, peer: &Arc<p2p::Peer>) -> Result<(), String> {
+        peer.set(
+            propagation::PEER_STATE_EDITOR_KEY,
+            Arc::new(propagation::EditorHandle(Arc::new(AtHeight(
+                self.0.clone(),
+            )))),
+        );
+        Ok(())
+    }
+    fn receive(&self, _: Envelope) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// How the simulated peers behave.
+#[derive(Clone, Copy, Debug)]
+struct SimConfig {
+    peers: usize,
+    heights: usize,
+    /// Up to this many peers per height never send a part.
+    max_silent: usize,
+    /// Peers answer after 0 to this many ms.
+    max_delay_ms: u64,
+}
+
+/// What a simulation run saw.
+#[derive(Debug, Default)]
+struct SimResult {
+    /// Heights where the node sent a catch-up (retry) request.
+    retried: Vec<i64>,
+    /// Heights that went to round 1.
+    later_rounds: usize,
+    /// In a round left unserved: the peers that announced every part and
+    /// were never asked for one, as (height, peer).
+    starved: Vec<(i64, usize)>,
+    /// The slowest height, in ms.
+    slowest_ms: u128,
+}
+
+struct SimPeer {
+    sw: Switch,
+    hostile: Arc<Hostile>,
+    to_node: Arc<p2p::Peer>,
+}
+
+/// The part `index` of the test block at `height`/`round`.
+fn recovery_part_at(height: i64, round: i32, index: u32) -> RecoveryPart {
+    RecoveryPart {
+        height,
+        round,
+        ..recovery_part(index)
+    }
+}
+
+/// Runs one proposal at `height`/`round` until the node holds the whole
+/// block. When `abandon` is set, the peers answer nothing and the function
+/// returns once every peer was asked for parts: consensus moves on before
+/// the block arrives, and each peer is left with open requests.
+/// Returns whether a catch-up request was sent, and the peers never asked
+/// for a part (only counted in a round left unserved, where nothing
+/// completes the block early).
+async fn sim_proposal(
+    reactor: &Arc<Reactor>,
+    peers: &[SimPeer],
+    rng: &mut Rng,
+    cfg: SimConfig,
+    (height, round): (i64, i32),
+    abandon: bool,
+) -> (bool, Vec<usize>) {
+    let cb = compact_block(|cb| {
+        cb.proposal.height = height;
+        cb.proposal.round = round;
+    });
+    let sender = &peers[rng.below(peers.len())];
+    assert!(
+        sender
+            .to_node
+            .send(
+                DATA_CHANNEL,
+                Message::CompactBlock(Box::new(cb.clone())).encode()
+            )
+            .await
+    );
+    wait_for(|| reactor.get_proposal(height, round).is_some()).await;
+
+    // Who is silent, and how slow each peer is, at this proposal.
+    let mut order: Vec<usize> = (0..peers.len()).collect();
+    rng.shuffle(&mut order);
+    let silent_count = rng.below(cfg.max_silent + 1).min(peers.len() - 1);
+    let silent: Vec<bool> = (0..peers.len())
+        .map(|i| order[..silent_count].contains(&i))
+        .collect();
+    let delay: Vec<u64> = (0..peers.len())
+        .map(|_| rng.next() % (cfg.max_delay_ms + 1))
+        .collect();
+
+    // Each peer announces every part, in random order and chunks.
+    rng.shuffle(&mut order);
+    for &i in &order {
+        let mut indexes: Vec<u32> = (0..2 * PARTS).collect();
+        rng.shuffle(&mut indexes);
+        let chunks = 1 + rng.below(3);
+        for chunk in indexes.chunks(indexes.len().div_ceil(chunks)) {
+            let mut msg = haves(&cb, chunk.iter().copied());
+            if let Message::HaveParts(h) = &mut msg {
+                h.height = height;
+                h.round = round;
+            }
+            assert!(peers[i].to_node.send(DATA_CHANNEL, msg.encode()).await);
+        }
+    }
+
+    let start = std::time::Instant::now();
+    let mut pending: Vec<(std::time::Instant, usize, u32)> = Vec::new();
+    let mut retried = false;
+    let mut asked_peers = vec![false; peers.len()];
+    loop {
+        if !abandon
+            && reactor
+                .get_proposal(height, round)
+                .is_some_and(|(_, held)| held.is_complete())
+        {
+            return (retried, Vec::new());
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "height {height} round {round} not complete after 10 s"
+        );
+        for (i, p) in peers.iter().enumerate() {
+            let got = std::mem::take(&mut *p.hostile.got.lock().unwrap());
+            for (_, m) in got {
+                let Message::WantParts(w) = m else { continue };
+                if (w.height, w.round) != (height, round) {
+                    continue;
+                }
+                retried |= w.prove;
+                asked_peers[i] = true;
+                if silent[i] || abandon {
+                    continue;
+                }
+                let mut idx = w.parts.true_indices();
+                rng.shuffle(&mut idx);
+                for index in idx {
+                    let due = std::time::Instant::now() + Duration::from_millis(delay[i]);
+                    pending.push((due, i, u32::try_from(index).unwrap()));
+                }
+            }
+        }
+        rng.shuffle(&mut pending);
+        let now = std::time::Instant::now();
+        let (due, later): (Vec<_>, Vec<_>) = pending.into_iter().partition(|(t, _, _)| *t <= now);
+        pending = later;
+        for (_, i, index) in due {
+            let part = Message::RecoveryPart(recovery_part_at(height, round, index));
+            assert!(peers[i].to_node.send(DATA_CHANNEL, part.encode()).await);
+        }
+        if abandon && (asked_peers.iter().all(|a| *a) || start.elapsed() > Duration::from_secs(1)) {
+            let starved = (0..peers.len()).filter(|&i| !asked_peers[i]).collect();
+            return (retried, starved);
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Runs `cfg.heights` heights with one seed. About one height in four
+/// first gets a round 0 proposal that is left half served, then a round 1
+/// proposal: the peers asked in round 0 still have open requests then.
+async fn simulate(seed: u64, cfg: SimConfig) -> SimResult {
+    let mut rng = Rng(seed);
+    let height_now = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let node = switch(1);
+    let reactor = Reactor::new(
+        node.node_id(),
+        Config {
+            store: BlockStore::new(Arc::new(MemBackend::new())).unwrap(),
+            mempool: Arc::new(EmptyMempool),
+            chain_id: CHAIN_ID.into(),
+            block_max_bytes: -1,
+        },
+    );
+    reactor.set_output(Arc::new(|_| {}));
+    reactor.start_processing();
+    node.add_reactor(Arc::new(Editors(height_now.clone())))
+        .unwrap();
+    node.add_reactor(reactor.clone()).unwrap();
+    node.start().await.unwrap();
+    let mut peers = Vec::new();
+    for i in 0..cfg.peers {
+        let sw = switch(u8::try_from(10 + i).unwrap());
+        let hostile = Arc::new(Hostile::default());
+        sw.add_reactor(hostile.clone()).unwrap();
+        sw.start().await.unwrap();
+        sw.dial_peer_with_address(&node.net_address().unwrap())
+            .await
+            .unwrap();
+        let id = sw.node_id();
+        wait_for(|| reactor.peer_ids().contains(&id)).await;
+        let to_node = sw.get_peer(&node.node_id()).unwrap();
+        peers.push(SimPeer {
+            sw,
+            hostile,
+            to_node,
+        });
+    }
+
+    let mut out = SimResult::default();
+    for step in 0..cfg.heights {
+        let height = 10 + i64::try_from(step).unwrap();
+        height_now.store(height, Ordering::SeqCst);
+        let start = std::time::Instant::now();
+        let mut retried = false;
+        if rng.below(4) == 0 {
+            reactor.set_consensus_state(height, 0, &pub_key(&proposer()));
+            let (r0, starved) =
+                sim_proposal(&reactor, &peers, &mut rng, cfg, (height, 0), true).await;
+            retried |= r0;
+            out.starved.extend(starved.into_iter().map(|i| (height, i)));
+            reactor.set_consensus_state(height, 1, &pub_key(&proposer()));
+            retried |= sim_proposal(&reactor, &peers, &mut rng, cfg, (height, 1), false)
+                .await
+                .0;
+            out.later_rounds += 1;
+        } else {
+            reactor.set_consensus_state(height, 0, &pub_key(&proposer()));
+            retried |= sim_proposal(&reactor, &peers, &mut rng, cfg, (height, 0), false)
+                .await
+                .0;
+        }
+        if retried {
+            out.retried.push(height);
+        }
+        out.slowest_ms = out.slowest_ms.max(start.elapsed().as_millis());
+        // Consensus commits the block: prune, which also restarts the
+        // retry ticker, as in celestia-core.
+        reactor.prune(height);
+        for p in &peers {
+            p.hostile.got.lock().unwrap().clear();
+        }
+    }
+    for p in &peers {
+        p.sw.stop();
+    }
+    node.stop();
+    out
+}
+
+/// #1027 item 14, multi-proposal simulation (coordinator review of
+/// #1073): with every peer honest and answering, every block of 20
+/// heights completes without the retry, also after a round that was left
+/// unserved, and every peer that announces the parts of a proposal is
+/// asked for some. A wait that outlives its proposal (the Codex finding
+/// on #1073) leaves peers that are never asked again and fails this.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn honest_peers_serve_every_height_without_the_retry() {
+    let cfg = SimConfig {
+        peers: 5,
+        heights: 20,
+        max_silent: 0,
+        max_delay_ms: 30,
+    };
+    for seed in [1, 2, 3] {
+        let r = simulate(seed, cfg).await;
+        assert!(r.later_rounds > 0, "seed {seed}: no round 1 height: {r:?}");
+        assert!(
+            r.starved.is_empty(),
+            "seed {seed}: peers never asked, as (height, peer): {:?}",
+            r.starved
+        );
+        assert!(
+            r.retried.is_empty(),
+            "seed {seed}: the retry was needed at heights {:?}",
+            r.retried
+        );
+    }
+}
+
+/// The same with up to two silent peers per height (`silentPeersTolerated`)
+/// and slow peers: every block still completes. The heights that needed
+/// the retry are printed for the record (`--nocapture`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[expect(clippy::print_stderr, reason = "the run is reported, not asserted")]
+async fn every_height_completes_with_silent_and_slow_peers() {
+    let cfg = SimConfig {
+        peers: 5,
+        heights: 20,
+        max_silent: propagation::SILENT_PEERS_TOLERATED,
+        max_delay_ms: 300,
+    };
+    for seed in [11, 12] {
+        let r = simulate(seed, cfg).await;
+        eprintln!("silent/slow seed {seed}: {r:?}");
+    }
+}
