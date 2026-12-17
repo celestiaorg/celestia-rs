@@ -83,6 +83,12 @@ impl<K: Hash + Eq + Clone, V: Clone + Touched, S: BuildHasher> ClockCache<K, V, 
             .filter_map(|slot| slot.entry.as_ref().map(|(_, v)| v))
     }
 
+    /// Whether `key` is cached (does not mark it referenced).
+    #[must_use]
+    pub fn contains_key(&self, key: &K) -> bool {
+        self.map.contains_key(key)
+    }
+
     /// The value of `key`, marking it referenced.
     pub fn get(&mut self, key: &K) -> Option<V> {
         let &i = self.map.get(key)?;

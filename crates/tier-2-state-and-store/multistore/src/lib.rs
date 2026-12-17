@@ -821,10 +821,25 @@ impl Store {
         let written = std::time::Instant::now();
         self.version = next_version;
         self.last_commit_info = Some(commit_info);
-        if self.pruning.due(next_version) {
-            if self.background_pruning && self.db.is_some() {
-                self.prune_in_background()?;
-            } else {
+        // The nodes this commit replaced leave the node cache now that the
+        // batch holding their successors is written (#1082): retained
+        // versions still reach them, but only through storage.
+        let evictions: Vec<iavl::CacheEviction> = self
+            .stores
+            .values_mut()
+            .map(|store| store.tree_mut().take_cache_evictions())
+            .filter(|e| !e.is_empty())
+            .collect();
+        let due = self.pruning.due(next_version);
+        if self.background_pruning && self.db.is_some() {
+            if due || !evictions.is_empty() {
+                self.prune_in_background(due, evictions)?;
+            }
+        } else {
+            for eviction in evictions {
+                eviction.run();
+            }
+            if due {
                 self.prune()?;
             }
         }
@@ -920,14 +935,25 @@ impl Store {
         (plans, deleted)
     }
 
-    /// [`Self::prune`] with the storage work on a worker thread: the
-    /// versions leave the trees now; their roots, orphan records, nodes and
-    /// commit infos are deleted by the worker in one batch. A previous
-    /// background prune is finished first (its error is returned here).
-    fn prune_in_background(&mut self) -> Result<()> {
+    /// [`Self::prune`] (when `due`) with the storage work on a worker
+    /// thread: the versions leave the trees now; their roots, orphan
+    /// records, nodes and commit infos are deleted by the worker in one
+    /// batch. The worker first drops `evictions` from the node cache. A
+    /// previous background prune is finished first (its error is returned
+    /// here), so every path that waits for pruning (rollback, the next
+    /// commit's prune) also waits for the evictions.
+    fn prune_in_background(
+        &mut self,
+        due: bool,
+        evictions: Vec<iavl::CacheEviction>,
+    ) -> Result<()> {
         self.wait_for_pruning()?;
-        let (plans, deleted) = self.plan_prune();
-        if deleted.is_empty() {
+        let (plans, deleted) = if due {
+            self.plan_prune()
+        } else {
+            (Vec::new(), BTreeSet::new())
+        };
+        if deleted.is_empty() && evictions.is_empty() {
             return Ok(());
         }
         for (name, plan) in &plans {
@@ -941,6 +967,9 @@ impl Store {
         let handle = std::thread::Builder::new()
             .name("iavl-prune".into())
             .spawn(move || {
+                for eviction in evictions {
+                    eviction.run();
+                }
                 let mut batch = WriteBatch::new();
                 for (_, plan) in &plans {
                     plan.write_to(&mut batch)?;
@@ -2437,6 +2466,67 @@ mod tests {
             Ok((id, versions, dump))
         };
         assert_eq!(run(true)?, run(false)?);
+        Ok(())
+    }
+
+    /// #1082: with many retained versions the node cache holds about the
+    /// latest tree, not every version's replaced nodes; a rollback right
+    /// after a commit still leaves every value readable.
+    #[test]
+    fn retained_versions_do_not_fill_the_node_cache() -> Result<()> {
+        for background_pruning in [false, true] {
+            let db: Arc<dyn KvBackend> = Arc::new(kvdb::MemBackend::new());
+            let mut store = Store::open(
+                Arc::clone(&db),
+                StoreOptions {
+                    pruning: PruningOptions {
+                        keep_recent: 1_000_000,
+                        keep_every: 0,
+                        interval: 10,
+                    },
+                    node_cache_size: 100_000,
+                    background_pruning,
+                    ..StoreOptions::default()
+                },
+            );
+            store.mount_store("acc", StoreKind::Iavl)?;
+            store.load_latest_version()?;
+            for v in 0u32..50 {
+                for i in 0u32..100 {
+                    store
+                        .get_store_mut("acc")?
+                        .set(i.to_be_bytes().to_vec(), v.to_be_bytes().to_vec())?;
+                }
+                store.commit()?;
+            }
+            store.wait_for_pruning()?;
+            // 100 leaves and 99 inner nodes are live; without eviction
+            // every version's 199 replaced nodes stay cached (about 10,000).
+            let cached = store.node_cache().stats().len;
+            assert!(
+                cached < 400,
+                "background {background_pruning}: {cached} cached"
+            );
+
+            store.rollback_to_version(45)?;
+            for v in 100u32..103 {
+                for i in (0u32..100).step_by(2) {
+                    store
+                        .get_store_mut("acc")?
+                        .set(i.to_be_bytes().to_vec(), v.to_be_bytes().to_vec())?;
+                }
+                store.commit()?;
+            }
+            store.wait_for_pruning()?;
+            for i in 0u32..100 {
+                let want = if i % 2 == 0 { 102u32 } else { 44 };
+                assert_eq!(
+                    store.get_store_mut("acc")?.get(&i.to_be_bytes())?,
+                    Some(want.to_be_bytes().to_vec()),
+                    "background {background_pruning}, key {i}"
+                );
+            }
+        }
         Ok(())
     }
 }

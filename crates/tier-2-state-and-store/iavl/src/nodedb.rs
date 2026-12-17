@@ -202,6 +202,19 @@ impl NodeCache {
         }
     }
 
+    /// Removes `keys` of tree `id`, taking the lock once per chunk so a
+    /// reader waits for at most one chunk.
+    fn remove_all(&self, id: u64, keys: &[NodeKey]) {
+        for chunk in keys.chunks(256) {
+            let Ok(mut clock) = self.clock.lock() else {
+                return;
+            };
+            for &nk in chunk {
+                clock.remove(&(id, nk));
+            }
+        }
+    }
+
     fn remove(&self, key: &(u64, NodeKey)) {
         if let Ok(mut clock) = self.clock.lock() {
             clock.remove(key);
@@ -402,6 +415,20 @@ impl NodeDb {
     ) {
         batch.put(self.node_key(nk), bytes);
         self.cache.put((self.id, nk), CachedNode::Decoded(node));
+    }
+
+    /// Drops `keys` from the node cache (the nodes stay in storage).
+    pub(crate) fn uncache(&self, keys: &[NodeKey]) {
+        self.cache.remove_all(self.id, keys);
+    }
+
+    /// Whether `nk` is in the node cache (tests; does not mark it used).
+    #[cfg(test)]
+    pub(crate) fn is_cached(&self, nk: NodeKey) -> bool {
+        self.cache
+            .clock
+            .lock()
+            .is_ok_and(|clock| clock.contains_key(&(self.id, nk)))
     }
 
     pub(crate) fn delete_node(&self, batch: &mut WriteBatch, nk: NodeKey) {
