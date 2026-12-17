@@ -83,8 +83,10 @@ def verify():
         require(current.count(adapted_value)==1,'native version comparison changed')
         current=current.replace(adapted_value,
                                 'canonical(bytes) == canonical(&expected_bytes(case, transport))')
-        current='\n'.join(line for line in current.split('\n') if not line.startswith('#[allow(clippy::collapsible_if)]') and not line.startswith('#[allow(clippy::too_many_lines, clippy::result_large_err)]'))
-        require(current==compiled,'native test changed beyond declared lint annotations')
+        # Lint attributes (with their reasons and trailing comments) do not
+        # change what the test runs; docs/style.md requires a reason on each.
+        lint=re.compile(r'^[ \t]*#!?\[(?:allow|expect)\((?:[^()"]|"[^"]*"|\([^()]*\))*\)\][^\n]*\n',re.M)
+        require(lint.sub('',current)==lint.sub('',compiled),'native test changed beyond declared lint annotations')
     totals=Counter();proofs=Counter();heights=0;methods=set();differences=[]
     for workload in sorted(WORKLOADS):
         scenario='v105-closure-'+workload;directory=ROOT/'conformance/fixtures/devnet'/scenario;cap=directory/'capture'
