@@ -11,6 +11,15 @@
 
 ### Changed
 
+- While a block arrives, a node asks each peer for at most a share of the
+  parts it still needs, and asks for at most the missing parts plus two
+  shares in total (#1027 item 14), as celestia-core v0.43.2 does
+  (`requestLimits`, `trimAndSendWants`). Parts held back only because a
+  peer has its share go back in that peer's queue in part order, and the
+  node asks for them when the peer's parts arrive. The retry still asks for
+  every missing part at its usual 2.5 s interval. Before, a node asked one
+  peer for up to its concurrency limit and every peer for the same parts.
+
 - A catch-up request for the block a node has just committed is served from
   its block store at once (#1027 item 9), as celestia-core v0.43.2 does.
   Before, the request waited until the node moved to the next height or

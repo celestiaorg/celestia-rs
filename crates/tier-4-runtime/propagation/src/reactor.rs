@@ -927,9 +927,67 @@ impl Reactor {
             return;
         }
         wants.missing_parts_count = missing;
-        if let Err(e) = Self::send_wants_then_broadcast_haves(st, peer, &wants) {
-            tracing::error!(err = %e, "error sending wants");
+        let ask_later = match Self::send_wants_within_budget(st, peer, &mut wants) {
+            Ok(later) => later,
+            Err(e) => {
+                tracing::error!(err = %e, "error sending wants");
+                return;
+            }
+        };
+        // The peer still has these parts: ask it once it sent some of what
+        // it was asked for. Go's request routine then waits for a part from
+        // the peer (`waitingForParts`) but still handles new haves
+        // (`RequestsReady`). Here new haves and parts both call this
+        // function, so nothing waits: the peer's share holds the line.
+        if let Some(p) = st.peers.get_mut(&peer) {
+            p.requeue_haves(wants.height, wants.round, &ask_later);
         }
+    }
+
+    /// `sendWantsWithinBudget` / `trimAndSendWants` (celestia-core
+    /// v0.43.2): drops the wants over the request budget and sends the
+    /// rest. Returns the parts this peer can be asked for later, once it
+    /// sent some of the parts it was asked for. The caller holds the
+    /// state lock, so peers take turns on the budget as Go's `requestMtx`
+    /// makes them.
+    fn send_wants_within_budget(
+        st: &mut State,
+        peer: NodeId,
+        wants: &mut WantParts,
+    ) -> Result<Vec<usize>, String> {
+        let Some(pd) = st.cached(wants.height, wants.round) else {
+            return Ok(Vec::new());
+        };
+        let have = pd.block.bit_array().clone();
+        let total = pd.block.total() as usize;
+        let missing = usize::try_from(count_remaining_parts(total, have.count())).unwrap_or(0);
+        if missing == 0 {
+            return Ok(Vec::new());
+        }
+        wants.missing_parts_count = i32::try_from(missing).unwrap_or(i32::MAX);
+        let mut ids: Vec<NodeId> = Vec::with_capacity(st.peers.len());
+        let mut views: Vec<&BitArray> = Vec::with_capacity(st.peers.len());
+        for (id, p) in &st.peers {
+            if let Some(r) = p.requests(wants.height, wants.round) {
+                ids.push(*id);
+                views.push(r);
+            }
+        }
+        let this_peer = ids.iter().position(|id| *id == peer);
+        let trimmed = crate::request_budget::trim_wants(
+            &wants.parts,
+            &have,
+            total,
+            missing,
+            &views,
+            this_peer,
+            req_limit(total),
+        );
+        wants.parts = trimmed.send;
+        if !wants.parts.is_empty() {
+            Self::send_wants_then_broadcast_haves(st, peer, wants)?;
+        }
+        Ok(trimmed.ask_later)
     }
 
     /// `sendWantsThenBroadcastHaves`.
