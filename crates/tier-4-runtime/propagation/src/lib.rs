@@ -40,9 +40,11 @@ pub mod erasure;
 mod gf8;
 pub mod peer_state;
 pub mod reactor;
+pub mod request_budget;
 pub mod types;
 
 pub use reactor::{Config, Reactor};
+pub use request_budget::{SILENT_PEERS_TOLERATED, request_limits};
 pub use types::{CompactBlock, TxMetaData};
 
 /// `DataChannel`: compact blocks, haves and recovery parts.

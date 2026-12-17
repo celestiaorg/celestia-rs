@@ -1335,7 +1335,9 @@ async fn a_failed_decode_falls_back_to_the_original_parts() {
         .await
         .expect("no request for the original parts after the failed decode");
     assert_eq!((w.height, w.round), (HEIGHT, ROUND));
-    assert_eq!(w.parts.true_indices(), vec![0, 1, 2, 3]);
+    // The peer's share of the four missing originals (#1027 item 14); it
+    // is asked for the rest as its parts arrive.
+    assert_eq!(w.parts.true_indices(), vec![0, 1]);
     assert_eq!(w.missing_parts_count, i32::try_from(PARTS).unwrap());
     assert!(p.parts().is_empty(), "no block data from the parity parts");
     assert!(
@@ -1372,7 +1374,13 @@ async fn a_failed_decode_falls_back_to_the_original_parts() {
             .true_indices(),
         vec![0]
     );
-    assert!(take_wants(&p).is_empty(), "a parity part was requested");
+    let later = take_wants(&p);
+    assert!(
+        later
+            .iter()
+            .all(|w| w.parts.true_indices().iter().all(|&i| i < PARTS as usize)),
+        "a parity part was requested: {later:?}"
+    );
 
     for index in 1..PARTS {
         p.send(DATA_CHANNEL, &Message::RecoveryPart(recovery_part(index)))
@@ -1641,18 +1649,28 @@ async fn a_dropped_request_is_asked_again_with_proofs() {
     assert!(!asked.is_empty(), "no request after the haves");
     assert!(asked.iter().all(|w| !w.prove), "{asked:?}");
 
-    // Retries run every 2.5 s; a request is old after 3.75 s.
-    let mut retried = None;
+    // Retries run every 2.5 s; a request is old after 3.75 s. The first
+    // live request was the peer's share (#1027 item 14): the retry asks
+    // for the parts held back, then again for the dropped ones once their
+    // requests are old.
+    let mut retried: Vec<usize> = Vec::new();
     for _ in 0..60 {
-        if let Some(w) = wants(&p).into_iter().find(|w| w.prove) {
-            retried = Some(w);
+        for w in wants(&p).into_iter().filter(|w| w.prove) {
+            assert_eq!((w.height, w.round), (AT, ROUND));
+            retried.extend(w.parts.true_indices());
+        }
+        retried.sort_unstable();
+        retried.dedup();
+        if retried == vec![0, 1, 2, 3] {
             break;
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    let w = retried.expect("the node never asked again for the dropped parts");
-    assert_eq!((w.height, w.round), (AT, ROUND));
-    assert_eq!(w.parts.true_indices(), vec![0, 1, 2, 3]);
+    assert_eq!(
+        retried,
+        vec![0, 1, 2, 3],
+        "the node never asked again for every dropped part"
+    );
 
     for index in 0..PARTS {
         let part = original.get_part(index as usize).unwrap();
@@ -2442,5 +2460,194 @@ async fn prunes_faster_than_serves_coalesce() {
         reads <= 2 * total,
         "{reads} part reads for {N} prunes: the first serve and the latest height only"
     );
+    p.stop();
+}
+
+/// The `HaveParts` for `indexes` of `cb`, with their hashes.
+fn haves(cb: &CompactBlock, indexes: impl IntoIterator<Item = u32>) -> Message {
+    Message::HaveParts(HaveParts {
+        height: HEIGHT,
+        round: ROUND,
+        parts: indexes
+            .into_iter()
+            .map(|index| PartMetaData {
+                index,
+                hash: cb.parts_hashes[index as usize].clone(),
+            })
+            .collect(),
+    })
+}
+
+/// The part indexes asked for in `wants`, sorted, without repeats.
+fn asked(wants: &[WantParts]) -> Vec<usize> {
+    let mut out: Vec<usize> = wants.iter().flat_map(|w| w.parts.true_indices()).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+impl Pair {
+    /// Connects one more hostile peer to the node.
+    async fn add_hostile(&self, seed: u8) -> (Switch, Arc<Hostile>, Arc<p2p::Peer>) {
+        let sw = switch(seed);
+        let hostile = Arc::new(Hostile::default());
+        sw.add_reactor(hostile.clone()).unwrap();
+        sw.start().await.unwrap();
+        sw.dial_peer_with_address(&self.node.net_address().unwrap())
+            .await
+            .unwrap();
+        let id = sw.node_id();
+        wait_for(|| self.reactor.peer_ids().contains(&id)).await;
+        let to_node = sw.get_peer(&self.node.node_id()).unwrap();
+        (sw, hostile, to_node)
+    }
+}
+
+/// #1027 item 14 (celestia-core v0.43.2 `requestLimits`,
+/// `trimAndSendWants`): a peer that announces every part is asked for at
+/// most its share of the missing parts, here 4 / 2 = 2. Announcing the
+/// parts again does not get it more: it must first send what it was asked
+/// for. Before, the node asked one peer for up to its concurrency limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_peer_is_asked_for_at_most_its_share_of_the_missing_parts() {
+    let p = pair().await;
+    let cb = compact_block(|_| {});
+    p.send_block(&cb).await;
+    wait_for(|| p.proposals().len() == 1).await;
+    let (max_per_peer, _) = propagation::request_limits(PARTS as usize, 2 * PARTS as usize);
+    assert_eq!(max_per_peer, 2);
+
+    p.send(DATA_CHANNEL, &haves(&cb, 0..2 * PARTS)).await;
+    let first = wants_within(&p, Duration::from_millis(500)).await;
+    assert_eq!(asked(&first), vec![0, 1], "its share, original parts first");
+    for _ in 0..5 {
+        p.send(DATA_CHANNEL, &haves(&cb, 0..2 * PARTS)).await;
+    }
+    let again = wants_within(&p, Duration::from_millis(500)).await;
+    assert!(
+        again.iter().all(|w| w.prove),
+        "no more live requests before its parts arrive: {again:?}"
+    );
+    p.stop();
+}
+
+/// A peer that takes its share and sends nothing, and announces its parts
+/// again and again, does not use up the request budget: a second peer is
+/// still asked for every original part the node misses
+/// (`TestSilentPeersLeaveEnoughBudget`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_silent_peer_leaves_the_budget_to_the_other_peers() {
+    let p = pair().await;
+    let cb = compact_block(|_| {});
+    p.send_block(&cb).await;
+    wait_for(|| p.proposals().len() == 1).await;
+    for _ in 0..5 {
+        p.send(DATA_CHANNEL, &haves(&cb, 0..2 * PARTS)).await;
+    }
+    let silent = wants_within(&p, Duration::from_millis(500)).await;
+    let silent_live: Vec<WantParts> = silent.into_iter().filter(|w| !w.prove).collect();
+    assert_eq!(asked(&silent_live), vec![0, 1]);
+
+    let (sw, other, to_node) = p.add_hostile(3).await;
+    assert!(
+        to_node
+            .send(DATA_CHANNEL, haves(&cb, 0..2 * PARTS).encode())
+            .await
+    );
+    let mut got = Vec::new();
+    for _ in 0..20 {
+        got.extend(
+            std::mem::take(&mut *other.got.lock().unwrap())
+                .into_iter()
+                .filter_map(|(_, m)| match m {
+                    Message::WantParts(w) if !w.prove => Some(w),
+                    _ => None,
+                }),
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let honest = asked(&got);
+    for index in 0..PARTS as usize {
+        assert!(
+            honest.contains(&index),
+            "original part {index} not asked of the second peer: {honest:?}"
+        );
+    }
+    sw.stop();
+    p.stop();
+}
+
+/// The Rust request routine has no wake-up of its own: a part that
+/// arrives from a peer makes the node ask that peer for more of the parts
+/// it announced. One peer that answers every request serves the whole
+/// block well before the retry (`TestSinglePeerServesWholeBlock`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_single_peer_serves_the_whole_block_before_the_retry() {
+    let p = pair().await;
+    let cb = compact_block(|_| {});
+    p.send_block(&cb).await;
+    wait_for(|| p.proposals().len() == 1).await;
+    let start = std::time::Instant::now();
+    p.send(DATA_CHANNEL, &haves(&cb, 0..2 * PARTS)).await;
+    let mut retried = false;
+    while !p
+        .reactor
+        .get_proposal(HEIGHT, ROUND)
+        .is_some_and(|(_, held)| held.is_complete())
+    {
+        assert!(
+            start.elapsed() < propagation::reactor::RETRY_TIME / 2,
+            "the block was not complete before the retry"
+        );
+        for w in take_wants(&p) {
+            retried |= w.prove;
+            for index in w.parts.true_indices() {
+                let index = u32::try_from(index).unwrap();
+                p.send(DATA_CHANNEL, &Message::RecoveryPart(recovery_part(index)))
+                    .await;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!retried, "the retry was needed");
+    p.stop();
+}
+
+/// A peer that is asked for its share and then goes silent keeps the
+/// parts the node did not ask it for yet. The retry, at its usual
+/// interval, still asks for every missing original part: nothing waits on
+/// the silent peer for longer than that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_silent_peer_does_not_strand_the_parts_it_was_not_asked_for() {
+    // At height 2 the retry asks the stand-in peer, whose consensus
+    // peer state is at height 1 (see `a_dropped_request_is_asked_again_with_proofs`).
+    const AT: i64 = 2;
+    assert_eq!(
+        propagation::reactor::RETRY_TIME,
+        Duration::from_millis(2500)
+    );
+    let p = pair().await;
+    p.reactor
+        .set_consensus_state(AT, ROUND, &pub_key(&proposer()));
+    let cb = compact_block(|cb| cb.proposal.height = AT);
+    p.send_block(&cb).await;
+    wait_for(|| p.proposals().len() == 1).await;
+    let mut haves_at = haves(&cb, 0..2 * PARTS);
+    if let Message::HaveParts(h) = &mut haves_at {
+        h.height = AT;
+    }
+    p.send(DATA_CHANNEL, &haves_at).await;
+    let wants = wants_within(
+        &p,
+        propagation::reactor::RETRY_TIME + Duration::from_millis(1500),
+    )
+    .await;
+    let all = asked(&wants);
+    for index in 0..PARTS as usize {
+        assert!(
+            all.contains(&index),
+            "original part {index} never asked for: {wants:?}"
+        );
+    }
     p.stop();
 }

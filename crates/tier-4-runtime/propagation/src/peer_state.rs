@@ -172,6 +172,10 @@ pub struct PeerState {
     pub concurrent_reqs: i64,
     /// `receivedHaves`.
     pub received_haves: VecDeque<Request>,
+    /// `waitingForParts` (`requestFromPeer`): the peer has its full share
+    /// of requests, so asking it again only makes sense once one of its
+    /// parts arrives.
+    pub waiting_for_parts: bool,
     remaining_requests: HashMap<i64, HashMap<i32, i64>>,
     served_parts: ServedByRound,
     /// `consensusPeerState`.
@@ -197,6 +201,7 @@ impl PeerState {
             state: HashMap::new(),
             concurrent_reqs: 0,
             received_haves: VecDeque::new(),
+            waiting_for_parts: false,
             remaining_requests: HashMap::new(),
             served_parts: ServedByRound::default(),
             consensus_peer_state: editor,
@@ -471,6 +476,38 @@ impl PeerState {
             self.received_haves.push_back(r);
         }
     }
+
+    /// `requeueHaves`: puts haves back in the queue, so the parts can be
+    /// asked of this peer later.
+    ///
+    /// The whole queue goes back in part order. Otherwise these haves
+    /// would go behind the parity parts, and the node would ask for parity
+    /// before the original parts it still needs, then have to rebuild the
+    /// originals, which is slow for big blocks. What does not fit is
+    /// dropped; the retry asks for it.
+    pub fn requeue_haves(&mut self, height: i64, round: i32, indexes: &[usize]) {
+        requeue(&mut self.received_haves, height, round, indexes);
+    }
+}
+
+/// The queue logic of [`PeerState::requeue_haves`].
+fn requeue(queue: &mut VecDeque<Request>, height: i64, round: i32, indexes: &[usize]) {
+    if indexes.is_empty() {
+        return;
+    }
+    let mut haves: Vec<Request> = indexes
+        .iter()
+        .filter_map(|&i| u32::try_from(i).ok())
+        .map(|index| Request {
+            height,
+            round,
+            index,
+        })
+        .collect();
+    haves.extend(queue.drain(..));
+    haves.sort_by_key(|r| (r.height, r.round, r.index));
+    haves.truncate(RECEIVED_HAVES_CAPACITY);
+    *queue = haves.into();
 }
 
 #[cfg(test)]
@@ -481,6 +518,24 @@ mod tests {
         let mut k: Vec<K> = m.keys().copied().collect();
         k.sort_unstable();
         k
+    }
+
+    /// `TestRequeueHavesKeepsPartOrder`: haves put back go in front of
+    /// the higher parts already waiting, so original parts are asked for
+    /// before parity parts.
+    #[test]
+    fn requeued_haves_keep_part_order() {
+        let mut q: VecDeque<Request> = VecDeque::new();
+        for index in [40, 41] {
+            q.push_back(Request {
+                height: 10,
+                round: 0,
+                index,
+            });
+        }
+        requeue(&mut q, 10, 0, &[5, 6]);
+        let order: Vec<u32> = q.iter().map(|r| r.index).collect();
+        assert_eq!(order, vec![5, 6, 40, 41]);
     }
 
     #[test]
