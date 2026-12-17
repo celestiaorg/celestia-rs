@@ -63,7 +63,8 @@ vals = json.load(sys.stdin)["result"]["validators"]
 print([v["address"].upper() for v in vals].index(sys.argv[1]))' "$V1_ADDR")
 AT=$(( $(height "$D" 0) + 2 ))
 echo "== byzantine peer: conflicting prevotes of validator $V1_ADDR (index $V1_IDX) to rust validator 2 at height $AT"
-"$BYZ" --key "$D/n1/config/priv_validator_key.json" --val-index "$V1_IDX" --chain-id "$CHAIN_ID" \
+# Bounded: with a stalled network it would wait for its height forever.
+timeout 300 "$BYZ" --key "$D/n1/config/priv_validator_key.json" --val-index "$V1_IDX" --chain-id "$CHAIN_ID" \
   --dial "$(cat "$D/n2/node_id")@127.0.0.1:$((26656 + OFF + 20))" \
   --listen "127.0.0.1:$((26656 + OFF + 90))" --at-height "$AT" > "$D/byzantine.log" 2>&1 || FAIL+=("byzantine peer failed")
 grep "sent conflicting prevote" "$D/byzantine.log" || FAIL+=("byzantine peer sent nothing")
