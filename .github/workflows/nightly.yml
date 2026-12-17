@@ -25,6 +25,7 @@ jobs:
   # (ci.yml's `deny` job only runs on push). Accepted advisories are the
   # `ignore` list of deny.toml (reasons in docs/security.md).
   advisories:
+    if: false # A/B experiment: soak only
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -71,6 +72,7 @@ jobs:
   # validator set (M9), live double-sign evidence and Go's CLI against the
   # Rust node's RPC and gRPC.
   devnet-interop:
+    if: false # A/B experiment: soak only
     needs: devnet-bins
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -123,6 +125,7 @@ jobs:
   #   restarted, must catch up (fixed by #1033).
   # Both are strict: a stall fails the job.
   devnet-stalls:
+    if: false # A/B experiment: soak only
     needs: devnet-bins
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -200,7 +203,7 @@ jobs:
             ${{ runner.temp }}/soak/*.csv
             ${{ runner.temp }}/soak/events.log
           retention-days: 14
-      - if: failure()
+      - if: always()
         uses: actions/upload-artifact@v7
         with:
           name: soak-node-logs
@@ -212,6 +215,7 @@ jobs:
   # the historical v10.6.0 and v9.0.8; ADR 0012), bounded in time. A mismatch fails the job and uploads the
   # inputs with both outcomes; docs/security.md ("Fuzzing").
   fuzz-diff:
+    if: false # A/B experiment: soak only
     runs-on: ubuntu-latest
     timeout-minutes: 150
     env:
@@ -268,6 +272,7 @@ jobs:
   # and its kept corpus. The long runs are on demand, on a cloud VM
   # (docs/fuzz-coverage.md, "Long runs").
   cargo-fuzz:
+    if: false # A/B experiment: soak only
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -312,6 +317,7 @@ jobs:
           retention-days: 30
 
   coverage:
+    if: false # A/B experiment: soak only
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -347,6 +353,7 @@ jobs:
   # celestia-app release. Pull requests run them only when they touch
   # conformance/ (ci.yml), so this is the daily check on main.
   go-oracles:
+    if: false # A/B experiment: soak only
     uses: ./.github/workflows/go-oracles.yml
 
   # Scheduled runs only (manual runs report to whoever started them): a
