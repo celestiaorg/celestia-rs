@@ -827,7 +827,7 @@ impl Store {
         let evictions: Vec<iavl::CacheEviction> = self
             .stores
             .values_mut()
-            .map(|store| store.tree_mut().take_cache_evictions())
+            .map(KvStore::take_cache_evictions)
             .filter(|e| !e.is_empty())
             .collect();
         let due = self.pruning.due(next_version);
@@ -2526,6 +2526,44 @@ mod tests {
                     "background {background_pruning}, key {i}"
                 );
             }
+        }
+        Ok(())
+    }
+
+    /// Taking a commit's cache evictions keeps the latest-value cache:
+    /// a value read in one block is a hit in the next.
+    #[test]
+    fn commit_keeps_the_value_cache() -> Result<()> {
+        for background_pruning in [false, true] {
+            let db: Arc<dyn KvBackend> = Arc::new(kvdb::MemBackend::new());
+            let mut store = Store::open(
+                Arc::clone(&db),
+                StoreOptions {
+                    background_pruning,
+                    ..StoreOptions::default()
+                },
+            );
+            store.mount_store("acc", StoreKind::Iavl)?;
+            store.load_latest_version()?;
+            for i in 0u32..10 {
+                store
+                    .get_store_mut("acc")?
+                    .set(i.to_be_bytes().to_vec(), vec![1])?;
+            }
+            store.commit()?;
+            store.get_store_mut("acc")?.set(b"k".to_vec(), vec![2])?;
+            store.commit()?;
+            store.get_store("acc")?.get(&3u32.to_be_bytes())?;
+            store.get_store_mut("acc")?.set(b"k".to_vec(), vec![3])?;
+            store.commit()?;
+            let cache = Arc::clone(store.value_cache().expect("value cache on"));
+            let (hits, _) = cache.stats();
+            store.get_store("acc")?.get(&3u32.to_be_bytes())?;
+            assert_eq!(
+                cache.stats().0,
+                hits + 1,
+                "background {background_pruning}: a hit after the commit"
+            );
         }
         Ok(())
     }

@@ -187,6 +187,13 @@ impl Store {
         self.tree.save_version_to(batch).map_err(Error::from)
     }
 
+    /// The last commit's orphaned nodes, to drop from the node cache
+    /// ([`iavl::Tree::take_cache_evictions`]). The latest values do not
+    /// change, so the value cache stays valid.
+    pub fn take_cache_evictions(&mut self) -> iavl::CacheEviction {
+        self.tree.take_cache_evictions()
+    }
+
     /// Prunes old versions ([`iavl::Tree::prune`]). The latest version is
     /// never pruned, so the value cache stays valid.
     pub fn prune_versions(
