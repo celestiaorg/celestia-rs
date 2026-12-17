@@ -11,6 +11,13 @@
 
 ### Changed
 
+- When a polka or a commit is for a block the node already holds as its
+  locked or valid block, consensus uses that block at once, as if its parts
+  had arrived, and gives it to the propagator for the round
+  (celestia-core v0.43.2 `useHeldBlock`). Before, the node fetched the block
+  from peers again and waited. The block must match the vote's block ID
+  (hash and part-set header).
+
 - A validator restarted with a lock but without the locked block asks its
   peers for the block once, takes it when its parts arrive (also in a later
   round), and can propose it again (#1028), as celestia-core v0.43.2 does.
