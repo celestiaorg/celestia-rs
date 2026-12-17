@@ -745,7 +745,10 @@ or start with `--pruning custom --pruning-keep-recent 100
 works. A state query at a height needs that height's version, so this
 profile answers state queries for the last 100 heights only. The node
 prunes on a background thread, so the deletes of a prune do not run
-inside the commit.
+inside the commit. Use this profile for a sync from genesis: with
+`default`, block execution is about 2x slower near height 750,000 (see
+[Block sync mainnet from genesis](#block-sync-mainnet-from-genesis-p2p),
+issue #1082).
 
 **Consensus WAL.** `data/cs.wal/` holds the consensus write-ahead log in
 Go's format and layout: the head file `wal` is rotated into `wal.000`,
@@ -1419,6 +1422,19 @@ even when the state is the same.
   default`) disk stays bounded while catching up; use the minimal
   app-state profile of §7 on a small disk. Set
   `min-retain-blocks = 0` only for a node meant to serve history.
+- **App-state pruning.** For a sync from genesis, set the minimal
+  app-state profile of §7 (`pruning = "custom"`,
+  `pruning-keep-recent = "100"`, `pruning-interval = "1"`). With
+  `pruning = "default"` the node keeps 362,880 versions, and execution
+  becomes slower as they accumulate: on the same VM and archive peer,
+  `apply_ms` was 47–55 ms near height 750,000 with `default` and
+  20–24 ms near 880,000 with the minimal profile (issue #1082). The
+  setting does not change state: replays of mainnet blocks 2–50,001 with
+  both settings gave the same app hashes and the same `responses_digest`.
+  The node then answers state queries for the last 100 heights only;
+  state-sync snapshots are still taken, because a snapshot keeps its
+  version until it is written. After the switch to consensus you can go
+  back to `default`.
 - **Speed.** Execution is most of the time. Bigger caches and less
   frequent pruning make catch-up about 30% faster without changing
   state (mainnet blocks 1–1000: 236 → 165 ms per block on 4 vCPUs). They
