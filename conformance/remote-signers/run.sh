@@ -42,7 +42,15 @@ RS=${RS:-$ROOT/target/debug/celestia-rs}
 BIN=${SIGNER_BIN:-$ROOT/target/remote-signers-bin}
 W=${WORK:-$(mktemp -d)}
 mkdir -p "$W"
-OFF=${PORT_OFFSET:-17000}
+OFF=${PORT_OFFSET:-4000}
+# Every shifted port (the largest base port is 26660, Prometheus) must stay
+# below the ephemeral range: the kernel gives those ports to outgoing
+# connections, such as signers that dial the node before it listens.
+EPHEMERAL_LOW=$(cut -f1 /proc/sys/net/ipv4/ip_local_port_range 2>/dev/null || echo 32768)
+if [ $((26660 + OFF)) -ge "$EPHEMERAL_LOW" ]; then
+  echo "PORT_OFFSET $OFF puts node ports at or above $EPHEMERAL_LOW (the ephemeral range)" >&2
+  exit 2
+fi
 CHAIN_ID=rs-signer-e2e
 N=$W/node
 S=$W/signer
