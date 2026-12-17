@@ -874,7 +874,10 @@ mod tests {
     #[test]
     fn keep_recent_comes_from_the_flag_or_the_default() {
         let default = multistore::PruningOptions::validator();
-        assert_eq!(pruning(&parsed(&[]), default).keep_recent, default.keep_recent);
+        assert_eq!(
+            pruning(&parsed(&[]), default).keep_recent,
+            default.keep_recent
+        );
         let p = pruning(&parsed(&["--pruning-keep-recent", "362880"]), default);
         assert_eq!((p.keep_recent, p.interval), (362_880, 1));
     }
