@@ -25,8 +25,9 @@ class SysstatTest(unittest.TestCase):
         os.makedirs(os.path.join(self.proc, "net"))
         os.makedirs(os.path.join(self.proc, "123"))
         self.home = os.path.join(self.d, "home")
-        os.makedirs(os.path.join(self.home, "data", "application.db"))
-        with open(os.path.join(self.home, "data", "application.db", "000001.sst"), "wb") as f:
+        # The Rust node's names: <name>.<backend> (kvdb BackendKind::db_path).
+        os.makedirs(os.path.join(self.home, "data", "application.rocksdb"))
+        with open(os.path.join(self.home, "data", "application.rocksdb", "000001.sst"), "wb") as f:
             f.write(b"x" * 2_000_000)
         self.log = os.path.join(self.d, "node.log")
         with open(self.log, "w") as f:
@@ -43,7 +44,10 @@ class SysstatTest(unittest.TestCase):
         put("stat", f"cpu  {50 * t} 0 {10 * t} {20 * t} {20 * t} 0 0 0 0 0\ncpu0 0 0 0 0 0 0 0 0 0 0\n")
         put("loadavg", "3.50 2.00 1.00 1/100 123\n")
         put("meminfo", "MemTotal: 61000000 kB\nMemAvailable: 30720000 kB\n")
-        put("diskstats", f" 259 0 md0 1 0 {2048 * t} 0 1 0 {4096 * t} 0 0 0 0\n"
+        # md0 is the RAID 0 of the two NVMe disks: their sectors are md0's.
+        put("diskstats", f" 259 0 nvme0n1 1 0 {1024 * t} 0 1 0 {2048 * t} 0 0 0 0\n"
+                         f" 259 1 nvme1n1 1 0 {1024 * t} 0 1 0 {2048 * t} 0 0 0 0\n"
+                         f"   9 0 md0 1 0 {2048 * t} 0 1 0 {4096 * t} 0 0 0 0\n"
                          f"   7 0 loop0 1 0 999999 0 1 0 999999 0 0 0 0\n")
         put("net/dev", "Inter-|\n face |\n  lo: 999 0 0 0 0 0 0 0 999 0 0 0 0 0 0 0\n"
                        f"ens4: {1000000 * t} 0 0 0 0 0 0 0 {2000000 * t} 0 0 0 0 0 0 0\n")

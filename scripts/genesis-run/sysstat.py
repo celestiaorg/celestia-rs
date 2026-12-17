@@ -6,9 +6,11 @@ slow run can be explained from the bucket alone:
 
 - CPU user, system and iowait shares, the 1-minute load, available memory
   and the node's resident memory;
-- disk read and write MB/s (all md and nvme devices) and network MB/s
+- disk read and write MB/s (the md RAID devices, or the NVMe disks when
+  there is no RAID, so no I/O counts twice) and network MB/s
   (all interfaces but lo), from counter deltas since the last sample;
-- the data disk's use and the sizes of application.db and blockstore.db;
+- the data disk's use and the sizes of the application and block store
+  databases (data/application.<backend>, data/blockstore.<backend>);
 - the fields of the node's last "Block Sync Rate" line (one per 100
   blocks): window_wait_ms is time spent waiting for blocks from peers,
   window_apply_ms is execution and commit.
@@ -32,7 +34,8 @@ FIELDS = (["epoch", "cpu_user_pct", "cpu_sys_pct", "iowait_pct", "load1", "mem_a
            "node_rss_mb", "disk_read_mb_s", "disk_write_mb_s", "net_rx_mb_s", "net_tx_mb_s",
            "data_used_gb", "app_db_mb", "blockstore_mb"] + RATE_FIELDS)
 SECTOR = 512
-DISK = re.compile(r"^(md\d+|nvme\d+n\d+)$")
+RAID = re.compile(r"^md\d+$")
+NVME = re.compile(r"^nvme\d+n\d+$")
 
 
 def read(path):
@@ -47,10 +50,13 @@ def counters(proc):
     """The cumulative counters that rates are computed from."""
     cpu = read(os.path.join(proc, "stat")).split("\n", 1)[0].split()[1:]
     cpu = [int(x) for x in cpu] if cpu else []
+    disks = [f for f in (x.split() for x in read(os.path.join(proc, "diskstats")).splitlines())
+             if len(f) > 9]
+    # A RAID device's sectors are also its members': count one or the other.
+    pick = RAID if any(RAID.match(f[2]) for f in disks) else NVME
     rd = wr = 0
-    for line in read(os.path.join(proc, "diskstats")).splitlines():
-        f = line.split()
-        if len(f) > 9 and DISK.match(f[2]):
+    for f in disks:
+        if pick.match(f[2]):
             rd, wr = rd + int(f[5]), wr + int(f[9])
     rx = tx = 0
     for line in read(os.path.join(proc, "net", "dev")).splitlines():
@@ -61,6 +67,15 @@ def counters(proc):
         if name.strip() != "lo" and len(f) > 8:
             rx, tx = rx + int(f[0]), tx + int(f[8])
     return {"cpu": cpu, "disk": [rd, wr], "net": [rx, tx]}
+
+
+def db_mb(data_dir, name):
+    """The size of the database `name` (any backend suffix) in data_dir."""
+    try:
+        dirs = [e.path for e in os.scandir(data_dir) if e.name.startswith(name + ".") and e.is_dir()]
+    except OSError:
+        return "?"
+    return sum(dir_mb(d) for d in dirs) if dirs else "?"
 
 
 def dir_mb(path):
@@ -129,8 +144,8 @@ def sample(state_path, now, proc="/proc", data="/data", home="/data/home", log="
         row["data_used_gb"] = round((st.f_blocks - st.f_bfree) * st.f_frsize / 1e9, 1)
     except OSError:
         pass
-    row["app_db_mb"] = dir_mb(os.path.join(home, "data", "application.db"))
-    row["blockstore_mb"] = dir_mb(os.path.join(home, "data", "blockstore.db"))
+    row["app_db_mb"] = db_mb(os.path.join(home, "data"), "application")
+    row["blockstore_mb"] = db_mb(os.path.join(home, "data"), "blockstore")
     rate = last_rate(log) if log else {}
     for k in RATE_FIELDS:
         if k in rate:
