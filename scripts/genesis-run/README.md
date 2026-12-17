@@ -14,7 +14,9 @@ and node IDs travel only through instance metadata and the run's bucket.
 | `peer.sh` | archive peer VM | serves stored blocks from the archive disk (read-only) |
 | `node.sh` | node VM | builds celestia-rs, makes a fresh home, starts block sync, the watcher and the 5-minute samples |
 | `watcher.py` | node VM | compares every height with a reference and fails closed |
-| `sample.sh` | node VM, every 5 min | appends to `heights.tsv`, uploads progress, hourly uploads the checks |
+| `sample.sh` | node VM, every 5 min | appends to `heights.tsv` and `sys.tsv`, uploads progress, hourly uploads the checks |
+| `sysstat.py` | node VM, every 5 min | one row of CPU, iowait, memory, disk, network and block sync figures |
+| `diag.sh` | both VMs | runs listed read-only commands on request from the bucket |
 | `report.py` | node VM or a copy of the run directory | judges the run against the pass criteria |
 
 ## The two VMs
@@ -118,6 +120,10 @@ in total (default $300). The VMs stop by themselves after `--days`
 Progress in `gs://…/claude-genesis-<run>/`, every 5 minutes:
 
 - `heights.tsv`: epoch, height, catching_up, peers, public tip;
+- `sys.tsv` (with a header): CPU user, system and iowait %, load, memory,
+  disk and network MB/s, data disk and database sizes, and the fields of the
+  node's last `Block Sync Rate` line. `window_wait_ms` is the time per block
+  spent waiting for peers; `window_apply_ms` is execution and commit;
 - `summary.json`: captured and compared heights, capture lag, open gaps, mismatches;
 - `node.db`: the captured node hashes (kept on the VM; the check files hold the same hashes);
 - `starts.tsv` and `build.txt`.
@@ -126,6 +132,25 @@ Every hour, `run/` gets the `checks-NN.tsv` chunks, `gaps.tsv`, `exec.tsv`, `swi
 and a node log tail. `ALERT` appears on a mismatch, when the node is not
 running, when watcher capture lags by more than half of the retain window,
 or after lost local data.
+
+## Diagnostics without ssh
+
+`diag.sh` runs on both VMs. Every minute it reads
+`diag/<role>/request` in the run's bucket. Each line names one entry of a
+fixed list, and any other line is refused. No argument or path from the
+request reaches a shell. The output goes to `diag/<role>/out-<version>.txt`,
+once per version of the request. No entry restarts a service or writes to
+the node home or the archive disk.
+
+```sh
+printf 'status\nrates\ndu\n' | gcloud storage cp - gs://…/claude-genesis-<run>/diag/node/request
+gcloud storage cat 'gs://…/claude-genesis-<run>/diag/node/out-*.txt'
+```
+
+- node: `status`, `net_info`, `rates` (the last 100 `Block Sync Rate`
+  lines), `node-log`, `watcher-log`, `du`, `config`, `journal`;
+- peer: `status`, `archive-log`, `du` (the overlay upper dir), `journal`;
+- both: `uptime`, `df`, `free`, `top`, `vmstat`, `diskstats`, `ss`.
 
 ## Pass
 

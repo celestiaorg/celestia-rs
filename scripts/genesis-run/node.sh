@@ -143,6 +143,14 @@ OnUnitActiveSec=5min
 [Install]
 WantedBy=timers.target
 EOF
+cat >/etc/systemd/system/genesis-diag.service <<EOF
+[Unit]
+Description=genesis run: read-only diagnostics on request from the bucket
+[Service]
+ExecStart=/bin/bash $here/diag.sh node $bucket $RUN
+Restart=always
+RestartSec=60
+EOF
 systemctl daemon-reload
-systemctl start genesis-node.service genesis-watcher.service
+systemctl start genesis-node.service genesis-watcher.service genesis-diag.service
 systemctl enable --now genesis-sample.timer

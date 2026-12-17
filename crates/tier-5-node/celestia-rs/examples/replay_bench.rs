@@ -13,6 +13,7 @@
 //! cargo run --release -p celestia-rs --example replay_bench -- \
 //!   [--blocks 1000] [--base target/tmp/replay-base] [--cache DIR] \
 //!   [--iavl-cache 4000000] [--db-cache-mib 512] [--pruning-interval 1] \
+//!   [--pruning-keep-recent 100] \
 //!   [--value-cache 200000 [--value-cache-verify true]] \
 //!   [--discard-abci-responses true] [--blocks-jsonl a.jsonl.gz,b.jsonl] \
 //!   [--background-pruning true] [--prune-in-place false] \
@@ -84,6 +85,7 @@ struct Args {
     value_cache_verify: bool,
     db_cache_mib: usize,
     pruning_interval: u64,
+    pruning_keep_recent: Option<u64>,
     discard_abci_responses: bool,
     blocks_jsonl: Vec<PathBuf>,
     background_pruning: bool,
@@ -97,6 +99,10 @@ struct Args {
 }
 
 fn args() -> anyhow::Result<Args> {
+    parse(std::env::args().skip(1))
+}
+
+fn parse(mut it: impl Iterator<Item = String>) -> anyhow::Result<Args> {
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/tmp");
     let mut a = Args {
         blocks: 1000,
@@ -113,6 +119,8 @@ fn args() -> anyhow::Result<Args> {
         value_cache_verify: false,
         db_cache_mib: 512,
         pruning_interval: 1,
+        // The app's (100). app.toml `pruning = "default"` is Go's 362,880.
+        pruning_keep_recent: None,
         // config.toml `storage.discard_abci_responses` (template: true).
         discard_abci_responses: true,
         blocks_jsonl: Vec::new(),
@@ -127,7 +135,6 @@ fn args() -> anyhow::Result<Args> {
         min_retain_blocks: 0,
         per_block_csv: None,
     };
-    let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let v = it.next().with_context(|| format!("{k} needs a value"))?;
         match k.as_str() {
@@ -139,6 +146,7 @@ fn args() -> anyhow::Result<Args> {
             "--value-cache-verify" => a.value_cache_verify = v.parse()?,
             "--db-cache-mib" => a.db_cache_mib = v.parse()?,
             "--pruning-interval" => a.pruning_interval = v.parse()?,
+            "--pruning-keep-recent" => a.pruning_keep_recent = Some(v.parse()?),
             "--discard-abci-responses" => a.discard_abci_responses = v.parse()?,
             "--background-pruning" => a.background_pruning = v.parse()?,
             "--blocks-jsonl" => a.blocks_jsonl.extend(v.split(',').map(PathBuf::from)),
@@ -706,6 +714,7 @@ fn pruning(a: &Args, default: multistore::PruningOptions) -> multistore::Pruning
     } else {
         multistore::PruningOptions {
             interval: a.pruning_interval,
+            keep_recent: a.pruning_keep_recent.unwrap_or(default.keep_recent),
             ..default
         }
     }
@@ -854,6 +863,21 @@ fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parsed(argv: &[&str]) -> Args {
+        parse(argv.iter().map(|s| (*s).to_owned())).unwrap()
+    }
+
+    /// The node reads app.toml `pruning = "default"` as Go's 362,880
+    /// versions; the benchmark's default is the app's (100). The flag lets
+    /// a run measure what the node runs.
+    #[test]
+    fn keep_recent_comes_from_the_flag_or_the_default() {
+        let default = multistore::PruningOptions::validator();
+        assert_eq!(pruning(&parsed(&[]), default).keep_recent, default.keep_recent);
+        let p = pruning(&parsed(&["--pruning-keep-recent", "362880"]), default);
+        assert_eq!((p.keep_recent, p.interval), (362_880, 1));
+    }
 
     #[test]
     fn block_pruning_needs_saved_blocks() {

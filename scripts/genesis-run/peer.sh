@@ -85,7 +85,18 @@ Restart=no
 [Install]
 WantedBy=multi-user.target
 EOF
+cat >/etc/systemd/system/genesis-diag.service <<EOF
+[Unit]
+Description=genesis run: read-only diagnostics on request from the bucket
+[Service]
+ExecStart=/bin/bash $here/diag.sh peer $bucket $STATE
+Restart=always
+RestartSec=60
+[Install]
+WantedBy=multi-user.target
+EOF
 systemctl daemon-reload
+systemctl enable --now genesis-diag.service
 systemctl reset-failed genesis-archive.service 2>/dev/null || true
 systemctl enable --now genesis-overlay-guard.service genesis-archive.service
 
