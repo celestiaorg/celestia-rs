@@ -381,6 +381,68 @@ impl Reactor {
         }
     }
 
+    /// `goServeCommitted`: runs [`Self::serve_committed`] on its own
+    /// thread, because `prune` runs on the consensus thread and the block
+    /// store is read. Not once the reactor stopped.
+    fn serve_committed_async(&self, height: i64) {
+        if self.stopped.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(me) = self.me.upgrade() else {
+            return;
+        };
+        if std::thread::Builder::new()
+            .name("propagation-serve-committed".into())
+            .spawn(move || me.serve_committed(height))
+            .is_err()
+        {
+            tracing::error!("failed to spawn propagation serve-committed");
+        }
+    }
+
+    /// `serveCommitted` (celestia-core v0.43.2): fills the incomplete
+    /// entries of the committed block from the block store and answers the
+    /// wants peers parked on them. Without it, a node that got the block
+    /// some other way (block sync, or a commit for a block it held in part)
+    /// answers those wants only when the peer asks again. Entries for
+    /// another block at that height are left alone.
+    fn serve_committed(&self, height: i64) {
+        if self.stopped.load(Ordering::SeqCst) {
+            return;
+        }
+        let Ok(Some(meta)) = self.config.store.load_block_meta(height) else {
+            return;
+        };
+        let psh = meta.block_id.part_set_header;
+        let rounds: Vec<i32> = lock(&self.state)
+            .proposals
+            .get(&height)
+            .map(|rounds| {
+                rounds
+                    .iter()
+                    .filter(|(_, pd)| {
+                        !pd.block.is_complete() && pd.block.original().header() == psh
+                    })
+                    .map(|(r, _)| *r)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if rounds.is_empty() || self.stopped.load(Ordering::SeqCst) {
+            return;
+        }
+        let parts = match self.config.store.load_part_set(height) {
+            Ok(Some((parts, _))) => parts,
+            Ok(None) => return,
+            Err(e) => {
+                tracing::error!(height, err = %e, "failed to load committed parts");
+                return;
+            }
+        };
+        for round in rounds {
+            self.add_complete_block(height, round, &parts, false);
+        }
+    }
+
     fn retry_wants_async(&self) {
         let Some(me) = self.me.upgrade() else {
             return;
@@ -1708,6 +1770,8 @@ impl Propagator for Reactor {
         for id in ids {
             Self::process_requests(&mut st, id);
         }
+        drop(st);
+        self.serve_committed_async(committed_height);
     }
 
     fn set_block_max_bytes(&self, max_bytes: i64) {

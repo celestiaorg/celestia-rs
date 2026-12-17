@@ -1471,6 +1471,23 @@ fn store_with_block(height: i64) -> (BlockStore, PartSet) {
 
 fn store_with_block_on(backend: Arc<dyn kvdb::KvBackend>, height: i64) -> (BlockStore, PartSet) {
     let store = BlockStore::new(backend).unwrap();
+    let parts = save_test_block(&store, height);
+    (store, parts)
+}
+
+/// Saves the test block of `height` to `store`; returns its parts.
+fn save_test_block(store: &BlockStore, height: i64) -> PartSet {
+    let (mut block, parts) = test_block(height);
+    let seen = ctypes::Commit {
+        height,
+        ..ctypes::Commit::default()
+    };
+    store.save_block(&mut block, &parts, &seen).unwrap();
+    parts
+}
+
+/// The test block of `height` (the same for every call) and its parts.
+fn test_block(height: i64) -> (ctypes::Block, PartSet) {
     let data = ctypes::Data {
         txs: vec![ctypes::Tx(
             (0..150_000usize)
@@ -1497,12 +1514,7 @@ fn store_with_block_on(backend: Arc<dyn kvdb::KvBackend>, height: i64) -> (Block
     block.header.proposer_address = vec![1; 20];
     let parts = block.make_part_set(BLOCK_PART_SIZE_BYTES).unwrap();
     assert!(parts.total() > 1);
-    let seen = ctypes::Commit {
-        height,
-        ..ctypes::Commit::default()
-    };
-    store.save_block(&mut block, &parts, &seen).unwrap();
-    (store, parts)
+    (block, parts)
 }
 
 /// A peer that is behind asks for a committed block. The node serves the
@@ -2142,4 +2154,89 @@ async fn only_an_added_block_with_a_polka_replaces_another_block() {
     p.reactor.add_proposed_block(HEIGHT, ROUND, &other);
     assert_eq!(held_header(&p), Some(other.header()));
     p.stop();
+}
+
+/// A catch-up want for every original part of `parts` at `HEIGHT`/`ROUND`.
+fn want_all(parts: &PartSet) -> Message {
+    let total = parts.total() as usize;
+    let all: Vec<usize> = (0..total).collect();
+    want(&all, 2 * total, i32::try_from(total).unwrap(), true)
+}
+
+/// #1027 item 8 (celestia-core v0.43.2 `serveCommitted`,
+/// `TestPruneServesCommittedBlockToParkedWants`): the node holds only an
+/// empty stub of a block, so it parks a peer's want. When it commits that
+/// block (it got it some other way, e.g. block sync) and prunes, it fills
+/// the stub from its block store and answers the parked want at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn prune_serves_the_committed_block_to_parked_wants() {
+    let store = BlockStore::new(Arc::new(MemBackend::new())).unwrap();
+    let p = pair_on(store.clone(), Arc::new(EmptyMempool), |_| {}).await;
+    let (_, parts) = test_block(HEIGHT);
+    p.reactor.add_commitment(HEIGHT, ROUND, &parts.header());
+    p.send(WANT_CHANNEL, &want_all(&parts)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !p.take_received()
+            .iter()
+            .any(|(_, m)| matches!(m, Message::RecoveryPart(_))),
+        "parked on the stub"
+    );
+
+    assert_eq!(save_test_block(&store, HEIGHT).header(), parts.header());
+    p.reactor.prune(HEIGHT);
+    let served = served_parts(&p, parts.total() as usize).await;
+    assert_eq!(
+        served.iter().map(|r| r.index).collect::<Vec<_>>(),
+        (0..parts.total()).collect::<Vec<_>>()
+    );
+    assert!(served.iter().all(|r| r.proof.is_some()));
+    assert!(
+        p.reactor
+            .get_proposal(HEIGHT, ROUND)
+            .is_some_and(|(_, held)| held.is_complete())
+    );
+    p.stop();
+}
+
+/// The unchanged path: a stub for another block at the committed height is
+/// left alone (still incomplete, nothing served).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn prune_leaves_a_stub_of_another_block_alone() {
+    let store = BlockStore::new(Arc::new(MemBackend::new())).unwrap();
+    let p = pair_on(store.clone(), Arc::new(EmptyMempool), |_| {}).await;
+    let other = PartSet::from_data(&vec![9; 200_000], BLOCK_PART_SIZE_BYTES).unwrap();
+    p.reactor.add_commitment(HEIGHT, ROUND, &other.header());
+    p.send(WANT_CHANNEL, &want_all(&other)).await;
+    save_test_block(&store, HEIGHT);
+    p.reactor.prune(HEIGHT);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        !p.take_received()
+            .iter()
+            .any(|(_, m)| matches!(m, Message::RecoveryPart(_)))
+    );
+    let (_, held) = p.reactor.get_proposal(HEIGHT, ROUND).unwrap();
+    assert_eq!(held.header(), other.header());
+    assert!(!held.is_complete());
+    p.stop();
+}
+
+/// `TestPruneAfterStopDoesNotReadStore`: a commit that lands after the
+/// reactor stopped does not read the block store.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn prune_after_stop_does_not_read_the_store() {
+    let backend = Arc::new(CountingBackend::default());
+    let store = BlockStore::new(backend.clone()).unwrap();
+    let p = pair_on(store.clone(), Arc::new(EmptyMempool), |_| {}).await;
+    let (_, parts) = test_block(HEIGHT);
+    p.reactor.add_commitment(HEIGHT, ROUND, &parts.header());
+    save_test_block(&store, HEIGHT);
+    let reactor = p.reactor.clone();
+    p.stop();
+    let metas = backend.meta_reads.lock().unwrap().len();
+    reactor.prune(HEIGHT);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(backend.part_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(backend.meta_reads.lock().unwrap().len(), metas);
 }
