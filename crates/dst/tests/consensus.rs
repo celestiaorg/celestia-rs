@@ -165,3 +165,75 @@ fn known_bug_prevote_wait_stall_after_restart_reproduces() {
         "the stall changed shape: {v}"
     );
 }
+
+fn full_trace_sim() -> ClusterSim {
+    ClusterSim {
+        trace_tail: 1_000_000,
+        ..ClusterSim::default()
+    }
+}
+
+/// Simulated milliseconds of each trace line that ends with `suffix`.
+fn times_of(tail: &[String], suffix: &str) -> Vec<i128> {
+    tail.iter()
+        .filter(|l| l.ends_with(suffix))
+        .map(|l| {
+            (l.split(' ').next().unwrap().parse::<i128>().unwrap() - 1_800_000_000_000_000_000)
+                / 1_000_000
+        })
+        .collect()
+}
+
+#[test]
+fn overlapping_crashes_keep_the_node_down_until_the_last_one_ends() {
+    let sim = full_trace_sim();
+    let mut plan = ClusterPlan::quiet(4, 3);
+    plan.heal_ms = 3_000;
+    plan.crashes = vec![
+        Crash {
+            node: 0,
+            at_ms: 100,
+            down_ms: 1_000,
+        },
+        Crash {
+            node: 0,
+            at_ms: 200,
+            down_ms: 2_000,
+        },
+    ];
+    let run = runner::run_one(&sim, 1, &plan);
+    assert!(run.result.is_ok(), "{:?}", run.result);
+    assert_eq!(
+        times_of(&run.tail, "restart n0"),
+        vec![2_200],
+        "{:?}",
+        times_of(&run.tail, "restart n0")
+    );
+}
+
+#[test]
+fn a_restarted_node_gossips_at_the_normal_rate() {
+    let sim = full_trace_sim();
+    let mut plan = ClusterPlan::quiet(4, 3);
+    plan.heal_ms = 10_000;
+    // Short crashes before the first tick of each boot fires.
+    plan.crashes = (0..5)
+        .map(|k| Crash {
+            node: 0,
+            at_ms: 100 + k * 100,
+            down_ms: 20,
+        })
+        .collect();
+    let run = runner::run_one(&sim, 1, &plan);
+    assert!(run.result.is_ok(), "{:?}", run.result);
+    let ticks: Vec<i128> = times_of(&run.tail, "gossip n0")
+        .into_iter()
+        .filter(|t| (5_000..8_000).contains(t))
+        .collect();
+    // One tick per 300 ms: 10 in 3 s.
+    assert!(
+        (9..=11).contains(&ticks.len()),
+        "{} ticks: {ticks:?}",
+        ticks.len()
+    );
+}

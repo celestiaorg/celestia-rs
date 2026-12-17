@@ -163,6 +163,8 @@ pub struct ClusterSim {
     pub max_target_height: i64,
     /// Latest time faults may last until.
     pub max_heal_ms: u64,
+    /// Events kept in full in a run's report (`DST_TRACE_TAIL`, or 40).
+    pub trace_tail: usize,
 }
 
 impl Default for ClusterSim {
@@ -172,6 +174,7 @@ impl Default for ClusterSim {
             max_validators: 7,
             max_target_height: 8,
             max_heal_ms: 20_000,
+            trace_tail: trace_tail(),
         }
     }
 }
@@ -246,7 +249,7 @@ impl Simulation for ClusterSim {
     }
 
     fn run(&self, seed: u64, plan: &ClusterPlan) -> Run {
-        Cluster::new(seed, plan.clone()).run()
+        Cluster::new(seed, plan.clone(), self.trace_tail).run()
     }
 
     fn shrink(&self, p: &ClusterPlan) -> Vec<ClusterPlan> {
@@ -541,6 +544,10 @@ struct Node {
     running: Option<Running>,
     seed: [u8; 32],
     skew_ns: i128,
+    /// Boots so far; events of an earlier boot are dropped.
+    boots: u64,
+    /// Crashes whose down time has not ended.
+    down: usize,
 }
 
 fn key_seed(i: usize) -> [u8; 32] {
@@ -563,8 +570,10 @@ enum Ev {
         from: usize,
         bytes: Vec<u8>,
     },
-    Timer(usize),
-    GossipTick(usize),
+    /// A timeout of the node's boot with this number.
+    Timer(usize, u64),
+    /// A gossip tick of the node's boot with this number.
+    GossipTick(usize, u64),
     Crash(usize),
     Restart(usize),
 }
@@ -639,7 +648,7 @@ fn setup<T, E: std::fmt::Display>(r: Result<T, E>, what: &str) -> Result<T, Viol
 }
 
 impl Cluster {
-    fn new(seed: u64, plan: ClusterPlan) -> Self {
+    fn new(seed: u64, plan: ClusterPlan, tail: usize) -> Self {
         let root = SimRng::new(seed);
         Self {
             nodes: Vec::new(),
@@ -655,7 +664,7 @@ impl Cluster {
             global: Arc::new(Mutex::new(time_at(START_NS))),
             sched: Scheduler::new(START_NS),
             net_rng: root.fork(0x006e_6574), // "net"
-            trace: Trace::new(trace_tail()),
+            trace: Trace::new(tail),
             signed: BTreeMap::new(),
             commits: BTreeMap::new(),
             max_round: 0,
@@ -715,6 +724,8 @@ impl Cluster {
                 running: None,
                 seed: key_seed(i),
                 skew_ns: i128::from(skew_ms) * MS,
+                boots: 0,
+                down: 0,
             });
         }
         Ok(())
@@ -816,7 +827,10 @@ impl Cluster {
                 run.gossip.receive(&mut run.cs, &format!("n{from}"), msg);
                 self.after(to)?;
             }
-            Ev::Timer(i) => {
+            Ev::Timer(i, boot) => {
+                if boot != self.nodes[i].boots {
+                    return Ok(());
+                }
                 let Some(run) = self.nodes[i].running.as_mut() else {
                     return Ok(());
                 };
@@ -825,7 +839,10 @@ impl Cluster {
                 run.cs.tick();
                 self.after(i)?;
             }
-            Ev::GossipTick(i) => {
+            Ev::GossipTick(i, boot) => {
+                if boot != self.nodes[i].boots {
+                    return Ok(());
+                }
                 let peers = self.peers_of(i);
                 let Some(run) = self.nodes[i].running.as_mut() else {
                     return Ok(());
@@ -834,17 +851,21 @@ impl Cluster {
                     peers,
                     out: Vec::new(),
                 };
+                self.trace.record(at, format_args!("gossip n{i}"));
                 run.gossip.tick(&run.cs, &mut net);
                 let send_at = run.cs.clock_now().unix_nanos() - self.nodes[i].skew_ns;
                 self.dispatch(i, send_at, net.out);
-                self.sched.after(GOSSIP_TICK_NS, Ev::GossipTick(i));
+                self.sched.after(GOSSIP_TICK_NS, Ev::GossipTick(i, boot));
             }
             Ev::Crash(i) => {
                 self.trace.record(at, format_args!("crash n{i}"));
+                self.nodes[i].down += 1;
                 self.nodes[i].running = None;
             }
             Ev::Restart(i) => {
-                if self.nodes[i].running.is_none() {
+                // Overlapping crashes: up again when the last one ends.
+                self.nodes[i].down = self.nodes[i].down.saturating_sub(1);
+                if self.nodes[i].down == 0 && self.nodes[i].running.is_none() {
                     self.trace.record(at, format_args!("restart n{i}"));
                     self.restarts += 1;
                     self.boot(i)?;
@@ -862,6 +883,7 @@ impl Cluster {
     }
 
     fn boot(&mut self, i: usize) -> Result<(), Violation> {
+        self.nodes[i].boots += 1;
         let node = &self.nodes[i];
         let bs = setup(BlockStore::new(node.disks.block_db.clone()), "block store")?;
         let ss = StateStore::new(node.disks.state_db.clone());
@@ -921,7 +943,8 @@ impl Cluster {
             timer: None,
         });
         self.after(i)?;
-        self.sched.after(50 * MS, Ev::GossipTick(i));
+        self.sched
+            .after(50 * MS, Ev::GossipTick(i, self.nodes[i].boots));
         Ok(())
     }
 
@@ -965,7 +988,8 @@ impl Cluster {
             }
         }
         if let Some(d) = deadline.filter(|_| new_timer) {
-            self.sched.at(d.unix_nanos() - skew, Ev::Timer(i));
+            self.sched
+                .at(d.unix_nanos() - skew, Ev::Timer(i, self.nodes[i].boots));
         }
         self.dispatch(i, send_at, net.out);
         Ok(())
