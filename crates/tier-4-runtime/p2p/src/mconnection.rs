@@ -608,6 +608,7 @@ impl<W: ByteWrite> SendRoutine<W> {
                 break;
             }
         }
+        self.release_unsent();
         // A failed connection (pong timeout, write or read error) resets
         // the socket: a FIN queued behind data the peer may never read pins
         // kernel buffers. A requested stop closes with a FIN, as Go's
@@ -616,6 +617,22 @@ impl<W: ByteWrite> SendRoutine<W> {
             let _ = self.writer.abort_bytes().await;
         } else {
             let _ = self.writer.shutdown_bytes().await;
+        }
+    }
+
+    /// Drops the messages a stopped connection will not send (queued, or
+    /// taken by the writer and not finished) and releases their bytes and
+    /// count slots. Sends are refused once the connection stops running.
+    fn release_unsent(&mut self) {
+        for (i, c) in self.shared.channels.iter().enumerate() {
+            let mut unsent: Vec<usize> = lock(&c.queue).drain(..).map(|m| m.len()).collect();
+            if let Some((m, _)) = self.sending[i].take() {
+                unsent.push(m.len());
+            }
+            for n in unsent {
+                c.release_bytes(n);
+                c.queue_size.fetch_sub(1, Ordering::SeqCst);
+            }
         }
     }
 
@@ -1202,6 +1219,61 @@ mod tests {
             "nothing leaked"
         );
         conn.stop();
+    }
+
+    /// #1027 item 16 review: concurrent `try_send` calls cannot queue more
+    /// than the byte limit (the reservation is one compare-and-swap); only
+    /// a message on an empty queue may pass it, and these all fit.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_try_sends_stay_within_the_byte_limit() {
+        let (a, _b) = tokio::io::duplex(16);
+        let (ar, aw) = tokio::io::split(a);
+        let (conn, _rx) =
+            MConnection::start(Plain(ar), Plain(aw), &byte_capped(10_000), cfg()).unwrap();
+        let accepted = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    for _ in 0..200 {
+                        if conn.try_send(1, vec![0; 1000]) {
+                            accepted.fetch_add(1, Ordering::SeqCst);
+                        }
+                        let queued = conn.status().channels[0].send_queue_bytes;
+                        assert!(queued <= 10_000, "{queued} bytes queued");
+                    }
+                });
+            }
+        });
+        assert!(accepted.load(Ordering::SeqCst) >= 10);
+        assert!(conn.status().channels[0].send_queue_bytes <= 10_000);
+        conn.stop();
+    }
+
+    /// #1027 item 16 review: a stopped connection releases the bytes of the
+    /// messages it still held (queued, or taken by the writer and not
+    /// finished), so its count goes back to 0.
+    #[tokio::test]
+    async fn a_stopped_connection_releases_its_queued_bytes() {
+        let (a, _b) = tokio::io::duplex(16);
+        let (ar, aw) = tokio::io::split(a);
+        let (conn, _rx) =
+            MConnection::start(Plain(ar), Plain(aw), &byte_capped(50_000), cfg()).unwrap();
+        while conn.try_send(1, vec![0; 10_000]) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert!(conn.status().channels[0].send_queue_bytes > 0);
+        conn.stop();
+        assert_eq!(conn.closed().await, ConnState::Stopped);
+        // The send routine ends after the state changes.
+        for _ in 0..100 {
+            if conn.status().channels[0].send_queue_bytes == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let status = conn.status();
+        assert_eq!(status.channels[0].send_queue_bytes, 0);
+        assert_eq!(status.channels[0].send_queue_size, 0);
     }
 
     /// Written messages release their bytes, and a waiting `send` gets the
