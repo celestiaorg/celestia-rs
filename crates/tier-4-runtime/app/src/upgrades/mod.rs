@@ -307,7 +307,8 @@ mod tests {
     #[test]
     fn v5_handler_returns_the_version_map() {
         let v5 = Handlers::at(5);
-        assert!(v5.has_handler("v5") && v5.has_handler("v4"));
+        assert!(v5.has_handler("v5"));
+        assert!(v5.has_handler("v4"));
         assert!(v5.is_ported("v5"));
         let mut ms = sdk::MultiStore::new();
         let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);

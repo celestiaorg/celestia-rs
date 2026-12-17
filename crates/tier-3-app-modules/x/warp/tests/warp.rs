@@ -129,7 +129,8 @@ fn genesis_params_key_and_export() {
     x_warp::init_genesis_json(&mut c, &json).unwrap();
     assert_eq!(c.get(x_warp::STORE_KEY, &[0]).unwrap(), Some(vec![]));
     let gs = x_warp::export_genesis(&mut c).unwrap();
-    assert!(gs.tokens.is_empty() && gs.params.is_some());
+    assert!(gs.tokens.is_empty());
+    assert!(gs.params.is_some());
 }
 
 #[test]

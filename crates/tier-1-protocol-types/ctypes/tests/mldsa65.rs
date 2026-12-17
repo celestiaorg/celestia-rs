@@ -261,10 +261,8 @@ const EVIDENCE_MAX_MSG_SIZE: usize = 1_048_576;
 fn mldsa65_vote_fits_consensus_message_limit() {
     let vote = signed_vote(mldsa_key().address());
     let n = vote.to_proto().encode_to_vec().len();
-    assert!(
-        n > MLDSA65_SIGNATURE_SIZE && n < 4 * 1024,
-        "vote is {n} bytes"
-    );
+    assert!(n > MLDSA65_SIGNATURE_SIZE, "vote is {n} bytes");
+    assert!(n < 4 * 1024, "vote is {n} bytes");
     assert!(n < CONSENSUS_MAX_MSG_SIZE);
 }
 

@@ -1493,7 +1493,11 @@ fn real_devnet_blocks() {
         "real_devnet_blocks: {n_blocks} blocks, {n_txs} txs ({n_blob_txs} blob txs), max {max_parts} parts"
     );
     assert!(
-        n_blob_txs > 0 && max_parts > 1,
+        n_blob_txs > 0,
+        "devnet corpus lacks blob txs / multi-part blocks"
+    );
+    assert!(
+        max_parts > 1,
         "devnet corpus lacks blob txs / multi-part blocks"
     );
     c.finish();

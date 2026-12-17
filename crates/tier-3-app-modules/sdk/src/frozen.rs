@@ -35,7 +35,8 @@ impl Network {
 fn decode(text: &str) -> Vec<u8> {
     let (prefix, bytes) =
         encoding::bech32::decode_and_convert(text).expect("valid embedded frozen address");
-    assert!(prefix == "celestia" && matches!(bytes.len(), 20 | 32));
+    assert_eq!(prefix, "celestia");
+    assert!(matches!(bytes.len(), 20 | 32));
     bytes
 }
 

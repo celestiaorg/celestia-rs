@@ -944,16 +944,19 @@ mod tests {
             let _outer = SdkV046Scope::enter(2);
             assert!(sdk_v046_active());
             assert_eq!(app_version(), 2);
-            assert!(is_sdk_v046(0) && is_sdk_v046(9));
+            assert!(is_sdk_v046(0));
+            assert!(is_sdk_v046(9));
             {
                 let _inner = SdkV046Scope::enter(4);
-                assert!(sdk_v046_active() && !is_sdk_v046(1));
+                assert!(sdk_v046_active());
+                assert!(!is_sdk_v046(1));
             }
             assert_eq!(app_version(), 2);
             assert!(is_sdk_v046(0));
         }
         assert_eq!(app_version(), 9);
-        assert!(!sdk_v046_active() && !is_sdk_v046(1));
+        assert!(!sdk_v046_active());
+        assert!(!is_sdk_v046(1));
         let unwound = std::panic::catch_unwind(|| {
             let _scope = SdkV046Scope::enter(1);
             panic!("unwind");

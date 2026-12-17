@@ -809,7 +809,8 @@ fn run(data: &[u8]) {
                 "{parts} block part bits for {} parts",
                 state.proposal_block_part_set_header.total
             );
-            assert!(state.round >= -1 && state.height >= 0);
+            assert!(state.round >= -1);
+            assert!(state.height >= 0);
         }
     }
     reactor.on_stop();

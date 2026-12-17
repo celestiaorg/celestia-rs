@@ -170,7 +170,8 @@ fn header_is_trusted_when_a_witness_has_the_same_one() {
     assert_eq!(hash_of(&got), hash_of(&block(TARGET)));
     assert_eq!(c.last_trusted_height().unwrap(), TARGET);
     assert!(witness.calls().contains(&TARGET));
-    assert!(witness.evidence().is_empty() && primary.evidence().is_empty());
+    assert!(witness.evidence().is_empty());
+    assert!(primary.evidence().is_empty());
 }
 
 #[test]

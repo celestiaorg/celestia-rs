@@ -290,7 +290,12 @@ fn sync_node(home: &Path, archive: &Arc<Reactor>, stop_height: i64) -> nodestore
         "block sync to {stop_height} halted for an upgrade"
     );
     assert!(
-        stopped.is_empty() && state.last_block_height >= stop_height,
+        stopped.is_empty(),
+        "sync to {stop_height} stopped at {}; peers stopped: {stopped:?}",
+        state.last_block_height
+    );
+    assert!(
+        state.last_block_height >= stop_height,
         "sync to {stop_height} stopped at {}; peers stopped: {stopped:?}",
         state.last_block_height
     );

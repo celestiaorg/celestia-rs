@@ -1546,7 +1546,13 @@ mod tests {
                 }
                 let output = child.wait_with_output().unwrap();
                 assert!(
-                    !timed_out && output.status.success(),
+                    !timed_out,
+                    "retain={retain} round={round} timed_out={timed_out}: {}\n{}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert!(
+                    output.status.success(),
                     "retain={retain} round={round} timed_out={timed_out}: {}\n{}",
                     output.status,
                     String::from_utf8_lossy(&output.stderr)

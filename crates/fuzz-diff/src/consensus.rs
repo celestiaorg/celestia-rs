@@ -3066,14 +3066,20 @@ mod tests {
         for app_version in [9, 10] {
             let original = crate::rust_out(app_version, "c_proposal", &replay_pairs[0][0]).out;
             assert!(
-                original.contains("\nfrom_proto=ok\nvalidate=ok\n")
-                    && original.ends_with("verify=true\n"),
+                original.contains("\nfrom_proto=ok\nvalidate=ok\n"),
+                "v{app_version}: {original}"
+            );
+            assert!(
+                original.ends_with("verify=true\n"),
                 "v{app_version}: {original}"
             );
             let replay = crate::rust_out(app_version, "c_proposal", &replay_pairs[0][1]).out;
             assert!(
-                replay.contains("\nfrom_proto=ok\nvalidate=ok\n")
-                    && replay.ends_with("verify=false\n"),
+                replay.contains("\nfrom_proto=ok\nvalidate=ok\n"),
+                "v{app_version}: {replay}"
+            );
+            assert!(
+                replay.ends_with("verify=false\n"),
                 "v{app_version}: {replay}"
             );
         }

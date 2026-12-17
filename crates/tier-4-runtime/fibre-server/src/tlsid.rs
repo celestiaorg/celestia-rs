@@ -1310,6 +1310,10 @@ mod tests {
     /// client that verifies the peer with `verify_cert` completes the
     /// handshake (TLS 1.3 CertificateVerify proves possession of the key).
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one handshake: the verifier, both endpoints and the exchange loop"
+    )]
     fn rustls_tls13_handshake() {
         use rustls::client::danger::{
             HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
@@ -1409,7 +1413,8 @@ mod tests {
                 break;
             }
         }
-        assert!(!client.is_handshaking() && !server.is_handshaking());
+        assert!(!client.is_handshaking());
+        assert!(!server.is_handshaking());
         assert_eq!(
             client.protocol_version(),
             Some(rustls::ProtocolVersion::TLSv1_3)

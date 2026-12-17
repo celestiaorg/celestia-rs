@@ -2491,7 +2491,9 @@ mod cli_tests {
         let Cmd::Migrate(o) = cli.command else {
             panic!("not migrate");
         };
-        assert!(o.go_node_stopped && !o.dry_run && !o.not_a_validator);
+        assert!(o.go_node_stopped);
+        assert!(!o.dry_run);
+        assert!(!o.not_a_validator);
         assert_eq!(o.statesync_rpc, ["https://a:443", "https://b"]);
     }
 

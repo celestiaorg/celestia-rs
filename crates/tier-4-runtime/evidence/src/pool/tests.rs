@@ -795,7 +795,8 @@ fn pending_evidence_respects_the_byte_limit_oldest_first() {
     assert_eq!(one[0].height(), 3);
     let (two, two_size) = p.pending_evidence(total - 1);
     assert_eq!(two.iter().map(Evidence::height).collect::<Vec<_>>(), [3, 6]);
-    assert!(one_size < two_size && two_size < total);
+    assert!(one_size < two_size);
+    assert!(two_size < total);
     assert_eq!(p.pending_evidence(two_size).0.len(), 2);
     assert_eq!(p.pending_evidence(0), (Vec::new(), 0));
     // The gossip list keeps insertion order instead.

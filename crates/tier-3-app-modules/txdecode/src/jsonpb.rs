@@ -556,7 +556,9 @@ mod tests {
         for m in MESSAGES {
             let info = gogo::info(m.name).unwrap();
             for f in m.fields.iter().chain(m.oneofs) {
-                assert!(f.key_enum.is_empty() && f.val_enum.is_empty() && !f.val_custom);
+                assert!(f.key_enum.is_empty());
+                assert!(f.val_enum.is_empty());
+                assert!(!f.val_custom);
                 assert!(!f.shape.contains('{'), "{}: maps are not ported", m.name);
                 // `C:` (an `UnmarshalJSON` type) is only reached as a
                 // customtype; scalars with methods would need porting.

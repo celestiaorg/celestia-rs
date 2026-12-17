@@ -450,10 +450,8 @@ mod tests {
                 &proof,
             )
             .unwrap_err();
-            assert!(
-                e.is_panic() && e.log.contains(text),
-                "{spec:?} {nx:?}: {e:?}"
-            );
+            assert!(e.is_panic(), "{spec:?} {nx:?}: {e:?}");
+            assert!(e.log.contains(text), "{spec:?} {nx:?}: {e:?}");
         }
     }
 }

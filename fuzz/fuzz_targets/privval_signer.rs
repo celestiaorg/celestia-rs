@@ -493,10 +493,8 @@ fn run(data: &[u8]) {
                 5 => {
                     let mut v = vote(ctypes::vote::PREVOTE_TYPE, a, b);
                     assert!(pv.sign_vote("other-chain", &mut v).is_err());
-                    assert!(
-                        pv.sign_raw_bytes("other-chain", "id", &[a]).is_err()
-                            && raw.sign_raw_bytes("other-chain", "id", &[a]).is_err()
-                    );
+                    assert!(pv.sign_raw_bytes("other-chain", "id", &[a]).is_err());
+                    assert!(raw.sign_raw_bytes("other-chain", "id", &[a]).is_err());
                     if in_step {
                         assert_eq!(
                             shared.seen.load(Ordering::SeqCst),

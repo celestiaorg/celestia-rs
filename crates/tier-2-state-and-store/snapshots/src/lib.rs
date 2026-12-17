@@ -1568,7 +1568,8 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(manager.should_snapshot(3) && !manager.should_snapshot(4));
+        assert!(manager.should_snapshot(3));
+        assert!(!manager.should_snapshot(4));
         manager.create(&src, 3).unwrap();
         let snap = manager.create(&src, 6).unwrap();
         // keep_recent = 1 pruned height 3.

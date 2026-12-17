@@ -133,8 +133,11 @@ fn dependabot_opens_no_go_pull_requests() {
     assert!(!go.is_empty(), "no gomod entries found");
     for entry in &go {
         assert!(
-            entry.contains("open-pull-requests-limit: 0")
-                && entry.contains("- dependency-name: \"*\""),
+            entry.contains("open-pull-requests-limit: 0"),
+            "gomod entries must ignore every dependency (alerts only):\n{entry}"
+        );
+        assert!(
+            entry.contains("- dependency-name: \"*\""),
             "gomod entries must ignore every dependency (alerts only):\n{entry}"
         );
     }

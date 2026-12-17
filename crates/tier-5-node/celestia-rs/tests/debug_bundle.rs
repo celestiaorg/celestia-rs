@@ -421,9 +421,7 @@ fn default_output_is_a_timestamped_file_in_the_working_directory() {
     );
     let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
     let name = path.file_name().unwrap().to_str().unwrap();
-    assert!(
-        name.starts_with("celestia-rs-debug-") && name.ends_with(".tar.gz"),
-        "{name}"
-    );
+    assert!(name.starts_with("celestia-rs-debug-"), "{name}");
+    assert!(name.ends_with(".tar.gz"), "{name}");
     assert!(dir.path().join(name).is_file());
 }

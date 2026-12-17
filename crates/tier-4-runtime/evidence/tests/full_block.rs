@@ -134,7 +134,8 @@ fn authentic_evidence_block_with_persistent_pool() {
         meta.sources["celestia_core_commit"],
         "a5537d84a008d566abc503d2ea41e30f2301403d"
     );
-    assert!(meta.evidence_vote_height > 1 && meta.evidence_vote_height < meta.evidence_height);
+    assert!(meta.evidence_vote_height > 1);
+    assert!(meta.evidence_vote_height < meta.evidence_height);
     assert_eq!(meta.sha256.len(), 4);
     for name in [
         "genesis.json",

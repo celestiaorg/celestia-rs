@@ -104,7 +104,9 @@ fn utf8(c: char) -> Vec<u8> {
 /// `strconv.Unquote` that `Quote` can produce), with the chars it kept as
 /// they are and the escapes it wrote.
 fn unquote(quoted: &[u8]) -> (Vec<u8>, Vec<char>, Vec<String>) {
-    assert!(quoted.len() >= 2 && quoted[0] == b'"' && quoted[quoted.len() - 1] == b'"');
+    assert!(quoted.len() >= 2);
+    assert_eq!(quoted[0], b'"');
+    assert_eq!(quoted[quoted.len() - 1], b'"');
     let mut body = &quoted[1..quoted.len() - 1];
     let (mut out, mut kept, mut escapes) = (Vec::new(), Vec::new(), Vec::new());
     while !body.is_empty() {

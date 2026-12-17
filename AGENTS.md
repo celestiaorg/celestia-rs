@@ -30,6 +30,13 @@ symlink to this file.
   captured logs and manifests. `conformance/mainnet-rpc/readiness.json` and
   `scope-audit.json` follow this rule.
 
+## Code style
+
+- Follow `docs/style.md`: TigerStyle, adapted so that Go conformance and
+  safety stops come first. Split compound assertions, bound loops and
+  queues, put units last in names, and give a reason for every lint
+  suppression.
+
 ## Security reviews
 
 - Before you report a security finding, check "Reviewed reports that are

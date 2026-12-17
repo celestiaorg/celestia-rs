@@ -681,7 +681,12 @@ fn run(data: &[u8]) {
             );
             let height = height.expect("no evidence for a peer without a height");
             assert!(
-                ev.height() < height && height - ev.height() <= MAX_AGE_BLOCKS,
+                ev.height() < height,
+                "evidence of height {} sent to a peer at height {height}",
+                ev.height()
+            );
+            assert!(
+                height - ev.height() <= MAX_AGE_BLOCKS,
                 "evidence of height {} sent to a peer at height {height}",
                 ev.height()
             );

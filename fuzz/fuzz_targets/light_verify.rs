@@ -243,7 +243,11 @@ fn client(body: &[u8]) -> Option<()> {
                         Err(e) => {
                             let first = client.first_trusted_height().expect("a trusted block");
                             assert!(
-                                pruning_size > 0 && op.height < first,
+                                pruning_size > 0,
+                                "a verified light block is not stored: {e:?}"
+                            );
+                            assert!(
+                                op.height < first,
                                 "a verified light block is not stored: {e:?}"
                             );
                         }

@@ -99,10 +99,8 @@ fn check(bytes: &[u8]) -> (usize, usize) {
             usize::try_from(nmt.start).expect("start"),
             usize::try_from(nmt.end).expect("end"),
         );
-        assert!(
-            start < end && end <= width,
-            "range {start}..{end} in {width}"
-        );
+        assert!(start < end, "range {start}..{end} in {width}");
+        assert!(end <= width, "range {start}..{end} in {width}");
         // Rows in the middle of the range are whole rows.
         assert!(i == 0 || start == 0);
         assert!(i + 1 == count || end == width);

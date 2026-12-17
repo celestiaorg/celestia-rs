@@ -777,7 +777,8 @@ mod tests {
     fn jitter_range() {
         for _ in 0..100 {
             let d = jittered(Duration::from_secs(100));
-            assert!(d >= Duration::from_secs(90) && d <= Duration::from_secs(110));
+            assert!(d >= Duration::from_secs(90));
+            assert!(d <= Duration::from_secs(110));
         }
     }
 }
