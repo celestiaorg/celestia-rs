@@ -11,6 +11,13 @@
 
 ### Changed
 
+- A peer's propagation data channel send queue holds at most 80 MiB
+  (#1027 item 16), as in celestia-core v0.43.2. Before, the queue was
+  bounded only by its message count (20,000 messages), so a peer that
+  stopped reading could make the node hold far more. The p2p layer gets a
+  per-channel byte limit (`send_queue_capacity_bytes`); an empty queue
+  still takes one message over the limit.
+
 - When a polka or a commit is for a block the node already holds as its
   locked or valid block, consensus uses that block at once, as if its parts
   had arrived, and gives it to the propagator for the round

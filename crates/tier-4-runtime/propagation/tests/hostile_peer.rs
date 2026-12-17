@@ -2143,3 +2143,34 @@ async fn only_an_added_block_with_a_polka_replaces_another_block() {
     assert_eq!(held_header(&p), Some(other.header()));
     p.stop();
 }
+
+/// #1027 item 16 (celestia-core v0.43.2 `DataChannelSendQueueBytes`): a
+/// peer's data channel send queue holds at most 80 MiB, room for two 32 MiB
+/// blocks with proofs. The want channel has no byte limit.
+#[test]
+fn the_data_channel_send_queue_is_capped_at_80_mib() {
+    use p2p::Reactor as _;
+    let reactor = Reactor::new(
+        p2p::NodeKey::generate().id(),
+        Config {
+            store: BlockStore::new(Arc::new(MemBackend::new())).unwrap(),
+            mempool: Arc::new(EmptyMempool),
+            chain_id: CHAIN_ID.into(),
+            block_max_bytes: -1,
+        },
+    );
+    let channels = reactor.channels();
+    let bytes = |id: u8| {
+        channels
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap()
+            .send_queue_capacity_bytes
+    };
+    assert_eq!(propagation::DATA_CHANNEL_SEND_QUEUE_BYTES, 80 * 1024 * 1024);
+    assert_eq!(
+        bytes(DATA_CHANNEL),
+        propagation::DATA_CHANNEL_SEND_QUEUE_BYTES
+    );
+    assert_eq!(bytes(WANT_CHANNEL), 0);
+}
