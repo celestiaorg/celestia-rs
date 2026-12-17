@@ -761,10 +761,10 @@ test), then start that harness's count again.
   which reach staking/30, authz `MsgExec` errors, vesting
   `MsgSetWithdrawAddress`, signal/3, 12 Hyperlane rows, fibre escrow and
   signature errors, and the PFB / PayForFibre circuit trips (#1049); and
-  the IBC fixtures in F1.4 (#1040, #1047). Two log-only differences were
-  fixed (`docs/security.md` findings 134, 135 and 137). On `main` after #1047,
-  276 outcome rows (263 IBC, 13 non-IBC) and 455 branch rows (185 IBC) are
-  still `harness-gap`. The 13 non-IBC rows are 8 zkISM proof errors (they need
+  the IBC fixtures in F1.4 (#1040, #1047, #1052, #1056, #1057). Log-only
+  differences were fixed (`docs/security.md` findings 134, 135, 137, 138
+  and 139). On `main` after #1057, 250 outcome rows (237 IBC, 13 non-IBC)
+  and 343 branch rows (73 IBC) are still `harness-gap`. The 13 non-IBC rows are 8 zkISM proof errors (they need
   real SP1 / Groth16 proofs), PayForFibre sdk/18 and 111222 (Go's
   ProcessProposal rejects the block first) and 3 nested
   `MsgExecLegacyContent` codes (the harness cannot yet attribute them).
@@ -924,11 +924,24 @@ test), then start that harness's count again.
   channel handshakes in the wrong state or with unsupported versions. Runs
   at v9.0.8, v10.6.0 and v10 → v11.0.0 (360 blocks, seeds 8086 and 9123)
   had zero mismatches; two log-only differences were fixed (finding 137).
-  A profile of these runs removed 114 branch rows. Remaining IBC gaps: the
-  custom proof-spec paths (`ics23go.rs`), ICA host error classes, channel
-  upgrades and packet states, delayed-connection and recovery light-client
-  paths, solo machine connection proofs, and about 10 rows to reclassify as
-  unreachable.
+  A profile of these runs removed 114 branch rows.
+
+  *IBC rounds 3 and 4 (2026-12-16):* #1052 adds 17 cases and requires a
+  matching CheckTx rejection for every dropped case. #1056 adds 52 chained
+  flows: delayed connections, transfer acknowledgements and timeouts, ICA
+  host open / close / reopen with bad packets, and channel upgrades of the
+  ICA host channel (try / confirm / cancel). #1057 adds 71 cases over 17
+  crafted ICS-23 proof specs and the `ibc-governed-boundaries` script
+  fixture: every `MsgRecoverClient` error and three recoveries, allowed
+  clients, and 09-localhost channels. The campaign now has 282 cases and
+  runs 480 blocks; v9.0.8, v10.6.0 and v10 → v11.0.0 had zero mismatches.
+  Log-only differences were fixed (findings 138 and 139). Remaining IBC
+  gaps: upgrade init / ack / timeout (they need an authority-started
+  upgrade on this chain), ICA host parameters changed through governance,
+  transfer-relay and packet-forward rows, the leafless-spec
+  `key_for_comparison` arm, and most of the 237 IBC outcome rows. Rows were
+  removed from partial profiles, so the frozen-candidate `coverage.sh` run
+  must re-run both `--check` commands.
 
 - [ ] **F1.5 The v9 → v10 upgrade.** `deliver` supports `v9-upgrade` and
   `v9-upgrade-boundary`, switching the pinned Go binary after the upgrade
