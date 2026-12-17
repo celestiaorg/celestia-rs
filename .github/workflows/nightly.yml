@@ -279,7 +279,7 @@ jobs:
   # equivocation), 30 minutes of seeds from a new start seed each night.
   # Each failure is uploaded with its seed, plan and replay command.
   # Not blocking until the known prevote-wait stall (docs/dst.md,
-  # "Findings") is fixed: it fails about one seed in 2000.
+  # "Findings") is fixed: it failed 1 seed in the first 3000.
   dst:
     runs-on: ubuntu-latest
     timeout-minutes: 60

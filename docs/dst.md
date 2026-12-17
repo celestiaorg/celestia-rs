@@ -99,7 +99,7 @@ from the scheduler. `runner::check_determinism` verifies this.
 
 | Seed | Kind | Status |
 | --- | --- | --- |
-| 1755, 2439 | `liveness` | Open. Pinned by `known_bug_prevote_wait_stall_after_restart_reproduces`. |
+| 1755 | `liveness` | Open. Pinned by `known_bug_prevote_wait_stall_after_restart_reproduces`. |
 
 **Prevote-wait stall after a restart.** All three validators crash around
 one height. On restart, validator 1 replays its own prevote from the WAL,
