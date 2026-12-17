@@ -258,9 +258,16 @@ mod tests {
     const MS: Duration = Duration::from_millis(1);
     const MINUTE: Duration = Duration::from_secs(60);
 
+    /// The response time of the timeout tests. The re-request to the second
+    /// peer has the same response time, so the checks of it run in the
+    /// timeout callback, right after the re-request. Checked from the test
+    /// thread they raced its timeout when the thread was scheduled late
+    /// (a coverage build saw 0 requests instead of 2).
+    const RESPONSE: Duration = Duration::from_millis(100);
+
     #[tokio::test(flavor = "multi_thread")]
     async fn rerequest() {
-        let r = RequestScheduler::new(10 * MS, MINUTE);
+        let r = RequestScheduler::new(RESPONSE, MINUTE);
         let key = tx_key(b"tx");
         assert_eq!(r.for_tx(&key), 0);
         assert!(!r.has(1, &key));
@@ -272,29 +279,33 @@ mod tests {
             key,
             1,
             Some(Arc::new(move |k, p| {
-                assert_eq!((k, p), (key, 1));
-                assert!(r2.add(k, 2, Some(Arc::new(|_, _| panic!("unexpected timeout")))));
-                tx.send(()).unwrap();
+                let readded = r2.add(k, 2, Some(Arc::new(|_, _| panic!("unexpected timeout"))));
+                let seen = (
+                    (k, p) == (key, 1),
+                    readded,
+                    r2.has(1, &k),
+                    r2.has(2, &k),
+                    r2.for_tx(&k),
+                    r2.mark_received(2, &k),
+                    r2.mark_received(1, &k),
+                );
+                tx.send(seen).unwrap();
             }))
         ));
         assert_eq!(r.for_tx(&key), 1);
         assert!(r.has(1, &key));
         assert!(!r.add(key, 1, None));
 
-        tokio::task::spawn_blocking(move || rx.recv().unwrap())
+        let seen = tokio::task::spawn_blocking(move || rx.recv().unwrap())
             .await
             .unwrap();
-        assert!(r.has(1, &key));
-        assert!(r.has(2, &key));
-        assert_eq!(r.for_tx(&key), 2);
-        assert!(r.mark_received(2, &key));
-        assert!(r.mark_received(1, &key));
+        assert_eq!(seen, (true, true, true, true, 2, true, true));
         r.close();
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn late_response_does_not_clobber_rerequest() {
-        let r = RequestScheduler::new(10 * MS, MINUTE);
+        let r = RequestScheduler::new(RESPONSE, MINUTE);
         let key = tx_key(b"tx");
         let (tx, rx) = mpsc::channel();
         let r2 = r.clone();
@@ -302,18 +313,23 @@ mod tests {
             key,
             1,
             Some(Arc::new(move |k, _| {
-                assert!(r2.add(k, 2, None));
-                tx.send(()).unwrap();
+                let readded = r2.add(k, 2, None);
+                // Peer 1 answers late: peer 2 keeps the request.
+                let seen = (
+                    readded,
+                    r2.for_tx(&k),
+                    r2.mark_received(1, &k),
+                    r2.for_tx(&k),
+                    r2.mark_received(2, &k),
+                    r2.for_tx(&k),
+                );
+                tx.send(seen).unwrap();
             }))
         ));
-        tokio::task::spawn_blocking(move || rx.recv().unwrap())
+        let seen = tokio::task::spawn_blocking(move || rx.recv().unwrap())
             .await
             .unwrap();
-        assert_eq!(r.for_tx(&key), 2);
-        assert!(r.mark_received(1, &key));
-        assert_eq!(r.for_tx(&key), 2);
-        assert!(r.mark_received(2, &key));
-        assert_eq!(r.for_tx(&key), 0);
+        assert_eq!(seen, (true, 2, true, 2, true, 0));
         r.close();
     }
 
