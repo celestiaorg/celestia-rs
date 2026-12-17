@@ -91,6 +91,13 @@ the [operator guide](../operator-guide.md#hybrid-sync-from-genesis-verified-chan
   same executable and home with `iavl-cache-size = 32000000` in `app.toml`
   and `--db-cache-mib 8192`. A warm replay benchmark at block 750,000 showed
   this to be about 4% faster.
+- App-state pruning: `pruning = "default"`. On `af98de24`, before #821,
+  `default` kept the last 100 versions and pruned after every commit.
+  The later builds include #821, so from block 9,544,973 the node kept
+  up to 362,880 versions, as in Go. A run with `default` from genesis
+  executes blocks about 2x slower near height 750,000 (issue #1082). To
+  repeat these numbers, set the minimal profile, as in
+  [Reproduce](#reproduce).
 - Checks: a watcher compared every block ID and post-execution app hash
   with the ledger of a separate genesis node through block 4,150,000, and
   with public RPC at every 1,000th height after that. No height failed.
@@ -175,8 +182,24 @@ may move toward the low end.
 H=/data/home
 celestia-rs init genesis-sync --network mainnet --home "$H"
 celestia-rs start --home "$H" --db-cache-mib 8192 \
+  --pruning custom --pruning-keep-recent 100 --pruning-interval 1 \
   --p2p.persistent_peers "$ARCHIVE_PEERS"
 ```
+
+Without the three pruning flags the node uses `pruning = "default"`
+(362,880 versions). Two runs in December 2026 on the same VM type and
+archive peer show the difference:
+
+| `pruning` | heights | `apply_ms` | blocks/s |
+| --- | --- | --- | --- |
+| `default` (362,880 versions, interval 10) | 733,000–753,000 | 47–55 | about 28 at 1.44 million |
+| custom, keep 100, interval 1 | 876,000–889,000 | 20–24 | 43–46 |
+
+The run with keep 100 reached height 889,298 in 5.05 hours, the same
+pace as the run above on `af98de24`. In a replay of mainnet blocks
+2–50,001 (`replay_bench --pruning-keep-recent`), keep 362,880 took
+27.3 ms per block and keep 100 took 21.2 ms. Both gave the same app hashes and `responses_digest`, so
+the setting does not change state.
 
 Set `ARCHIVE_PEERS` to one or more archive peers in `id@host:port` form. See
 the [operator guide](../operator-guide.md#block-sync-mainnet-from-genesis-p2p)
