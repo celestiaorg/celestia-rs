@@ -178,6 +178,8 @@ jobs:
           bash scripts/vmexec/receipts/test.sh
           shellcheck -x scripts/fuzz/*.sh
           bash scripts/fuzz/test.sh
+          shellcheck -x scripts/genesis-run/*.sh
+          python3 -m unittest discover -s scripts/genesis-run -p 'test_*.py' -v
       - name: Mixed devnet crash-boundary checks
         run: python3 -m unittest discover -s conformance/devnet/tests -v
       - name: gRPC limit evidence integrity
