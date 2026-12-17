@@ -1678,12 +1678,18 @@ struct CountingBackend {
     inner: MemBackend,
     part_reads: AtomicUsize,
     meta_reads: Mutex<Vec<Vec<u8>>>,
+    /// Delay of each block-part read, in milliseconds (a slow disk).
+    part_delay_ms: std::sync::atomic::AtomicU64,
 }
 
 impl kvdb::KvBackend for CountingBackend {
     fn get(&self, key: &[u8]) -> kvdb::Result<Option<Vec<u8>>> {
         if key.starts_with(b"P:") {
             self.part_reads.fetch_add(1, Ordering::SeqCst);
+            let ms = self.part_delay_ms.load(Ordering::SeqCst);
+            if ms > 0 {
+                std::thread::sleep(Duration::from_millis(ms));
+            }
         }
         if key.starts_with(b"H:") {
             self.meta_reads.lock().unwrap().push(key.to_vec());
@@ -2239,4 +2245,119 @@ async fn prune_after_stop_does_not_read_the_store() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(backend.part_reads.load(Ordering::SeqCst), 0);
     assert_eq!(backend.meta_reads.lock().unwrap().len(), metas);
+}
+
+/// A catch-up want for every original part of `parts` at `height`/`round`.
+fn want_all_at(parts: &PartSet, height: i64, round: i32) -> Message {
+    let total = parts.total() as usize;
+    let mut bits = BitArray::new(2 * total);
+    for i in 0..total {
+        bits.set(i, true);
+    }
+    Message::WantParts(WantParts {
+        parts: bits,
+        height,
+        round,
+        prove: true,
+        missing_parts_count: i32::try_from(total).unwrap(),
+    })
+}
+
+/// #1062 review: one prune reads the committed block's parts at most once,
+/// however many rounds at that height hold an incomplete entry of it and
+/// however many wants a peer parked on them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_prune_reads_the_committed_parts_once() {
+    const ROUNDS: i32 = 4;
+    let backend = Arc::new(CountingBackend::default());
+    let store = BlockStore::new(backend.clone()).unwrap();
+    let p = pair_on(store.clone(), Arc::new(EmptyMempool), |_| {}).await;
+    let (_, parts) = test_block(HEIGHT);
+    let total = parts.total() as usize;
+    for r in 0..ROUNDS {
+        p.reactor.add_commitment(HEIGHT, r, &parts.header());
+    }
+    for _ in 0..3 {
+        for r in 0..ROUNDS {
+            p.send(WANT_CHANNEL, &want_all_at(&parts, HEIGHT, r)).await;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    save_test_block(&store, HEIGHT);
+    let before = backend.part_reads.load(Ordering::SeqCst);
+    p.reactor.prune(HEIGHT);
+    wait_for(|| {
+        (0..ROUNDS).all(|r| {
+            p.reactor
+                .get_proposal(HEIGHT, r)
+                .is_some_and(|(_, held)| held.is_complete())
+        })
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        backend.part_reads.load(Ordering::SeqCst) - before,
+        total,
+        "each part read once, not once per round or per want"
+    );
+    p.stop();
+}
+
+/// #1062 review: a prune with no incomplete entry at the committed height
+/// (the usual case, and block sync's hundreds of heights per second)
+/// starts no work and reads nothing from the store.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn prunes_without_an_incomplete_entry_read_nothing() {
+    let backend = Arc::new(CountingBackend::default());
+    let store = BlockStore::new(backend.clone()).unwrap();
+    let p = pair_on(store.clone(), Arc::new(EmptyMempool), |_| {}).await;
+    for h in HEIGHT..HEIGHT + 20 {
+        save_test_block(&store, h);
+    }
+    let metas = backend.meta_reads.lock().unwrap().len();
+    let parts = backend.part_reads.load(Ordering::SeqCst);
+    for h in HEIGHT..HEIGHT + 20 {
+        p.reactor.prune(h);
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(backend.meta_reads.lock().unwrap().len(), metas);
+    assert_eq!(backend.part_reads.load(Ordering::SeqCst), parts);
+    p.stop();
+}
+
+/// #1062 review: prunes that come faster than the store serves them do not
+/// pile up. At most one serve runs; while it runs, only the latest pruned
+/// height waits, and earlier waiting heights are dropped (their entries
+/// are pruned anyway). The latest height is still served.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn prunes_faster_than_serves_coalesce() {
+    const N: i64 = 20;
+    let backend = Arc::new(CountingBackend::default());
+    let store = BlockStore::new(backend.clone()).unwrap();
+    let p = pair_on(store.clone(), Arc::new(EmptyMempool), |_| {}).await;
+    let mut total = 0;
+    for h in HEIGHT..HEIGHT + N {
+        let parts = save_test_block(&store, h);
+        total = parts.total() as usize;
+        p.reactor.add_commitment(h, ROUND, &parts.header());
+    }
+    backend.part_delay_ms.store(50, Ordering::SeqCst);
+    let before = backend.part_reads.load(Ordering::SeqCst);
+    for h in HEIGHT..HEIGHT + N {
+        p.reactor.prune(h);
+    }
+    let last = HEIGHT + N - 1;
+    wait_for(|| {
+        p.reactor
+            .get_proposal(last, ROUND)
+            .is_some_and(|(_, held)| held.is_complete())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let reads = backend.part_reads.load(Ordering::SeqCst) - before;
+    assert!(
+        reads <= 2 * total,
+        "{reads} part reads for {N} prunes: the first serve and the latest height only"
+    );
+    p.stop();
 }
