@@ -549,6 +549,7 @@ impl Reactor for PexReactor {
             id: PEX_CHANNEL,
             priority: 1,
             send_queue_capacity: 10,
+            send_queue_capacity_bytes: 0,
             recv_buffer_capacity: 0,
             recv_message_capacity: MAX_MSG_SIZE,
         }]

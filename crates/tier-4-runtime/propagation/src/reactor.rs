@@ -1871,6 +1871,7 @@ impl p2p::Reactor for Reactor {
                 id: DATA_CHANNEL,
                 priority: 140,
                 send_queue_capacity: 20_000,
+                send_queue_capacity_bytes: crate::DATA_CHANNEL_SEND_QUEUE_BYTES,
                 recv_message_capacity: MAX_MSG_SIZE,
                 ..ChannelDescriptor::new(DATA_CHANNEL, 140)
             }
