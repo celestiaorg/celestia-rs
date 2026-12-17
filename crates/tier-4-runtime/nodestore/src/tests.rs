@@ -558,7 +558,8 @@ fn apply_timings_cover_every_step() {
     assert_eq!(steps.len(), 11);
     let sum: std::time::Duration = steps.iter().map(|(_, d)| *d).sum();
     assert!(sum <= wall, "steps {sum:?} exceed wall {wall:?}");
-    assert!(t.total >= sum && t.total <= wall, "{t:?}");
+    assert!(t.total >= sum, "{t:?}");
+    assert!(t.total <= wall, "{t:?}");
 }
 
 #[test]
@@ -745,10 +746,8 @@ fn sparse_consensus_params_survive_reopen_and_pruning() {
         batch.delete(b"consensusParamsKey:3".to_vec());
         db.write(batch).unwrap();
         let error = store.load_consensus_params(4).unwrap_err().to_string();
-        assert!(
-            error.contains("height 3") && error.contains("height 4"),
-            "{backend}: {error}"
-        );
+        assert!(error.contains("height 3"), "{backend}: {error}");
+        assert!(error.contains("height 4"), "{backend}: {error}");
     }
 }
 
@@ -2536,7 +2535,8 @@ fn commit_info_must_line_up_with_the_validator_set() {
     for (vote, val) in info.votes.iter().zip(&vals.validators) {
         assert_eq!(vote.validator.as_ref().unwrap().address, val.address);
         assert_eq!(vote.block_id_flag, flag(BLOCK_ID_FLAG_COMMIT));
-        assert!(vote.vote_extension.is_empty() && vote.extension_signature.is_empty());
+        assert!(vote.vote_extension.is_empty());
+        assert!(vote.extension_signature.is_empty());
     }
     assert_eq!(
         build(&ec, 2, &abci_params).unwrap(),

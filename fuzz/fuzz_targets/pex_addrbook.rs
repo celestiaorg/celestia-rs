@@ -252,7 +252,8 @@ fn run(data: &[u8]) {
                 assert_eq!(all.len(), book.size());
                 let biased = book.get_selection_with_bias(usize::from(c));
                 check_selection(&book, &biased);
-                assert!(biased.len() <= MAX_GET_SELECTION && biased.len() <= book.size());
+                assert!(biased.len() <= MAX_GET_SELECTION);
+                assert!(biased.len() <= book.size());
                 assert!(book.is_empty() || !biased.is_empty());
                 let message = cap_addresses(&all);
                 assert!(message.encoded_len() <= MAX_MSG_SIZE);

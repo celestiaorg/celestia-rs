@@ -500,7 +500,8 @@ mod tests {
             unreachable!()
         };
         assert_eq!(signatures.len(), 2);
-        assert!(signatures[0].is_some() && signatures[1].is_none());
+        assert!(signatures[0].is_some());
+        assert!(signatures[1].is_none());
         // More mode infos than signatures: index out of range.
         let r = mode_info_to_sig_data(&multi(vec![single(), single(), single()]), &sig);
         assert!(matches!(r, Err(Fail::Panic(_))));

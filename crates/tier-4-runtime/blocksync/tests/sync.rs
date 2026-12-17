@@ -1299,7 +1299,9 @@ fn malformed_block_responses_are_errors_and_unsolicited_blocks_change_nothing() 
     rc.receive_bytes("p", &response(Some(block(2)), None))
         .unwrap();
     let (first, second, ext) = rc.pool().peek_two_blocks();
-    assert!(first.is_none() && second.is_none() && ext.is_none());
+    assert!(first.is_none());
+    assert!(second.is_none());
+    assert!(ext.is_none());
     assert!(!rc.pool().has_two_blocks());
     assert_eq!(rc.pool().height(), 1);
     assert_eq!(client.bs.height(), 0);

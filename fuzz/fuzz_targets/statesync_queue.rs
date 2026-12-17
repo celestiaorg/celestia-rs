@@ -222,10 +222,14 @@ fn run(data: &[u8]) -> Option<()> {
                     && !chunk.chunk.is_empty();
                 match queue.add(&chunk) {
                     Ok(true) => {
-                        assert!(valid && !files.contains_key(&index), "accepted a bad chunk");
+                        assert!(valid, "accepted a bad chunk");
+                        assert!(!files.contains_key(&index), "accepted a bad chunk");
                         files.insert(index, (chunk.chunk, sender));
                     }
-                    Ok(false) => assert!(valid && files.contains_key(&index)),
+                    Ok(false) => {
+                        assert!(valid);
+                        assert!(files.contains_key(&index));
+                    }
                     Err(_) => assert!(!valid, "refused a good chunk"),
                 }
             }

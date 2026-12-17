@@ -967,9 +967,10 @@ fn tampered_in_transit(edit: BlockEdit, tampered_height: i64, expect: &str) {
         assert!(!run.stopped.is_empty());
         for (peer, reason) in &run.stopped {
             assert!(
-                reason.starts_with("reactor validation error: ") && reason.contains(expect),
+                reason.starts_with("reactor validation error: "),
                 "{peer}: {reason}"
             );
+            assert!(reason.contains(expect), "{peer}: {reason}");
         }
         for h in 1..=29 {
             assert_eq!(
@@ -1001,7 +1002,8 @@ fn block_replaced_after_look_ahead_is_verified_again() {
         let (seen, tamper) = tamper(vec![(11, 0), (12, 1)], flip_tx);
         let run = sync_from(&g, &server, &app, &PEERS, pipeline, tamper, 60);
         let seen = seen.lock().unwrap();
-        assert!(seen[&11] >= 2 && seen[&12] >= 3, "{seen:?}");
+        assert!(seen[&11] >= 2, "{seen:?}");
+        assert!(seen[&12] >= 3, "{seen:?}");
         run
     });
     for run in [&serial, &piped] {

@@ -228,10 +228,8 @@ fn cached_multistore_reads_what_the_plain_multistore_reads() {
         }
         count(&cached.store);
         let (hits, misses) = totals;
-        assert!(
-            hits > 0 && misses > 0,
-            "seed {seed}: {hits} hits, {misses} misses"
-        );
+        assert!(hits > 0, "seed {seed}: {hits} hits, {misses} misses");
+        assert!(misses > 0, "seed {seed}: {hits} hits, {misses} misses");
     }
 }
 

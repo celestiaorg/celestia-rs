@@ -412,9 +412,10 @@ fn consensus_params_must_hash_to_the_verified_header() {
         err.starts_with(&format!(
             "unable to fetch consensus parameters for height {}: params hash ",
             h + 1
-        )) && err.contains(" does not match trusted hash "),
+        )),
         "{err}"
     );
+    assert!(err.contains(" does not match trusted hash "), "{err}");
 
     let mut other_height = RpcAnswer::honest();
     other_height.height_shift = 1;

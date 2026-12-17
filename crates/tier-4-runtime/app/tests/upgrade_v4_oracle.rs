@@ -366,10 +366,11 @@ fn v4_begin_blockers_finish_the_continuations() {
     let got = pick(&contents(&ms, "slashing"), &[0xFF]);
     let w = pick(&want["slashing"], &[0xFF]);
     assert!(
-        got.is_empty() && got == w,
+        got.is_empty(),
         "slashing: rs vs go {}",
         describe(&diff(&w, &got))
     );
+    assert!(got == w, "slashing: rs vs go {}", describe(&diff(&w, &got)));
 }
 
 /// The history chain: staking's v5 migration moves 1,000 of the 1,005

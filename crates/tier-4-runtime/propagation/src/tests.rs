@@ -84,7 +84,8 @@ fn erasure_matches_klauspost() {
             have += 1;
         }
         erasure::decode(&mut o2, &mut e2, last_len).unwrap();
-        assert!(o2.is_complete() && e2.is_complete(), "{seed}");
+        assert!(o2.is_complete(), "{seed}");
+        assert!(e2.is_complete(), "{seed}");
         assert_eq!(hex::encode(o2.hash()), s(&c["decoded_root"]));
         assert_eq!(o2.get_bytes(), ops.get_bytes(), "{seed}");
     }

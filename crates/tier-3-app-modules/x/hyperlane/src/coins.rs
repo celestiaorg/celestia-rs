@@ -307,7 +307,8 @@ mod tests {
         assert!(neg);
         assert_eq!(d.to_string(), "-2utia");
         let (d, neg) = b.safe_sub(&b).unwrap();
-        assert!(!neg && d.is_empty());
+        assert!(!neg);
+        assert!(d.is_empty());
         assert!(b.is_all_gte(&a));
         assert!(!a.is_all_gte(&b));
         assert!(b.is_any_gt(&a));

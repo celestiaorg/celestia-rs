@@ -163,16 +163,18 @@ mod tests {
         }
         let el = start.elapsed();
         // 49 waits of 100 ms; a timer may add up to 1 ms to each.
-        assert!(
-            el >= Duration::from_millis(4_900) && el <= Duration::from_millis(4_950),
-            "{el:?}"
-        );
+        assert!(el >= Duration::from_millis(4_900), "{el:?}");
+        assert!(el <= Duration::from_millis(4_950), "{el:?}");
         let st = m.status();
         assert_eq!(st.bytes, 50_000);
         // The accounted wait is the debt at the rate: 49,000 bytes.
         assert!(
-            st.throttled <= Duration::from_millis(4_900)
-                && st.throttled >= Duration::from_millis(4_850),
+            st.throttled <= Duration::from_millis(4_900),
+            "{:?}",
+            st.throttled
+        );
+        assert!(
+            st.throttled >= Duration::from_millis(4_850),
             "{:?}",
             st.throttled
         );

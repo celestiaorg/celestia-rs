@@ -282,7 +282,8 @@ fn go_evidence_vectors() {
         failures.len(),
         failures.join("\n")
     );
-    assert!(ok >= 8 && rejected >= 20, "ok {ok} rejected {rejected}");
+    assert!(ok >= 8, "ok {ok} rejected {rejected}");
+    assert!(rejected >= 20, "ok {ok} rejected {rejected}");
 }
 
 #[test]

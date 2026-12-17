@@ -473,10 +473,8 @@ mod tests {
         assert_eq!(read(h.join("keyring-file/operator.info")), b"KEYRING");
         assert_eq!(read(h.join("config/config.toml")), config);
         assert!(text.contains(&format!("celestia-rs start --home {}", h.display())));
-        assert!(
-            text.contains("123456") && !text.contains("SECRET"),
-            "{text}"
-        );
+        assert!(text.contains("123456"), "{text}");
+        assert!(!text.contains("SECRET"), "{text}");
     }
 
     /// `migrate` fails with `msg` and changes nothing.
@@ -494,10 +492,8 @@ mod tests {
         let mut o = opts(dir.path());
         (o.dry_run, o.go_node_stopped) = (true, false);
         let text = migrate(&o, &NO_NET).unwrap();
-        assert!(
-            text.starts_with("Dry run") && text.contains("data.go"),
-            "{text}"
-        );
+        assert!(text.starts_with("Dry run"), "{text}");
+        assert!(text.contains("data.go"), "{text}");
         assert_eq!(tree(dir.path()), before);
     }
 
@@ -534,7 +530,8 @@ mod tests {
         write(&h.join("data.migrate-tmp/partial"), b"");
         assert!(migrate(&opts(h), &NO_NET).unwrap().starts_with("Migrated"));
         assert_eq!(read(h.join("data/priv_validator_state.json")), STATE);
-        assert!(!h.join("data/partial").exists() && h.join("data.go/blockstore.db/LOCK").exists());
+        assert!(!h.join("data/partial").exists());
+        assert!(h.join("data.go/blockstore.db/LOCK").exists());
     }
 
     #[test]

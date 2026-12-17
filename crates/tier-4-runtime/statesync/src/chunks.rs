@@ -484,7 +484,11 @@ mod tests {
         assert_eq!(q.next().map(|c| c.index), Ok(0));
         q.discard_sender("a").unwrap_or_else(|e| panic!("{e}"));
         // chunk 0 was returned already and stays
-        assert!(q.has(0) && q.has(1) && !q.has(2) && q.has(3) && !q.has(4));
+        assert!(q.has(0));
+        assert!(q.has(1));
+        assert!(!q.has(2));
+        assert!(q.has(3));
+        assert!(!q.has(4));
         assert_eq!(q.get_sender(0), "a");
         assert_eq!(q.get_sender(2), "");
     }

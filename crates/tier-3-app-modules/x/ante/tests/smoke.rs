@@ -497,7 +497,8 @@ fn ibc_callback_cannot_translate_or_swallow_out_of_gas() {
                 "{}",
                 error.error.log
             );
-            assert!(!error.panicked && !error.zero_ctx);
+            assert!(!error.panicked);
+            assert!(!error.zero_ctx);
             assert_eq!(error.gas_wanted, 100_000);
             let (location, used) = ctx.gas.first_out_of_gas().unwrap();
             assert_eq!(location, "ReadFlat");

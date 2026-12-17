@@ -841,7 +841,8 @@ mod tests {
         );
         assert!(!prs.proposal);
         assert!(prs.proposal_block_parts.is_nil());
-        assert!(prs.prevotes.is_nil() && prs.precommits.is_nil());
+        assert!(prs.prevotes.is_nil());
+        assert!(prs.precommits.is_nil());
         assert_eq!(prs.proposal_pol_round, -1);
         assert!(prs.start_time < Time::from_unix(1_700_000_000, 0));
         // The stats count what the reactor records.

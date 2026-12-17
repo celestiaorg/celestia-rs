@@ -69,7 +69,8 @@ fn block_pool_basic() {
                 r.height
             );
             let (_, base, height) = peers.iter().find(|p| p.0 == r.peer_id).unwrap();
-            assert!(r.height >= *base && r.height <= *height);
+            assert!(r.height >= *base);
+            assert!(r.height <= *height);
             h.pool
                 .add_block(&r.peer_id, block(r.height), None, 1000, h.now)
                 .unwrap();
@@ -559,7 +560,8 @@ fn peek_shared_copies_the_extended_commit_only_with_both_blocks() {
         }
     }
     let alone = h.pool.peek_shared();
-    assert!(alone.first.is_some() && alone.second.is_none());
+    assert!(alone.first.is_some());
+    assert!(alone.second.is_none());
     assert!(alone.ext_commit.is_none());
 
     let peer = second_from.expect("height 2 requested");

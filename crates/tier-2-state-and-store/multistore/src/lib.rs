@@ -1715,7 +1715,8 @@ mod tests {
     fn sdk_default_is_go_default() {
         let p = PruningOptions::sdk_default();
         assert_eq!((p.keep_recent, p.keep_every, p.interval), (362_880, 0, 10));
-        assert!(p.due(1_000_000) && !p.due(1_000_001));
+        assert!(p.due(1_000_000));
+        assert!(!p.due(1_000_001));
         assert!(p.retains(1_000_000 - 362_880, 1_000_000));
         assert!(!p.retains(1_000_000 - 362_881, 1_000_000));
     }
@@ -2073,7 +2074,8 @@ mod tests {
             assert_eq!(reopened.version(), 10);
             assert_eq!(reopened.last_commit_id()?, store.last_commit_id()?);
             let left = reopened.available_versions();
-            assert!(left.len() <= 5 && left.ends_with(&[8, 9, 10]), "{left:?}");
+            assert!(left.len() <= 5, "{left:?}");
+            assert!(left.ends_with(&[8, 9, 10]), "{left:?}");
         }
         Ok(())
     }
@@ -2127,7 +2129,8 @@ mod tests {
         let t = store.commit_timings();
         assert_eq!(t.commits, 3);
         assert!(t.write >= std::time::Duration::from_millis(15), "{t:?}");
-        assert!(t.persist < t.write && t.prune < t.write, "{t:?}");
+        assert!(t.persist < t.write, "{t:?}");
+        assert!(t.prune < t.write, "{t:?}");
         assert!(t.persist + t.write + t.prune <= wall, "{t:?}");
         Ok(())
     }
@@ -2178,7 +2181,8 @@ mod tests {
         let (sync_versions, sync_db) = run(false)?;
         let (bg_versions, bg_db) = run(true)?;
         assert_eq!(bg_versions, sync_versions);
-        assert!(sync_versions.len() < 10 && sync_versions.last() == Some(&60));
+        assert!(sync_versions.len() < 10);
+        assert_eq!(sync_versions.last(), Some(&60));
         assert_eq!(bg_db, sync_db);
         Ok(())
     }
@@ -2385,7 +2389,11 @@ mod tests {
             let kept = sync.available_versions();
             let on_disk = reopened.available_versions();
             assert!(
-                kept.iter().all(|v| on_disk.contains(v)) && on_disk.len() > kept.len(),
+                kept.iter().all(|v| on_disk.contains(v)),
+                "crash {crash_at}: {on_disk:?} is not a strict superset of {kept:?}"
+            );
+            assert!(
+                on_disk.len() > kept.len(),
                 "crash {crash_at}: {on_disk:?} is not a strict superset of {kept:?}"
             );
             // Commit through the next two prunes on both.

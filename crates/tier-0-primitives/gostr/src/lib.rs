@@ -443,7 +443,9 @@ mod tests {
             quote("a\"\\\n\u{7f}é\u{200b}😀"),
             "\"a\\\"\\\\\\n\\x7fé\\u200b😀\""
         );
-        assert!(is_print('é') && !is_print('\u{200b}') && !is_print('\u{a0}'));
+        assert!(is_print('é'));
+        assert!(!is_print('\u{200b}'));
+        assert!(!is_print('\u{a0}'));
     }
 
     #[test]

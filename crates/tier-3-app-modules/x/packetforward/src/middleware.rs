@@ -1507,10 +1507,8 @@ mod tests {
         ] {
             let (err, sent) = retry_sent(12, memo);
             // The retry reaches the transfer, which fails on missing stores.
-            assert!(
-                !err.is_empty() && !err.contains("memo"),
-                "{memo:.80}: {err}"
-            );
+            assert!(!err.is_empty(), "{memo:.80}: {err}");
+            assert!(!err.contains("memo"), "{memo:.80}: {err}");
             // It sent the memo exactly as the timed-out packet carried it.
             let sent = sent.unwrap_or_else(|| panic!("{memo:.80}: not sent"));
             assert_eq!(sent.memo, memo, "{memo:.80}");

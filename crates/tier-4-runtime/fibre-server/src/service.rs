@@ -657,7 +657,8 @@ mod tests {
         let i = Duration::from_secs(60);
         for _ in 0..100 {
             let d = retry_after_hint(i);
-            assert!(d >= i && d < i + i / 2, "{d:?}");
+            assert!(d >= i, "{d:?}");
+            assert!(d < i + i / 2, "{d:?}");
         }
     }
 
