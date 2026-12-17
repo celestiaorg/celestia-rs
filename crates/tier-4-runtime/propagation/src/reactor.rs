@@ -908,7 +908,10 @@ impl Reactor {
         let (height, round) = (wants.height, wants.round);
         let mut guard = lock(&self.state);
         let st = &mut *guard;
-        let committed = height < st.height;
+        // celestia-core v0.43: below the working height, or, for a catch-up
+        // want, in the block store (the height just committed, before the
+        // working height moves past it).
+        let committed = height < st.height || (wants.prove && height <= self.config.store.height());
         // `prove` is a proxy for a catch-up want.
         let relevant = wants.prove || st.relevant(height, round);
         let Some(p) = st.peers.get_mut(&peer) else {

@@ -2143,3 +2143,55 @@ async fn only_an_added_block_with_a_polka_replaces_another_block() {
     assert_eq!(held_header(&p), Some(other.header()));
     p.stop();
 }
+
+/// #1027 item 9 (celestia-core v0.43.2 `getCachedStateAndRound`: committed is
+/// `height < p.height || (catchup && height <= store.Height())`): a
+/// catch-up want for the height the node has just committed, which is not
+/// below its working height yet, is served from the block store at once.
+/// A want without `prove`, or for a height above the store, still gets
+/// nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_catch_up_want_for_the_height_just_committed_is_served_from_the_store() {
+    let (store, parts) = store_with_block(HEIGHT);
+    let total = parts.total() as usize;
+    let p = pair_on(store, Arc::new(EmptyMempool), |_| {}).await;
+    let ask = |height: i64, prove: bool| {
+        let mut bits = BitArray::new(2 * total);
+        for i in 0..total {
+            bits.set(i, true);
+        }
+        Message::WantParts(WantParts {
+            parts: bits,
+            height,
+            round: 0,
+            prove,
+            missing_parts_count: i32::try_from(total).unwrap(),
+        })
+    };
+    // Unchanged paths: no `prove`, or a height the store does not have.
+    p.send(WANT_CHANNEL, &ask(HEIGHT, false)).await;
+    p.send(WANT_CHANNEL, &ask(HEIGHT + 1, true)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(p.take_received().len(), 0, "nothing served");
+
+    p.send(WANT_CHANNEL, &ask(HEIGHT, true)).await;
+    wait_for(|| p.hostile.got.lock().unwrap().len() >= total).await;
+    let mut indexes: Vec<u32> = p
+        .take_received()
+        .into_iter()
+        .map(|(ch, m)| match m {
+            Message::RecoveryPart(r) => {
+                assert_eq!((ch, r.height, r.round), (DATA_CHANNEL, HEIGHT, 0));
+                assert_eq!(r.data, parts.get_part(r.index as usize).unwrap().bytes);
+                r.index
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    indexes.sort_unstable();
+    assert_eq!(
+        indexes,
+        (0..u32::try_from(total).unwrap()).collect::<Vec<_>>()
+    );
+    p.stop();
+}

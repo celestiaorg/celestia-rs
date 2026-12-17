@@ -11,6 +11,11 @@
 
 ### Changed
 
+- A catch-up request for the block a node has just committed is served from
+  its block store at once (#1027 item 9), as celestia-core v0.43.2 does.
+  Before, the request waited until the node moved to the next height or
+  the peer asked again.
+
 - When a polka or a commit is for a block the node already holds as its
   locked or valid block, consensus uses that block at once, as if its parts
   had arrived, and gives it to the propagator for the round
