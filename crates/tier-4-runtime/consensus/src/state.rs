@@ -243,6 +243,14 @@ fn parts_has_header(parts: Option<&PartSet>, h: &PartSetHeader) -> bool {
 }
 
 /// `blockMatchesBlockID`.
+/// `walPeerMsg`: whether `only_internal_wal` still writes a peer message:
+/// a proposal that `handle_msg` just accepted (none was set before, and the
+/// round's proposal is now this one), so a restarted node can accept its
+/// block's parts again. No other peer message is written.
+fn wal_peer_msg(had_proposal: bool, after: Option<&Proposal>, msg: Option<&Proposal>) -> bool {
+    matches!((after, msg), (Some(a), Some(m)) if !had_proposal && a == m)
+}
+
 fn block_matches(block: Option<&Block>, parts: Option<&PartSet>, id: &BlockId) -> bool {
     block_hashes_to(block, &id.hash) && parts_has_header(parts, &id.part_set_header)
 }
@@ -471,6 +479,15 @@ impl ConsensusState {
             return Err(f.clone());
         }
         self.check_double_signing_risk(self.rs.height)?;
+        // celestia-core v0.43: a lock restored by ID is fetched once, for
+        // its final round; `fill_lock_from_propagator` takes the block.
+        // `add_commitment` resets the propagator's round, so it comes
+        // before the sync.
+        if self.is_locked() && self.rs.locked_block.is_none() {
+            let psh = self.rs.locked_block_id.part_set_header.clone();
+            self.propagator
+                .add_commitment(self.rs.height, self.rs.locked_round, &psh);
+        }
         // Sync the propagator with the round state the WAL replay resumed at.
         self.sync_propagator_state();
         // celestia-core v0.43 `OnStart`: the propagator starts empty after
@@ -722,6 +739,60 @@ impl ConsensusState {
         }
     }
 
+    /// `fillLockFromPropagator`: gives a lock held by ID the block the
+    /// propagator completed for the lock round, which consensus may have
+    /// left since. The block must be the locked one: its part-set header
+    /// (which binds the transaction bytes) and its hash.
+    fn fill_lock_from_propagator(&mut self) {
+        if !self.is_locked() || self.rs.locked_block.is_some() {
+            return;
+        }
+        let (height, round) = (self.rs.height, self.rs.locked_round);
+        // Ask first, without a copy: this runs for every block part while
+        // the block arrives.
+        if !self.propagator.has_complete_block(
+            height,
+            round,
+            &self.rs.locked_block_id.part_set_header,
+        ) {
+            return;
+        }
+        let Some((_, parts)) = self.propagator.get_proposal(height, round) else {
+            return;
+        };
+        if !parts.is_complete() || !parts.has_header(&self.rs.locked_block_id.part_set_header) {
+            return;
+        }
+        let mut max_bytes = self.state.consensus_params.block.max_bytes;
+        if max_bytes == -1 {
+            max_bytes = ctypes::part_set::MAX_BLOCK_SIZE_BYTES;
+        }
+        let block = if parts.byte_size() > max_bytes {
+            Err("block too large".to_owned())
+        } else {
+            parts
+                .get_bytes()
+                .ok_or_else(|| "no bytes".to_owned())
+                .and_then(|bz| Block::decode(bz).map_err(|e| e.to_string()))
+        };
+        match block {
+            Ok(b) if block_hashes_to(Some(&b), &self.rs.locked_block_id.hash) => {
+                self.fill_lock_bytes(b, parts);
+            }
+            Ok(_) => tracing::error!(
+                height,
+                round,
+                "propagator's lock round block does not match the lock"
+            ),
+            Err(e) => tracing::error!(
+                height,
+                round,
+                err = %e,
+                "propagator's lock round block does not decode"
+            ),
+        }
+    }
+
     /// `fillLockBytes`: gives a lock held by ID its block. The valid block
     /// follows, so that as proposer the node proposes the locked block.
     fn fill_lock_bytes(&mut self, block: Block, parts: PartSet) {
@@ -807,14 +878,17 @@ impl ConsensusState {
     pub fn receive_propagated_part(&mut self, height: i64, round: i32, part: ctypes::Part) {
         let rs = &self.rs;
         // celestia-core v0.43 `forCommit`: a commit can be for an earlier
-        // round, whose parts the commit step then takes. (`forLock` comes
-        // with lock persistence by ID, #1028: here a lock always holds
-        // its block.)
+        // round, whose parts the commit step then takes.
         let for_commit = rs.step == RoundStep::Commit && round == rs.commit_round;
-        if height != rs.height || (round != rs.round && !for_commit) {
+        // celestia-core v0.43 `forLock`: a lock restored by ID takes its
+        // round's parts whatever the current round.
+        let for_lock =
+            rs.locked_round >= 0 && rs.locked_block.is_none() && round == rs.locked_round;
+        if height != rs.height || (round != rs.round && !for_commit && !for_lock) {
             return;
         }
-        if let Some(parts) = &rs.proposal_block_parts
+        if !for_lock
+            && let Some(parts) = &rs.proposal_block_parts
             && (parts.is_complete() || parts.has_part(part.index as usize))
         {
             return;
@@ -833,15 +907,29 @@ impl ConsensusState {
     /// WAL unless `only_internal_wal`, then handles it.
     fn handle_peer_msg(&mut self, mi: MsgInfo) {
         if !self.config.only_internal_wal {
-            let rec = self.timed(WalMessage::MsgInfo {
-                msg: mi.msg.clone(),
-                peer_id: mi.peer_id.clone(),
-            });
-            if let Err(e) = self.wal.write(&rec) {
-                tracing::error!(err = %e, "failed writing to WAL");
-            }
+            self.write_peer_msg(&mi);
+            self.handle_msg(mi);
+            return;
         }
-        self.handle_msg(mi);
+        let had_proposal = self.rs.proposal.is_some();
+        let proposal = match &mi.msg {
+            ConsensusMessage::Proposal(p) => Some(p.clone()),
+            _ => None,
+        };
+        self.handle_msg(mi.clone());
+        if wal_peer_msg(had_proposal, self.rs.proposal.as_ref(), proposal.as_ref()) {
+            self.write_peer_msg(&mi);
+        }
+    }
+
+    fn write_peer_msg(&mut self, mi: &MsgInfo) {
+        let rec = self.timed(WalMessage::MsgInfo {
+            msg: mi.msg.clone(),
+            peer_id: mi.peer_id.clone(),
+        });
+        if let Err(e) = self.wal.write(&rec) {
+            tracing::error!(err = %e, "failed writing to WAL");
+        }
     }
 
     /// Fires the pending timeout if it is due at the clock's time.
@@ -1246,7 +1334,22 @@ impl ConsensusState {
                 round,
                 part,
             } => {
+                // celestia-core v0.43: a lock-round part of another block
+                // than the current proposal only wakes the lock fill.
+                if self.is_locked()
+                    && self.rs.locked_block.is_none()
+                    && round == self.rs.locked_round
+                    && round != self.rs.round
+                    && !parts_has_header(
+                        self.rs.proposal_block_parts.as_ref(),
+                        &self.rs.locked_block_id.part_set_header,
+                    )
+                {
+                    self.fill_lock_from_propagator();
+                    return;
+                }
                 let added = self.add_proposal_block_part(height, round, &part, &mi.peer_id);
+                self.fill_lock_from_propagator();
                 if added
                     && self
                         .rs
@@ -1370,6 +1473,8 @@ impl ConsensusState {
             && self.rs.validators.has_address(&addr)
             && self.is_proposer(&addr)
         {
+            // celestia-core v0.43: so a restored lock is proposed again.
+            self.fill_lock_from_propagator();
             self.decide_proposal(height, round);
         }
         // Done enterPropose.
