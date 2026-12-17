@@ -27,12 +27,16 @@ import argparse
 import glob
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from watcher import UPGRADES, is_spot  # noqa: E402
 
+# The celestia-rs strings (blocksync reactor.rs and node.rs), not Go's. Block
+# sync must end because it caught up; "reason=Stopped" is a stop height.
 SWITCH_LINES = ("Time to switch to consensus reactor!", "block sync finished")
+CAUGHT_UP = re.compile(r"block sync finished.*reason=CaughtUp")
 MAX_LAG = 3
 FOLLOW_S = 24 * 3600
 MAX_SAMPLE_GAP_S = 600
@@ -64,7 +68,8 @@ def judge(run, extra_spots=(), upgrades=UPGRADES):
     if os.path.exists(os.path.join(run, "state.json")):
         with open(os.path.join(run, "state.json")) as f:
             state = json.load(f)
-    open_gaps = sorted(set(state.get("open", [])) | set(state.get("spot_open", [])))
+    open_gaps = sorted(set(state.get("open", [])) | set(state.get("spot_open", []))
+                       | set(state.get("capture_open", [])))
     missing = [h for h in range(1, top + 1) if not ok[h]]
     spots = set(extra_spots)
     missing_spot = [h for h in range(1, top + 1) if is_spot(h, spots) and not spot_ok[h]]
@@ -83,8 +88,9 @@ def judge(run, extra_spots=(), upgrades=UPGRADES):
     for path in sorted(glob.glob(os.path.join(run, "logs", "*.log"))):
         with open(path, errors="replace") as f:
             logs += f.read()
-    res["switch"] = {"pass": all(s in logs for s in SWITCH_LINES),
-                     "found": [s for s in SWITCH_LINES if s in logs]}
+    res["switch"] = {"pass": all(s in logs for s in SWITCH_LINES) and bool(CAUGHT_UP.search(logs)),
+                     "found": [s for s in SWITCH_LINES if s in logs],
+                     "caught_up": bool(CAUGHT_UP.search(logs))}
 
     starts = read_tsv(os.path.join(run, "starts.tsv"))
     went_down = [(a[1], b[1]) for a, b in zip(heights, heights[1:]) if b[1] < a[1]]

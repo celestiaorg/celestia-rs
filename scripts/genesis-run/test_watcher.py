@@ -25,6 +25,9 @@ def app_hash(h, fork=""):
     return f"{fork}A{h:08d}".ljust(64, "0")
 
 
+import time  # noqa: E402
+
+
 class FakeRpc:
     """A CometBFT RPC with heights 1..top. `down` makes it fail every
     request; `missing` heights are not served; `fork` changes the hashes
@@ -33,6 +36,7 @@ class FakeRpc:
     def __init__(self, top):
         self.top, self.down, self.missing = top, False, set()
         self.fork, self.fork_from, self.requests = "", None, 0
+        self.delay = 0.0
         rpc = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -41,6 +45,7 @@ class FakeRpc:
 
             def do_GET(self):
                 rpc.requests += 1
+                time.sleep(rpc.delay)
                 if rpc.down:
                     self.send_response(503)
                     self.end_headers()
@@ -66,7 +71,10 @@ class FakeRpc:
                 self.end_headers()
                 self.wfile.write(body)
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        class Server(ThreadingHTTPServer):
+            request_queue_size = 64  # the default 5 drops concurrent connects
+
+        self.server = Server(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
 
@@ -102,8 +110,10 @@ class WatcherTest(unittest.TestCase):
             self.addCleanup(r.close)
 
     def watcher(self, **kw):
-        return watcher.Watcher(self.node.url, self.public.url, self.out,
-                               archive=self.archive.url, archive_top=30, **kw)
+        w = watcher.Watcher(self.node.url, self.public.url, self.out,
+                            archive=self.archive.url, archive_top=30, **kw)
+        self.addCleanup(w.close)
+        return w
 
     def checked(self, source=None):
         return sorted({int(r[0]) for r in rows(self.out, "checks.tsv")
@@ -177,6 +187,7 @@ class WatcherTest(unittest.TestCase):
         self.archive.top = 1001
         w = watcher.Watcher(self.node.url, self.public.url, self.out,
                             archive=self.archive.url, archive_top=1001, extra_spots=[17])
+        self.addCleanup(w.close)
         while w.step():
             pass
         self.assertEqual(self.checked("spot-public"), [1, 17, 1000])
@@ -191,6 +202,47 @@ class WatcherTest(unittest.TestCase):
         w2.step()
         self.assertEqual(self.checked(), list(range(1, 56)))
         self.assertEqual(len(rows(self.out, "checks.tsv")), 55 + 1, "no height checked twice (plus spot 1)")
+
+    def test_heights_are_captured_from_the_node_while_the_references_are_down(self):
+        # Capture reads only the node, so pruning cannot take a height the
+        # references have not answered for yet.
+        self.public.down = self.archive.down = True
+        w = self.watcher()
+        w.step()
+        self.assertEqual(w.state["captured"], 51)
+        self.assertEqual(self.checked(), [])
+        self.node.down = True
+        self.public.down = self.archive.down = False
+        w.state["open"] = []
+        w.state["spot_open"] = []
+        w.state["next"] = 1
+        # The node is gone, but the captured heights still compare.
+        w.compare(list(range(1, 51)), "open")
+        self.assertEqual(self.checked(), list(range(1, 51)))
+
+    def test_capture_lag_above_half_the_retain_window_raises_an_alert_once(self):
+        w = self.watcher(retain=40)
+        w.step(max_windows=1)  # captures 20 of 50: lag 30 > 20
+        with open(os.path.join(self.out, "ALERT")) as f:
+            text = f.read()
+        self.assertIn("capture lag 30", text)
+        w.step(max_windows=1)
+        with open(os.path.join(self.out, "ALERT")) as f:
+            self.assertEqual(f.read(), text, "one alert, not one per step")
+
+    def test_no_lag_alert_when_capture_keeps_up(self):
+        self.watcher(retain=40).step()
+        self.assertFalse(os.path.exists(os.path.join(self.out, "ALERT")))
+
+    def test_concurrent_windows_are_written_in_height_order(self):
+        self.node.top = self.archive.top = self.public.top = 500
+        w = watcher.Watcher(self.node.url, self.public.url, self.out,
+                            archive=self.archive.url, archive_top=250, concurrency=8)
+        self.addCleanup(w.close)
+        while w.step():
+            pass
+        heights = [int(r[0]) for r in rows(self.out, "checks.tsv") if r[1] != "spot-public"]
+        self.assertEqual(heights, list(range(1, 501)))
 
 
 if __name__ == "__main__":

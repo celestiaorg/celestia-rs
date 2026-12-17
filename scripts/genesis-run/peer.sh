@@ -68,7 +68,17 @@ for _ in $(seq 1 120); do
   [[ -n $id ]] && break
   sleep 5
 done
-[[ -n ${id:-} ]] || { echo "blockstore-rpc did not report its node id" >&2; exit 1; }
+if [[ -z ${id:-} ]]; then
+  # The archive is mounted read-only and stays so. If Pebble needs to write
+  # (a lock file, a WAL replay), stop here; never remount it read-write.
+  if grep -qiE 'read-only file system|EROFS|permission denied|lock' "$STATE/archive.log"; then
+    echo "blockstore-rpc cannot open the archive read-only; it is not remounted read-write. Copy the archive to a writable disk, or fix blockstore-rpc." >&2
+  fi
+  echo "blockstore-rpc did not report its node id; last lines of $STATE/archive.log:" >&2
+  tail -n 20 "$STATE/archive.log" >&2
+  systemctl stop genesis-archive.service
+  exit 1
+fi
 printf '%s@%s:26656\n' "$id" "$ip" >"$STATE/peer.txt"
 printf 'http://%s:26657\n' "$ip" >"$STATE/archive-rpc.txt"
 gcloud storage cp "$STATE/peer.txt" "$STATE/archive-rpc.txt" "$bucket/"

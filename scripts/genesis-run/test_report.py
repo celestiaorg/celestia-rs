@@ -41,7 +41,7 @@ class ReportTest(unittest.TestCase):
         rows += [f"{start + i * 300}\t{TOP - 288 + i}\tfalse\t10\t{TOP - 288 + i + 1}" for i in range(289)]
         self.write("heights.tsv", rows)
         self.write("starts.tsv", ["0\tabc123\tfirst start"])
-        self.write("logs/node.log", ["INFO block sync finished height=1 blocks_synced=1",
+        self.write("logs/node.log", ["INFO block sync finished height=1 blocks_synced=1 reason=CaughtUp",
                                      "INFO Time to switch to consensus reactor! height=2"])
 
     def judge(self):
@@ -72,6 +72,16 @@ class ReportTest(unittest.TestCase):
     def test_no_switch_line_fails(self):
         self.write("logs/node.log", ["INFO block sync finished height=1"])
         self.assertFalse(self.judge()["switch"]["pass"])
+
+    def test_block_sync_that_stopped_instead_of_catching_up_fails(self):
+        self.write("logs/node.log", ["INFO block sync finished height=1 blocks_synced=1 reason=Stopped",
+                                     "INFO Time to switch to consensus reactor! height=2"])
+        self.assertFalse(self.judge()["switch"]["pass"])
+
+    def test_an_open_capture_gap_fails_coverage(self):
+        with open(os.path.join(self.run, "state.json"), "w") as f:
+            json.dump({"next": TOP + 1, "open": [], "spot_open": [], "capture_open": [9]}, f)
+        self.assertFalse(self.judge()["coverage"]["pass"])
 
     def test_a_height_that_goes_down_fails(self):
         rows = report.read_tsv(os.path.join(self.run, "heights.tsv"))

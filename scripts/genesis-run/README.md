@@ -33,18 +33,26 @@ not attached elsewhere. The peer needs:
   (the default internal firewall rule). It writes `peer.txt`
   (`id@ip:26656`) and `archive-rpc.txt` to the run's bucket.
 
-If `blockstore-rpc` cannot open the read-only Pebble store (it opens it
-read-only, but a lock file needs a writable directory on some versions),
-attach a snapshot copy of the disk in read-write mode instead. The
-original disk then stays untouched.
+If `blockstore-rpc` cannot open the read-only Pebble store (for example, a
+lock file needs a writable directory), `peer.sh` stops with a clear message
+and the tail of `archive.log`. It never remounts the disk read-write. Then
+attach a snapshot copy of the disk in read-write mode instead; the original
+disk stays untouched.
 
 **Node** (`genesis-node-<run>`, `c4-standard-16-lssd`: 16 vCPU, 60 GB RAM,
 two local NVMe SSDs striped as RAID 0): an empty home, `celestia-rs init
-genesis-sync --network mainnet`, and `celestia-rs start` with the archive peer
-as a persistent peer. These settings change:
+genesis-sync --network mainnet` (it writes the mainnet seeds and persistent
+peers), and `celestia-rs start`. `node.sh` adds the archive peer to the
+configured `p2p.persistent_peers`; it does not use the
+`--p2p.persistent_peers` flag, because the flag replaces the configured list.
+These settings change:
 
 - state-sync snapshots off;
-- `min-retain-blocks = 20000`, so the watcher reads each height before it is pruned;
+- `min-retain-blocks = 30000`, so the watcher captures each height before it
+  is pruned. The watcher captures about 5,000 heights/s from the local RPC;
+  sync averaged 46 blocks/s. The worst case disk cost is 30,000 blocks of
+  8.2 MB (heights 8.97M to 9.51M), about 246 GB of the ~750 GB local SSD;
+  typical blocks of 0.1 to 1 MB cost 3 to 30 GB;
 - `p2p.addr_book_strict = false` and `p2p.flush_throttle_timeout = 1ms`, for the archive peer.
 
 The node is never restarted automatically. If it exits, the run stops there.
@@ -60,10 +68,14 @@ and expected about 3.5 days on `main`. Then the node follows the tip for 24 hour
 - **The node itself.** Before it executes block H+1, block sync checks that
   the app hash and last results hash in header H+1 equal the state the node
   computed for H, and stops at the first difference.
-- **`watcher.py`, every height.** It compares the node's block ID, app hash
-  and last results hash with the archive peer's RPC for the heights the
-  archive stores, and with the public RPC above them. An equal block ID
-  means an equal header.
+- **`watcher.py`, every height.** First it captures each height from the
+  node's local RPC into `node.db`, so pruning cannot remove a height that a
+  slow reference has not answered for. Then it compares the captured block
+  ID, app hash and last results hash with the archive peer's RPC for the
+  heights the archive stores, and with the public RPC above them, 8 windows
+  of 20 heights at a time. An equal block ID means an equal header. If
+  capture falls behind the node by more than half of `min-retain-blocks`,
+  it writes `ALERT`.
 - **Spot checks.** Every 1,000th height, each upgrade height and its
   neighbours, and the double-sign evidence heights are also compared with
   the public RPC.
@@ -95,12 +107,14 @@ in total (default $300). The VMs stop by themselves after `--days`
 Progress in `gs://…/claude-genesis-<run>/`, every 5 minutes:
 
 - `heights.tsv`: epoch, height, catching_up, peers, public tip;
-- `summary.json`: next height to check, open gaps, mismatches;
+- `summary.json`: captured and compared heights, capture lag, open gaps, mismatches;
+- `node.db`: the captured node hashes (kept on the VM; the check files hold the same hashes);
 - `starts.tsv` and `build.txt`.
 
 Every hour, `run/` gets the `checks-NN.tsv` chunks, `gaps.tsv`, `exec.tsv`
 and a node log tail. `ALERT` appears on a mismatch, when the node is not
-running, or after lost local data.
+running, when watcher capture lags by more than half of the retain window,
+or after lost local data.
 
 ## Pass
 
@@ -110,7 +124,7 @@ running, or after lost local data.
 | --- | --- |
 | coverage | every height 1..T has an ok comparison and every spot height an ok public comparison (T = last sampled height); no open gap |
 | no-mismatch | no `MISMATCH` in the checks or the exec samples, no `ALERT` |
-| switch | the node log shows `block sync finished` and `Time to switch to consensus reactor!` |
+| switch | the node log shows `block sync finished` with `reason=CaughtUp`, and `Time to switch to consensus reactor!` |
 | no-rollback | the sampled height never goes down, and no start was for a rollback |
 | one-build | every start used the same commit |
 | follow-24h | after the switch, 24 h of samples at most 10 min apart, at least 90% with a public tip, each lag at most 3 blocks |

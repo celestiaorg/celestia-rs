@@ -80,13 +80,25 @@ if [[ ! -f $HOME_DIR/config/genesis.json ]]; then
   # Downloads and checks the mainnet genesis (SHA-256 pinned in the binary).
   "$bin" init genesis-sync --network mainnet --home "$HOME_DIR"
   "$bin" config set app state-sync.snapshot-interval 0 --home "$HOME_DIR"
-  # The watcher must read every height before it is pruned.
-  "$bin" config set app min-retain-blocks 20000 --home "$HOME_DIR"
+  # The watcher captures every height before it is pruned. It captures
+  # about 5,000 heights/s from the local RPC; sync averaged 46 blocks/s
+  # in the December run and peaks at a few hundred on empty early blocks.
+  # Worst case disk: 30,000 blocks of 8.2 MB (heights 8.97M-9.51M) is
+  # about 246 GB of the ~750 GB local SSD.
+  "$bin" config set app min-retain-blocks 30000 --home "$HOME_DIR"
   # The archive peer has a private address and answers within 1 ms.
   "$bin" config set config p2p.addr_book_strict false --home "$HOME_DIR"
   "$bin" config set config p2p.flush_throttle_timeout 1ms --home "$HOME_DIR"
   touch "$STATE/home-created"
 fi
+
+# Add the archive peer to the mainnet peers that init wrote. The
+# --p2p.persistent_peers flag would replace them, not add to them.
+peers=$("$bin" config get config p2p.persistent_peers --home "$HOME_DIR" 2>/dev/null || true)
+if [[ ,$peers, != *",$peer,"* ]]; then
+  "$bin" config set config p2p.persistent_peers "${peers:+$peers,}$peer" --home "$HOME_DIR"
+fi
+retain=$("$bin" config get app min-retain-blocks --home "$HOME_DIR")
 
 printf '%s\t%s\t%s\n' "$(date -u +%s)" "$commit" "${GENESIS_START_REASON:-vm boot}" >>"$RUN/starts.tsv"
 
@@ -96,7 +108,7 @@ Description=genesis run node (celestia-rs block sync from height 1)
 After=network-online.target
 [Service]
 LimitNOFILE=65536
-ExecStart=$bin start --home $HOME_DIR --db-cache-mib 8192 --p2p.persistent_peers $peer
+ExecStart=$bin start --home $HOME_DIR --db-cache-mib 8192
 Restart=no
 StandardOutput=append:$RUN/logs/node.log
 StandardError=append:$RUN/logs/node.log
@@ -106,7 +118,7 @@ cat >/etc/systemd/system/genesis-watcher.service <<EOF
 Description=genesis run watcher (every height against the archive and public RPC)
 After=genesis-node.service
 [Service]
-ExecStart=/usr/bin/python3 $here/watcher.py --archive $archive_rpc --public $public --out $RUN
+ExecStart=/usr/bin/python3 $here/watcher.py --archive $archive_rpc --public $public --retain $retain --out $RUN
 Restart=always
 RestartSec=10
 StandardOutput=append:$RUN/logs/watcher.log
