@@ -818,6 +818,33 @@ impl ConsensusState {
         }
     }
 
+    /// `useHeldBlock`: whether the proposal block is `block_id`'s. A
+    /// locked or valid block that is `block_id`'s (its hash and part-set
+    /// header) becomes the proposal block, as if its parts had arrived, and
+    /// is shared with the propagator for `round`.
+    fn use_held_block(&mut self, round: i32, block_id: &BlockId) -> bool {
+        if block_matches(
+            self.rs.proposal_block.as_ref(),
+            self.rs.proposal_block_parts.as_ref(),
+            block_id,
+        ) {
+            return true;
+        }
+        for (block, parts) in [
+            (&self.rs.locked_block, &self.rs.locked_block_parts),
+            (&self.rs.valid_block, &self.rs.valid_block_parts),
+        ] {
+            if block_matches(block.as_ref(), parts.as_ref(), block_id) {
+                let (block, parts) = (block.clone(), parts.clone());
+                self.share_block(round, parts.as_ref());
+                self.rs.proposal_block = block;
+                self.rs.proposal_block_parts = parts;
+                return true;
+            }
+        }
+        false
+    }
+
     /// `fetchUnknownBlock`: asks the propagator for the block with a polka
     /// at `round` when the proposal's part set has its header but the
     /// propagator has no entry for it. After a restart, the WAL replay
@@ -1796,11 +1823,7 @@ impl ConsensusState {
                 b,
             );
             self.write_lock_info();
-        } else if block_matches(
-            self.rs.proposal_block.as_ref(),
-            self.rs.proposal_block_parts.as_ref(),
-            &block_id,
-        ) {
+        } else if self.use_held_block(round, &block_id) {
             let mut b = self.rs.proposal_block.clone().unwrap_or_default();
             let state = self.state.clone();
             let now = self.now();
@@ -1832,7 +1855,9 @@ impl ConsensusState {
                 // celestia-core v0.43: the proposal's part set is this
                 // block's (a replayed proposal without its parts), but the
                 // propagator may have no entry for it.
-                self.fetch_unknown_block(round, &block_id.part_set_header);
+                if !self.use_held_block(round, &block_id) {
+                    self.fetch_unknown_block(round, &block_id.part_set_header);
+                }
             } else {
                 self.rs.proposal_block = None;
                 self.rs.proposal_block_parts = Some(PartSet::from_header(
@@ -1894,21 +1919,8 @@ impl ConsensusState {
         else {
             fail!(self, "RunActionCommit() expects +2/3 precommits");
         };
-        if block_matches(
-            self.rs.locked_block.as_ref(),
-            self.rs.locked_block_parts.as_ref(),
-            &block_id,
-        ) {
-            self.rs.proposal_block.clone_from(&self.rs.locked_block);
-            self.rs
-                .proposal_block_parts
-                .clone_from(&self.rs.locked_block_parts);
-        }
-        if !block_matches(
-            self.rs.proposal_block.as_ref(),
-            self.rs.proposal_block_parts.as_ref(),
-            &block_id,
-        ) {
+        // If we don't have the block being committed, set up to get it.
+        if !self.use_held_block(commit_round, &block_id) {
             self.rs.proposal_block = None;
             if parts_has_header(
                 self.rs.proposal_block_parts.as_ref(),
@@ -2394,10 +2406,12 @@ impl ConsensusState {
                 && self.rs.valid_round < vote_round
                 && vote_round == self.rs.round
             {
-                let parts_match = parts_has_header(
-                    self.rs.proposal_block_parts.as_ref(),
-                    &block_id.part_set_header,
-                );
+                let held = self.use_held_block(vote_round, block_id);
+                let parts_match = held
+                    || parts_has_header(
+                        self.rs.proposal_block_parts.as_ref(),
+                        &block_id.part_set_header,
+                    );
                 if block_hashes_to(self.rs.proposal_block.as_ref(), &block_id.hash) && parts_match {
                     self.rs.valid_round = vote_round;
                     self.rs.valid_block.clone_from(&self.rs.proposal_block);
@@ -2414,11 +2428,7 @@ impl ConsensusState {
                     ));
                     self.propagator
                         .add_commitment(height, vote_round, &block_id.part_set_header);
-                } else if !block_matches(
-                    self.rs.proposal_block.as_ref(),
-                    self.rs.proposal_block_parts.as_ref(),
-                    block_id,
-                ) {
+                } else if !held {
                     self.fetch_unknown_block(vote_round, &block_id.part_set_header);
                 }
                 self.events.push(Event::ValidBlock {
@@ -2440,6 +2450,12 @@ impl ConsensusState {
                 _ if two_thirds_any => self.enter_prevote_wait(height, vote_round),
                 _ => {}
             }
+        } else if self.rs.round == vote_round && self.is_proposal_complete() {
+            // celestia-core v0.43: the proposal is complete but prevote was
+            // never entered: a held block became the proposal block, or the
+            // proposal arrived after its parts.
+            let r = self.rs.round;
+            self.enter_prevote(height, r);
         } else if self
             .rs
             .proposal
