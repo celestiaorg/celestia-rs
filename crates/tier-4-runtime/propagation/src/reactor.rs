@@ -118,6 +118,10 @@ pub struct Reactor {
     /// store per second to serve catch-up wants, across all peers.
     stored_parts_budget: Mutex<TokenBucket>,
     me: Weak<Self>,
+    /// Whether the serve-committed thread runs (at most one).
+    serving: AtomicBool,
+    /// The latest committed height waiting for that thread.
+    serve_pending: Mutex<Option<i64>>,
 }
 
 impl std::fmt::Debug for Reactor {
@@ -361,6 +365,8 @@ impl Reactor {
             sink: Mutex::new(None),
             retry_notify: tokio::sync::Notify::new(),
             stopped: AtomicBool::new(false),
+            serving: AtomicBool::new(false),
+            serve_pending: Mutex::new(None),
             deferred_stops: Mutex::new(Vec::new()),
             stored_parts_budget: Mutex::new(TokenBucket::new(
                 STORED_PARTS_PER_SECOND,
@@ -378,6 +384,91 @@ impl Reactor {
     fn emit(&self, out: Output) {
         if let Some(s) = lock(&self.sink).clone() {
             s(out);
+        }
+    }
+
+    /// `goServeCommitted`: runs [`Self::serve_committed`] off the
+    /// consensus thread, which calls `prune`, because it reads the block
+    /// store. At most one serve thread runs. A height pruned while it runs
+    /// waits in `serve_pending`, which keeps only the latest one: an earlier
+    /// waiting height's entries are pruned by then. Not once the reactor
+    /// stopped.
+    fn serve_committed_async(&self, height: i64) {
+        if self.stopped.load(Ordering::SeqCst) {
+            return;
+        }
+        *lock(&self.serve_pending) = Some(height);
+        if self.serving.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let Some(me) = self.me.upgrade() else {
+            self.serving.store(false, Ordering::SeqCst);
+            return;
+        };
+        let spawned = std::thread::Builder::new()
+            .name("propagation-serve-committed".into())
+            .spawn(move || {
+                loop {
+                    let next = lock(&me.serve_pending).take();
+                    if let Some(h) = next {
+                        me.serve_committed(h);
+                        continue;
+                    }
+                    me.serving.store(false, Ordering::SeqCst);
+                    // A height set after the take above, while `serving`
+                    // was still true, is ours to serve.
+                    if lock(&me.serve_pending).is_none() || me.serving.swap(true, Ordering::SeqCst)
+                    {
+                        return;
+                    }
+                }
+            });
+        if spawned.is_err() {
+            self.serving.store(false, Ordering::SeqCst);
+            tracing::error!("failed to spawn propagation serve-committed");
+        }
+    }
+
+    /// `serveCommitted` (celestia-core v0.43.2): fills the incomplete
+    /// entries of the committed block from the block store and answers the
+    /// wants peers parked on them. Without it, a node that got the block
+    /// some other way (block sync, or a commit for a block it held in part)
+    /// answers those wants only when the peer asks again. Entries for
+    /// another block at that height are left alone.
+    fn serve_committed(&self, height: i64) {
+        if self.stopped.load(Ordering::SeqCst) {
+            return;
+        }
+        let Ok(Some(meta)) = self.config.store.load_block_meta(height) else {
+            return;
+        };
+        let psh = meta.block_id.part_set_header;
+        let rounds: Vec<i32> = lock(&self.state)
+            .proposals
+            .get(&height)
+            .map(|rounds| {
+                rounds
+                    .iter()
+                    .filter(|(_, pd)| {
+                        !pd.block.is_complete() && pd.block.original().header() == psh
+                    })
+                    .map(|(r, _)| *r)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if rounds.is_empty() || self.stopped.load(Ordering::SeqCst) {
+            return;
+        }
+        let parts = match self.config.store.load_part_set(height) {
+            Ok(Some((parts, _))) => parts,
+            Ok(None) => return,
+            Err(e) => {
+                tracing::error!(height, err = %e, "failed to load committed parts");
+                return;
+            }
+        };
+        for round in rounds {
+            self.add_complete_block(height, round, &parts, false);
         }
     }
 
@@ -1711,6 +1802,17 @@ impl Propagator for Reactor {
         for id in ids {
             Self::process_requests(&mut st, id);
         }
+        // Only a height with an incomplete entry has wants to serve: the
+        // usual commit, and block sync's many heights per second, start
+        // nothing and read nothing from the store.
+        let incomplete = st
+            .proposals
+            .get(&committed_height)
+            .is_some_and(|rounds| rounds.values().any(|pd| !pd.block.is_complete()));
+        drop(st);
+        if incomplete {
+            self.serve_committed_async(committed_height);
+        }
     }
 
     fn set_block_max_bytes(&self, max_bytes: i64) {
@@ -1772,6 +1874,7 @@ impl p2p::Reactor for Reactor {
                 id: DATA_CHANNEL,
                 priority: 140,
                 send_queue_capacity: 20_000,
+                send_queue_capacity_bytes: crate::DATA_CHANNEL_SEND_QUEUE_BYTES,
                 recv_message_capacity: MAX_MSG_SIZE,
                 ..ChannelDescriptor::new(DATA_CHANNEL, 140)
             }
