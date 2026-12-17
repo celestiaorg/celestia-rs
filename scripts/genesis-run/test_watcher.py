@@ -244,6 +244,20 @@ class WatcherTest(unittest.TestCase):
         heights = [int(r[0]) for r in rows(self.out, "checks.tsv") if r[1] != "spot-public"]
         self.assertEqual(heights, list(range(1, 501)))
 
+    def test_captured_heights_are_compared_after_a_restart_with_the_node_down(self):
+        self.public.down = self.archive.down = True
+        w = self.watcher()
+        w.step()
+        w.close()
+        self.node.down = True
+        self.public.down = self.archive.down = False
+        w2 = self.watcher()
+        while w2.step():
+            pass
+        self.assertEqual(self.checked(), list(range(1, 51)))
+        self.assertEqual(w2.state["open"], [])
+        self.assertEqual(w2.state["spot_open"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

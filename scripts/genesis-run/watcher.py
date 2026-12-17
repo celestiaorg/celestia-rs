@@ -260,10 +260,10 @@ class Watcher:
         try:
             top = int(get(f"{self.node}/status")["sync_info"]["latest_block_height"])
         except (Unreachable, KeyError, ValueError):
-            return 0
-        done = self.capture(top, max_windows)
-        lag = top - self.state["captured"] + 1
-        if lag > self.retain // 2 and not self.state["lag_alert"]:
+            top = None  # captured heights are still compared
+        done = self.capture(top, max_windows) if top is not None else 0
+        lag = top - self.state["captured"] + 1 if top is not None else None
+        if lag is not None and lag > self.retain // 2 and not self.state["lag_alert"]:
             self.state["lag_alert"] = True
             self._alert(f"capture lag {lag} heights exceeds half of the retain window {self.retain}")
         for key, public in (("open", False), ("spot_open", True)):

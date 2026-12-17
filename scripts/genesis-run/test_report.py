@@ -83,6 +83,14 @@ class ReportTest(unittest.TestCase):
             json.dump({"next": TOP + 1, "open": [], "spot_open": [], "capture_open": [9]}, f)
         self.assertFalse(self.judge()["coverage"]["pass"])
 
+    def test_switch_lines_kept_in_switch_log_count_without_the_node_log(self):
+        # The bucket copy has no logs/ (too large); sample.sh keeps the
+        # switch lines in switch.log.
+        os.remove(os.path.join(self.run, "logs", "node.log"))
+        self.write("switch.log", ["INFO block sync finished height=1 blocks_synced=1 reason=CaughtUp",
+                                  "INFO Time to switch to consensus reactor! height=2"])
+        self.assertTrue(self.judge()["switch"]["pass"])
+
     def test_a_height_that_goes_down_fails(self):
         rows = report.read_tsv(os.path.join(self.run, "heights.tsv"))
         rows[5][1] = "1"

@@ -111,7 +111,7 @@ Progress in `gs://…/claude-genesis-<run>/`, every 5 minutes:
 - `node.db`: the captured node hashes (kept on the VM; the check files hold the same hashes);
 - `starts.tsv` and `build.txt`.
 
-Every hour, `run/` gets the `checks-NN.tsv` chunks, `gaps.tsv`, `exec.tsv`
+Every hour, `run/` gets the `checks-NN.tsv` chunks, `gaps.tsv`, `exec.tsv`, `switch.log` (the switch lines)
 and a node log tail. `ALERT` appears on a mismatch, when the node is not
 running, when watcher capture lags by more than half of the retain window,
 or after lost local data.
@@ -124,7 +124,7 @@ or after lost local data.
 | --- | --- |
 | coverage | every height 1..T has an ok comparison and every spot height an ok public comparison (T = last sampled height); no open gap |
 | no-mismatch | no `MISMATCH` in the checks or the exec samples, no `ALERT` |
-| switch | the node log shows `block sync finished` with `reason=CaughtUp`, and `Time to switch to consensus reactor!` |
+| switch | the node log (or `switch.log`, its copy in the bucket) shows `block sync finished` with `reason=CaughtUp`, and `Time to switch to consensus reactor!` |
 | no-rollback | the sampled height never goes down, and no start was for a rollback |
 | one-build | every start used the same commit |
 | follow-24h | after the switch, 24 h of samples at most 10 min apart, at least 90% with a public tip, each lag at most 3 blocks |

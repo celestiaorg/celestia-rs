@@ -78,6 +78,9 @@ done
 HOME_DIR=$DATA/home
 if [[ ! -f $HOME_DIR/config/genesis.json ]]; then
   # Downloads and checks the mainnet genesis (SHA-256 pinned in the binary).
+  # If the download fails, init keeps a placeholder genesis; `start
+  # --network mainnet` checks the genesis at every start and downloads it
+  # again, or exits, so the node never runs on the placeholder.
   "$bin" init genesis-sync --network mainnet --home "$HOME_DIR"
   "$bin" config set app state-sync.snapshot-interval 0 --home "$HOME_DIR"
   # The watcher captures every height before it is pruned. It captures
@@ -108,7 +111,7 @@ Description=genesis run node (celestia-rs block sync from height 1)
 After=network-online.target
 [Service]
 LimitNOFILE=65536
-ExecStart=$bin start --home $HOME_DIR --db-cache-mib 8192
+ExecStart=$bin start --home $HOME_DIR --network mainnet --db-cache-mib 8192
 Restart=no
 StandardOutput=append:$RUN/logs/node.log
 StandardError=append:$RUN/logs/node.log

@@ -36,5 +36,7 @@ for f in "${small[@]}"; do [[ -f $f ]] && existing+=("$f"); done
 # Hourly: the checks chunks, gaps, exec samples and a log tail.
 if (($(date -u +%M) < 5)); then
   tail -n 20000 "$run/logs/node.log" 2>/dev/null | gzip >"$run/node-tail.log.gz"
+  # The switch evidence that report.py reads; logs/ is not uploaded.
+  grep -aE 'block sync finished|Time to switch to consensus reactor!' "$run/logs/node.log" >"$run/switch.log" 2>/dev/null || true
   gcloud storage rsync -q -x '^(logs/|node\.db.*|.*\.tmp$)' "$run" "$bucket/run" || true
 fi

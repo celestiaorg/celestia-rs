@@ -85,7 +85,8 @@ def judge(run, extra_spots=(), upgrades=UPGRADES):
                           "mismatches": bad[:5], "exec_mismatches": bad_exec[:5], "alert": alert}
 
     logs = ""
-    for path in sorted(glob.glob(os.path.join(run, "logs", "*.log"))):
+    # logs/ stays on the VM; switch.log (from sample.sh) is in the bucket too.
+    for path in sorted(glob.glob(os.path.join(run, "logs", "*.log"))) + glob.glob(os.path.join(run, "switch.log")):
         with open(path, errors="replace") as f:
             logs += f.read()
     res["switch"] = {"pass": all(s in logs for s in SWITCH_LINES) and bool(CAUGHT_UP.search(logs)),
