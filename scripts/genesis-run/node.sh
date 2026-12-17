@@ -83,6 +83,13 @@ if [[ ! -f $HOME_DIR/config/genesis.json ]]; then
   # again, or exits, so the node never runs on the placeholder.
   "$bin" init genesis-sync --network mainnet --home "$HOME_DIR"
   "$bin" config set app state-sync.snapshot-interval 0 --home "$HOME_DIR"
+  # App-state pruning as in the December benchmark (keep 100 versions,
+  # prune every commit). Since #821, pruning = "default" keeps Go's 362,880
+  # versions, which doubled the apply time per block at 733k-753k in run
+  # g1217b. Pruning removes old versions only; the app hash is the same.
+  "$bin" config set app pruning custom --home "$HOME_DIR"
+  "$bin" config set app pruning-keep-recent 100 --home "$HOME_DIR"
+  "$bin" config set app pruning-interval 1 --home "$HOME_DIR"
   # The watcher captures every height before it is pruned. It captures
   # about 5,000 heights/s from the local RPC; sync averaged 46 blocks/s
   # in the December run and peaks at a few hundred on empty early blocks.

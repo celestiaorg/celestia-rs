@@ -49,6 +49,15 @@ class RunTest(unittest.TestCase):
         self.assertNotEqual(plan("--run-id", "Bad_Id").returncode, 0)
         self.assertNotEqual(plan("--days", "30").returncode, 0)
 
+    def test_the_vms_run_ten_days_by_default(self):
+        # A sync from genesis took about 100 h in December, then 24 h at the
+        # tip; 7 days left too little margin for a slower build or setting.
+        p = plan("--max-usd", "1000")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        creates = [line for line in p.stdout.splitlines() if "instances create" in line]
+        for line in creates:
+            self.assertIn("--max-run-duration 10d", line)
+
     def test_the_node_discards_local_ssds_at_termination(self):
         node = [line for line in plan().stdout.splitlines() if "instances create genesis-node" in line]
         self.assertEqual(len(node), 1)

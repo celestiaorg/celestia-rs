@@ -114,8 +114,10 @@ python3 /opt/genesis-run/src/scripts/genesis-run/report.py /data/run
 ```
 
 `run.sh` refuses a plan above `--max-usd-day` (default $400) or `--max-usd`
-in total (default $300). The VMs stop by themselves after `--days`
-(default 7), and nothing is deleted.
+in total (default $450). The VMs stop by themselves after `--days`
+(default 10: about 100 h to the tip in December, then 24 h at the tip, with
+room for a slower build or setting), and nothing is deleted.
+`--max-run-duration` cannot be changed on a running VM.
 
 Progress in `gs://…/claude-genesis-<run>/`, every 5 minutes:
 

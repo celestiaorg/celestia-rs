@@ -23,9 +23,9 @@ cmd=${1:-}
 [[ $cmd =~ ^(plan|provision|status)$ ]] || usage
 shift
 run_id='' commit='' zone=us-central1-a bucket_root=gs://fibreda-celestia-rs-genesis
-archive_disk='' public_rpc=https://rpc.celestia.pops.one days=7
+archive_disk='' public_rpc=https://rpc.celestia.pops.one days=10
 node_machine=c4-standard-16-lssd peer_machine=n2-standard-8
-node_usd_h='' peer_usd_h='' max_usd_day=400 max_usd=300 dry=0 peer_wait_min=60
+node_usd_h='' peer_usd_h='' max_usd_day=400 max_usd=450 dry=0 peer_wait_min=60
 while (($#)); do
   case $1 in
     --dry-run) dry=1; shift; continue ;;
