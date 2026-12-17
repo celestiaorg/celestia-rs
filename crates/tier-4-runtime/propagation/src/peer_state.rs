@@ -172,10 +172,6 @@ pub struct PeerState {
     pub concurrent_reqs: i64,
     /// `receivedHaves`.
     pub received_haves: VecDeque<Request>,
-    /// `waitingForParts` (`requestFromPeer`): the peer has its full share
-    /// of requests, so asking it again only makes sense once one of its
-    /// parts arrives.
-    pub waiting_for_parts: bool,
     remaining_requests: HashMap<i64, HashMap<i32, i64>>,
     served_parts: ServedByRound,
     /// `consensusPeerState`.
@@ -201,7 +197,6 @@ impl PeerState {
             state: HashMap::new(),
             concurrent_reqs: 0,
             received_haves: VecDeque::new(),
-            waiting_for_parts: false,
             remaining_requests: HashMap::new(),
             served_parts: ServedByRound::default(),
             consensus_peer_state: editor,

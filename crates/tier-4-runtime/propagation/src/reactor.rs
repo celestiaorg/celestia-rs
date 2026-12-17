@@ -842,7 +842,7 @@ impl Reactor {
             return;
         };
         let can_send = limit - ps.concurrent_reqs;
-        if can_send <= 0 || ps.received_haves.is_empty() || ps.waiting_for_parts {
+        if can_send <= 0 || ps.received_haves.is_empty() {
             return;
         }
         let mut i = can_send.min(ps.received_haves.len() as i64);
@@ -935,10 +935,12 @@ impl Reactor {
             }
         };
         // The peer still has these parts: ask it once it sent some of what
-        // it was asked for.
+        // it was asked for. Go's request routine then waits for a part from
+        // the peer (`waitingForParts`) but still handles new haves
+        // (`RequestsReady`). Here new haves and parts both call this
+        // function, so nothing waits: the peer's share holds the line.
         if let Some(p) = st.peers.get_mut(&peer) {
             p.requeue_haves(wants.height, wants.round, &ask_later);
-            p.waiting_for_parts = !ask_later.is_empty();
         }
     }
 
@@ -1270,12 +1272,10 @@ impl Reactor {
         };
         let original_total = pd.block.original().total();
         let relevant = st.relevant(height, round);
-        if let Some(p) = st.peers.get_mut(&peer) {
-            // `requestFromPeer`: any part from the peer ends the wait.
-            p.waiting_for_parts = false;
-            if relevant {
-                p.decrease_concurrent_reqs(1);
-            }
+        if let Some(p) = st.peers.get_mut(&peer)
+            && relevant
+        {
+            p.decrease_concurrent_reqs(1);
         }
         if !added {
             Self::process_requests(&mut st, peer);

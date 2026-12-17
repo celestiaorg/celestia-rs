@@ -2506,8 +2506,10 @@ impl Pair {
 /// #1027 item 14 (celestia-core v0.43.2 `requestLimits`,
 /// `trimAndSendWants`): a peer that announces every part is asked for at
 /// most its share of the missing parts, here 4 / 2 = 2. Announcing the
-/// parts again does not get it more: it must first send what it was asked
-/// for. Before, the node asked one peer for up to its concurrency limit.
+/// parts again gets it no other part: it must first send what it was
+/// asked for. (As in Go, a part already asked for may be asked again, up
+/// to `ReqLimit`, without using the budget.) Before, the node asked one
+/// peer for up to its concurrency limit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_peer_is_asked_for_at_most_its_share_of_the_missing_parts() {
     let p = pair().await;
@@ -2524,9 +2526,10 @@ async fn one_peer_is_asked_for_at_most_its_share_of_the_missing_parts() {
         p.send(DATA_CHANNEL, &haves(&cb, 0..2 * PARTS)).await;
     }
     let again = wants_within(&p, Duration::from_millis(500)).await;
+    let live: Vec<WantParts> = again.into_iter().filter(|w| !w.prove).collect();
     assert!(
-        again.iter().all(|w| w.prove),
-        "no more live requests before its parts arrive: {again:?}"
+        asked(&live).iter().all(|i| *i < 2),
+        "asked for parts beyond its share before its parts arrived: {live:?}"
     );
     p.stop();
 }
@@ -2649,5 +2652,64 @@ async fn a_silent_peer_does_not_strand_the_parts_it_was_not_asked_for() {
             "original part {index} never asked for: {wants:?}"
         );
     }
+    p.stop();
+}
+
+/// A peer whose requested parts came from another peer first is asked for
+/// the parts of the next proposal it announces. Codex review of #1073: a
+/// wait on the old parts blocked every later request to that peer, while
+/// celestia-core v0.43.2 handles new haves (`RequestsReady`) whatever the
+/// request routine waits for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_peer_whose_parts_came_from_elsewhere_is_asked_for_the_next_proposal() {
+    let p = pair().await;
+    let cb = compact_block(|_| {});
+    p.send_block(&cb).await;
+    wait_for(|| p.proposals().len() == 1).await;
+    p.send(DATA_CHANNEL, &haves(&cb, 0..2 * PARTS)).await;
+    let first = wants_within(&p, Duration::from_millis(500)).await;
+    assert_eq!(asked(&first), vec![0, 1]);
+
+    // Another peer sends the whole block.
+    let (sw, _other, to_node) = p.add_hostile(3).await;
+    for index in 0..PARTS {
+        assert!(
+            to_node
+                .send(
+                    DATA_CHANNEL,
+                    Message::RecoveryPart(recovery_part(index)).encode()
+                )
+                .await
+        );
+    }
+    wait_for(|| {
+        p.reactor
+            .get_proposal(HEIGHT, ROUND)
+            .is_some_and(|(_, held)| held.is_complete())
+    })
+    .await;
+
+    // The next round's proposal: the first peer announces its parts.
+    p.reactor
+        .set_consensus_state(HEIGHT, ROUND + 1, &pub_key(&proposer()));
+    let next = compact_block(|cb| cb.proposal.round = ROUND + 1);
+    p.send_block(&next).await;
+    wait_for(|| p.proposals().len() == 2).await;
+    let mut next_haves = haves(&next, 0..2 * PARTS);
+    if let Message::HaveParts(h) = &mut next_haves {
+        h.round = ROUND + 1;
+    }
+    p.send(DATA_CHANNEL, &next_haves).await;
+    let later = wants_within(&p, Duration::from_millis(500)).await;
+    let live: Vec<WantParts> = later
+        .into_iter()
+        .filter(|w| w.round == ROUND + 1 && !w.prove)
+        .collect();
+    assert_eq!(
+        asked(&live),
+        vec![0, 1],
+        "the peer was not asked for the next proposal"
+    );
+    sw.stop();
     p.stop();
 }
