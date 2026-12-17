@@ -7,7 +7,11 @@
 #   genesis-bucket   gs:// prefix of this run (peer.txt goes there)
 #   genesis-archive-dir  optional: the directory on the disk that holds
 #                    blockstore.db and state.db (default: found by search)
-# The archive disk is attached with --device-name=archive --mode=ro.
+# The archive disk is attached with --device-name=archive --mode=ro and is
+# never written. Pebble opens its LOCK file read-write even in read-only
+# mode, so blockstore-rpc reads the archive through an overlay: the disk is
+# the lower dir and writes land in an upper dir on the boot disk.
+# overlay-guard.sh stops the service if that upper dir grows past 20 GiB.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 src=$(cd "$here/../.." && pwd)
@@ -34,7 +38,16 @@ if [[ -z $dir ]]; then
   [[ -n $db ]] || { echo "no blockstore.db on the archive disk" >&2; exit 1; }
   dir=$(dirname "$db")
 fi
+[[ $dir == /archive || $dir == /archive/* ]] || dir=/archive/${dir#/}
 [[ -d $dir/blockstore.db && -d $dir/state.db ]] || { echo "$dir lacks blockstore.db or state.db" >&2; exit 1; }
+
+# The overlay: /archive (read-only) below, $STATE/overlay/upper above.
+upper=$STATE/overlay/upper
+mkdir -p "$upper" "$STATE/overlay/work" /archive-overlay
+if ! mountpoint -q /archive-overlay; then
+  mount -t overlay overlay -o "lowerdir=/archive,upperdir=$upper,workdir=$STATE/overlay/work" /archive-overlay
+fi
+dir=/archive-overlay${dir#/archive}
 
 bin=/usr/local/bin/blockstore-rpc
 if [[ ! -x $bin ]]; then
@@ -49,17 +62,32 @@ cat >/etc/systemd/system/genesis-archive.service <<EOF
 [Unit]
 Description=genesis run archive peer (blockstore-rpc, read-only)
 After=network-online.target
+# At most 5 starts in 10 minutes, then the unit stays failed.
+StartLimitIntervalSec=600
+StartLimitBurst=5
 [Service]
+# At boot the unit can start before this script mounts the overlay.
+ExecStartPre=/usr/bin/mountpoint -q /archive-overlay
 ExecStart=$bin -dir $dir -backend pebbledb -chain-id celestia -laddr tcp://0.0.0.0:26657 -p2p-laddr tcp://0.0.0.0:26656 -node-key $STATE/p2p/node_key.json
 Restart=always
-RestartSec=5
+RestartSec=30
 StandardOutput=append:$STATE/archive.log
 StandardError=append:$STATE/archive.log
 [Install]
 WantedBy=multi-user.target
 EOF
+cat >/etc/systemd/system/genesis-overlay-guard.service <<EOF
+[Unit]
+Description=genesis run: stop the archive peer if its overlay upper dir passes 20 GiB
+[Service]
+ExecStart=/bin/bash $here/overlay-guard.sh $upper $((20 * 1024 * 1024)) $bucket
+Restart=no
+[Install]
+WantedBy=multi-user.target
+EOF
 systemctl daemon-reload
-systemctl enable --now genesis-archive.service
+systemctl reset-failed genesis-archive.service 2>/dev/null || true
+systemctl enable --now genesis-overlay-guard.service genesis-archive.service
 
 # Publish the peer address to the run's bucket (never to the repository).
 ip=$(curl -fsS -m 10 -H Metadata-Flavor:Google "$MD/network-interfaces/0/ip")
@@ -69,10 +97,10 @@ for _ in $(seq 1 120); do
   sleep 5
 done
 if [[ -z ${id:-} ]]; then
-  # The archive is mounted read-only and stays so. If Pebble needs to write
-  # (a lock file, a WAL replay), stop here; never remount it read-write.
+  # The archive is mounted read-only and stays so; never remount it
+  # read-write. vm-startup.sh uploads this output and the archive.log tail.
   if grep -qiE 'read-only file system|EROFS|permission denied|lock' "$STATE/archive.log"; then
-    echo "blockstore-rpc cannot open the archive read-only; it is not remounted read-write. Copy the archive to a writable disk, or fix blockstore-rpc." >&2
+    echo "blockstore-rpc could not open the archive through the overlay at $dir; the archive disk is not remounted read-write." >&2
   fi
   echo "blockstore-rpc did not report its node id; last lines of $STATE/archive.log:" >&2
   tail -n 20 "$STATE/archive.log" >&2

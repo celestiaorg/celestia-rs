@@ -3,7 +3,8 @@
 # Run it with your own gcloud credentials. It never deletes anything.
 #
 #   run.sh plan     [flags]   print the commands and the price, create nothing
-#   run.sh provision [flags]  create the archive peer, then the node
+#   run.sh provision [flags]  create the archive peer, wait for its address
+#                             in the bucket, then create the node
 #   run.sh status   --run-id ID [--bucket-root gs://...]
 #
 # Every VM carries owner=claude-genesis,genesis-run=ID. The archive disk is
@@ -16,7 +17,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 OWNER=claude-genesis
 
 die() { echo "run.sh: $*" >&2; exit 1; }
-usage() { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 
 cmd=${1:-}
 [[ $cmd =~ ^(plan|provision|status)$ ]] || usage
@@ -24,7 +25,7 @@ shift
 run_id='' commit='' zone=us-central1-a bucket_root=gs://fibreda-celestia-rs-genesis
 archive_disk='' public_rpc=https://rpc.celestia.pops.one days=7
 node_machine=c4-standard-16-lssd peer_machine=n2-standard-8
-node_usd_h='' peer_usd_h='' max_usd_day=400 max_usd=300 dry=0
+node_usd_h='' peer_usd_h='' max_usd_day=400 max_usd=300 dry=0 peer_wait_min=60
 while (($#)); do
   case $1 in
     --dry-run) dry=1; shift; continue ;;
@@ -34,6 +35,7 @@ while (($#)); do
     --node-machine) node_machine=$2 ;; --peer-machine) peer_machine=$2 ;;
     --node-usd-hour) node_usd_h=$2 ;; --peer-usd-hour) peer_usd_h=$2 ;;
     --max-usd-day) max_usd_day=$2 ;; --max-usd) max_usd=$2 ;;
+    --peer-wait-min) peer_wait_min=$2 ;;
     *) die "unknown flag $1" ;;
   esac
   shift 2
@@ -51,12 +53,16 @@ if [[ $cmd == status ]]; then
   gcloud storage cat "$bucket/summary.json" 2>/dev/null && echo
   gcloud storage cat "$bucket/heights.tsv" 2>/dev/null | tail -n 3
   gcloud storage cat "$bucket/ALERT" 2>/dev/null && echo "ALERT present" || true
+  for a in ALERT-startup-peer ALERT-startup-node ALERT-overlay; do
+    gcloud storage cat "$bucket/$a" 2>/dev/null && echo "$a present" || true
+  done
   exit 0
 fi
 
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || die "--commit: a full 40-hex celestia-rs commit"
 [[ -n $archive_disk ]] || die "--archive-disk: the existing archive disk to attach read-only"
 if ! [[ $days =~ ^[0-9]+$ ]] || ((days < 1 || days > 14)); then die "--days: 1 to 14"; fi
+[[ $peer_wait_min =~ ^[0-9]+$ ]] || die "--peer-wait-min: whole minutes"
 num='^[0-9]+(\.[0-9]+)?$'
 [[ $node_usd_h =~ $num && $peer_usd_h =~ $num ]] || die "--node-usd-hour and --peer-usd-hour: list prices for $zone"
 
@@ -73,6 +79,8 @@ if [[ $cmd == provision ]] && ((dry == 0)); then
   [[ $owner == "$OWNER" ]] || die "disk $archive_disk is not labelled owner=$OWNER (found '$owner')"
   users=$(gcloud compute disks describe "$archive_disk" --zone "$zone" --format='value(users)')
   [[ -z $users ]] || die "disk $archive_disk is attached to $users"
+  # A used bucket holds an old peer address or alert; it is never deleted.
+  if gcloud storage ls "$bucket/" >/dev/null 2>&1; then die "$bucket already exists; choose a new --run-id"; fi
 else
   echo "check: gcloud compute disks describe $archive_disk --zone $zone --format='value(labels.owner,users)'  (must be $OWNER, unattached)"
 fi
@@ -87,9 +95,30 @@ gc gcloud compute instances create "genesis-peer-$run_id" "${common[@]}" \
   --disk "name=$archive_disk,device-name=archive,mode=ro,auto-delete=no" \
   --metadata "genesis-role=peer,genesis-commit=$commit,genesis-bucket=$bucket"
 
-# The node finds the peer's address in the bucket once the peer has started.
+# The node (the expensive VM) is created only after the peer has published
+# its address to the bucket; the node reads it from there.
+wait_for_peer() {
+  if [[ $cmd == plan ]] || ((dry)); then
+    echo "+ wait for $bucket/peer.txt (at most $peer_wait_min min; stop on $bucket/ALERT-startup-peer)"
+    return
+  fi
+  local deadline=$((SECONDS + peer_wait_min * 60))
+  echo "waiting for $bucket/peer.txt (at most $peer_wait_min min)"
+  until gcloud storage cat "$bucket/peer.txt" >/dev/null 2>&1; do
+    if gcloud storage ls "$bucket/ALERT-startup-peer" >/dev/null 2>&1; then
+      die "the archive peer failed to start; read $bucket/ALERT-startup-peer and $bucket/startup-peer.log. The node VM was not created."
+    fi
+    ((SECONDS < deadline)) || die "no $bucket/peer.txt after $peer_wait_min min; read $bucket/startup-peer.log. The node VM was not created."
+    sleep "${GENESIS_POLL_S:-30}"
+  done
+}
+wait_for_peer
+
+# c4 -lssd machines need an explicit choice for their local SSDs on stop.
+# The run ends on a stop anyway (node.sh writes ALERT on lost data).
 gc gcloud compute instances create "genesis-node-$run_id" "${common[@]}" \
   --machine-type "$node_machine" --boot-disk-size 100GB --boot-disk-type hyperdisk-balanced \
+  --discard-local-ssds-at-termination-timestamp=true \
   --metadata "genesis-role=node,genesis-commit=$commit,genesis-bucket=$bucket,genesis-public-rpc=$public_rpc"
 
 echo "bucket: $bucket (progress: heights.tsv, summary.json; ALERT on a problem)"
