@@ -27,7 +27,10 @@ fn repack_writes_gogoproto_canonical_bytes() {
             .as_slice(),
     )
     .unwrap_or_default();
-    #[allow(deprecated)]
+    #[allow(
+        deprecated,
+        reason = "test code: checks the deprecated Plan.time that Go still encodes"
+    )]
     let t = plan.time.unwrap_or_default();
     assert_eq!(t.seconds, -62_135_596_800);
     assert_eq!(gostr::to_go_bytes(&plan.name).as_ref(), b"v\xff");

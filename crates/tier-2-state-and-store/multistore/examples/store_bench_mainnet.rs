@@ -34,7 +34,8 @@
     clippy::cast_possible_truncation,
     clippy::too_many_lines,
     clippy::many_single_char_names,
-    clippy::cast_sign_loss
+    clippy::cast_sign_loss,
+    reason = "bench output is the point; one loop drives the workload; rates are floats"
 )]
 
 use std::collections::{BTreeMap, VecDeque};

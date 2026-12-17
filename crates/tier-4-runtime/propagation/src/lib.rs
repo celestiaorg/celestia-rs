@@ -21,14 +21,13 @@
 //! proposals and original parts through the [`Output`] sink.
 
 #![forbid(unsafe_code)]
-// Ported Go functions keep Go's structure (and length) for reviewability;
-// Go's int / uint32 / int64 index conversions are kept as casts.
 #![allow(
     clippy::too_many_lines,
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+    clippy::cast_precision_loss,
+    reason = "ported Go functions keep Go's structure, length and int/uint32/int64 index casts"
 )]
 
 use std::sync::Arc;

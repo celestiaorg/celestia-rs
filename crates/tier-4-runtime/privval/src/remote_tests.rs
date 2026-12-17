@@ -1,6 +1,11 @@
 //! Tests of the socket signer client against fake signers.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::path::PathBuf;
 use std::sync::Arc;

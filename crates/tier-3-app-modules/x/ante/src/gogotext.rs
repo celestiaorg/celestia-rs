@@ -17,9 +17,10 @@
 //! `type_url` / `value` fields (no expansion) plus unknown fields.
 //! Every value is followed by a space (the compact writer's newline).
 
-// Short names (`w` writer, `f` field, `b` bytes, `o` occurrence) mirror
-// gogoproto's `text.go`.
-#![allow(clippy::many_single_char_names)]
+#![allow(
+    clippy::many_single_char_names,
+    reason = "short names (w writer, f field, b bytes, o occurrence) mirror gogoproto's text.go"
+)]
 
 use prost_reflect::{Cardinality, FieldDescriptor, Kind, MessageDescriptor, Value};
 
@@ -169,7 +170,11 @@ const BYTE_FORMATTED_ENUMS: [&str; 4] = [
 /// Renders the scalar `o` of field kind `k` (`fmt.Fprint` of the Go value).
 fn scalar(w: &mut String, k: &Kind, o: &Occd<'_>) -> Option<()> {
     use std::fmt::Write as _;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "mirrors Go's byte(v) and int32 casts of the raw varint, which truncate and wrap"
+    )]
     let s = match (k, o) {
         // cosmos-sdk gov's `VoteOption` / `ProposalStatus` `Format` prints
         // `byte(v)` for `%v` (an unnamed value only reaches here).
@@ -248,7 +253,10 @@ fn enum_of(k: &Kind, o: &Occd<'_>) -> Option<String> {
     let (Kind::Enum(e), Occd::Varint(v)) = (k, o) else {
         return None;
     };
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "gogoproto reads enum values as int32(varint), which truncates the same way"
+    )]
     let v = *v as i32;
     e.get_value(v).map(|ev| ev.name().to_owned())
 }
@@ -293,7 +301,11 @@ fn seconds_nanos(w: &mut String, secs: i64, nanos: i32) {
 }
 
 /// Seconds and nanos of a merged `Timestamp` / `Duration` encoding.
-#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "mirrors gogoproto's int64 and int32 casts of the raw varints"
+)]
 fn read_seconds_nanos(b: &[u8]) -> Option<(i64, i32)> {
     let (mut s, mut n) = (0i64, 0i32);
     for (num, o) in fields(b)? {

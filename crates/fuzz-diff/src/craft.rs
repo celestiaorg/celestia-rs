@@ -412,7 +412,10 @@ pub fn sign(
     } else {
         SignMode::Direct
     };
-    #[allow(deprecated)]
+    #[allow(
+        deprecated,
+        reason = "AuthInfo.tip is deprecated, but Go still encodes and reads it"
+    )]
     let auth_info = AuthInfo {
         signer_infos: vec![SignerInfo {
             public_key: Some(key.pubkey_any()),

@@ -1,9 +1,11 @@
 //! Real-App upgrade recovery from authenticated Go blocks. These are
 //! controlled reopen and Unix SIGKILL boundaries; they do not model power loss.
 
-// Integration-test helpers should fail immediately on poisoned test locks
-// or missing oracle results, just like assertions in the test itself.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test helpers fail at once on poisoned locks or missing oracle results"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;

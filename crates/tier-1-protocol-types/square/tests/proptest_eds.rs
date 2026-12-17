@@ -5,7 +5,11 @@
 //! in this file. Erasure coding is checked through its defining property:
 //! any half of an extended row or column gives back the whole.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use proptest::prelude::*;
 use shares::{NAMESPACE_SIZE, Namespace, PARITY_SHARES_NAMESPACE, SHARE_SIZE, Share};

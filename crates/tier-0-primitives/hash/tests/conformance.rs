@@ -3,8 +3,12 @@
 //! Fixture files live at `conformance/fixtures/hash/` (workspace root).
 //! The path is derived by walking up from `CARGO_MANIFEST_DIR`.
 
-// Tests parse fixtures and use hex / serde utilities freely.
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: fixture parsing failures are test failures"
+)]
 
 use hash::{Sha256Hasher, ripemd160, sha256, sha512, tmhash_len_prefixed};
 use serde::Deserialize;

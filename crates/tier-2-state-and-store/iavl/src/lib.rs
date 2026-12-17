@@ -1460,7 +1460,10 @@ fn encode_varint(out: &mut Vec<u8>, value: i64) {
     encode_uvarint(out, ux);
 }
 
-#[allow(clippy::cast_possible_truncation)]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "each byte keeps the low 7 bits of the varint on purpose"
+)]
 fn encode_uvarint(out: &mut Vec<u8>, mut value: u64) {
     while value >= 0x80 {
         out.push((value as u8 & 0x7f) | 0x80);
@@ -1475,7 +1478,8 @@ mod tests {
         clippy::unwrap_used,
         clippy::expect_used,
         clippy::similar_names,
-        clippy::type_complexity
+        clippy::type_complexity,
+        reason = "test code: failures panic; names and types follow the Go tests"
     )]
 
     use std::sync::Arc;

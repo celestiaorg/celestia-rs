@@ -10,7 +10,13 @@
 //! output and accepted input are the same as before (see
 //! `tests/timestamp_vectors.rs`).
 
-#![allow(missing_docs, clippy::all, clippy::pedantic, rustdoc::all)]
+#![allow(
+    missing_docs,
+    clippy::all,
+    clippy::pedantic,
+    rustdoc::all,
+    reason = "copied unchanged from pbjson-types, kept as upstream wrote it"
+)]
 
 #[allow(
     unused_imports,
@@ -19,7 +25,9 @@
     clippy::redundant_field_names,
     clippy::clone_on_ref_ptr,
     clippy::enum_variant_names,
-    clippy::use_self
+    clippy::use_self,
+    clippy::allow_attributes_without_reason,
+    reason = "src/gen is pbjson-types build-script output, committed unchanged"
 )]
 mod pb {
     pub mod google {

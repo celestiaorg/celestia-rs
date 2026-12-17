@@ -2,7 +2,12 @@
 //! the archived mainnet blocks and the oracle fixtures
 //! (`conformance/fixtures/mainnet/v1-oracle`).
 
-#![allow(clippy::expect_used, clippy::unwrap_used, dead_code)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    dead_code,
+    reason = "test helpers: a panic is a test failure; each test binary uses only some helpers"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead as _, BufReader};

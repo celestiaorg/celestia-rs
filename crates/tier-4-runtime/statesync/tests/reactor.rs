@@ -2,7 +2,12 @@
 //! through its statesync reactor, the other discovers it, fetches every
 //! chunk (one of them is first served corrupted and refetched) and
 //! restores it (cf. celestia-core `statesync/reactor_test.go`).
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

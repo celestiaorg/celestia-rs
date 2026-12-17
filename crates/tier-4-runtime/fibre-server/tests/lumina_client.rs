@@ -2,7 +2,11 @@
 //! pins) uploads to and downloads from the server: a single validator holds
 //! all stake, so its signature alone meets the client's safety threshold
 //! and its shard alone reconstructs the blob.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 mod common;
 

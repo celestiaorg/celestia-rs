@@ -11,7 +11,8 @@
 #![allow(
     clippy::print_stdout,
     clippy::too_many_lines,
-    clippy::many_single_char_names
+    clippy::many_single_char_names,
+    reason = "printing replay progress is the point of this example; main drives the replay"
 )]
 
 use std::path::Path;

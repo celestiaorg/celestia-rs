@@ -15,7 +15,8 @@
     clippy::unwrap_used,
     clippy::too_many_lines,
     clippy::print_stderr,
-    clippy::many_single_char_names
+    clippy::many_single_char_names,
+    reason = "test code: failures panic and report to stderr; tests walk long Go vector files"
 )]
 
 use ctypes::proto::{abci, crypto as pbc, types as pb};

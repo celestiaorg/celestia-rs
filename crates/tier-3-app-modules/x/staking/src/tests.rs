@@ -1,5 +1,8 @@
 //! Keeper flow tests (no hooks installed).
-#![allow(deprecated)] // MsgCreateValidator.delegator_address
+#![allow(
+    deprecated,
+    reason = "test code: sets the deprecated MsgCreateValidator.delegator_address"
+)]
 
 use celestia_proto::Any;
 use celestia_proto::cosmos::base::v1beta1::Coin as PbCoin;

@@ -94,7 +94,10 @@ fn amount(n: u8) -> [u8; 32] {
     a
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the hyperlane fixture blocks in order, as one table"
+)]
 fn blocks(chain: &Chain) -> Vec<(&'static str, Vec<Tx>)> {
     use celestia_proto::hyperlane::core::interchain_security::v1 as isms;
     use celestia_proto::hyperlane::core::post_dispatch::v1 as pd;

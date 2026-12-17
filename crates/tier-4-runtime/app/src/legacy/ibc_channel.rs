@@ -8,8 +8,10 @@
 //! and 3). Built on the store helpers of `x-ibc`; proofs go
 //! through the v6 connection verification of [`super::ibc`].
 
-// A capability is its 8-byte index, passed by reference as in `x-ibc`.
-#![allow(clippy::trivially_copy_pass_by_ref)]
+#![allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "a capability is its 8-byte index, passed by reference as in x-ibc"
+)]
 
 use celestia_proto::Any;
 use celestia_proto::capability::v1::Capability;
@@ -124,7 +126,10 @@ pub fn validate_basic(msg: &Any) -> Option<Result<()>> {
     if msg.type_url == chpb::MsgChannelOpenTry::type_url() {
         return Some(decode(msg).and_then(|m: chpb::MsgChannelOpenTry| {
             port_id(&m.port_id)?;
-            #[allow(deprecated)]
+            #[allow(
+                deprecated,
+                reason = "v6 still rejects a non-empty deprecated previous_channel_id"
+            )]
             if !m.previous_channel_id.is_empty() {
                 return Err(cherr::invalid_channel_identifier(
                     "previous channel identifier must be empty, this field has been deprecated as crossing hellos are no longer supported",

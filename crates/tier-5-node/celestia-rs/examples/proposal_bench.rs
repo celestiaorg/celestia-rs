@@ -18,7 +18,8 @@
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_precision_loss,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "benchmark output is the point; counts are small; main runs one scenario"
 )]
 use std::time::{Duration, Instant};
 

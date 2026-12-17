@@ -5,7 +5,11 @@
 //! verify. The outcome of each `verify_commit*` function is compared with
 //! a tally written here from the rules of CometBFT's `types/validation.go`.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use ctypes::Error;
 use ctypes::block_id::BlockId;

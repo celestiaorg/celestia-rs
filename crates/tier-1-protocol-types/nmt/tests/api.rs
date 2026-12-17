@@ -1,6 +1,9 @@
 //! Public API coverage for the `nmt` crate.
 
-#![allow(clippy::expect_used)]
+#![allow(
+    clippy::expect_used,
+    reason = "test code: a failed expect is a test failure"
+)]
 
 use nmt::{
     Error, MAX_NAMESPACE, MIN_NAMESPACE, Namespace, NamespacedHash, NamespacedMerkleTree, Proof,

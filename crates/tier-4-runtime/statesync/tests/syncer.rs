@@ -1,7 +1,12 @@
 //! Syncer behavior (ports of celestia-core `statesync/syncer_test.go`):
 //! snapshot selection and rejection, offer / apply result codes, chunk
 //! refetching, sender rejection, retries and app verification.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::collections::VecDeque;
 use std::sync::mpsc;

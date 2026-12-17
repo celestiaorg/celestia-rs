@@ -126,7 +126,10 @@ pub fn empty_square() -> Square {
 }
 
 /// Lay out compact tx shares, compact PFB shares, sparse blob shares, and padding.
-#[allow(clippy::needless_pass_by_value)]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "the square takes over the writers, as in Go's WriteSquare"
+)]
 pub fn write_square(
     mut tx_writer: CompactShareSplitter,
     mut pfb_writer: CompactShareSplitter,
@@ -183,6 +186,9 @@ pub fn write_square(
     Ok(Square::from_shares_unchecked(shares))
 }
 
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "keeps Go's share version and namespace constants referenced, as Go does"
+)]
 const _: (u8, shares::Namespace, shares::Namespace) =
     (DEFAULT_SHARE_VERSION, TX_NAMESPACE, PAY_FOR_BLOB_NAMESPACE);

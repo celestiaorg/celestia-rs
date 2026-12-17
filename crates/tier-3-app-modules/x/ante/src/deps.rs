@@ -160,7 +160,10 @@ pub fn default_param_filter(ctx: &Context<'_>, msg: &Any) -> Option<sdk::Result<
         return Some((|| {
             let m: bank::v1beta1::MsgUpdateParams = decode(msg)?;
             let p = m.params.unwrap_or_default();
-            #[allow(deprecated)]
+            #[allow(
+                deprecated,
+                reason = "reads the deprecated send_enabled params to reject changes, as Go does"
+            )]
             let modified = !p.send_enabled.is_empty() || !p.default_send_enabled;
             if modified {
                 return Err(errs::unauthorized(

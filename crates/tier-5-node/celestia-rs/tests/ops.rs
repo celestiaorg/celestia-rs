@@ -9,7 +9,8 @@
     clippy::expect_used,
     clippy::panic,
     clippy::too_many_lines,
-    clippy::many_single_char_names
+    clippy::many_single_char_names,
+    reason = "test code: failed unwraps fail the test; long node runs; short tuple names"
 )]
 
 use std::path::Path;

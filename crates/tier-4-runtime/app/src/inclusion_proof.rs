@@ -209,7 +209,11 @@ pub fn query_share_inclusion_proof(
         .map_err(|e| square_err(&e))?;
     let shares = data_square.as_shares();
     let namespace = parse_namespace(shares, begin, end)?;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "parse_namespace checked that 0 <= begin < end <= shares.len()"
+    )]
     let proof = new_share_inclusion_proof(shares, namespace, begin as usize, end as usize)?;
     Ok(proof.encode_to_vec())
 }
@@ -219,7 +223,7 @@ pub fn query_share_inclusion_proof(
 const V11_QUERIER: u64 = 11;
 
 /// `maxSquareShares`: the shares of the largest original data square.
-#[allow(clippy::cast_possible_wrap)]
+#[allow(clippy::cast_possible_wrap, reason = "512 * 512 shares fits in i64")]
 const MAX_SQUARE_SHARES: i64 = (MAX_SQUARE * MAX_SQUARE) as i64;
 
 /// Field numbers of `tmproto.Block` and `tmproto.Data`.

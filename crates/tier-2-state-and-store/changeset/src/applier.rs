@@ -217,7 +217,10 @@ impl Applier {
     ///
     /// After an error the applier must be discarded: the working trees may
     /// hold the failed block's writes (the database does not).
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "mirrors Go's block apply: initial version, upgrades, writes, commit, checks"
+    )]
     pub fn apply(&mut self, b: &Block, trusted: Option<&[u8]>) -> Result<CommitId, ApplyError> {
         let h = b.height;
         let latest = self.latest();

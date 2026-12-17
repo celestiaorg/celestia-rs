@@ -15,7 +15,12 @@
 //! conflicting header that freezes the client (block 34), and
 //! `MsgSubmitMisbehaviour` (block 36) and its repeat on the frozen client.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::print_stdout)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    reason = "test code: a failed unwrap is a test failure; the printed lines report progress"
+)]
 
 mod common;
 

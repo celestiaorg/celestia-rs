@@ -1,6 +1,10 @@
 //! Go Cosmos SDK commit multi-store conformance fixture tests.
 
-#![allow(clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed expect or panic is a test failure"
+)]
 
 use std::{fs, path::PathBuf};
 

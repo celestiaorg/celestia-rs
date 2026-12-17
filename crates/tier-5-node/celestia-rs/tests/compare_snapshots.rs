@@ -1,7 +1,12 @@
 //! `celestia-rs compare-snapshots`: two state-sync snapshot directories
 //! (Go's layout) compared item by item, on the Go oracle's format 2
 //! fixtures.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

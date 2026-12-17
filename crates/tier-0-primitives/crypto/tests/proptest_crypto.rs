@@ -5,7 +5,11 @@
 //! verification with the single check, and the parallel scan with a
 //! sequential one.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap or expect is a test failure"
+)]
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 

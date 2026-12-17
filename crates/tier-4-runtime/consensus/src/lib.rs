@@ -11,8 +11,11 @@
 //! over an abstract [`gossip::Network`] for deterministic simulations.
 
 #![forbid(unsafe_code)]
-// Ported Go functions keep Go's structure (and length) for reviewability.
-#![allow(clippy::too_many_lines, clippy::cast_sign_loss)]
+#![allow(
+    clippy::too_many_lines,
+    clippy::cast_sign_loss,
+    reason = "ported Go functions keep Go's structure and length; Go's uint conversions stay casts"
+)]
 
 pub mod gossip;
 pub mod height_vote_set;

@@ -124,7 +124,11 @@ impl From<sdk::SdkError> for Failure {
 }
 
 /// `uint64(t.UnixNano())` (Go's conversions wrap).
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "Go's uint64(t.UnixNano()) wraps the same way"
+)]
 fn go_unix_nano_u64(t: &protobuf_wkt::Timestamp) -> u64 {
     sdk::time::to_nanos(t) as i64 as u64
 }
@@ -231,7 +235,10 @@ fn timeout_packet(
 }
 
 /// 04-channel `TimeoutExecuted` (v6) of an unordered channel.
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "a capability is its 8-byte index, passed by reference as in x-ibc"
+)]
 fn timeout_executed(
     ctx: &mut Context<'_>,
     cap: &celestia_proto::capability::v1::Capability,
@@ -334,7 +341,10 @@ fn timeout(ctx: &mut Context<'_>, m: &chpb::MsgTimeout) -> Result<Any> {
 /// 04-channel `TimeoutOnClose` (v6). A packet commitment exists only on
 /// a transfer channel, which v6 transfer opens unordered only, so the
 /// ordered branch cannot run.
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "a capability is its 8-byte index, passed by reference as in x-ibc"
+)]
 fn timeout_on_close_packet(
     ctx: &mut Context<'_>,
     cap: &celestia_proto::capability::v1::Capability,

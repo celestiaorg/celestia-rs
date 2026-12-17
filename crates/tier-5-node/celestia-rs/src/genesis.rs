@@ -270,7 +270,10 @@ fn dec_wire(s: &str) -> anyhow::Result<String> {
 
 /// `genesis gentx <key> <amount>`: a signed `MsgCreateValidator` (account
 /// number and sequence 0), written as Go's tx JSON.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one linear flow like Go gentx: read genesis, build the message, sign, write"
+)]
 pub fn gentx(o: &GentxOptions, key: &keyring::KeyRecord) -> anyhow::Result<PathBuf> {
     let home = &o.home;
     let g = read(&genesis_path(home))?;
@@ -344,7 +347,10 @@ pub fn gentx(o: &GentxOptions, key: &keyring::KeyRecord) -> anyhow::Result<PathB
             max_change_rate: dec_wire(&or(&o.commission_max_change_rate, "0.01"))?,
         }),
         min_self_delegation: or(&o.min_self_delegation, "1"),
-        #[allow(deprecated)]
+        #[allow(
+            deprecated,
+            reason = "MsgCreateValidator.delegator_address is deprecated; Go leaves it empty"
+        )]
         delegator_address: String::new(),
         validator_address: key.bech32(VAL_PREFIX),
         pubkey: Some(Any::pack(

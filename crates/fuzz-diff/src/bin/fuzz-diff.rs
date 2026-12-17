@@ -17,7 +17,8 @@
     clippy::print_stderr,
     clippy::many_single_char_names,
     clippy::too_many_lines,
-    clippy::cast_possible_truncation
+    clippy::cast_possible_truncation,
+    reason = "a CLI that prints its findings; commands stay whole and follow the Go oracle"
 )]
 
 use std::collections::BTreeMap;
@@ -148,7 +149,8 @@ fn signature(op: &str, diff: &str) -> String {
 #[allow(
     clippy::similar_names,
     clippy::items_after_statements,
-    clippy::type_complexity
+    clippy::type_complexity,
+    reason = "enumerates wire variants of many types in one function, with local helper types"
 )]
 fn wire(args: &[String]) -> anyhow::Result<()> {
     use fuzz_diff::deliver::{WireWrap, wire_bases, wire_envelope, wire_input, wire_tx};

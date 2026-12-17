@@ -227,13 +227,21 @@ fn go_parse_rfc3339(value: &[u8]) -> Result<(i64, u32), String> {
     if !v.is_empty() {
         return Err(msg_err(&format!(": extra text: {}", go_quote(v))));
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "two-digit month and day fields, so 0 to 99; a day below 1 is rejected next"
+    )]
     let (m, d) = (month as u32, day as u32);
     if day < 1 || d > days_in(year, m) {
         return Err(msg_err(": day out of range"));
     }
     let secs = days_from_civil(year, m, d) * 86_400 + hour * 3600 + min * 60 + sec - offset;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "nsec is a fraction of a second, so 0 to 999,999,999"
+    )]
     Ok((secs, nsec as u32))
 }
 

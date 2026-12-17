@@ -4,7 +4,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "test code: failures panic; each replay keeps one Go stream together"
 )]
 
 use std::io::Read as _;

@@ -6,7 +6,11 @@
 //! copies of the Go vectors: it returns a value or an error, and what it
 //! encodes decodes back.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use gojson::Kind;
 use legacy_amino::gojson_scalar::{

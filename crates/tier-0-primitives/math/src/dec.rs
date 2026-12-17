@@ -327,8 +327,10 @@ impl LegacyDec {
             return Ok(self.clone());
         }
         let smallest = Self::smallest();
-        // Go converts with `int64(root)`, wrapping above i64::MAX.
-        #[allow(clippy::cast_possible_wrap)]
+        #[allow(
+            clippy::cast_possible_wrap,
+            reason = "Go converts with int64(root), wrapping above i64::MAX"
+        )]
         let root_i64 = root as i64;
         let mut guess = one;
         for _ in 0..MAX_APPROX_ROOT_ITERATIONS {
@@ -540,7 +542,10 @@ impl<'de> serde::Deserialize<'de> for LegacyDec {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a test failure"
+    )]
 
     use super::LegacyDec;
 

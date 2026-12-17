@@ -109,11 +109,13 @@ peer can make larger has a limit (see "Control flow and limits").
 --all-features -- -D warnings` with the `all` and `pedantic` groups and
 the extra lints in the root `Cargo.toml`.
 
-**Adopted: always say why.** Every lint suppression states its reason:
+**Enforced: always say why.** Every lint suppression states its reason
+(`clippy::allow_attributes_without_reason`):
 `#[expect(clippy::cast_possible_truncation, reason = "a square is at most
 512 shares wide")]`. Prefer `#[expect]` to `#[allow]`, so that a
 suppression that is no longer needed fails the build. Use `#[allow]` only
 where the lint fires in some build configurations and not in others.
+Generated code is exempt where it is included.
 
 ## Performance
 

@@ -182,7 +182,7 @@ fn direct_aux_sign_bytes(sd: &SignerData, tx: &Tx) -> R<Result<Vec<u8>, String>>
         sequence: sd.sequence,
         // cosmos-sdk v0.46 (app versions 1 to 3) signs over the tip
         // (`x/auth/tx/direct_aux.go`); v0.50's `x/tx` handler does not.
-        #[allow(deprecated)]
+        #[allow(deprecated, reason = "v0.46 signs over the deprecated AuthInfo.tip")]
         tip: if sdk::version::is_sdk_v046(0) {
             tx.auth_info.tip.clone()
         } else {

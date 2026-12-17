@@ -6,7 +6,12 @@
 //!   TO_HEIGHT=5000 cargo test --release -p changeset --test mainnet -- --ignored --nocapture
 //! ```
 
-#![allow(clippy::expect_used, clippy::panic, clippy::print_stdout)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout,
+    reason = "test code: failures panic, and progress goes to stdout"
+)]
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -46,7 +51,10 @@ fn open_expected(tsv: &std::path::Path, chain: &str) -> Reader {
 
 #[test]
 #[ignore = "needs a changeset bundle and expected.tsv (CHANGESET_DIR, EXPECTED_TSV)"]
-#[allow(clippy::print_stdout)]
+#[allow(
+    clippy::print_stdout,
+    reason = "progress of the replay goes to stdout, shown with --nocapture"
+)]
 fn replays_a_real_bundle() {
     let dir = PathBuf::from(std::env::var("CHANGESET_DIR").expect("CHANGESET_DIR"));
     let tsv = PathBuf::from(std::env::var("EXPECTED_TSV").expect("EXPECTED_TSV"));

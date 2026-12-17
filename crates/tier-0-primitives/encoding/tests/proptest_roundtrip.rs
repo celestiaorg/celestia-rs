@@ -1,6 +1,10 @@
 //! Property tests for the encoding crate.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap or expect is a test failure"
+)]
 
 use encoding::{bech32, protobuf, varint};
 use proptest::prelude::*;

@@ -1,6 +1,10 @@
 //! Prints each recorded block's height, time and the interval to the
 //! previous block: `blocktimes <scenario>`.
-#![allow(clippy::print_stdout, clippy::cast_precision_loss)]
+#![allow(
+    clippy::print_stdout,
+    clippy::cast_precision_loss,
+    reason = "printing block times is the point of this example; intervals are floats"
+)]
 use celestia_proto::celestia_core_proto::abci::request;
 
 fn main() -> anyhow::Result<()> {

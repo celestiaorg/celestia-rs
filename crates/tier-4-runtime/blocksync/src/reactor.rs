@@ -259,7 +259,10 @@ impl SyncTimings {
     }
 
     fn per_block_ms(&self, d: Duration) -> f64 {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "block counts are far below 2^52, so f64 holds them exactly"
+        )]
         let n = self.blocks.max(1) as f64;
         d.as_secs_f64() * 1e3 / n
     }

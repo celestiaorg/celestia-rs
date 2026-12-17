@@ -65,7 +65,10 @@ pub fn get_params(ctx: &mut Context<'_>) -> Result<Params> {
     // cosmos-sdk v0.46 (app versions 1 to 3) keeps the params in the
     // x/params subspace `bank`, which only its InitGenesis writes.
     if ctx.is_sdk_v046() {
-        #[allow(deprecated)]
+        #[allow(
+            deprecated,
+            reason = "v0.46 params still carry the deprecated send_enabled list"
+        )]
         return Ok(Params {
             send_enabled: x_params::v046::get_send_enabled(ctx, "bank", "SendEnabled")?
                 .into_iter()
@@ -90,7 +93,10 @@ pub fn set_params(ctx: &mut Context<'_>, mut p: Params) -> Result<()> {
         // Subspace `bank` (written by the v0.46 InitGenesis).
         return Ok(());
     }
-    #[allow(deprecated)]
+    #[allow(
+        deprecated,
+        reason = "moves the deprecated send_enabled entries into their own store, as Go does"
+    )]
     let legacy = std::mem::take(&mut p.send_enabled);
     for se in legacy {
         set_send_enabled(ctx, &se.denom, se.enabled)?;

@@ -371,7 +371,10 @@ fn last_response_info_bytes(height: i64, encoded_resp: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(encoded_resp.len() + 24);
     if height != 0 {
         encode_key(2, WireType::Varint, &mut out);
-        #[allow(clippy::cast_sign_loss)]
+        #[allow(
+            clippy::cast_sign_loss,
+            reason = "prost encodes an int64 field as the varint of its u64 bit pattern"
+        )]
         encode_varint(height as u64, &mut out);
     }
     encode_key(3, WireType::LengthDelimited, &mut out);

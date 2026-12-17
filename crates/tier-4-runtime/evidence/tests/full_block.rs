@@ -1,6 +1,11 @@
 //! Authentic mixed Go/Rust devnet block validation through the persistent pool.
 //! Regeneration and source provenance: conformance/fixtures/evidence/full-block.
-#![allow(clippy::unwrap_used, clippy::panic, clippy::too_many_lines)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::too_many_lines,
+    reason = "test code: failures panic; the block check keeps the whole fixture flow together"
+)]
 
 use std::{collections::BTreeMap, io::Read, path::Path, sync::Arc};
 

@@ -135,7 +135,10 @@ pub fn new_data_availability_header(eds: &ExtendedDataSquare) -> Result<DataAvai
 }
 
 /// Return the minimum valid data availability header.
-#[allow(clippy::panic)]
+#[allow(
+    clippy::panic,
+    reason = "the empty square always extends; Go's MinDataAvailabilityHeader panics too"
+)]
 #[must_use]
 pub fn min_data_availability_header() -> DataAvailabilityHeader {
     match min_data_availability_header_result() {

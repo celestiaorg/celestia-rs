@@ -2,7 +2,11 @@
 //! exits, so no RocksDB database is still open when C++ static destructors
 //! run (issue #787: `pthread lock: Invalid argument` on macOS).
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test code: a failed unwrap or expect is a test failure"
+)]
 
 use std::process::Command;
 

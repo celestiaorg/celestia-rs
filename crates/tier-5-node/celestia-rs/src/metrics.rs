@@ -159,7 +159,10 @@ impl Metrics {
     }
 
     /// Records a committed block (`recordMetrics` in celestia-core).
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "heights and tx counts are Prometheus gauges, which are f64 like Go's"
+    )]
     pub fn block(&self, r: &BlockReport) {
         self.set("consensus_height", (r.height + 1) as f64);
         self.set("consensus_latest_block_height", r.height as f64);

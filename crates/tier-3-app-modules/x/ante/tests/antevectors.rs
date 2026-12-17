@@ -7,7 +7,8 @@
     clippy::expect_used,
     clippy::print_stderr,
     clippy::panic,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "test code: unwraps, panics and stderr report vector failures in one replay"
 )]
 
 use std::collections::BTreeMap;

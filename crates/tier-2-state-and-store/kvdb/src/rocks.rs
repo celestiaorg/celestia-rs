@@ -18,8 +18,10 @@ use rocksdb::{
 use crate::{Error, KvBackend, KvIter, KvPair, Op, Result, StorageStats, WriteBatch, empty_range};
 
 /// Options for [`RocksBackend`].
-// Independent switches of RocksDB features.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of RocksDB features"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RocksOptions {
     /// Shared LRU block cache in bytes (data, index and filter blocks).

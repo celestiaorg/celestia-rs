@@ -1,6 +1,9 @@
 //! Replays a scenario's query corpus against the Rust app and prints the
 //! mismatching cases grouped by path: `query_diff <scenario> [path-filter]`.
-#![allow(clippy::print_stdout)]
+#![allow(
+    clippy::print_stdout,
+    reason = "printing the mismatches is the point of this example"
+)]
 use std::collections::BTreeMap;
 
 fn main() -> anyhow::Result<()> {

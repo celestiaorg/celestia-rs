@@ -10,7 +10,8 @@
     clippy::expect_used,
     clippy::panic,
     clippy::type_complexity,
-    clippy::items_after_statements
+    clippy::items_after_statements,
+    reason = "test code: failures panic; shared harness types and local helpers keep tests together"
 )]
 
 use std::collections::HashMap;

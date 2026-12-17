@@ -1,6 +1,9 @@
 //! Peers learned from a public RPC node's `/net_info`, and the celestia-app
 //! release from a node's `/abci_info`.
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use node_census::classify::Implementation;
 use std::net::IpAddr;

@@ -1,6 +1,11 @@
 //! Conformance tests for the crypto crate against committed fixture files.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use crypto::{bls12381, ed25519, secp256k1};
 use serde::Deserialize;

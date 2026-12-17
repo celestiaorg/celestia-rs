@@ -788,7 +788,11 @@ const MSB: [u8; 8] = [0x00, 0x80, 0xc0, 0xe0, 0xf0, 0xf8, 0xfc, 0xfe];
 fn oc_int64(out: &mut Vec<u8>, x: i64) {
     if (-64..64).contains(&x) {
         // `uint8(x) ^ 0x80`: the low byte of the two's complement.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "x is in -64..64 and Go's uint8(x) keeps the low byte as this cast does"
+        )]
         out.push((x as u8) ^ 0x80);
         return;
     }
@@ -798,7 +802,11 @@ fn oc_int64(out: &mut Vec<u8>, x: i64) {
     let mut buf = [0u8; 10];
     let mut i: usize = 9;
     while x > 0 {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "orderedcode writes the low byte of x, as Go's byte(x) does"
+        )]
         {
             buf[i] = x as u8;
         }
@@ -862,7 +870,10 @@ fn oc_parse_int64(s: &[u8]) -> Option<(i64, &[u8])> {
     let mut dir: u8 = 0;
     let mut c = *s.first()?;
     if (0x40..0xc0).contains(&c) {
-        #[allow(clippy::cast_possible_wrap)]
+        #[allow(
+            clippy::cast_possible_wrap,
+            reason = "c ^ 0x80 read as i8 is in -64..64, as Go's int8 conversion reads it"
+        )]
         return Some((i64::from((c ^ 0x80) as i8), &s[1..]));
     }
     let neg = c & 0x80 == 0;
@@ -948,15 +959,24 @@ fn parse_event_seq(k: &[u8]) -> i64 {
 
 fn varint_i64(v: i64) -> Vec<u8> {
     // Go `binary.PutVarint` (zig-zag).
-    #[allow(clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_sign_loss,
+        reason = "zig-zag encoding: Go's binary.PutVarint uses the same uint64 conversion"
+    )]
     let mut u = ((v << 1) ^ (v >> 63)) as u64;
     let mut out = Vec::new();
     while u >= 0x80 {
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "varint bytes: Go's binary.PutVarint keeps the low byte the same way"
+        )]
         out.push((u as u8) | 0x80);
         u >>= 7;
     }
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "u is below 0x80 here, so it fits in a byte"
+    )]
     out.push(u as u8);
     out
 }
@@ -974,7 +994,10 @@ fn varint_decode(b: &[u8]) -> i64 {
             break;
         }
     }
-    #[allow(clippy::cast_possible_wrap)]
+    #[allow(
+        clippy::cast_possible_wrap,
+        reason = "zig-zag decoding: Go's binary.Varint uses the same int64 conversion"
+    )]
     let r = ((u >> 1) as i64) ^ -((u & 1) as i64);
     r
 }

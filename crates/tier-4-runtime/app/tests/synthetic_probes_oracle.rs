@@ -11,7 +11,11 @@
 //! interchain-account channel and execute a transaction through it. These tests pin Go's outcome per
 //! release, the target of the per-release rules.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 mod common;
 

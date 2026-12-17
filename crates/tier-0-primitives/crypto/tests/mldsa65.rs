@@ -1,7 +1,12 @@
 //! ML-DSA-65 (FIPS 204) known-answer tests: NIST ACVP signature
 //! verification vectors and CometBFT (circl) cross-implementation vectors.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use crypto::mldsa65;
 use serde::Deserialize;

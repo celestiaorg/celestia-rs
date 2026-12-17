@@ -114,7 +114,10 @@ pub(crate) fn cdc_bytes(b: &[u8]) -> Vec<u8> {
 
 impl Header {
     /// `Header.Populate`.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors Go's Header.Populate: one argument per header field"
+    )]
     pub fn populate(
         &mut self,
         version: Consensus,

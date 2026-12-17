@@ -330,7 +330,10 @@ enum HybridCmd {
 }
 
 #[derive(Args, Debug)]
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is an independent start command-line switch"
+)]
 struct StartArgs {
     /// DA listener. Repeat for TCP sockets or libp2p TCP, WebSocket and QUIC v1 multiaddresses.
     #[cfg(feature = "bridge-p2p")]
@@ -740,7 +743,10 @@ enum KeysCmd {
 }
 
 #[derive(Subcommand, Debug)]
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "clap parses the command once, so the size of the largest variant does not matter"
+)]
 enum GenesisCmd {
     /// Add an account and its balance to genesis.json.
     #[command(alias = "add-account")]
@@ -1116,7 +1122,10 @@ enum ConfigCmd {
 }
 
 #[derive(Subcommand, Debug)]
-#[allow(clippy::enum_variant_names)]
+#[allow(
+    clippy::enum_variant_names,
+    reason = "variant names give the show-node-id style subcommand names that Go uses"
+)]
 enum CometCmd {
     /// Print the P2P node ID.
     ShowNodeId,
@@ -1171,7 +1180,10 @@ fn main() -> anyhow::Result<()> {
     res
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one match arm per top-level command, a flat dispatch table"
+)]
 async fn dispatch(cli: Cli, home: PathBuf) -> anyhow::Result<()> {
     match cli.command {
         Cmd::Init {
@@ -1390,7 +1402,10 @@ async fn dispatch(cli: Cli, home: PathBuf) -> anyhow::Result<()> {
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one match arm per hybrid-sync subcommand, a flat dispatch table"
+)]
 fn hybrid_cmd(home: &Path, cmd: HybridCmd) -> anyhow::Result<()> {
     use celestia_rs::hybrid;
     let hex_arg = |name: &str, s: &str| ::hex::decode(s.trim()).map_err(|e| anyhow!("{name}: {e}"));
@@ -1721,7 +1736,10 @@ async fn follow(home: &Path, a: FollowArgs) -> anyhow::Result<()> {
     .await?
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "maps every start flag onto the node options in one place"
+)]
 async fn start(home: &Path, a: StartArgs) -> anyhow::Result<()> {
     if let Some(n) = &a.network {
         let (home, n) = (home.to_path_buf(), n.clone());
@@ -2213,7 +2231,10 @@ fn tx_flags(a: TxFlagArgs) -> anyhow::Result<client::TxFlags> {
     })
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one match arm per tx subcommand, a flat dispatch table"
+)]
 fn tx_cmd(home: &Path, a: TxArgs) -> anyhow::Result<()> {
     let need_from = |f: &client::TxFlags| -> anyhow::Result<()> {
         if f.from.is_empty() {

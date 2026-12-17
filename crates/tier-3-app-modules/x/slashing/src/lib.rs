@@ -89,7 +89,10 @@ pub fn missed_bitmap_prefix(cons: &[u8]) -> Vec<u8> {
 #[must_use]
 pub fn missed_bitmap_key(cons: &[u8], chunk: i64) -> Vec<u8> {
     let mut k = missed_bitmap_prefix(cons);
-    #[allow(clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_sign_loss,
+        reason = "mirrors Go's uint64(chunk) in the key; chunk indices are never negative"
+    )]
     k.extend_from_slice(&(chunk as u64).to_le_bytes());
     k
 }
@@ -347,7 +350,10 @@ fn decode_chunk(b: &[u8]) -> Result<[u64; CHUNK_WORDS]> {
 /// Encodes a 1024-bit chunk (`bitset.MarshalBinary`).
 fn encode_chunk(words: &[u64; CHUNK_WORDS]) -> Vec<u8> {
     let mut out = Vec::with_capacity(8 + 8 * CHUNK_WORDS);
-    #[allow(clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_sign_loss,
+        reason = "the chunk size is a positive constant (1024)"
+    )]
     out.extend_from_slice(&(MISSED_BLOCK_BITMAP_CHUNK_SIZE as u64).to_be_bytes());
     for w in words {
         out.extend_from_slice(&w.to_be_bytes());
@@ -501,7 +507,10 @@ const V046_MISSED_BLOCK_BIT_ARRAY: u8 = 0x02;
 #[must_use]
 pub fn v046_missed_block_key(cons: &[u8], index: i64) -> Vec<u8> {
     let mut k = lp_key(V046_MISSED_BLOCK_BIT_ARRAY, cons);
-    #[allow(clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_sign_loss,
+        reason = "mirrors Go's uint64(index) in the key; indices are never negative"
+    )]
     k.extend_from_slice(&(index as u64).to_le_bytes());
     k
 }

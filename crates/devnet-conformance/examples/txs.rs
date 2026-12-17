@@ -1,6 +1,9 @@
 //! Lists the txs of a recorded scenario with Go's results:
 //! `txs <scenario>` prints `height idx code/codespace gas_used msgs`.
-#![allow(clippy::print_stdout)]
+#![allow(
+    clippy::print_stdout,
+    reason = "printing the tx list is the point of this example"
+)]
 
 use celestia_proto::celestia_core_proto::abci::{request, response};
 

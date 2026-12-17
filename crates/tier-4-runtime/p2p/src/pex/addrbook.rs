@@ -610,7 +610,8 @@ impl AddrBook {
         #[allow(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            clippy::cast_precision_loss
+            clippy::cast_precision_loss,
+            reason = "the result is a small non-negative address count"
         )]
         let pct = ((bias as f64 / 100.0) * num as f64).round() as usize;
         let required_new = pct.max(num.saturating_sub(b.n_old));

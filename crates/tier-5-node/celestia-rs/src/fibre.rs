@@ -777,7 +777,10 @@ async fn wait(stop: &CancellationToken, d: Duration) -> bool {
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the supervisor loop keeps server build, restart and shutdown rules in one place"
+)]
 async fn supervise(inputs: Inputs) {
     let Inputs {
         cfg,

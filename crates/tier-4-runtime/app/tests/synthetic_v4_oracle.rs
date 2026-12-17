@@ -9,7 +9,11 @@
 //! continues the v1-v3 chain, and pin what Go does at the upgrade block, so
 //! the Rust hand-off has a fixed target.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 mod common;
 

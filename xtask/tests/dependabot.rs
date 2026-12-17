@@ -5,8 +5,11 @@
 //! grouping and the `ignore` rules that keep pinned reference modules in
 //! place (docs/security.md, "Dependabot configuration").
 
-// Tests legitimately panic on assertion failures and unwrap result values.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap or expect is a test failure"
+)]
 
 use std::collections::BTreeSet;
 use std::fs;

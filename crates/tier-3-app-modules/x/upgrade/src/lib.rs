@@ -125,7 +125,10 @@ pub fn clear_upgrade_plan(ctx: &mut Context<'_>) -> Result<()> {
 
 fn done_key(name: &str, height: i64) -> Vec<u8> {
     let mut k = vec![DONE_BYTE];
-    #[allow(clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_sign_loss,
+        reason = "mirrors Go's uint64(height) in the key"
+    )]
     k.extend_from_slice(&(height as u64).to_be_bytes());
     k.extend_from_slice(&gostr::to_go_bytes(name));
     k
@@ -136,7 +139,10 @@ fn parse_done_key(k: &[u8]) -> Result<(String, i64)> {
         return Err(sdk::error::go_panic("key length should be at least 10"));
     }
     let h = <[u8; 8]>::try_from(&k[1..9]).map_or(0, u64::from_be_bytes);
-    #[allow(clippy::cast_possible_wrap)]
+    #[allow(
+        clippy::cast_possible_wrap,
+        reason = "mirrors Go's int64 cast of the height in the key"
+    )]
     Ok((gostr::from_go_bytes(&k[9..]).into_owned(), h as i64))
 }
 
@@ -165,13 +171,19 @@ pub fn get_last_completed_upgrade(ctx: &mut Context<'_>) -> Result<(String, i64)
 
 /// `Plan.ValidateBasic`.
 pub fn validate_plan(p: &Plan) -> Result<()> {
-    #[allow(deprecated)]
+    #[allow(
+        deprecated,
+        reason = "Go rejects a set Plan.time, so the deprecated field must be read"
+    )]
     if p.time.as_ref().is_some_and(|t| !sdk::time::is_zero(t)) {
         return Err(sdkerr::invalid_request(
             "time-based upgrades have been deprecated in the SDK",
         ));
     }
-    #[allow(deprecated)]
+    #[allow(
+        deprecated,
+        reason = "Go rejects a set upgraded_client_state, so the deprecated field must be read"
+    )]
     if p.upgraded_client_state.is_some() {
         return Err(sdkerr::invalid_request(
             "upgrade logic for IBC has been moved to the IBC module",
@@ -191,7 +203,10 @@ pub fn validate_plan(p: &Plan) -> Result<()> {
 #[must_use]
 pub fn canonical_plan(p: &Plan) -> Plan {
     let mut p = p.clone();
-    #[allow(deprecated)]
+    #[allow(
+        deprecated,
+        reason = "gogoproto always writes the deprecated non-nullable Plan.time"
+    )]
     if p.time.is_none() {
         p.time = Some(sdk::time::go_zero());
     }

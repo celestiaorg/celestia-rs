@@ -4,7 +4,12 @@
 //! `ics23` crate, which shares no code with it. A `BTreeMap` model says
 //! which keys exist and which keys share a gap.
 
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap or panic is a test failure"
+)]
 
 use std::collections::BTreeMap;
 

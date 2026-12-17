@@ -58,7 +58,8 @@ pub fn proofs_from_leaf_hashes(leaf_hashes: &[Vec<u8>]) -> (Vec<u8>, Vec<Proof>)
                 #[allow(
                     clippy::cast_possible_wrap,
                     clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss
+                    clippy::cast_sign_loss,
+                    reason = "a leaf count fits in i64; the split point is between 1 and n"
                 )]
                 let k = split_point(n as i64) as usize;
                 let (la, ra) = aunts.split_at_mut(k);

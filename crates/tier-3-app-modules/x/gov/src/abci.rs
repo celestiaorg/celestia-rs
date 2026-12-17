@@ -81,7 +81,10 @@ fn is_v12(ctx: &Context<'_>) -> bool {
 }
 
 /// `EndBlocker`.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "mirrors the gov EndBlocker: one loop per proposal queue"
+)]
 pub fn end_block(ctx: &mut Context<'_>, router: &dyn MsgRouter) -> Result<()> {
     let now = ctx.header.time;
 

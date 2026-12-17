@@ -16,7 +16,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::print_stderr
+    clippy::print_stderr,
+    reason = "test code: a failed unwrap is a test failure, stderr shows progress of the long sync"
 )]
 
 use std::collections::HashMap;

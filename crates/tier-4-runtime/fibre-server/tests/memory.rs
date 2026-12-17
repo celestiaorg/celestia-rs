@@ -3,7 +3,12 @@
 //! announce large messages cannot make the process hold more than
 //! `max_inflight_upload_bytes`. Small requests (health, download) are not
 //! affected.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::cast_possible_wrap)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::cast_possible_wrap,
+    reason = "test code: a panic is a test failure; the byte limits are far below i64::MAX"
+)]
 
 mod common;
 

@@ -521,7 +521,10 @@ fn wrong_wire(f: &FieldInfo, wt: u8) -> GoError {
     ))
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "mirrors gogoproto's generated Unmarshal: one branch per field type"
+)]
 fn decode_field(
     d: &mut Dyn,
     f: &'static FieldInfo,

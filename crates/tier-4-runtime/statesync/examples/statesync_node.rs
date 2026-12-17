@@ -27,7 +27,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "example binary: prints progress and panics on setup failure in one main flow"
 )]
 
 use std::path::PathBuf;

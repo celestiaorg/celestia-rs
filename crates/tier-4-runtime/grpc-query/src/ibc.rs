@@ -21,7 +21,10 @@ use crate::util::{ACC, bech32, go_hex_decode, page, validate_denom};
 
 const IBC: &str = x_ibc::STORE_KEY;
 
-#[allow(clippy::many_single_char_names)]
+#[allow(
+    clippy::many_single_char_names,
+    reason = "one-letter service prefixes keep the long route table readable"
+)]
 pub(crate) fn register(r: &mut Router) {
     let c = "/ibc.core.client.v1.Query/";
     r.add(leak(c, "ClientState"), client_state);
@@ -83,19 +86,28 @@ fn leak(service: &str, method: &str) -> &'static str {
 // Shared helpers.
 
 /// `status.Error(codes.InvalidArgument, err.Error())` of a validator.
-#[allow(clippy::needless_pass_by_value)]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "used as a map_err function, which passes the error by value"
+)]
 fn arg(e: SdkError) -> QueryError {
     invalid_arg(e.log)
 }
 
 /// `status.Error(codes.NotFound, err.Error())`.
-#[allow(clippy::needless_pass_by_value)]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "used as a map_err function, which passes the error by value"
+)]
 fn nf(e: SdkError) -> QueryError {
     not_found(e.log)
 }
 
 /// An ibc keeper error: unregistered → plain, panic → panic.
-#[allow(clippy::needless_pass_by_value)]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "used as a map_err function, which passes the error by value"
+)]
 fn ke(e: SdkError) -> QueryError {
     match (e.codespace, e.code) {
         ("undefined", 1) => QueryError::Plain(e.log),

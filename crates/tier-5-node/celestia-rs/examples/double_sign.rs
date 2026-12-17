@@ -13,7 +13,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::print_stdout,
-    clippy::panic
+    clippy::panic,
+    reason = "devnet test tool: it prints progress and stops on the first failure"
 )]
 
 use std::sync::atomic::{AtomicI64, Ordering};

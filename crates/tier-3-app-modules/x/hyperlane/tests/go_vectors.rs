@@ -1,7 +1,11 @@
 //! Vectors produced by Go hyperlane-cosmos v1.3.0 (`util`, gogoproto
 //! encodings, `sdk.TypedEventToEvent`).
 
-#![allow(clippy::unwrap_used, clippy::format_push_string)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::format_push_string,
+    reason = "test code: unwraps fail the test; expected strings are built with format pushes"
+)]
 
 use celestia_proto::hyperlane::core::interchain_security::v1 as ismpb;
 use celestia_proto::hyperlane::core::post_dispatch::v1 as pdpb;

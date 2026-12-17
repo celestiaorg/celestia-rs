@@ -564,7 +564,8 @@ mod tests {
     #[allow(
         clippy::cast_sign_loss,
         clippy::cast_possible_truncation,
-        clippy::cast_possible_wrap
+        clippy::cast_possible_wrap,
+        reason = "test code: copies the integer conversions of Go's main.go apply"
     )]
     fn apply(st: &mut State, m: &Mutation, unassigned: u32, alt: &[Row], alt_start: usize) {
         let arg = m.arg as usize;

@@ -18,7 +18,11 @@
 //! fmt.Println(w, hex.EncodeToString(dah.Hash()), hex.EncodeToString(dah.RowRoots[w]))
 //! ```
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use shares::{SHARE_SIZE, Share};
 
@@ -29,7 +33,10 @@ fn square(w: usize) -> Vec<Share> {
             s[28] = 1;
             let seed = hash::sha256(format!("{w}-{i}").as_bytes());
             for (j, b) in s.iter_mut().enumerate().skip(29) {
-                #[allow(clippy::cast_possible_truncation)]
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "the vectors xor with j as a byte, which wraps above 255 as in Go"
+                )]
                 let x = j as u8;
                 *b = seed[j % 32] ^ x;
             }

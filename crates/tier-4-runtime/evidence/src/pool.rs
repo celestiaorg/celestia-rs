@@ -65,7 +65,10 @@ fn encode_int64_value(v: i64) -> Vec<u8> {
     let mut out = Vec::new();
     if v != 0 {
         out.push(0x08);
-        #[allow(clippy::cast_sign_loss)]
+        #[allow(
+            clippy::cast_sign_loss,
+            reason = "prost encodes an int64 field as the varint of its u64 bit pattern"
+        )]
         prost::encoding::encode_varint(v as u64, &mut out);
     }
     out

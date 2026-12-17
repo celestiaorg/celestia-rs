@@ -2,7 +2,12 @@
 //! report. It holds the build, host, config, sign state, node RPC and log
 //! data that maintainers need, and never the home's private keys.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 #[path = "support/ports.rs"]
 mod ports;

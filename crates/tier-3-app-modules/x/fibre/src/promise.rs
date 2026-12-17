@@ -112,7 +112,10 @@ pub fn stripped_sign_bytes(p: &PaymentPromise) -> Vec<u8> {
     buf.extend_from_slice(&p.blob_size.to_be_bytes());
     buf.extend_from_slice(&p.commitment);
     buf.extend_from_slice(&p.blob_version.to_be_bytes());
-    #[allow(clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_sign_loss,
+        reason = "mirrors Go's uint64(height) in the sign bytes"
+    )]
     buf.extend_from_slice(&(p.height as u64).to_be_bytes());
     buf.extend_from_slice(&time_marshal_binary_utc(&ts_or_zero(p.creation_timestamp)));
     buf

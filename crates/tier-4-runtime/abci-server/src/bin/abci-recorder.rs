@@ -11,7 +11,10 @@
 //! connection to the new app, and only then forwards the `Commit` response,
 //! exactly like the multiplexer, which switches apps inside `Commit`.
 
-#![allow(clippy::print_stderr)]
+#![allow(
+    clippy::print_stderr,
+    reason = "a command-line tool: progress and errors go to stderr"
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};

@@ -13,7 +13,6 @@
 //! (`tests/corpus.rs`) checks them byte for byte against a Go node.
 
 #![forbid(unsafe_code)]
-// Ported Go functions keep Go's structure (and length) for reviewability.
 #![allow(
     clippy::too_many_lines,
     clippy::many_single_char_names,
@@ -29,7 +28,8 @@
     clippy::zero_sized_map_values,
     clippy::single_match_else,
     clippy::format_push_string,
-    clippy::match_wildcard_for_single_variants
+    clippy::match_wildcard_for_single_variants,
+    reason = "ported Go handlers keep Go's structure, length, names and idioms for review"
 )]
 
 pub mod encode;

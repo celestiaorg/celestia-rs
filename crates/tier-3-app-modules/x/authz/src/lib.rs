@@ -8,7 +8,7 @@
 //! ([`sdk::router::MsgRouter`]) after checking the grantee's authorization
 //! (generic, bank send, staking).
 
-#![allow(clippy::similar_names)] // granter / grantee
+#![allow(clippy::similar_names, reason = "granter and grantee are the Go names")]
 
 pub mod authorization;
 

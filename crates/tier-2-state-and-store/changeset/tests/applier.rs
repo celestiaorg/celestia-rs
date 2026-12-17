@@ -1,7 +1,10 @@
 //! The applier against a reference multi-store built with the same
 //! semantics by hand.
 
-#![allow(clippy::expect_used)]
+#![allow(
+    clippy::expect_used,
+    reason = "test code: a failed expect is a test failure"
+)]
 
 use std::sync::Arc;
 

@@ -465,7 +465,10 @@ pub fn start(opts: &StartOptions) -> anyhow::Result<()> {
     res
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "node startup is one ordered sequence like Go's NewNode and OnStart"
+)]
 fn run_node(opts: &StartOptions) -> anyhow::Result<()> {
     crate::version::register_build_info();
     let home = &opts.home;
@@ -495,7 +498,10 @@ fn run_node(opts: &StartOptions) -> anyhow::Result<()> {
     }
     {
         let nc = app.multistore().root().node_cache().clone();
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "node cache size is a metrics gauge, f64 precision is enough"
+        )]
         crate::memstats::register_gauge("iavl_node_cache_nodes", move || nc.stats().len as f64);
     }
     let (bs, mut ss) = open_stores_with(home, |data, name| flush_on_exit.open(data, name))?;
@@ -749,7 +755,10 @@ fn run_node(opts: &StartOptions) -> anyhow::Result<()> {
         let _ = rpc.shared.switch.set(sw.clone());
         if let Some(m) = &metrics {
             let sw = sw.clone();
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "peer count is a metrics gauge, f64 precision is enough"
+            )]
             m.probe("p2p_peers", move || sw.peers().len() as f64);
         }
     }
@@ -899,10 +908,16 @@ fn start_metrics(
     crate::memstats::register_probes(&metrics);
     {
         let pool1 = pool.clone();
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "mempool size is a metrics gauge, f64 precision is enough"
+        )]
         metrics.probe("mempool_size", move || pool1.size() as f64);
         let pool2 = pool.clone();
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "mempool byte size is a metrics gauge, f64 precision is enough"
+        )]
         metrics.probe("mempool_size_bytes", move || pool2.size_bytes() as f64);
     }
     let laddr = if m.laddr.starts_with(':') {
@@ -1024,7 +1039,10 @@ fn consensus_reactors(
 
 /// Creates and starts the P2P switch with the mempool, block sync,
 /// evidence and state sync reactors (`createSwitch` + reactor setup).
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors Go's createSwitch: one argument per store or option the reactors need"
+)]
 fn start_network(
     home: &Path,
     chain_id: &str,
@@ -1079,7 +1097,10 @@ fn start_network(
 /// The node loop: the consensus thread (`consensus::service::run`) with
 /// the reactors, the local tx inbox fed from a helper thread; stops at the
 /// halt height or on a consensus failure.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the node loop needs the consensus state, reactors, stores and stop conditions"
+)]
 fn run(
     cs: &mut ConsensusState,
     reactors: &ConsensusReactors,

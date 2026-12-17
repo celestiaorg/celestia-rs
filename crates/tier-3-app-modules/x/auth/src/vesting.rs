@@ -93,7 +93,7 @@ pub fn is_vesting(acc: &Account) -> bool {
 }
 
 /// `GetVestedCoins(blockTime)`.
-#[allow(clippy::many_single_char_names)] // Go names: t, x, y, s
+#[allow(clippy::many_single_char_names, reason = "keeps Go's names t, x, y, s")]
 pub fn vested_coins(acc: &Account, now: &Timestamp) -> Result<Coins> {
     let t = now.seconds;
     let Some(bva) = base_vesting(acc) else {

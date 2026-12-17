@@ -4,7 +4,11 @@
 //! `basicGasMeter`, written here as plain sums. The cache, prefix and gas
 //! stores are compared with a `BTreeMap` model.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use std::collections::BTreeMap;
 

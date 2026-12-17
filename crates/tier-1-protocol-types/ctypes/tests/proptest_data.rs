@@ -5,7 +5,11 @@
 //! compared with roots over leaves made by hand, and the parameter rules
 //! are compared with predicates written from the rule, not from the code.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use ctypes::block_id::BlockId;
 use ctypes::evidence::{DuplicateVoteEvidence, Evidence, evidence_list_has, evidence_list_hash};

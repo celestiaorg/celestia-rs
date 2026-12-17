@@ -293,7 +293,11 @@ pub fn parse_duration_ms(s: &str) -> Option<u64> {
     if !num.is_empty() || !any {
         return None;
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the total is never negative (digits only) and the cast saturates at u64::MAX"
+    )]
     Some(total as u64)
 }
 

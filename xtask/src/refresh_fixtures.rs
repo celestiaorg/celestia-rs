@@ -4,9 +4,11 @@
 //! `conformance/fixturegen/`. Every scenario known to celestia-rs is declared
 //! in [`SCENARIOS`]; subcommand filters apply against this list.
 
-// Internal CLI tool — stdout is the user-facing output channel; expects on
-// `CARGO_MANIFEST_DIR`-derived paths are guaranteed by the build system.
-#![allow(clippy::print_stdout, clippy::expect_used)]
+#![allow(
+    clippy::print_stdout,
+    clippy::expect_used,
+    reason = "internal CLI: stdout is its output; CARGO_MANIFEST_DIR paths always exist"
+)]
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};

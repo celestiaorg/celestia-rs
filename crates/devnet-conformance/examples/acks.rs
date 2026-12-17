@@ -1,6 +1,9 @@
 //! Lists the IBC acknowledgements Go wrote in a scenario:
 //! `acks <scenario>` prints `height tx packet_dst_port packet_ack`.
-#![allow(clippy::print_stdout)]
+#![allow(
+    clippy::print_stdout,
+    reason = "printing the acknowledgements is the point of this example"
+)]
 
 use celestia_proto::celestia_core_proto::abci::{request, response};
 

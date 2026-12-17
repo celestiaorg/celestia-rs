@@ -1,6 +1,9 @@
 //! Public API coverage for the `shares` crate.
 
-#![allow(clippy::expect_used)]
+#![allow(
+    clippy::expect_used,
+    reason = "test code: a failed expect is a test failure"
+)]
 
 use shares::{
     Blob, COMPACT_SHARE_RESERVED_BYTES, CONTINUATION_SPARSE_SHARE_CONTENT_SIZE,

@@ -3,7 +3,12 @@
 //! `StdTx` whose `MsgExec` nests `MsgExec` thousands of levels deep. Go
 //! decodes 8000 levels (its stacks grow); the Rust codec must not abort.
 
-#![allow(clippy::unwrap_used, clippy::panic, clippy::cast_possible_truncation)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::cast_possible_truncation,
+    reason = "test code: failures panic, and the varint helper keeps 7 bits per byte on purpose"
+)]
 
 fn varint(mut v: u64, out: &mut Vec<u8>) {
     while v >= 0x80 {

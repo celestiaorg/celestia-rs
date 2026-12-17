@@ -191,7 +191,10 @@ fn bank_denom_for_token(token: &HypToken, app_version: u64) -> Result<String> {
 }
 
 /// `msgServer.Forward`.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "mirrors msgServer.Forward step by step"
+)]
 pub fn forward(
     ctx: &mut Context<'_>,
     deps: &Deps<'_>,
@@ -308,7 +311,10 @@ pub fn forward(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "takes each value forward already resolved, without a one-use struct"
+)]
 fn forward_token(
     ctx: &mut Context<'_>,
     deps: &Deps<'_>,

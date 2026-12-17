@@ -2,7 +2,12 @@
 //! every archived block of app versions 1 to 8 rebuild its committed data
 //! root, a changed tx does not, and blocks of v9 and later go to
 //! ProcessProposal.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::io::{BufRead as _, BufReader};
 

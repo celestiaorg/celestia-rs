@@ -148,7 +148,10 @@ fn parse_signature(signature: &SignatureBytes) -> Result<Signature, Error> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
+#[allow(
+    clippy::expect_used,
+    reason = "test code: a failed expect is a test failure"
+)]
 mod tests {
     use super::*;
 

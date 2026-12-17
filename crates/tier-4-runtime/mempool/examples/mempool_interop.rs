@@ -39,7 +39,8 @@
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::type_complexity,
-    clippy::struct_field_names
+    clippy::struct_field_names,
+    reason = "example binary: prints results, panics on setup failure and keeps Go's int casts"
 )]
 
 use std::collections::{BTreeMap, HashSet};

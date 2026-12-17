@@ -7,7 +7,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::missing_panics_doc,
-    clippy::result_large_err
+    clippy::result_large_err,
+    reason = "test helpers: panics fail tests, binaries use some helpers, Status is gRPC's error"
 )]
 
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -12,7 +12,12 @@
 //! node's own core at every height: a Go node today (celestia-app v10.6.0,
 //! celestia-core v0.42.8) applies the newer rule to all of history, and so
 //! does celestia-rs.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 const FIXTURES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

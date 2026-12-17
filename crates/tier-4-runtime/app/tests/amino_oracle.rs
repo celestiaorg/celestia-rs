@@ -22,7 +22,11 @@
 //! `conformance/amino-sign-bytes-v046.md` lists the codec of every
 //! message's sign bytes.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 mod common;
 

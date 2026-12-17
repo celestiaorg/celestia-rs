@@ -539,7 +539,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "test code: keeps every v12-only ambiguous encoding case in one table"
+    )]
     fn rejects_ambiguous_encodings_from_v12_only() {
         let send_any = any(SEND, &canonical_send());
         let mut non_minimal = body(b"memo", std::slice::from_ref(&send_any));

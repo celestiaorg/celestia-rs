@@ -4,7 +4,12 @@
 //! derivation and signing). Inputs mix real signatures with small-order
 //! and mixed-order points, non-canonical encodings and out-of-range `s`.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use crypto::ed25519;
 use curve25519_dalek::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};

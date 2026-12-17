@@ -17,7 +17,10 @@ pub const MIN_RATE: i64 = 200 * 1_048_576;
 
 /// The `[p2p]` options of `celestia-rs start`.
 #[derive(Debug, Clone, Default)]
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is an independent config.toml [p2p] switch"
+)]
 pub struct P2pOptions {
     /// Listen address (`host:port`).
     pub laddr: String,

@@ -10,7 +10,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "test code: failures panic; each test keeps one hostile-peer scenario together"
 )]
 
 use std::sync::atomic::{AtomicUsize, Ordering};

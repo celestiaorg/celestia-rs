@@ -11,7 +11,10 @@ use math::LegacyDec;
 use sdk::{Context, Result};
 
 /// `StakingHooks`. Every method defaults to a no-op.
-#[allow(unused_variables)]
+#[allow(
+    unused_variables,
+    reason = "default no-op methods keep the Go parameter names for implementors"
+)]
 pub trait StakingHooks: Send + Sync {
     /// `AfterValidatorCreated`.
     fn after_validator_created(&self, ctx: &mut Context<'_>, val: &[u8]) -> Result<()> {

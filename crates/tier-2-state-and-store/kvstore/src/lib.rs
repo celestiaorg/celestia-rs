@@ -4,7 +4,11 @@
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
-#![allow(clippy::iter_not_returning_iterator, clippy::needless_pass_by_value)]
+#![allow(
+    clippy::iter_not_returning_iterator,
+    clippy::needless_pass_by_value,
+    reason = "iter returns a Result like Go's Iterator; stores take owned keys and values"
+)]
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};

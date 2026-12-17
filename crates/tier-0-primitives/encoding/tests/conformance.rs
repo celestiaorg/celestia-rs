@@ -1,6 +1,11 @@
 //! Conformance tests for the encoding crate against committed fixture files.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use encoding::{base64, bech32, hex, protobuf, varint};
 use prost::Message;
