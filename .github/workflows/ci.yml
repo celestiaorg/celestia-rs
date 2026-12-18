@@ -4,6 +4,11 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The merge queue tests each pull request on top of main and the pull
+  # requests queued ahead of it, so two changes that pass alone but break
+  # together never reach main. merge_group runs every job a push to main
+  # runs, except macOS (below).
+  merge_group:
 
 env:
   CARGO_TERM_COLOR: always
@@ -305,11 +310,14 @@ jobs:
   # (unit tests of the core crates, one devnet-conformance replay, the CLI
   # on a fresh home). The full suite runs on Linux above.
   # This is the slowest job (about 27 minutes), and a platform-only break is
-  # rare, so it runs on pushes to main, not on pull requests.
+  # rare, so it runs on pushes to main, not on pull requests. It does not run
+  # in the merge queue either: it would hold every queued pull request for
+  # half an hour, and a pull request that can break macOS already ran it.
   macos:
     needs: changes
     if: >-
-      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+      ${{ !cancelled() && github.event_name != 'merge_group' &&
+      (github.event_name != 'pull_request' ||
       needs.changes.outputs.macos != 'false') }}
     runs-on: macos-15
     timeout-minutes: 90
