@@ -112,6 +112,77 @@ class IgnoredResultTest(unittest.TestCase):
         self.assertEqual(findings('fn t() {\n    s("\n    let _ = f();\n");\n}\n'), [])
 
 
+class LongFunctionTest(unittest.TestCase):
+    """TigerStyle's 70-line limit, counted from `fn` to the closing brace."""
+
+    def test_function_of_71_lines_is_a_finding(self):
+        source = "fn t() {\n" + "".join(f"    x{i}();\n" for i in range(69)) + "}\n"
+        self.assertEqual(findings(source), ["long-function"])
+
+    def test_function_of_70_lines_is_not_a_finding(self):
+        source = "fn t() {\n" + "".join(f"    x{i}();\n" for i in range(68)) + "}\n"
+        self.assertEqual(findings(source), [])
+
+    def test_expected_too_many_lines_is_not_a_finding(self):
+        source = ('#[expect(clippy::too_many_lines, reason = "ported")]\n'
+                  "fn t() {\n" + "".join(f"    x{i}();\n" for i in range(80)) + "}\n")
+        self.assertEqual(findings(source), [])
+
+    def test_declaration_without_body_is_not_a_finding(self):
+        self.assertEqual(findings("trait T {\n    fn t(&self);\n}\n"), [])
+
+    def test_finding_reports_the_fn_line(self):
+        source = "// Doc.\npub fn t() {\n" + "".join(f"    x{i}();\n" for i in range(80)) + "}\n"
+        found = MODULE.check_source("x.rs", source)
+        self.assertEqual([(f.line, f.rule) for f in found], [(2, "long-function")])
+
+
+class TestCommentTest(unittest.TestCase):
+    def test_test_without_comment_is_a_finding(self):
+        self.assertEqual(findings("#[test]\nfn t() {\n    a();\n}\n"), ["test-comment"])
+
+    def test_doc_comment_before_is_not_a_finding(self):
+        source = "/// Proves a.\n#[test]\nfn t() {\n    a();\n}\n"
+        self.assertEqual(findings(source), [])
+
+    def test_comment_before_other_attributes_is_not_a_finding(self):
+        source = "/// Proves a.\n#[tokio::test]\n#[ignore]\nasync fn t() {\n    a();\n}\n"
+        self.assertEqual(findings(source), [])
+
+    def test_comment_as_first_body_line_is_not_a_finding(self):
+        self.assertEqual(findings("#[test]\nfn t() {\n    // Proves a.\n    a();\n}\n"), [])
+
+
+class TodoCommentTest(unittest.TestCase):
+    def test_todo_without_issue_is_a_finding(self):
+        self.assertEqual(findings("// TODO: later.\n"), ["todo-comment"])
+
+    def test_fixme_without_issue_is_a_finding(self):
+        self.assertEqual(findings("fn t() {} // FIXME\n"), ["todo-comment"])
+
+    def test_todo_with_a_link_is_not_a_finding(self):
+        source = "// TODO(https://github.com/celestiaorg/celestia-rs/issues/1): later.\n"
+        self.assertEqual(findings(source), [])
+
+    def test_todo_with_a_linear_id_is_not_a_finding(self):
+        self.assertEqual(findings("// TODO(PROTOCO-123): later.\n"), [])
+
+    def test_todo_inside_a_block_comment_is_a_finding(self):
+        self.assertEqual(findings("/*\n * TODO: implement validation.\n */\nfn t() {}\n"),
+                         ["todo-comment"])
+
+    def test_block_comment_with_the_issue_on_another_line_is_not_a_finding(self):
+        source = "/* TODO: implement validation,\n * see #123.\n */\nfn t() {}\n"
+        self.assertEqual(findings(source), [])
+
+    def test_block_todo_reports_its_own_line(self):
+        found = MODULE.check_source("x.rs", "/*\n * Notes.\n * FIXME later.\n */\n")
+        self.assertEqual([(f.line, f.rule) for f in found], [(3, "todo-comment")])
+
+    def test_todo_in_a_string_is_not_a_finding(self):
+        self.assertEqual(findings('fn t() { s("// TODO"); }\n'), [])
+
+
 class BaselineTest(unittest.TestCase):
     """Ratcheted rules: a file may keep up to its baseline count of findings."""
 

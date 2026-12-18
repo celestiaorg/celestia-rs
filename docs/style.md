@@ -119,12 +119,15 @@ peer can make larger has a limit (see "Control flow and limits").
 ### Scope and functions
 
 - **Adopted: smallest scope.** Declare a variable where it is used.
-- **Adapted: function length.** TigerStyle limits a function to 70 lines.
-  `docs/quality.md` does not allow a universal length limit, because it
-  can split a Go state transition into parts that are harder to compare
-  with Go. Clippy's `too_many_lines` (100 lines, in `pedantic`) is a
-  prompt to review. A ported function may keep the shape of its Go source
-  with `#[expect(clippy::too_many_lines, reason = "...")]`.
+- **Enforced, adapted: function length.** A function has at most 70
+  lines, from `fn` to its closing brace, as TigerStyle asks.
+  `scripts/quality/style_check.py` reports the `long-function` rule, and
+  existing functions are under a ratchet. `docs/quality.md` does not allow
+  a universal length limit, because it can split a Go state transition
+  into parts that are harder to compare with Go. So a ported function may
+  keep the shape of its Go source with
+  `#[expect(clippy::too_many_lines, reason = "...")]`, which also exempts
+  it from the 70-line rule. Clippy's `too_many_lines` (100 lines) stays.
 - **Adopted: push `if`s up and `for`s down.** The parent function decides
   control flow; leaf functions compute.
 
@@ -171,7 +174,12 @@ messages, signature checks) instead of one item at a time.
 - **Adopted:** comments are sentences, with a capital letter and a full
   stop. A comment says *why*. Cite the Go source (repository, file and,
   where it helps, the function) for ported behaviour.
-- **Adopted:** a test starts with a comment that says what it proves.
+- **Enforced:** a test starts with a comment that says what it proves,
+  above its attributes or as the first line of its body (rule
+  `test-comment`, under a ratchet).
+- **Enforced: no technical debt without an owner.** A `TODO`, `FIXME`,
+  `XXX` or `HACK` comment names its issue: a URL, `#123` or a Linear ID
+  (rule `todo-comment`).
 
 ### Layout
 

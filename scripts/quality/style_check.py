@@ -14,6 +14,14 @@ Rules (docs/style.md):
 - ignored-result: `let _ = expr;` or `_ = expr;` drops a value, often a
   `Result`. A comment on the line before or at the end of the line says
   why the value does not matter ("Handle all errors").
+- long-function: a function body, from `fn` to its closing brace, has at
+  most 70 lines (FUNCTION_LINES_MAX). A function with
+  `#[expect(clippy::too_many_lines, reason = "...")]` keeps the shape of
+  its Go source and is allowed.
+- test-comment: a test starts with a comment that says what it proves,
+  before its attributes or as the first line of its body.
+- todo-comment: a TODO, FIXME, XXX or HACK comment names its issue: a
+  URL, `#123` or a Linear ID such as `PROTOCO-123`.
 
 Ratcheted rules (RATCHETED) allow each file the number of findings in
 `scripts/quality/style-baseline.json`, so old code passes while new code
@@ -44,7 +52,12 @@ MAX_COLUMNS = 100
 IGNORED_RESULT = re.compile(r"^[ \t]*(?:let[ \t]+)?_[ \t]*=(?![=>])", re.MULTILINE)
 BASELINE = Path("scripts/quality/style-baseline.json")
 # Rules with existing findings in the tree; see the module docs.
-RATCHETED = ("ignored-result",)
+RATCHETED = ("ignored-result", "long-function", "test-comment")
+FUNCTION_LINES_MAX = 70
+FUNCTION = re.compile(r"(?<![A-Za-z0-9_])fn[ \t]+[A-Za-z_][A-Za-z0-9_]*")
+TEST_ATTRIBUTE = re.compile(r"^[ \t]*#\[(?:[a-z_]+::)?test\b", re.MULTILINE)
+TODO = re.compile(r"(?<![A-Za-z0-9_])(?:TODO|FIXME|XXX|HACK)(?![A-Za-z0-9_])")
+ISSUE = re.compile(r"https?://|#[0-9]+|(?<![A-Za-z0-9])[A-Z][A-Z0-9]+-[0-9]+")
 
 
 @dataclass(frozen=True)
@@ -192,10 +205,144 @@ def ignored_results(path, source, text):
     return found
 
 
+def attributes_above(lines, index):
+    """The attribute and comment lines directly above line `index`."""
+    found = []
+    i = index - 1
+    while i >= 0:
+        stripped = lines[i].strip()
+        if stripped.startswith(("#[", "#![", "//")):
+            found.append(stripped)
+            i -= 1
+        elif stripped.endswith("]") and not stripped.endswith("];"):
+            # The last line of a multi-line attribute: take it whole.
+            while i >= 0 and not lines[i].strip().startswith("#["):
+                found.append(lines[i].strip())
+                i -= 1
+        else:
+            break
+    return found
+
+
+def body_span(text, start):
+    """Offsets of a function body's braces, or None for a declaration."""
+    depth = 0
+    i = start
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c in "([":
+            depth += 1
+        elif c in ")]":
+            depth -= 1
+        elif depth == 0 and c == ";":
+            return None
+        elif depth == 0 and c == "{":
+            break
+        i += 1
+    if i >= n:
+        return None
+    open_brace = i
+    depth = 0
+    while i < n:
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return open_brace, i
+        i += 1
+    return None
+
+
+def long_functions(path, source, text):
+    """Find functions longer than FUNCTION_LINES_MAX without an exemption."""
+    lines = source.splitlines()
+    found = []
+    for match in FUNCTION.finditer(text):
+        span = body_span(text, match.end())
+        if span is None:
+            continue
+        first = text.count("\n", 0, match.start())
+        last = text.count("\n", 0, span[1])
+        if last - first + 1 <= FUNCTION_LINES_MAX:
+            continue
+        if any("too_many_lines" in a for a in attributes_above(lines, first)):
+            continue
+        found.append(Finding(path, first + 1, "long-function"))
+    return found
+
+
+def uncommented_tests(path, source, text):
+    """Find tests without a comment above them or on their first line."""
+    lines = source.splitlines()
+    found = []
+    for match in TEST_ATTRIBUTE.finditer(text):
+        index = text.count("\n", 0, match.start())
+        above = attributes_above(lines, index)
+        if any(a.startswith("//") for a in above):
+            continue
+        function = FUNCTION.search(text, match.end())
+        span = body_span(text, function.end()) if function else None
+        if span is not None:
+            body_line = text.count("\n", 0, span[0]) + 1
+            if body_line < len(lines) and lines[body_line].strip().startswith("//"):
+                continue
+        found.append(Finding(path, index + 1, "test-comment"))
+    return found
+
+
+def comment_spans(kept):
+    """(start, end) offsets of each comment in `kept` (strings blanked)."""
+    spans = []
+    i = 0
+    n = len(kept)
+    while i < n:
+        if kept.startswith("//", i):
+            end = kept.find("\n", i)
+            end = n if end < 0 else end
+            spans.append((i, end))
+            i = end
+        elif kept.startswith("/*", i):
+            depth = 1
+            j = i + 2
+            while j < n and depth:
+                if kept.startswith("/*", j):
+                    depth += 1
+                    j += 2
+                elif kept.startswith("*/", j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            spans.append((i, j))
+            i = j
+        else:
+            i += 1
+    return spans
+
+
+def todo_comments(path, source):
+    """Find TODO-style comments that name no issue anywhere in the comment."""
+    found = []
+    kept = blank(source, comments=False)
+    for start, end in comment_spans(kept):
+        comment = kept[start:end]
+        if ISSUE.search(comment):
+            continue
+        for match in TODO.finditer(comment):
+            line = kept.count("\n", 0, start + match.start()) + 1
+            found.append(Finding(path, line, "todo-comment"))
+    return found
+
+
 def check_source(path, source):
     text = blank(source)
     found = long_comments(path, source)
     found.extend(ignored_results(path, source, text))
+    found.extend(long_functions(path, source, text))
+    found.extend(uncommented_tests(path, source, text))
+    found.extend(todo_comments(path, source))
     for match in ASSERTION.finditer(text):
         has_and, has_or = first_argument_operators(text, match.end())
         if has_and and not has_or:
@@ -261,7 +408,8 @@ def updated_baseline(root, old):
             for path, count in sorted(current[rule].items())
             if path in allowed
         }
-        result[rule] = kept
+        if kept:
+            result[rule] = kept
     return result
 
 
