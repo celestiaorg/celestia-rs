@@ -840,6 +840,17 @@ impl Store {
         let written = std::time::Instant::now();
         self.version = next_version;
         self.last_commit_info = Some(commit_info);
+        self.evict_and_prune(next_version)?;
+        self.timings.commits += 1;
+        self.timings.persist += persisted.duration_since(started);
+        self.timings.write += written.duration_since(persisted);
+        self.timings.prune += written.elapsed();
+        Ok(commit_id)
+    }
+
+    /// After `commit` writes version `next_version`: drop replaced nodes
+    /// from the node cache and prune when due.
+    fn evict_and_prune(&mut self, next_version: i64) -> Result<()> {
         // The nodes this commit replaced leave the node cache now that the
         // batch holding their successors is written (#1082): retained
         // versions still reach them, but only through storage. With short
@@ -864,11 +875,7 @@ impl Store {
                 self.prune()?;
             }
         }
-        self.timings.commits += 1;
-        self.timings.persist += persisted.duration_since(started);
-        self.timings.write += written.duration_since(persisted);
-        self.timings.prune += written.elapsed();
-        Ok(commit_id)
+        Ok(())
     }
 
     /// Step timings of every commit so far.
@@ -2638,6 +2645,7 @@ mod tests {
         Ok(())
     }
 
+    /// Commit evicts replaced nodes only when pruning keeps them long.
     #[test]
     fn evicts_at_commit_only_for_long_retention() {
         let opts = |keep_recent, keep_every, interval| PruningOptions {
