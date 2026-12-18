@@ -22,6 +22,17 @@ Each rule below has a status:
 - **Adapted**: the rule applies with the change given here.
 - **Not adopted**: the reason is given.
 
+## Ratchets
+
+A rule with many findings in existing code starts as a ratchet.
+`scripts/quality/style-baseline.json` allows each file the findings it
+had when the rule was enforced, so old code passes and new code follows
+the rule. The counts only go down. A file over its count fails CI. After
+a fix, run `scripts/quality/style_check.py --update-baseline`, which
+lowers the counts and never raises one; CI fails while the baseline
+allows more than the tree has. Do not raise a count by hand: fix the new
+finding instead.
+
 ## Safety
 
 ### Assertions
@@ -69,8 +80,11 @@ count assertions, because a count rewards assertions that cannot fail.
 - **Adopted: split compound conditions.** Prefer nested `if` or `match`
   arms to long `&&` / `||` chains, so that each branch is visible. State
   conditions positively: `if index < count`, not `if !(index >= count)`.
-- **Adopted: handle all errors.** Do not ignore a `Result` with `let _ =`
-  unless a comment says why the error does not matter.
+- **Enforced: handle all errors.** Do not drop a value with `let _ =` or
+  `_ =` unless a comment on the line before, or at the end of the line,
+  says why it does not matter. `scripts/quality/style_check.py` reports
+  the `ignored-result` rule. Existing code is under a ratchet (see
+  "Ratchets").
 
 ### Types and arithmetic
 

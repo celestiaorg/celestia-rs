@@ -80,6 +80,87 @@ class LongCommentTest(unittest.TestCase):
         self.assertEqual([(f.line, f.rule) for f in found], [(2, "long-comment")])
 
 
+class IgnoredResultTest(unittest.TestCase):
+    def test_let_underscore_without_reason_is_a_finding(self):
+        self.assertEqual(findings("fn t() {\n    let _ = f();\n}\n"), ["ignored-result"])
+
+    def test_bare_underscore_assignment_is_a_finding(self):
+        self.assertEqual(findings("fn t() {\n    _ = f();\n}\n"), ["ignored-result"])
+
+    def test_comment_on_the_line_before_is_a_reason(self):
+        source = "fn t() {\n    // The peer may be gone.\n    let _ = f();\n}\n"
+        self.assertEqual(findings(source), [])
+
+    def test_comment_at_the_end_of_the_line_is_a_reason(self):
+        self.assertEqual(findings("fn t() {\n    let _ = f(); // Best effort.\n}\n"), [])
+
+    def test_named_underscore_bindings_are_not_findings(self):
+        self.assertEqual(findings("fn t() {\n    let _guard = f();\n    let _x = g();\n}\n"), [])
+
+    def test_match_arms_are_not_findings(self):
+        self.assertEqual(findings("fn t() {\n    match x {\n        _ => {}\n    }\n}\n"), [])
+
+    def test_let_underscore_in_a_string_is_not_a_finding(self):
+        self.assertEqual(findings('fn t() {\n    s("\n    let _ = f();\n");\n}\n'), [])
+
+
+class BaselineTest(unittest.TestCase):
+    """Ratcheted rules: a file may keep up to its baseline count of findings."""
+
+    def tree(self, folder, source):
+        root = Path(folder)
+        (root / "crates/a/src").mkdir(parents=True)
+        (root / "crates/a/src/lib.rs").write_text(source)
+        return root
+
+    def test_findings_up_to_the_baseline_are_allowed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = self.tree(folder, "fn t() {\n    let _ = f();\n}\n")
+            baseline = {"ignored-result": {"crates/a/src/lib.rs": 1}}
+            self.assertEqual(MODULE.check_tree(root, baseline), [])
+
+    def test_findings_past_the_baseline_are_all_reported(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = self.tree(folder, "fn t() {\n    let _ = f();\n    let _ = g();\n}\n")
+            baseline = {"ignored-result": {"crates/a/src/lib.rs": 1}}
+            found = MODULE.check_tree(root, baseline)
+            self.assertEqual([(f.line, f.rule) for f in found],
+                             [(2, "ignored-result"), (3, "ignored-result")])
+
+    def test_a_file_without_a_baseline_has_none(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = self.tree(folder, "fn t() {\n    let _ = f();\n}\n")
+            found = MODULE.check_tree(root, {})
+            self.assertEqual([f.rule for f in found], ["ignored-result"])
+
+    def test_unratcheted_rules_ignore_the_baseline(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = self.tree(folder, "assert!(a && b);\n")
+            baseline = {"compound-assertion": {"crates/a/src/lib.rs": 1}}
+            found = MODULE.check_tree(root, baseline)
+            self.assertEqual([f.rule for f in found], ["compound-assertion"])
+
+    def test_updating_never_raises_a_count(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = self.tree(folder, "fn t() {\n    let _ = f();\n    let _ = g();\n}\n")
+            old = {"ignored-result": {"crates/a/src/lib.rs": 1, "crates/gone.rs": 3}}
+            self.assertEqual(MODULE.updated_baseline(root, old),
+                             {"ignored-result": {"crates/a/src/lib.rs": 1}})
+
+    def test_updating_lowers_a_count(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = self.tree(folder, "fn t() {\n    let _ = f();\n}\n")
+            old = {"ignored-result": {"crates/a/src/lib.rs": 5}}
+            self.assertEqual(MODULE.updated_baseline(root, old),
+                             {"ignored-result": {"crates/a/src/lib.rs": 1}})
+
+    def test_the_checked_in_baseline_is_tight(self):
+        """A fix must lower the baseline, so the count cannot creep back."""
+        root = Path(__file__).resolve().parents[2]
+        baseline = MODULE.load_baseline(root)
+        self.assertEqual(MODULE.updated_baseline(root, baseline), baseline)
+
+
 class TreeTest(unittest.TestCase):
     def test_generated_code_is_skipped(self):
         with tempfile.TemporaryDirectory() as folder:
