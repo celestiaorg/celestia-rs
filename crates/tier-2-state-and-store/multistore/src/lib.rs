@@ -257,7 +257,26 @@ impl PruningOptions {
     pub fn due(&self, version: Version) -> bool {
         self.interval > 0 && u64::try_from(version).is_ok_and(|v| v % self.interval == 0)
     }
+
+    /// Whether a commit evicts the nodes it replaced from the node cache
+    /// right away (#1082). It does when pruning keeps them for more than
+    /// [`EVICT_AT_COMMIT_AFTER`] versions, or never deletes some of them.
+    /// Otherwise pruning deletes them soon, and evicting them first only
+    /// adds cache work while the next block runs: with `keep_recent` 100
+    /// that cost 1 ms/block (5%) on mainnet blocks 2-50,001.
+    #[must_use]
+    pub const fn evicts_at_commit(&self) -> bool {
+        self.interval == 0
+            || self.keep_every > 0
+            || self.keep_recent.saturating_add(self.interval) > EVICT_AT_COMMIT_AFTER
+    }
 }
+
+/// Replaced nodes that pruning deletes within this many versions stay in
+/// the node cache until it does ([`PruningOptions::evicts_at_commit`]).
+/// At mainnet's rate of about 1,300 replaced nodes per version that is
+/// about 330,000 nodes, a small part of the default cache.
+pub const EVICT_AT_COMMIT_AFTER: u64 = 256;
 
 /// Default IAVL node cache size (decoded nodes, shared by all stores):
 /// at mainnet height ~560k, 4,000,000 nodes ran 6% faster than 781,250
@@ -823,12 +842,14 @@ impl Store {
         self.last_commit_info = Some(commit_info);
         // The nodes this commit replaced leave the node cache now that the
         // batch holding their successors is written (#1082): retained
-        // versions still reach them, but only through storage.
+        // versions still reach them, but only through storage. With short
+        // retention pruning removes them soon, so they stay until then.
+        let evict = self.pruning.evicts_at_commit();
         let evictions: Vec<iavl::CacheEviction> = self
             .stores
             .values_mut()
             .map(KvStore::take_cache_evictions)
-            .filter(|e| !e.is_empty())
+            .filter(|e| evict && !e.is_empty())
             .collect();
         let due = self.pruning.due(next_version);
         if self.background_pruning && self.db.is_some() {
@@ -2566,5 +2587,63 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    /// Orphans that pruning deletes within a few hundred versions are left
+    /// for pruning: evicting them at commit only adds cache work while the
+    /// next block runs (#1085, keep 100 was 1 ms/block slower).
+    #[test]
+    fn short_retention_leaves_orphans_to_pruning() -> Result<()> {
+        for background_pruning in [false, true] {
+            let db: Arc<dyn KvBackend> = Arc::new(kvdb::MemBackend::new());
+            let mut store = Store::open(
+                Arc::clone(&db),
+                StoreOptions {
+                    pruning: PruningOptions {
+                        keep_recent: 100,
+                        keep_every: 0,
+                        interval: 1,
+                    },
+                    node_cache_size: 100_000,
+                    background_pruning,
+                    ..StoreOptions::default()
+                },
+            );
+            store.mount_store("acc", StoreKind::Iavl)?;
+            store.load_latest_version()?;
+            for v in 0u32..50 {
+                for i in 0u32..100 {
+                    store
+                        .get_store_mut("acc")?
+                        .set(i.to_be_bytes().to_vec(), v.to_be_bytes().to_vec())?;
+                }
+                store.commit()?;
+            }
+            store.wait_for_pruning()?;
+            // No version is old enough to prune, so every version's
+            // replaced nodes are still cached (about 10,000).
+            let cached = store.node_cache().stats().len;
+            assert!(
+                cached > 5_000,
+                "background {background_pruning}: {cached} cached"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn evicts_at_commit_only_for_long_retention() {
+        let opts = |keep_recent, keep_every, interval| PruningOptions {
+            keep_recent,
+            keep_every,
+            interval,
+        };
+        assert!(PruningOptions::nothing().evicts_at_commit());
+        assert!(PruningOptions::sdk_default().evicts_at_commit());
+        assert!(opts(100, 1_000, 1).evicts_at_commit());
+        assert!(opts(1_000, 0, 1).evicts_at_commit());
+        assert!(!PruningOptions::latest_only().evicts_at_commit());
+        assert!(!opts(100, 0, 1).evicts_at_commit());
+        assert!(!opts(100, 0, 10).evicts_at_commit());
     }
 }
