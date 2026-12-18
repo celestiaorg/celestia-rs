@@ -241,6 +241,23 @@ pub enum SigData {
     },
 }
 
+/// Drops nested signature data with a loop, not recursion: gogoproto
+/// decodes any nesting depth, so a deep value must not overflow the stack
+/// when it is dropped.
+impl Drop for SigData {
+    fn drop(&mut self) {
+        let SigData::Multi { signatures, .. } = self else {
+            return;
+        };
+        let mut pending: Vec<SigData> = signatures.drain(..).flatten().collect();
+        while let Some(mut sig) = pending.pop() {
+            if let SigData::Multi { signatures, .. } = &mut sig {
+                pending.extend(signatures.drain(..).flatten());
+            }
+        }
+    }
+}
+
 /// `signing.SignatureV2`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignatureV2 {
@@ -502,7 +519,7 @@ mod tests {
         }
         .encode_to_vec();
         let d = mode_info_to_sig_data(&multi(vec![single()]), &sig).unwrap();
-        let SigData::Multi { signatures, .. } = d else {
+        let SigData::Multi { signatures, .. } = &d else {
             unreachable!()
         };
         assert_eq!(signatures.len(), 2);
