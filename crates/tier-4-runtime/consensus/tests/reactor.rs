@@ -229,6 +229,10 @@ async fn pair_with(wait_sync: bool, gossip_sleep: Duration, block_store: BlockSt
 async fn pair_with_config(wait_sync: bool, config: ReactorConfig, block_store: BlockStore) -> Pair {
     let node = switch(1);
     let reactor = Reactor::new(config, block_store, snapshot(round_state()), wait_sync);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the consensus input channel is unbounded, as `consensus::service` takes a `Sender`; `PeerQueue` bounds the peer inputs in it to Go's `msgQueueSize`"
+    )]
     let (tx, inputs) = std::sync::mpsc::channel();
     reactor.set_inputs(tx);
     node.add_reactor(reactor.clone()).unwrap();

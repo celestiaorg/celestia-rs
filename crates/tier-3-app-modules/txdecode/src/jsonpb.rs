@@ -249,6 +249,10 @@ impl<'a> Dec<'a> {
             if sh[0] != "int32" {
                 return err(format!("invalid target for enum {}", prop.enum_name));
             }
+            #[expect(
+                clippy::cast_sign_loss,
+                reason = "Go stores an int32 enum as uint64(int64(n)), sign extended"
+            )]
             return Ok(Out::Set(Val::Num(i64::from(n) as u64)));
         }
         if let Some(go_type) = sh[0].strip_prefix("C:") {

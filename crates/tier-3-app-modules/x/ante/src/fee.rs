@@ -101,6 +101,10 @@ fn verify_min_fee_with(
     let required = min_fee.truncate_int();
     if legacy && fee < &required {
         // `LegacyNewDecFromInt(fee).QuoInt64(int64(gas))`.
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "Go's int64(gas) wraps the same way"
+        )]
         let provided = LegacyDec::from_int(fee)
             .checked_quo_int64(gas as i64)
             .or_else(|e| panic(e.to_string()))?;

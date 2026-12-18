@@ -7,7 +7,7 @@ use crate::inclusion::{round_down_power_of_two, sub_tree_width};
 use crate::{Error, Result, par};
 
 /// Blobs of fewer shares hash their subtree roots on the calling thread.
-const MIN_PARALLEL_BLOB_SHARES: usize = 1024;
+const PARALLEL_BLOB_SHARES_MIN: usize = 1024;
 
 /// Size in bytes of a SHA-256 commitment hash.
 pub const COMMITMENT_HASH_SIZE: usize = 32;
@@ -59,7 +59,7 @@ pub fn commitment_subtree_roots(
     let namespace = blob.namespace();
     let namespace: &[u8] = namespace.as_bytes();
     let mut roots = vec![[0u8; NMT_NODE_SIZE]; ranges.len()];
-    let min_per_thread = if shares.len() < MIN_PARALLEL_BLOB_SHARES {
+    let min_per_thread = if shares.len() < PARALLEL_BLOB_SHARES_MIN {
         usize::MAX
     } else {
         2

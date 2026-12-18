@@ -7,7 +7,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Largest frame accepted from a peer (celestia-core's `maxMsgSize` is
 /// 100 MiB; blocks are far below this).
-pub const MAX_FRAME_LEN: u64 = 128 * 1024 * 1024;
+pub const FRAME_BYTES_MAX: u64 = 128 * 1024 * 1024;
 
 /// Reads one length-delimited frame. Returns `Ok(None)` on a clean EOF at a
 /// frame boundary.
@@ -38,7 +38,7 @@ pub async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<Option<Ve
         }
         shift += 7;
     }
-    if len > MAX_FRAME_LEN {
+    if len > FRAME_BYTES_MAX {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("frame of {len} bytes exceeds limit"),

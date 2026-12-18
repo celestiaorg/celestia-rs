@@ -260,8 +260,8 @@ fn consensus_requests_are_served_before_raw_requests() {
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let (consensus_tx, consensus) = async_mpsc::unbounded_channel();
-    let (raw_tx, raw) = async_mpsc::unbounded_channel();
+    let (consensus_tx, consensus) = async_mpsc::channel(QUEUED_REQUESTS_MAX);
+    let (raw_tx, raw) = async_mpsc::channel(RAW_QUEUE_CAP);
     let mut queues = Queues { consensus, raw };
     let request = |message| Request {
         message,
@@ -270,10 +270,10 @@ fn consensus_requests_are_served_before_raw_requests() {
         slot: None,
     };
     raw_tx
-        .send(request(Sum::PingRequest(wire::PingRequest {})))
+        .try_send(request(Sum::PingRequest(wire::PingRequest {})))
         .unwrap_or_else(|_| panic!("send"));
     consensus_tx
-        .send(request(Sum::PubKeyRequest(wire::PubKeyRequest::default())))
+        .try_send(request(Sum::PubKeyRequest(wire::PubKeyRequest::default())))
         .unwrap_or_else(|_| panic!("send"));
     let first = rt.block_on(queues.next()).unwrap();
     assert!(matches!(first.message, Sum::PubKeyRequest(_)));
@@ -987,7 +987,7 @@ fn a_signer_without_a_usable_public_key_fails_the_start() {
     let pub_key_response =
         |pub_key, error| frame(Sum::PubKeyResponse(wire::PubKeyResponse { pub_key, error }));
     let mut oversized = Vec::new();
-    prost::encoding::encode_varint(MAX_RESPONSE_BYTES as u64 + 1, &mut oversized);
+    prost::encoding::encode_varint(RESPONSE_BYTES_MAX as u64 + 1, &mut oversized);
     let short_key = ctypes::proto::crypto::PublicKey {
         sum: Some(ctypes::proto::crypto::public_key::Sum::Ed25519(vec![1; 31])),
     };
@@ -1262,8 +1262,8 @@ async fn a_queued_raw_request_is_not_sent_once_the_raw_path_is_disabled() {
     let (node, mut signer) = tokio::net::UnixStream::pair().unwrap();
     let (reader, writer) = node.into_split();
     let mut session = Session::Unix(reader, writer);
-    let (consensus_tx, consensus) = async_mpsc::unbounded_channel();
-    let (raw_tx, raw) = async_mpsc::unbounded_channel();
+    let (consensus_tx, consensus) = async_mpsc::channel(QUEUED_REQUESTS_MAX);
+    let (raw_tx, raw) = async_mpsc::channel(RAW_QUEUE_CAP);
     let mut queues = Queues { consensus, raw };
 
     let path = Arc::new(RawPath::default());
@@ -1274,7 +1274,7 @@ async fn a_queued_raw_request_is_not_sent_once_the_raw_path_is_disabled() {
     path.disable("later cause");
     let (reply, result) = mpsc::sync_channel(1);
     raw_tx
-        .send(Request {
+        .try_send(Request {
             message: Sum::SignRawBytesRequest(wire::SignRawBytesRequest {
                 chain_id: CHAIN.to_owned(),
                 unique_id: "fibre".to_owned(),
@@ -1556,4 +1556,34 @@ fn a_malformed_answer_is_not_retried() {
         "remote signer sent an invalid response: empty signer response"
     );
     assert_eq!(raw.load(Ordering::SeqCst), 1);
+}
+
+/// The request queue to the connection worker is bounded (docs/style.md,
+/// "Bound every loop and queue"): a request that finds it full fails at
+/// once with a queue-full error, and does not wait or grow the queue.
+#[test]
+fn a_request_to_a_full_queue_fails_at_once() {
+    let (requests, _incoming) = async_mpsc::channel(1);
+    let filler = Request {
+        message: Sum::PingRequest(wire::PingRequest {}),
+        reply: mpsc::sync_channel(1).0,
+        deadline: None,
+        slot: None,
+    };
+    requests
+        .try_send(filler)
+        .unwrap_or_else(|_| panic!("the first request fits"));
+
+    let message = Sum::PingRequest(wire::PingRequest {});
+    let error = send_request(CHAIN, &requests, CHAIN, message, None).unwrap_err();
+
+    assert_eq!(error.0, QUEUE_FULL);
+}
+
+/// The consensus queue holds at least one request per signing caller, so
+/// a full queue means a caller is stuck, never ordinary load.
+#[test]
+fn queue_limits_fit_their_callers() {
+    const _: () = assert!(QUEUED_REQUESTS_MAX >= RAW_QUEUE_CAP);
+    const _: () = assert!(QUEUED_REQUESTS_MAX > 0);
 }

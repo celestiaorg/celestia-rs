@@ -287,17 +287,17 @@ pub fn open_files_limit() -> Option<u64> {
 
 /// Minimum open-files limit the node wants (RocksDB keeps up to 512 SST
 /// files open per database, plus P2P / RPC sockets).
-pub const MIN_OPEN_FILES: u64 = 4096;
+pub const OPEN_FILES_MIN: u64 = 4096;
 
-/// Warns when the open-files limit is below [`MIN_OPEN_FILES`].
+/// Warns when the open-files limit is below [`OPEN_FILES_MIN`].
 pub fn check_open_files() -> Option<u64> {
     let n = open_files_limit()?;
-    if n < MIN_OPEN_FILES {
+    if n < OPEN_FILES_MIN {
         tracing::warn!(
             limit = n,
-            recommended = MIN_OPEN_FILES,
+            recommended = OPEN_FILES_MIN,
             "the open-files limit (ulimit -n) is low; raise it before starting the node \
-             (e.g. `ulimit -n {MIN_OPEN_FILES}`, or NumberOfFiles in the launchd plist) — \
+             (e.g. `ulimit -n {OPEN_FILES_MIN}`, or NumberOfFiles in the launchd plist) — \
              RocksDB and P2P fail with 'Too many open files' otherwise"
         );
     }

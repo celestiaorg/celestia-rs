@@ -36,7 +36,7 @@ const CHAIN_ID: &str = "fuzz-consensus";
 const START: i64 = 1_800_000_000;
 /// The node, then the scripted validators.
 const POWERS: [i64; 4] = [7, 1, 1, 1];
-const MAX_OPS: usize = 48;
+const OPS_MAX: usize = 48;
 /// Timeouts the node may need to commit one more block.
 const LIVENESS_TICKS: usize = 200;
 
@@ -508,7 +508,7 @@ impl Node {
 fn run(data: &[u8]) {
     let mut node = Node::new();
     let mut script = Script(data);
-    for _ in 0..MAX_OPS {
+    for _ in 0..OPS_MAX {
         if node.step(&mut script).is_none() {
             break;
         }

@@ -110,6 +110,7 @@ fn spawn_reader(
                 return;
             }
         }
+        // The proxy has stopped if this fails: nobody reads the end.
         let _ = tx.send(wrap(None));
     });
 }
@@ -161,6 +162,15 @@ async fn run_switch(shared: &Shared, cmd: &str) -> anyhow::Result<()> {
 async fn proxy(conn: u32, down: TcpStream, shared: Arc<Shared>) -> anyhow::Result<()> {
     down.set_nodelay(true)?;
     let (dr, mut dw) = down.into_split();
+    // Both sockets feed one queue that the loop below drains. While the
+    // loop waits to write a request upstream, the response reader must
+    // keep reading: an app writes each response before it reads the next
+    // request (`server.rs` `serve_conn`), so a full bounded queue would
+    // stop the app, the upstream write and the loop in a circle.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a bounded queue deadlocks with an app that answers before it reads; a test tool                   between a node and an app it does not control"
+    )]
     let (tx, mut rx) = mpsc::unbounded_channel();
     spawn_reader(dr, tx.clone(), Event::Down);
     let mut epoch = shared.epoch.load(Ordering::SeqCst);

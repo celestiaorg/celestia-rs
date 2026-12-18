@@ -31,7 +31,7 @@ struct PruneProgress {
 pub(crate) struct Indexer {
     pub(crate) store: Arc<Store>,
     pruning: Arc<PruneProgress>,
-    stop: Option<mpsc::Sender<()>>,
+    stop: Option<mpsc::SyncSender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -53,7 +53,8 @@ impl Indexer {
         let pruning = Arc::new(PruneProgress::default());
         let archive = pruning.clone();
         let writer = store.clone();
-        let (stop, stopped) = mpsc::channel();
+        // One stop signal, or the sender's drop.
+        let (stop, stopped) = mpsc::sync_channel(1);
         let thread = std::thread::Builder::new()
             .name("da-index".into())
             .spawn(move || {

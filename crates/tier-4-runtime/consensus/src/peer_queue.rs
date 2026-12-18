@@ -137,7 +137,7 @@ mod tests {
     fn acquire_waits_for_a_dropped_slot() {
         let queue = PeerQueue::new(1);
         let held = queue.try_acquire().unwrap();
-        let (done, finished) = mpsc::channel();
+        let (done, finished) = mpsc::sync_channel(1);
         let waiter = {
             let queue = queue.clone();
             thread::spawn(move || {
@@ -157,7 +157,7 @@ mod tests {
     fn close_releases_a_waiting_sender() {
         let queue = PeerQueue::new(1);
         let _held = queue.try_acquire().unwrap();
-        let (done, finished) = mpsc::channel();
+        let (done, finished) = mpsc::sync_channel(1);
         let waiter = {
             let queue = queue.clone();
             thread::spawn(move || {

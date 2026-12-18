@@ -308,6 +308,10 @@ impl VoteSet {
     }
 
     fn get_vote(&self, val_index: i32, block_key: &[u8]) -> Option<&Vote> {
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "add_vote returns an error for val_index < 0 before it calls get_vote"
+        )]
         let idx = val_index as usize;
         if let Some(Some(existing)) = self.votes.get(idx)
             && existing.block_id.key() == block_key
@@ -326,6 +330,10 @@ impl VoteSet {
         block_key: Vec<u8>,
         power: i64,
     ) -> (bool, Option<Arc<Vote>>) {
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "add_vote returns an error for a negative validator_index first"
+        )]
         let idx = vote.validator_index as usize;
         let mut conflicting = None;
         if let Some(existing) = &self.votes[idx] {

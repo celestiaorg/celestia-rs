@@ -1489,7 +1489,7 @@ mod tests {
     async fn byte_count_stress(seed: u64) {
         use rand::{Rng, SeedableRng};
         const LIMIT: usize = 64 * 1024;
-        const MAX_MSG: usize = 20_000;
+        const MESSAGE_BYTES_MAX: usize = 20_000;
         let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
         // A peer that reads with random stalls (the writer stalls with it).
         let (a, b) = tokio::io::duplex(4096);
@@ -1513,7 +1513,7 @@ mod tests {
                     let q = queued_bytes(&conn);
                     assert!(q >= 0, "negative byte count {q}");
                     assert!(
-                        usize::try_from(q).unwrap() <= LIMIT + MAX_MSG,
+                        usize::try_from(q).unwrap() <= LIMIT + MESSAGE_BYTES_MAX,
                         "{q} bytes queued"
                     );
                     tokio::time::sleep(Duration::from_millis(1)).await;
@@ -1521,7 +1521,13 @@ mod tests {
             })
         };
         let senders: Vec<_> = (0..8)
-            .map(|_| tokio::spawn(random_sends(conn.clone(), rng.random::<u64>(), MAX_MSG)))
+            .map(|_| {
+                tokio::spawn(random_sends(
+                    conn.clone(),
+                    rng.random::<u64>(),
+                    MESSAGE_BYTES_MAX,
+                ))
+            })
             .collect();
         if stop_at != 0 {
             tokio::time::sleep(Duration::from_millis(rng.random_range(0..200))).await;

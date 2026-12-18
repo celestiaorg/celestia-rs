@@ -1866,6 +1866,15 @@ type Inputs = (
     std::sync::mpsc::Receiver<consensus::service::Input>,
 );
 
+/// A consensus input queue.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the consensus input queue is unbounded, as `consensus::service` takes a `Sender`; bounding it needs Go's separate internal queue (docs/style.md)"
+)]
+fn input_queue() -> Inputs {
+    std::sync::mpsc::channel()
+}
+
 /// Runs the consensus thread until `stop_at` is committed (or the thread
 /// ends by itself). Returns its result and the heights it committed.
 ///
@@ -1924,7 +1933,7 @@ fn run_service_with(
 fn consensus_thread_commits_blocks_and_stops_on_request() {
     use consensus::service::Input;
     let mut s = service(None);
-    let inputs: Inputs = std::sync::mpsc::channel();
+    let inputs: Inputs = input_queue();
     let tx = inputs.0.clone();
     s.reactor.set_inputs(tx.clone());
 
@@ -1951,7 +1960,7 @@ fn consensus_thread_commits_blocks_and_stops_on_request() {
     assert_eq!(committed, vec![4, 5]);
 
     // When every sender is gone (the node shuts down), the thread ends.
-    let (other, _unused) = std::sync::mpsc::channel();
+    let (other, _unused) = input_queue();
     s.reactor.set_inputs(other);
     drop(tx);
     let (last_sender, inputs) = inputs;
@@ -1967,7 +1976,7 @@ fn consensus_thread_commits_blocks_and_stops_on_request() {
 #[test]
 fn consensus_thread_ends_with_the_consensus_failure() {
     let mut s = service(Some(WalFault::OwnPrecommit(2)));
-    let inputs: Inputs = std::sync::mpsc::channel();
+    let inputs: Inputs = input_queue();
     s.reactor.set_inputs(inputs.0.clone());
     let (result, committed) = run_service(&mut s, &inputs, 5);
     let err = result.unwrap_err();
@@ -1993,7 +2002,7 @@ fn consensus_thread_ends_with_the_consensus_failure() {
 fn consensus_thread_survives_a_bad_majority_claim() {
     use consensus::service::Input;
     let mut s = service(None);
-    let inputs: Inputs = std::sync::mpsc::channel();
+    let inputs: Inputs = input_queue();
     let tx = inputs.0.clone();
     s.reactor.set_inputs(tx.clone());
     let peer = p2p::NodeKey::from_seed(&[9; 32]).id();
@@ -2047,7 +2056,7 @@ fn the_reactor_snapshot_shares_the_vote_sets() {
 /// disks.
 fn three_blocks() -> (Sim, State, State) {
     let mut s = service(None);
-    let inputs: Inputs = std::sync::mpsc::channel();
+    let inputs: Inputs = input_queue();
     let (result, _) = run_service(&mut s, &inputs, 1);
     result.unwrap();
     let after_one = s.cs.state().clone();
@@ -2073,7 +2082,7 @@ fn switch_to_consensus_continues_from_the_synced_state() {
     let (sim, after_one, after_three) = three_blocks();
     let mut s = service_on(sim, None, Some(after_one));
     assert!(s.reactor.wait_sync());
-    let inputs: Inputs = std::sync::mpsc::channel();
+    let inputs: Inputs = input_queue();
     let tx = inputs.0.clone();
     s.reactor.set_inputs(tx.clone());
     tx.send(Input::SwitchToConsensus {
@@ -2106,7 +2115,7 @@ fn switch_to_consensus_refuses_a_synced_state_without_its_commit() {
     );
 
     let mut s = service_on(sim, None, Some(after_one));
-    let inputs: Inputs = std::sync::mpsc::channel();
+    let inputs: Inputs = input_queue();
     let tx = inputs.0.clone();
     s.reactor.set_inputs(tx.clone());
     tx.send(Input::SwitchToConsensus {
@@ -2192,7 +2201,7 @@ fn the_polka_is_published_before_the_delayed_precommit_wait() {
     });
     let mut s = service_on_clock(sim, None, None, clock);
     *reactor_slot.lock().unwrap() = Some(s.reactor.clone());
-    let inputs: Inputs = std::sync::mpsc::channel();
+    let inputs: Inputs = input_queue();
     s.reactor.set_inputs(inputs.0.clone());
     let watchdog = {
         let tx = inputs.0.clone();

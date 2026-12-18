@@ -13,8 +13,7 @@
 #![forbid(unsafe_code)]
 #![expect(
     clippy::too_many_lines,
-    clippy::cast_sign_loss,
-    reason = "ported Go functions keep Go's structure and length; Go's uint conversions stay casts"
+    reason = "ported Go functions keep Go's structure and length"
 )]
 
 pub mod gossip;

@@ -1014,6 +1014,10 @@ fn consensus_reactors(
         propagation::Propagator::start_processing(&*prop);
     }
     cs.set_propagator(prop.clone());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the consensus input queue is unbounded, as `consensus::service` takes a `Sender`; bounding it needs Go's separate internal queue (docs/style.md)"
+    )]
     let (tx, rx) = std::sync::mpsc::channel::<consensus::service::Input>();
     let reactor = consensus::reactor::Reactor::new(
         consensus::reactor::ReactorConfig {

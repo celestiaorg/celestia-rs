@@ -349,7 +349,7 @@ fn restore_over_rpc_without_peers() {
         client.clone(),
     ));
     let stop = Arc::clone(&r);
-    let (done, wait) = std::sync::mpsc::channel();
+    let (done, wait) = std::sync::mpsc::sync_channel(1);
     let watchdog = std::thread::spawn(move || {
         if wait.recv_timeout(Duration::from_secs(20)).is_err() {
             stop.stop_sync();

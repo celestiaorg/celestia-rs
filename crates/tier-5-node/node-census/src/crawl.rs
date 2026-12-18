@@ -23,7 +23,7 @@ use crate::rpc::RpcPeer;
 const CHANNELS: [u8; 4] = [PEX_CHANNEL, 0x31, 0x32, 0x50];
 
 /// How many addresses of one node ID are tried before giving up on it.
-const MAX_ATTEMPTS_PER_ID: usize = 3;
+const ATTEMPTS_PER_ID_MAX: usize = 3;
 
 /// Crawl parameters.
 #[derive(Debug, Clone)]
@@ -123,7 +123,7 @@ impl Frontier {
             return;
         }
         let attempts = self.attempts.entry(id.clone()).or_default();
-        if *attempts >= MAX_ATTEMPTS_PER_ID {
+        if *attempts >= ATTEMPTS_PER_ID_MAX {
             return;
         }
         *attempts += 1;

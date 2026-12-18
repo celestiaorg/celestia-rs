@@ -112,7 +112,7 @@ impl PoolInner {
 /// The largest snapshot height that can be restored: the state provider
 /// needs the headers at `height + 1` and `height + 2`, and block heights
 /// are `i64`.
-pub const MAX_SNAPSHOT_HEIGHT: u64 = i64::MAX.unsigned_abs() - 2;
+pub const SNAPSHOT_HEIGHT_MAX: u64 = i64::MAX.unsigned_abs() - 2;
 
 /// `snapshotPool`.
 #[derive(Default)]
@@ -161,7 +161,7 @@ impl SnapshotPool {
         // Go adds such a snapshot and rejects it when the light client
         // refuses the wrapped successor height. The peer is not punished
         // in either case.
-        if snapshot.height > MAX_SNAPSHOT_HEIGHT {
+        if snapshot.height > SNAPSHOT_HEIGHT_MAX {
             tracing::debug!(
                 height = snapshot.height,
                 peer = %peer.id(),
@@ -372,13 +372,13 @@ pub(crate) mod tests {
     fn heights_without_successor_block_heights_are_not_added() {
         let pool = SnapshotPool::new();
         let a = peer("aa");
-        for h in [u64::MAX, MAX_SNAPSHOT_HEIGHT + 2, MAX_SNAPSHOT_HEIGHT + 1] {
+        for h in [u64::MAX, SNAPSHOT_HEIGHT_MAX + 2, SNAPSHOT_HEIGHT_MAX + 1] {
             assert!(!pool.add(&a, snap(h, 1, 1)), "{h}");
         }
         assert!(pool.best().is_none());
         // Refused offers do not count against the peer.
-        assert!(pool.add(&a, snap(MAX_SNAPSHOT_HEIGHT, 1, 1)));
-        assert_eq!(pool.best().map(|s| s.height), Some(MAX_SNAPSHOT_HEIGHT));
+        assert!(pool.add(&a, snap(SNAPSHOT_HEIGHT_MAX, 1, 1)));
+        assert_eq!(pool.best().map(|s| s.height), Some(SNAPSHOT_HEIGHT_MAX));
     }
 
     #[test]

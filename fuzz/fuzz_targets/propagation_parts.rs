@@ -32,9 +32,9 @@ use ctypes::{BLOCK_PART_SIZE_BYTES, BlockId, PartSet, Proposal, Time};
 use libfuzzer_sys::fuzz_target;
 use propagation::types::{CombinedPartSet, CompactBlock, RecoveryPart};
 
-const MAX_PARTS: usize = 5;
+const PARTS_MAX: usize = 5;
 const LAST_LENGTHS: [usize; 4] = [1, 777, 65_535, 65_536];
-const MAX_OPS: usize = 48;
+const OPS_MAX: usize = 48;
 /// Original parts and last part length of the large shapes.
 const LARGE: [(usize, usize); 4] = [(129, 65_536), (129, 777), (160, 65_535), (200, 1)];
 
@@ -97,7 +97,7 @@ fn build(originals: usize, last_len: usize) -> Honest {
 }
 
 fn honest(shape: u8) -> &'static Honest {
-    const SHAPES: usize = MAX_PARTS * LAST_LENGTHS.len();
+    const SHAPES: usize = PARTS_MAX * LAST_LENGTHS.len();
     static BUILT: [OnceLock<Honest>; SHAPES] = [const { OnceLock::new() }; SHAPES];
     static BUILT_LARGE: [OnceLock<Honest>; LARGE.len()] = [const { OnceLock::new() }; LARGE.len()];
     if shape >= 128 {
@@ -144,7 +144,7 @@ fn run(data: &[u8]) -> Option<()> {
     let mut block = CombinedPartSet::from_compact_block(&compact_block);
     let mut decoded = false;
 
-    for _ in 0..MAX_OPS {
+    for _ in 0..OPS_MAX {
         let op = byte()?;
         if op % 8 == 7 {
             // `try_decode`.
