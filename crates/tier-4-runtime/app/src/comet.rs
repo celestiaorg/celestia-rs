@@ -19,6 +19,14 @@ static RPC_ADDRESS: RwLock<Option<String>> = RwLock::new(None);
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Go `DefaultMaxResponseBodyBytes`: the largest response body the client
+/// reads. It fits a max-size 128 MiB block after JSON encoding.
+pub const RESPONSE_BODY_BYTES_MAX: usize = 512 * 1024 * 1024;
+
+/// Go `http.Transport` default `MaxResponseHeaderBytes` (10 MiB): the room
+/// left for the status line and headers on top of the body limit.
+const RESPONSE_HEADER_BYTES_MAX: usize = 10 << 20;
+
 /// Sets the celestia-core RPC address (`tcp://host:port`,
 /// `http://host:port` or `https://host[:port]`); `None` makes every call
 /// fail.
@@ -40,6 +48,7 @@ pub struct Client {
     url: String,
     host_port: String,
     https: bool,
+    response_body_bytes_max: usize,
 }
 
 /// `clientCtx.GetNode()`.
@@ -61,6 +70,7 @@ pub fn client_for(addr: &str) -> Client {
         url: format!("{}://{rest}", if https { "https" } else { "http" }),
         host_port: rest,
         https,
+        response_body_bytes_max: RESPONSE_BODY_BYTES_MAX,
     }
 }
 
@@ -76,21 +86,41 @@ fn http_status_text(code: u16) -> &'static str {
 }
 
 impl Client {
+    /// Go `Client.SetMaxResponseBodyBytes`.
+    #[must_use]
+    pub fn with_response_body_bytes_max(mut self, response_body_bytes_max: usize) -> Self {
+        self.response_body_bytes_max = response_body_bytes_max;
+        self
+    }
+
     /// `Client.Call`: the `result` of `method` or Go's error text.
     pub fn call(&self, method: &str, params: Map<String, Value>) -> Result<Value, String> {
         let body =
             json!({"jsonrpc": "2.0", "id": 0, "method": method, "params": params}).to_string();
         let post_failed = |e: String| format!("post failed: Post \"{}\": {e}", self.url);
-        let raw = if self.https {
-            curl_post(&self.url, body.as_bytes()).map_err(post_failed)?
+        let body_bytes_max = self.response_body_bytes_max;
+        let response = if self.https {
+            curl_post(&self.url, body.as_bytes(), body_bytes_max).map_err(post_failed)?
         } else {
-            self.http_post(&body).map_err(post_failed)?
+            self.http_post(&body, body_bytes_max).map_err(post_failed)?
         };
-        let (status, proto, body) = split_http(&raw).map_err(post_failed)?;
+        let HttpResponse {
+            status,
+            proto,
+            body,
+            exceeded,
+        } = response;
         let prefix = format!(
             "error in json rpc client, with http response metadata: (Status: {status} {}, Protocol {proto})",
             http_status_text(status)
         );
+        // Go `readResponseBody`.
+        if exceeded {
+            return Err(format!(
+                "{prefix}. Failed to read response body: response body exceeds maximum of {} bytes",
+                self.response_body_bytes_max
+            ));
+        }
         let v: Value = serde_json::from_slice(&body)
             .map_err(|e| format!("{prefix}. error unmarshalling: {e}"))?;
         if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
@@ -106,8 +136,9 @@ impl Client {
         Ok(v.get("result").cloned().unwrap_or(Value::Null))
     }
 
-    /// Plain HTTP/1.1 POST over a TCP stream: the raw response.
-    fn http_post(&self, body: &str) -> Result<Vec<u8>, String> {
+    /// Plain HTTP/1.1 POST over a TCP stream: the response, with at most
+    /// `body_bytes_max` body bytes read.
+    fn http_post(&self, body: &str, body_bytes_max: usize) -> Result<HttpResponse, String> {
         let addr = self
             .host_port
             .to_socket_addrs()
@@ -130,16 +161,105 @@ impl Client {
             body.len()
         );
         s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
-        let mut raw = Vec::new();
-        s.read_to_end(&mut raw).map_err(|e| e.to_string())?;
-        Ok(raw)
+        read_http(s, body_bytes_max)
     }
+}
+
+/// An HTTP/1.1 response read under the body limit.
+#[derive(Debug)]
+struct HttpResponse {
+    status: u16,
+    proto: String,
+    /// The decoded body, at most the body limit.
+    body: Vec<u8>,
+    /// The decoded body is longer than the limit (Go `readResponseBody`).
+    exceeded: bool,
+}
+
+/// Reads one line, at most `bytes_max` bytes, into `line`.
+fn read_line(
+    reader: &mut impl std::io::BufRead,
+    bytes_max: usize,
+    line: &mut Vec<u8>,
+) -> Result<usize, String> {
+    use std::io::BufRead as _;
+    let limit = u64::try_from(bytes_max).unwrap_or(u64::MAX);
+    reader
+        .take(limit)
+        .read_until(b'\n', line)
+        .map_err(|e| e.to_string())
+}
+
+/// Reads an HTTP/1.1 response: the status line and headers (at most Go's
+/// 10 MiB), then the body, de-chunked, with at most `body_bytes_max`
+/// decoded bytes. Chunk framing does not count against the limit.
+fn read_http(reader: impl std::io::Read, body_bytes_max: usize) -> Result<HttpResponse, String> {
+    let mut reader = std::io::BufReader::new(reader);
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let left = RESPONSE_HEADER_BYTES_MAX.saturating_sub(head.len());
+        if left == 0 || read_line(&mut reader, left, &mut head)? == 0 {
+            return Err("malformed HTTP response".to_owned());
+        }
+    }
+    let head = String::from_utf8_lossy(&head).to_string();
+    let mut first = head.lines().next().unwrap_or_default().split_whitespace();
+    let proto = first.next().unwrap_or("HTTP/1.1").to_owned();
+    let status: u16 = first.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let chunked = head
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked");
+    let mut body = Vec::new();
+    let mut exceeded = false;
+    if chunked {
+        loop {
+            let mut size_line = Vec::new();
+            if read_line(&mut reader, 4096, &mut size_line)? == 0 {
+                break;
+            }
+            let size = usize::from_str_radix(String::from_utf8_lossy(&size_line).trim(), 16)
+                .map_err(|e| e.to_string())?;
+            if size == 0 {
+                break;
+            }
+            if size > body_bytes_max.saturating_sub(body.len()) {
+                exceeded = true;
+                break;
+            }
+            let wanted = u64::try_from(size).unwrap_or(u64::MAX);
+            let read = (&mut reader)
+                .take(wanted)
+                .read_to_end(&mut body)
+                .map_err(|e| e.to_string())?;
+            if read < size {
+                break;
+            }
+            // The CRLF after the chunk data.
+            let mut end = Vec::new();
+            read_line(&mut reader, 2, &mut end)?;
+        }
+    } else {
+        let limit = u64::try_from(body_bytes_max).unwrap_or(u64::MAX);
+        reader
+            .take(limit.saturating_add(1))
+            .read_to_end(&mut body)
+            .map_err(|e| e.to_string())?;
+        exceeded = body.len() > body_bytes_max;
+        body.truncate(body_bytes_max);
+    }
+    Ok(HttpResponse {
+        status,
+        proto,
+        body,
+        exceeded,
+    })
 }
 
 /// HTTPS POST through the system `curl` (TLS, `HTTPS_PROXY` and CA
 /// settings from the environment, like the node's RPC follower): the raw
-/// response with headers, proxy CONNECT headers suppressed.
-fn curl_post(url: &str, body: &[u8]) -> Result<Vec<u8>, String> {
+/// response, proxy CONNECT headers suppressed, with at most
+/// `body_bytes_max` body bytes read.
+fn curl_post(url: &str, body: &[u8], body_bytes_max: usize) -> Result<HttpResponse, String> {
     use std::process::{Command, Stdio};
     let mut child = Command::new("curl")
         .args([
@@ -165,42 +285,21 @@ fn curl_post(url: &str, body: &[u8]) -> Result<Vec<u8>, String> {
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(body).map_err(|e| e.to_string())?;
     }
+    let read = match child.stdout.take() {
+        Some(stdout) => read_http(stdout, body_bytes_max),
+        None => Err("curl has no stdout".to_owned()),
+    };
+    let exceeded = matches!(&read, Ok(response) if response.exceeded);
+    if exceeded || read.is_err() {
+        // Stop a transfer that is over the limit or failed to read.
+        // `kill` fails only when curl has already exited.
+        let _killed = child.kill();
+    }
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !out.status.success() {
+    if !exceeded && !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
-    Ok(out.stdout)
-}
-
-/// Splits an HTTP/1.1 response: status code, protocol, de-chunked body.
-fn split_http(raw: &[u8]) -> Result<(u16, String, Vec<u8>), String> {
-    let sep = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or("malformed HTTP response")?;
-    let head = String::from_utf8_lossy(&raw[..sep]).to_string();
-    let mut body = raw[sep + 4..].to_vec();
-    let mut first = head.lines().next().unwrap_or_default().split_whitespace();
-    let proto = first.next().unwrap_or("HTTP/1.1").to_owned();
-    let status: u16 = first.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    if head
-        .to_ascii_lowercase()
-        .contains("transfer-encoding: chunked")
-    {
-        let mut out = Vec::new();
-        let mut rest = body.as_slice();
-        while let Some(nl) = rest.windows(2).position(|w| w == b"\r\n") {
-            let size = usize::from_str_radix(String::from_utf8_lossy(&rest[..nl]).trim(), 16)
-                .map_err(|e| e.to_string())?;
-            if size == 0 || rest.len() < nl + 2 + size {
-                break;
-            }
-            out.extend_from_slice(&rest[nl + 2..nl + 2 + size]);
-            rest = &rest[(nl + 4 + size).min(rest.len())..];
-        }
-        body = out;
-    }
-    Ok((status, proto, body))
+    read
 }
 
 // ---------------------------------------------------------------------------
@@ -494,9 +593,12 @@ mod tests {
         assert_eq!(c.url, "http://localhost:26657");
         // What `curl --include --http1.1` prints (CONNECT headers suppressed).
         let raw = b"HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":0,\"error\":{\"code\":-32603,\"message\":\"Internal error\"}}";
-        let (status, proto, body) = split_http(raw)?;
-        assert_eq!((status, proto.as_str()), (500, "HTTP/1.1"));
-        assert!(serde_json::from_slice::<Value>(&body).is_ok());
+        let response = read_http(&raw[..], usize::MAX)?;
+        assert_eq!(
+            (response.status, response.proto.as_str()),
+            (500, "HTTP/1.1")
+        );
+        assert!(serde_json::from_slice::<Value>(&response.body).is_ok());
         Ok(())
     }
 
@@ -507,6 +609,171 @@ mod tests {
         let v = client_for("https://rpc.celestia-mocha.com").call("status", Map::new())?;
         assert_eq!(v["node_info"]["network"], "mocha-5");
         Ok(())
+    }
+
+    /// Serves one connection: reads the request, then writes `head` and
+    /// `body_bytes` bytes of `fill`. Returns the `tcp://` address.
+    fn serve_once(head: &'static str, fill: u8, body_bytes: usize) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string());
+        let listener = listener.unwrap_or_else(|e| panic!("bind: {e}"));
+        let addr = listener
+            .local_addr()
+            .map(|a| a.to_string())
+            .unwrap_or_default();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut request = [0_u8; 4096];
+            // The request fits one read; its content does not matter.
+            let _request_bytes = stream.read(&mut request);
+            if stream.write_all(head.as_bytes()).is_err() {
+                return;
+            }
+            let chunk = vec![fill; 64 * 1024];
+            let mut left = body_bytes;
+            while left > 0 {
+                let now = left.min(chunk.len());
+                if stream.write_all(&chunk[..now]).is_err() {
+                    return;
+                }
+                left -= now;
+            }
+        });
+        format!("tcp://{addr}")
+    }
+
+    const OK_BODY: &str = r#"{"jsonrpc":"2.0","id":0,"result":"ok"}"#;
+
+    /// Serves one connection: reads the request, then writes `response`.
+    fn serve_raw(response: Vec<u8>) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0");
+        let listener = listener.unwrap_or_else(|e| panic!("bind: {e}"));
+        let addr = listener
+            .local_addr()
+            .map(|a| a.to_string())
+            .unwrap_or_default();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut request = [0_u8; 4096];
+            // The request fits one read; its content does not matter.
+            let _request_bytes = stream.read(&mut request);
+            // The client may stop reading; the test checks its result.
+            let _written = stream.write_all(&response);
+        });
+        format!("tcp://{addr}")
+    }
+
+    /// A chunked response whose decoded body is `body`, one byte per chunk.
+    fn one_byte_chunks(body: &[u8]) -> Vec<u8> {
+        let mut raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+        for byte in body {
+            raw.extend_from_slice(b"1\r\n");
+            raw.push(*byte);
+            raw.extend_from_slice(b"\r\n");
+        }
+        raw.extend_from_slice(b"0\r\n\r\n");
+        raw
+    }
+
+    // Go applies the limit to the decoded body, so chunk framing does not
+    // count against it.
+    #[test]
+    fn the_limit_applies_to_the_decoded_chunked_body() {
+        let body_bytes = 2 << 20;
+        let mut body = vec![b' '; body_bytes - OK_BODY.len()];
+        body.extend_from_slice(OK_BODY.as_bytes());
+        let raw = one_byte_chunks(&body);
+        assert!(raw.len() > body_bytes + RESPONSE_HEADER_BYTES_MAX);
+        let result = client_for(&serve_raw(raw))
+            .with_response_body_bytes_max(body_bytes)
+            .call("status", Map::new());
+        assert_eq!(result, Ok(json!("ok")));
+        body.insert(0, b' ');
+        let result = client_for(&serve_raw(one_byte_chunks(&body)))
+            .with_response_body_bytes_max(body_bytes)
+            .call("status", Map::new());
+        let error = result.err().unwrap_or_default();
+        assert!(
+            error.ends_with("response body exceeds maximum of 2097152 bytes"),
+            "{error}"
+        );
+    }
+
+    // Go `TestClientMaxResponseBodyBytes`.
+    #[test]
+    fn a_response_over_the_limit_is_an_error() {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n";
+        let ok = format!("{head}{OK_BODY}");
+        let ok: &'static str = Box::leak(ok.into_boxed_str());
+        let result = client_for(&serve_once(ok, b' ', 0)).call("status", Map::new());
+        assert_eq!(result, Ok(json!("ok")));
+        let result = client_for(&serve_once(ok, b' ', 0))
+            .with_response_body_bytes_max(10)
+            .call("status", Map::new());
+        let error = result.err().unwrap_or_default();
+        assert!(
+            error.ends_with(
+                "Failed to read response body: response body exceeds maximum of 10 bytes"
+            ),
+            "{error}"
+        );
+        assert!(error.starts_with("error in json rpc client"), "{error}");
+    }
+
+    // A server that sends more than the limit is cut off at the limit.
+    #[test]
+    fn a_large_response_stops_at_the_limit() {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n";
+        let addr = serve_once(head, b' ', 64 << 20);
+        let result = client_for(&addr)
+            .with_response_body_bytes_max(1 << 20)
+            .call("status", Map::new());
+        let error = result.err().unwrap_or_default();
+        assert!(
+            error.ends_with("response body exceeds maximum of 1048576 bytes"),
+            "{error}"
+        );
+    }
+
+    // The HTTPS path reads curl's output under the same limit.
+    #[test]
+    fn curl_output_stops_at_the_limit() {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n";
+        let addr = serve_once(head, b' ', 64 << 20);
+        let url = addr.replace("tcp://", "http://");
+        let read = curl_post(&url, b"{}", 1 << 20);
+        let response = read.unwrap_or_else(|e| panic!("curl: {e}"));
+        assert!(response.exceeded);
+        assert_eq!(response.body.len(), 1 << 20);
+        let ok = format!("{head}{OK_BODY}");
+        let ok: &'static str = Box::leak(ok.into_boxed_str());
+        let url = serve_once(ok, b' ', 0).replace("tcp://", "http://");
+        let read = curl_post(&url, b"{}", 1 << 20);
+        let response = read.unwrap_or_else(|e| panic!("curl: {e}"));
+        assert!(!response.exceeded);
+        assert_eq!(response.body, OK_BODY.as_bytes());
+    }
+
+    // Go's transport stops at 10 MiB of response headers.
+    #[test]
+    fn headers_over_10_mib_are_rejected() {
+        let mut raw = b"HTTP/1.1 200 OK\r\nX-Fill: ".to_vec();
+        raw.resize(RESPONSE_HEADER_BYTES_MAX + 1, b'a');
+        raw.extend_from_slice(b"\r\n\r\n");
+        let result = read_http(&raw[..], 1024);
+        assert_eq!(result.err().as_deref(), Some("malformed HTTP response"));
+    }
+
+    #[test]
+    fn the_default_limit_is_go_s() {
+        assert_eq!(RESPONSE_BODY_BYTES_MAX, 512 * 1024 * 1024);
+        assert_eq!(
+            client_for("tcp://localhost:26657").response_body_bytes_max,
+            RESPONSE_BODY_BYTES_MAX
+        );
     }
 
     #[test]
