@@ -8,7 +8,11 @@
 //! dst plan cluster --seed 4711
 //! ```
 
-#![allow(clippy::print_stdout, clippy::print_stderr)]
+#![allow(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "a command-line tool: results go to stdout, progress and errors to stderr"
+)]
 
 use std::path::PathBuf;
 use std::process::ExitCode;
