@@ -2002,6 +2002,7 @@ fn consensus_thread_survives_a_bad_majority_claim() {
         round: 0,
         vote_type,
         peer,
+        slot: consensus::peer_queue::QueueSlot::detached(),
         block_id: BlockId {
             hash: vec![1; 32],
             part_set_header: ctypes::PartSetHeader {

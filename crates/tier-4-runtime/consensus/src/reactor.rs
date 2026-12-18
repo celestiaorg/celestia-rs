@@ -25,6 +25,7 @@ use ctypes::{BlockId, ExtendedCommit, PartSetHeader, Time};
 use nodestore::BlockStore;
 use p2p::{ChannelDescriptor, Envelope, NodeId, Peer, WeakSwitch};
 
+use crate::peer_queue::{PeerQueue, QueueSlot};
 use crate::peer_state::{self, NewRoundStep, PeerRoundState, PeerState, VoteSetReader};
 use crate::service::Input;
 use crate::types::{ConsensusMessage, RoundState, RoundStep};
@@ -52,6 +53,9 @@ pub struct ReactorConfig {
     pub peer_query_maj23_sleep: Duration,
     /// `EnableLegacyBlockProp`: register and gossip on the data channel.
     pub gossip_data_enabled: bool,
+    /// Peer messages that may wait for the state machine (Go
+    /// `msgQueueSize`, the capacity of `peerMsgQueue`).
+    pub msg_queue_size: usize,
 }
 
 impl Default for ReactorConfig {
@@ -60,9 +64,13 @@ impl Default for ReactorConfig {
             peer_gossip_sleep: Duration::from_millis(100),
             peer_query_maj23_sleep: Duration::from_secs(2),
             gossip_data_enabled: false,
+            msg_queue_size: MSG_QUEUE_SIZE,
         }
     }
 }
+
+/// Go `msgQueueSize` (`consensus/state.go`).
+pub const MSG_QUEUE_SIZE: usize = 20_000;
 
 /// What the reactor knows of the state machine (Go's `conR.rs` plus the
 /// state fields the reactor reads under `stateMtx`).
@@ -81,6 +89,8 @@ pub struct Reactor {
     config: ReactorConfig,
     block_store: BlockStore,
     inputs: Mutex<Option<std::sync::mpsc::Sender<Input>>>,
+    /// Peer messages in `inputs` (Go `peerMsgQueue`).
+    peer_queue: Mutex<Arc<PeerQueue>>,
     snapshot: RwLock<Arc<Snapshot>>,
     peers: Mutex<HashMap<NodeId, Arc<PeerState>>>,
     switch: Mutex<WeakSwitch>,
@@ -100,6 +110,17 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Runs `f`, which may wait, from a peer's receive task: on a
+/// multi-thread runtime the worker hands its other tasks on first.
+fn wait_blocking<T>(f: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(f)
+        }
+        _ => f(),
+    }
+}
+
 /// `int64(time.Since(t).Seconds())`.
 fn seconds_since(now: Time, t: Time) -> i64 {
     nodestore::state::sub_times(now, t) / 1_000_000_000
@@ -115,10 +136,12 @@ impl Reactor {
         snapshot: Snapshot,
         wait_sync: bool,
     ) -> Arc<Self> {
+        let peer_queue = PeerQueue::new(config.msg_queue_size);
         Arc::new_cyclic(|me| Self {
             config,
             block_store,
             inputs: Mutex::new(None),
+            peer_queue: Mutex::new(peer_queue),
             snapshot: RwLock::new(Arc::new(snapshot)),
             peers: Mutex::new(HashMap::new()),
             switch: Mutex::new(WeakSwitch::default()),
@@ -129,9 +152,19 @@ impl Reactor {
         })
     }
 
-    /// Connects the reactor to the state machine's input channel.
+    /// Connects the reactor to the state machine's input channel. Peer
+    /// messages still waiting for an earlier channel stop waiting.
     pub fn set_inputs(&self, tx: std::sync::mpsc::Sender<Input>) {
+        let fresh = PeerQueue::new(self.config.msg_queue_size);
+        let old = std::mem::replace(&mut *lock(&self.peer_queue), fresh);
+        old.close();
         *lock(&self.inputs) = Some(tx);
+    }
+
+    /// The state machine stopped taking inputs: peer messages stop waiting
+    /// for room in its queue and are dropped.
+    pub fn close_inputs(&self) {
+        lock(&self.peer_queue).close();
     }
 
     /// Publishes a new round state (`updateRoundStateRoutine`).
@@ -206,6 +239,22 @@ impl Reactor {
     fn input(&self, i: Input) {
         if let Some(tx) = lock(&self.inputs).as_ref() {
             let _ = tx.send(i);
+        }
+    }
+
+    /// Sends a peer message to the state machine once it has room for it:
+    /// like Go's send on `peerMsgQueue`, this waits while
+    /// [`ReactorConfig::msg_queue_size`] peer messages wait, which holds
+    /// back the peer's receive routine. Dropped once the state machine
+    /// stopped.
+    fn peer_input(&self, make: impl FnOnce(QueueSlot) -> Input) {
+        let queue = lock(&self.peer_queue).clone();
+        let slot = match queue.try_acquire() {
+            Some(slot) => Some(slot),
+            None => wait_blocking(|| queue.acquire()),
+        };
+        if let Some(slot) = slot {
+            self.input(make(slot));
         }
     }
 
@@ -726,12 +775,13 @@ impl Reactor {
                     if self.snapshot().rs.height != height {
                         return Ok(());
                     }
-                    self.input(Input::PeerMaj23 {
+                    self.peer_input(|slot| Input::PeerMaj23 {
                         height,
                         round,
                         vote_type,
                         peer: id,
                         block_id,
+                        slot,
                     });
                 }
                 other => tracing::error!(msg = ?other, "Unknown message type"),
@@ -743,9 +793,10 @@ impl Reactor {
                 match msg {
                     ConsensusMessage::Proposal(p) => {
                         ps.set_has_proposal(&p);
-                        self.input(Input::Peer {
+                        self.peer_input(|slot| Input::Peer {
                             msg: ConsensusMessage::Proposal(p),
                             peer: id.to_string(),
+                            slot,
                         });
                     }
                     ConsensusMessage::ProposalPol {
@@ -762,9 +813,10 @@ impl Reactor {
                         {
                             ps.set_has_proposal_block_part(*height, *round, part.index as usize);
                         }
-                        self.input(Input::Peer {
+                        self.peer_input(|slot| Input::Peer {
                             msg: m,
                             peer: id.to_string(),
+                            slot,
                         });
                     }
                     other => tracing::error!(msg = ?other, "Unknown message type"),
@@ -785,9 +837,10 @@ impl Reactor {
                             .map_or(0, crate::vote_set::VoteSet::size),
                     );
                     ps.set_has_vote(&v);
-                    self.input(Input::Peer {
+                    self.peer_input(|slot| Input::Peer {
                         msg: ConsensusMessage::Vote(v),
                         peer: id.to_string(),
+                        slot,
                     });
                 } else {
                     tracing::error!(msg = ?msg, "Unknown message type");
