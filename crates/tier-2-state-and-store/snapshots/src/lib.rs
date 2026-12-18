@@ -44,8 +44,9 @@ pub const FORMAT_V046: u32 = 2;
 pub const CHUNK_SIZE: usize = 10_000_000;
 /// zlib level (Go `snapshotCompressionLevel`).
 pub const COMPRESSION_LEVEL: u32 = 7;
-/// Largest accepted item (Go `snapshotMaxItemSize`, 64 MiB).
-pub const MAX_ITEM_SIZE: usize = 64 << 20;
+/// Largest accepted item (Go `snapshotMaxItemSize = int(64e6)`: 64 MB, not
+/// 64 MiB).
+pub const MAX_ITEM_SIZE: usize = 64_000_000;
 /// Maximum compressed bytes accepted for one network snapshot.
 pub const NETWORK_SNAPSHOT_BYTES_MAX: u64 = 16 << 30;
 /// Maximum decompressed bytes accepted for one network snapshot.
@@ -1519,6 +1520,37 @@ mod tests {
 
     use super::*;
     use std::sync::Arc;
+
+    /// The varint length prefix of an item of `len` bytes.
+    fn length_prefix(len: u64) -> Vec<u8> {
+        let mut prefix = Vec::new();
+        let mut n = len;
+        while n >= 0x80 {
+            prefix.push(u8::try_from(n & 0x7f).unwrap() | 0x80);
+            n >>= 7;
+        }
+        prefix.push(u8::try_from(n).unwrap());
+        prefix
+    }
+
+    // Go `snapshotMaxItemSize = int(64e6)`; gogoproto's delimited reader
+    // rejects a length above it before it reads the item.
+    #[test]
+    fn an_item_over_go_s_64e6_bytes_is_rejected() {
+        assert_eq!(MAX_ITEM_SIZE, 64_000_000);
+        let over = length_prefix(64_000_001);
+        let error = read_item(&mut over.as_slice()).unwrap_err().to_string();
+        assert!(error.contains("exceeds limit"), "{error}");
+    }
+
+    // An item of exactly the limit passes the length check; this one then
+    // fails only because its bytes are missing.
+    #[test]
+    fn an_item_of_64e6_bytes_passes_the_length_check() {
+        let at = length_prefix(64_000_000);
+        let error = read_item(&mut at.as_slice()).unwrap_err().to_string();
+        assert!(!error.contains("exceeds limit"), "{error}");
+    }
 
     fn store(db: Arc<dyn kvdb::KvBackend>) -> multistore::Store {
         let mut s = multistore::Store::open(
