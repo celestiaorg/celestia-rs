@@ -53,10 +53,11 @@ class Finding:
     rule: str
 
 
-def blank(source):
+def blank(source, comments=True):
     """Return source with comments, strings and char literals made spaces.
 
-    Newlines stay, so offsets and line numbers do not change.
+    With comments=False, comments stay. Newlines stay, so offsets and
+    line numbers do not change.
     """
     out = list(source)
     i = 0
@@ -72,7 +73,8 @@ def blank(source):
         if source.startswith("//", i):
             end = source.find("\n", i)
             end = n if end < 0 else end
-            clear(i, end)
+            if comments:
+                clear(i, end)
             i = end
         elif source.startswith("/*", i):
             depth = 1
@@ -86,7 +88,8 @@ def blank(source):
                     j += 2
                 else:
                     j += 1
-            clear(i, j)
+            if comments:
+                clear(i, j)
             i = j
         elif raw := re.match(r'b?r(#*)"', source[i:i + 260]):
             if i and (source[i - 1].isalnum() or source[i - 1] == "_"):
@@ -175,7 +178,8 @@ def long_comments(path, source):
 
 def ignored_results(path, source, text):
     """Find `let _ =` and `_ =` statements without a comment saying why."""
-    lines = source.splitlines()
+    # Strings blanked, comments kept: a `//` here starts a real comment.
+    lines = blank(source, comments=False).splitlines()
     found = []
     for match in IGNORED_RESULT.finditer(text):
         index = text.count("\n", 0, match.start())

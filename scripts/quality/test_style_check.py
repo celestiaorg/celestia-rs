@@ -94,6 +94,14 @@ class IgnoredResultTest(unittest.TestCase):
     def test_comment_at_the_end_of_the_line_is_a_reason(self):
         self.assertEqual(findings("fn t() {\n    let _ = f(); // Best effort.\n}\n"), [])
 
+    def test_slashes_in_a_string_are_not_a_reason(self):
+        source = 'fn t() {\n    let _ = get("https://example.com").send();\n}\n'
+        self.assertEqual(findings(source), ["ignored-result"])
+
+    def test_slashes_in_a_string_on_the_line_before_are_not_a_reason(self):
+        source = 'fn t() {\n    s("//");\n    let _ = f();\n}\n'
+        self.assertEqual(findings(source), ["ignored-result"])
+
     def test_named_underscore_bindings_are_not_findings(self):
         self.assertEqual(findings("fn t() {\n    let _guard = f();\n    let _x = g();\n}\n"), [])
 
