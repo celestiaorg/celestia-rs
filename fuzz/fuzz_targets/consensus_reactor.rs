@@ -476,6 +476,7 @@ fn run(data: &[u8]) {
             peer_gossip_sleep: Duration::from_millis(1),
             peer_query_maj23_sleep: Duration::from_millis(1),
             gossip_data_enabled: legacy & 1 == 1,
+            ..ReactorConfig::default()
         },
         setup.blocks.clone(),
         setup.snapshots[snapshot].clone(),
@@ -665,7 +666,9 @@ fn run(data: &[u8]) {
             }
             for input in &forwarded {
                 match input {
-                    Input::Peer { msg, peer: sender } => {
+                    Input::Peer {
+                        msg, peer: sender, ..
+                    } => {
                         assert!(!wait_sync, "a message reached consensus during sync");
                         assert_eq!(*msg, message, "the message was changed");
                         assert_eq!(*sender, peer.id().to_string());
