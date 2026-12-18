@@ -9,7 +9,7 @@
 //! vectors (`conformance/consensusvectors/propagation`) check the result.
 
 /// Largest shard count of the GF(2^8) code (data plus parity).
-pub(crate) const MAX_SHARDS: usize = 256;
+pub(crate) const SHARDS_MAX: usize = 256;
 
 /// `a * b` in GF(2^8), bit by bit (only used to build [`MUL`]).
 const fn mul_slow(mut a: u8, mut b: u8) -> u8 {
@@ -166,7 +166,7 @@ pub(crate) struct Code {
 impl Code {
     /// The code with `n` data shards and `n` parity shards.
     pub(crate) fn new(n: usize) -> Result<Self, String> {
-        if n == 0 || 2 * n > MAX_SHARDS {
+        if n == 0 || 2 * n > SHARDS_MAX {
             return Err(format!("invalid shard count: {n} data, {n} parity"));
         }
         // V[r][c] = r^c (0^0 = 1).
@@ -328,7 +328,7 @@ mod tests {
 
     #[test]
     fn reconstructs_at_the_largest_size() {
-        let n = MAX_SHARDS / 2;
+        let n = SHARDS_MAX / 2;
         let code = Code::new(n).unwrap();
         let data = shards(n, 16);
         let mut full = data.clone();
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn rejects_invalid_input() {
         assert!(Code::new(0).is_err());
-        assert!(Code::new(MAX_SHARDS / 2 + 1).is_err());
+        assert!(Code::new(SHARDS_MAX / 2 + 1).is_err());
         let code = Code::new(2).unwrap();
         // Wrong shard count, uneven shards, empty shards.
         assert!(code.encode(&[vec![1, 2]]).is_err());

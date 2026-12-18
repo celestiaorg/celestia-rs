@@ -43,7 +43,7 @@ async fn overflowing_tenth_byte_is_rejected() {
 
 #[tokio::test]
 async fn oversized_frames_are_rejected_before_reading_payload() {
-    for len in [MAX_FRAME_LEN + 1, u64::MAX] {
+    for len in [FRAME_BYTES_MAX + 1, u64::MAX] {
         let mut prefix = Vec::new();
         prost::encoding::encode_varint(len, &mut prefix);
         let error = read_frame(&mut prefix.as_slice()).await.unwrap_err();
@@ -117,20 +117,20 @@ async fn transport_errors_are_reported_and_never_read_as_a_clean_end() {
 
 #[tokio::test]
 async fn the_frame_limit_is_inclusive() {
-    // A prefix of exactly MAX_FRAME_LEN passes the limit check: the error is
+    // A prefix of exactly FRAME_BYTES_MAX passes the limit check: the error is
     // the missing payload, not the size.
     let mut prefix = Vec::new();
-    prost::encoding::encode_varint(MAX_FRAME_LEN, &mut prefix);
+    prost::encoding::encode_varint(FRAME_BYTES_MAX, &mut prefix);
     let error = read_frame(&mut prefix.as_slice()).await.unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
     // One more byte is refused, and the message names the size.
     let mut prefix = Vec::new();
-    prost::encoding::encode_varint(MAX_FRAME_LEN + 1, &mut prefix);
+    prost::encoding::encode_varint(FRAME_BYTES_MAX + 1, &mut prefix);
     let error = read_frame(&mut prefix.as_slice()).await.unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     assert_eq!(
         error.to_string(),
-        format!("frame of {} bytes exceeds limit", MAX_FRAME_LEN + 1)
+        format!("frame of {} bytes exceeds limit", FRAME_BYTES_MAX + 1)
     );
 }
 
@@ -139,7 +139,7 @@ async fn a_rejected_frame_leaves_later_bytes_unread() {
     // After an oversized prefix nothing of the payload is consumed, so the
     // caller cannot mistake payload bytes for the next frame.
     let mut wire = Vec::new();
-    prost::encoding::encode_varint(MAX_FRAME_LEN + 1, &mut wire);
+    prost::encoding::encode_varint(FRAME_BYTES_MAX + 1, &mut wire);
     let prefix_len = wire.len();
     wire.extend_from_slice(&encode_frame(b"next"));
     let mut reader = wire.as_slice();

@@ -1065,7 +1065,7 @@ fn phase_timings_cover_every_synced_block() {
 }
 
 /// Block sync tells peer discovery that it lacks serving peers (here it
-/// has one, below `MIN_SERVING_PEERS`), and that it needs none once it
+/// has one, below `SERVING_PEERS_MIN`), and that it needs none once it
 /// stops.
 #[test]
 fn reports_a_lack_of_serving_peers_to_discovery() {

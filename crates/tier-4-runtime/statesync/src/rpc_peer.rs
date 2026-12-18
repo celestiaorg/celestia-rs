@@ -107,7 +107,7 @@ impl RpcPeer {
                         hash: s.hash,
                         metadata: s.metadata,
                     };
-                    if offer.height > crate::snapshots::MAX_SNAPSHOT_HEIGHT
+                    if offer.height > crate::snapshots::SNAPSHOT_HEIGHT_MAX
                         || prost::Message::encoded_len(&offer) > SNAPSHOT_MSG_SIZE
                         || validate_offer(&offer, peer.max_chunks).is_err()
                     {
