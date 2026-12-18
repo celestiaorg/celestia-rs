@@ -61,7 +61,7 @@ count assertions, because a count rewards assertions that cannot fail.
 - **Adopted: bound every loop and queue.** A loop that reads from the
   network, a peer or a file has a limit: a count, a size in bytes or a
   deadline. Channels between tasks are bounded. Write the limit as a named
-  constant with a unit (`MESSAGE_SIZE_MAX_BYTES`).
+  constant with a unit (`MESSAGE_BYTES_MAX`).
 - **Adopted: no recursion on external input.** A recursive function that
   walks data from a peer or a transaction (Amino, protobuf `Any`, JSON,
   IAVL proofs) has a depth limit. Where Go has a depth limit, use the same
