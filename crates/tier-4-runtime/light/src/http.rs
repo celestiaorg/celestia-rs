@@ -31,6 +31,29 @@ use crate::provider::Provider;
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RETRY_ATTEMPTS: u16 = 5;
 
+/// A stream whose reads all end by one deadline, like Go's
+/// `http.Client.Timeout`, which bounds the whole request and not each read.
+struct DeadlineStream {
+    stream: TcpStream,
+    deadline: std::time::Instant,
+}
+
+impl std::io::Read for DeadlineStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let remaining = self
+            .deadline
+            .saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "request deadline exceeded",
+            ));
+        }
+        self.stream.set_read_timeout(Some(remaining))?;
+        self.stream.read(buf)
+    }
+}
+
 fn read_response(reader: impl std::io::Read, path: &str) -> std::io::Result<Vec<u8>> {
     // A block can contain 128 MiB of transaction bytes before JSON/base64
     // expansion. Header, status and validator responses need much less.
@@ -243,6 +266,7 @@ impl RpcClient {
             .map_err(|e| rpc_err(format!("dial tcp {}: {e}", self.host_port)))?
             .next()
             .ok_or_else(|| rpc_err(format!("dial tcp {}: no address", self.host_port)))?;
+        let deadline = std::time::Instant::now() + self.timeout;
         let mut s = TcpStream::connect_timeout(&addr, self.timeout)
             .map_err(|e| rpc_err(format!("post failed: dial tcp {addr}: {e}")))?;
         s.set_read_timeout(Some(self.timeout)).ok();
@@ -252,7 +276,11 @@ impl RpcClient {
             self.host_port
         );
         s.write_all(req.as_bytes()).map_err(|e| io_err(&e))?;
-        let raw = read_response(s, path).map_err(|e| io_err(&e))?;
+        let stream = DeadlineStream {
+            stream: s,
+            deadline,
+        };
+        let raw = read_response(stream, path).map_err(|e| io_err(&e))?;
         http_body(&raw)
     }
 
@@ -1038,6 +1066,40 @@ mod tests {
         let mut short = v.clone();
         short["pub_key"]["value"] = b64.encode([7u8; 1951]).into();
         assert!(validator_from_json(&short).is_err());
+    }
+
+    // Go `http.Client.Timeout` bounds the whole request. A server that
+    // sends one byte at a time, each within the timeout, must not keep the
+    // request alive past it.
+    #[test]
+    fn a_trickling_response_ends_at_the_request_timeout() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut request = [0_u8; 1024];
+            // The request fits one read; its content does not matter.
+            let _request_bytes = stream.read(&mut request);
+            let head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n";
+            if stream.write_all(head).is_err() {
+                return;
+            }
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(100));
+                if stream.write_all(b" ").is_err() {
+                    return;
+                }
+            }
+        });
+        let client = RpcClient::new(&addr.to_string(), Duration::from_millis(500));
+        let start = std::time::Instant::now();
+        let result = client.status();
+        let elapsed = start.elapsed();
+        assert!(elapsed < Duration::from_millis(2_000), "took {elapsed:?}");
+        let error = result.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(error.contains("Client.Timeout"), "{error}");
     }
 
     #[test]
