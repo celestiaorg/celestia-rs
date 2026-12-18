@@ -1285,24 +1285,30 @@ async fn a_queued_raw_request_is_not_sent_once_the_raw_path_is_disabled() {
             slot: Some(slot),
         })
         .unwrap_or_else(|_| panic!("send"));
-    let serving = tokio::spawn(async move {
+    // `serve` runs in this task, as under the signer thread's `block_on`.
+    // A spawned `serve` future must be `Send`, which rustc
+    // nightly-2026-12-18 cannot prove here (higher-ranked lifetime error).
+    let serving = async move {
         let served = serve(&mut session, &mut queues, &mut Held::new()).await;
         drop(session);
         served
-    });
-    let error = tokio::task::spawn_blocking(move || result.recv().unwrap().unwrap_err())
-        .await
-        .unwrap();
-    assert!(
-        error
-            .0
-            .starts_with("remote signer raw-bytes signing is disabled: test. "),
-        "{error}"
-    );
-    wait_for_zero(&path.pending).await;
-    // `serve` ends cleanly when the consensus queue closes.
-    drop(consensus_tx);
-    serving.await.unwrap().unwrap();
+    };
+    let checks = async move {
+        let error = tokio::task::spawn_blocking(move || result.recv().unwrap().unwrap_err())
+            .await
+            .unwrap();
+        assert!(
+            error
+                .0
+                .starts_with("remote signer raw-bytes signing is disabled: test. "),
+            "{error}"
+        );
+        wait_for_zero(&path.pending).await;
+        // `serve` ends cleanly when the consensus queue closes.
+        drop(consensus_tx);
+    };
+    let (served, ()) = tokio::join!(serving, checks);
+    served.unwrap();
     let mut sent = Vec::new();
     signer.read_to_end(&mut sent).await.unwrap();
     assert_eq!(sent, Vec::<u8>::new());
