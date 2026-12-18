@@ -25,17 +25,15 @@
 //! runs copy it and skip the genesis import. Profile with
 //! `perf record -g -- target/release/examples/replay_bench ...`.
 //!
-//! Large state: `--home` starts from an existing node home at any height
-//! `H` (for example a node stopped with `start --halt-height H+1`) and
-//! replays `--blocks` blocks from `H + 1`. The home is copied first (next
-//! to it), unless `--in-place true`, which advances it and makes the run
-//! unrepeatable; in place, `--save-blocks true` is required (the block
-//! store advances with the state) and nothing is pruned (the home may be
-//! an archive) unless `--prune-in-place true`. Blocks come from `--blocks-jsonl`, then from the block
-//! store of `--blocks-home` (a stopped node home past `H + blocks`), then
-//! from the `.pb` cache. `--save-blocks true` also stores each block with
-//! its seen commit (the next block's last commit) before executing it, as
-//! block sync does; this makes the home usable as a `--blocks-home`.
+//! Large state: `--home` starts from an existing node home at any height `H` (for example a node
+//! stopped with `start --halt-height H+1`) and replays `--blocks` blocks from `H + 1`. The home is
+//! copied first (next to it), unless `--in-place true`, which advances it and makes the run
+//! unrepeatable; in place, `--save-blocks true` is required (the block store advances with the
+//! state) and nothing is pruned (the home may be an archive) unless `--prune-in-place true`. Blocks
+//! come from `--blocks-jsonl`, then from the block store of `--blocks-home` (a stopped node home
+//! past `H + blocks`), then from the `.pb` cache. `--save-blocks true` also stores each block with
+//! its seen commit (the next block's last commit) before executing it, as block sync does; this
+//! makes the home usable as a `--blocks-home`.
 //!
 //! `--min-retain-blocks N` is app.toml `min-retain-blocks`: with `N > 0`
 //! (and `--save-blocks true`) every block also prunes the block and state

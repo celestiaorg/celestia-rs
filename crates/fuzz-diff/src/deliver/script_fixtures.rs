@@ -2,17 +2,15 @@
 //! `DELIVER_SCRIPT_REQUIRE`) that reach handler and ante outcomes of the
 //! F1.3 message review (`crates/fuzz-diff/msg-review.tsv`).
 //!
-//! `circuit-breaker-boundaries`: a passed governance proposal makes fuzz
-//! account 1 a circuit super admin. The account then sends the reachable `MsgAuthorizeCircuitBreaker` and
-//! `MsgResetCircuitBreaker` handler errors, re-enables the two upgrade
-//! messages that genesis disables (so their direct authority errors are
-//! reached), and finally trips batches of message types. In each trip block
-//! the other accounts send one transaction of every tripped type after the
-//! trip. `CheckTx`, `PrepareProposal` and `ProcessProposal` see state without
-//! the trip, so the block is valid. In `FinalizeBlock` the trip executes
-//! first; each later transaction passes the ante and its message fails the
-//! message router's circuit check (`undefined/1` with the SDK message index,
-//! `baseapp/msg_service_router.go:192`), so it is a handler error.
+//! `circuit-breaker-boundaries`: a passed governance proposal makes fuzz account 1 a circuit super
+//! admin. The account then sends the reachable `MsgAuthorizeCircuitBreaker` and
+//! `MsgResetCircuitBreaker` handler errors, re-enables the two upgrade messages that genesis
+//! disables (so their direct authority errors are reached), and finally trips batches of message
+//! types. In each trip block the other accounts send one transaction of every tripped type after
+//! the trip. `CheckTx`, `PrepareProposal` and `ProcessProposal` see state without the trip, so the
+//! block is valid. In `FinalizeBlock` the trip executes first; each later transaction passes the
+//! ante and its message fails the message router's circuit check (`undefined/1` with the SDK
+//! message index, `baseapp/msg_service_router.go:192`), so it is a handler error.
 //!
 //! `handler-boundaries`: direct transactions that reach handler errors on
 //! the recorded `authz-feegrant` state (one bonded validator, no proposal):

@@ -14,8 +14,12 @@
 //! (`appconsts.MaxSDKMessages`, `MaxPFBMessages`), so the defaults (600 +
 //! 180) fill blocks to ~780 txs.
 //!
-//! usage: `bench_load --print-addresses [--accounts N]`
-//!        `bench_load --node URL --chain-id ID --heights H [--bank N] [--pfbs N] [--big-every N] [--accounts N]`
+//! Usage:
+//!
+//! ```text
+//! bench_load --print-addresses [--accounts N]
+//! bench_load --node URL --chain-id ID --heights H [--bank N] [--pfbs N] [--big-every N] [--accounts N]
+//! ```
 #![expect(
     clippy::print_stdout,
     clippy::print_stderr,

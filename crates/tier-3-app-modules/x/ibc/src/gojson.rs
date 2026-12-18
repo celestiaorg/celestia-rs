@@ -5,9 +5,9 @@
 
 use serde_json::Value;
 
-/// Go `encoding/json` string encoding (Go 1.26, HTML-safe: `json.Marshal`'s
-/// default), including the surrounding quotes, of the Go string `s` (Go form, `gostr`): each invalid UTF-8 byte is written as
-/// `\ufffd`. Returns a Go form (bytes via `gostr::to_go_bytes`).
+/// Go `encoding/json` string encoding (Go 1.26, HTML-safe: `json.Marshal`'s default), including the
+/// surrounding quotes, of the Go string `s` (Go form, `gostr`): each invalid UTF-8 byte is written
+/// as `\ufffd`. Returns a Go form (bytes via `gostr::to_go_bytes`).
 #[must_use]
 pub fn escape_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);

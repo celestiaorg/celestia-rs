@@ -7,6 +7,10 @@ Rules (docs/style.md):
   Write `assert!(a); assert!(b);`, not `assert!(a && b);`, so that a
   failure says which condition was false. A condition with a top-level
   `||` cannot be split and is allowed.
+- long-comment: a comment line stays within 100 columns, the width
+  `rustfmt` keeps code to. A comment that holds a word too long to fit
+  on any line, such as a URL, is allowed, and so are Markdown table rows
+  and lines in a code block. Generated files are skipped.
 
 Usage: style_check.py [ROOT]. Exits 1 and prints `path:line: rule` for
 each finding.
@@ -22,6 +26,8 @@ SOURCE_DIRS = ("crates", "xtask", "fuzz")
 SKIPPED_PARTS = {"gen", "target", "vendor", "celestia-proto", "celestia-core-proto"}
 
 ASSERTION = re.compile(r"(?<![A-Za-z0-9_])(?:debug_)?assert!\s*\(")
+COMMENT_LINE = re.compile(r"^([ \t]*//[/!]?\s*)(.*)$")
+MAX_COLUMNS = 100
 
 
 @dataclass(frozen=True)
@@ -127,9 +133,33 @@ def first_argument_operators(text, start):
     return has_and, has_or
 
 
+def long_comments(path, source):
+    """Find comment lines past MAX_COLUMNS that could be wrapped."""
+    if "@generated" in source[:200]:
+        return []
+    found = []
+    in_code_block = False
+    for number, line in enumerate(source.splitlines(), 1):
+        comment = COMMENT_LINE.match(line)
+        if not comment:
+            in_code_block = False
+            continue
+        text = comment.group(2)
+        if text.startswith("```"):
+            in_code_block = not in_code_block
+            continue
+        if len(line) <= MAX_COLUMNS or in_code_block or text.startswith("|"):
+            continue
+        longest_word = max(len(word) for word in text.split())
+        if len(comment.group(1)) + longest_word > MAX_COLUMNS:
+            continue  # The word cannot fit on any line, so wrapping does not help.
+        found.append(Finding(path, number, "long-comment"))
+    return found
+
+
 def check_source(path, source):
     text = blank(source)
-    found = []
+    found = long_comments(path, source)
     for match in ASSERTION.finditer(text):
         has_and, has_or = first_argument_operators(text, match.end())
         if has_and and not has_or:

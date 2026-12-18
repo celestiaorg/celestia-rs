@@ -1,6 +1,6 @@
-//! IBC wiring (`app/app.go`): the ICS-26 router (transfer wrapped by packet
-//! forward middleware with 0 retries and a 10 minute forward timeout, and
-//! by the token filter at app versions 4 and 5; the ICA host), and the msg routes of IBC core, ICS-20 and the ICA host.
+//! IBC wiring (`app/app.go`): the ICS-26 router (transfer wrapped by packet forward middleware with
+//! 0 retries and a 10 minute forward timeout, and by the token filter at app versions 4 and 5; the
+//! ICA host), and the msg routes of IBC core, ICS-20 and the ICA host.
 
 use celestia_proto::Any;
 use celestia_proto::ibc::applications::interchain_accounts::host::v1::MsgModuleQuerySafe;

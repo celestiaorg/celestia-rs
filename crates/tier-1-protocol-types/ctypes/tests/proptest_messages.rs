@@ -238,14 +238,12 @@ fn parse_duration(text: &str) -> Option<i128> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// A vote is valid when it is a prevote or a precommit at a height
-    /// above 0 and a round of 0 or more, for nil or for a complete block
-    /// ID, from an address of 20 bytes at an index of 0 or more, with a
-    /// signature of 1 to `MaxSignatureSize` bytes. Only a precommit for a
-    /// block may have an extension, and then an extension needs its
-    /// signature (of at most `MaxSignatureSize` bytes). Such a precommit without an extension signature
-    /// does not pass `ensure_extension`. The conversion from protobuf
-    /// checks only the lengths of the block ID.
+    /// A vote is valid when it is a prevote or a precommit at a height above 0 and a round of 0 or
+    /// more, for nil or for a complete block ID, from an address of 20 bytes at an index of 0 or
+    /// more, with a signature of 1 to `MaxSignatureSize` bytes. Only a precommit for a block may
+    /// have an extension, and then an extension needs its signature (of at most `MaxSignatureSize`
+    /// bytes). Such a precommit without an extension signature does not pass `ensure_extension`.
+    /// The conversion from protobuf checks only the lengths of the block ID.
     #[test]
     fn a_vote_is_valid_by_the_rules_of_celestia_core(vote in any_vote()) {
         prop_assert_eq!(vote.validate_basic().is_ok(), vote_is_valid(&vote), "{:?}", vote);
