@@ -45,7 +45,7 @@ mod unpack;
 mod v1;
 mod wrappers;
 
-use celestia_proto::cosmos::tx::v1beta1::AuthInfo;
+use celestia_proto::cosmos::tx::v1beta1::{AuthInfo, ModeInfo, mode_info};
 use sdk::SdkError;
 use sdk::tx::Tx;
 
@@ -558,6 +558,11 @@ fn decode_sdk_tx(tx_bytes: &[u8], strict: bool) -> sdk::Result<Tx> {
     unpack::unpack_auth_info(&mut auth).map_err(unpack_err)?;
 
     let auth_info = convert::auth_info(&auth);
+    if !v9() && sdk::version::is_v12(sdk::version::app_version()) {
+        for signer in &auth_info.signer_infos {
+            check_multisig_depth(signer.mode_info.as_ref()).map_err(|e| tx_decode_err(&e))?;
+        }
+    }
     if strict {
         for (signer, signature) in auth_info.signer_infos.iter().zip(&signatures) {
             if let Some(mode) = &signer.mode_info {
@@ -575,6 +580,30 @@ fn decode_sdk_tx(tx_bytes: &[u8], strict: bool) -> sdk::Result<Tx> {
         auth_info,
         has_unknown_non_criticals,
     )
+}
+
+/// cosmos-sdk `MaxMultisigDepth` (celestiaorg/cosmos-sdk #335): the deepest
+/// multisig nesting of a mode info that the decoders accept from app
+/// version 12. A multisig of single signers has depth 1.
+const MAX_MULTISIG_DEPTH: usize = 4;
+
+/// `checkMultisigDepth`: fails if `mode_info` nests multisigs deeper than
+/// [`MAX_MULTISIG_DEPTH`]. The walk stops at the limit, so it is bounded.
+fn check_multisig_depth(mode_info: Option<&ModeInfo>) -> Result<(), GoError> {
+    let mut pending = vec![(mode_info, 0usize)];
+    while let Some((mode_info, outer_multisig_count)) = pending.pop() {
+        let Some(mode_info::Sum::Multi(multi)) = mode_info.and_then(|m| m.sum.as_ref()) else {
+            continue;
+        };
+        if outer_multisig_count >= MAX_MULTISIG_DEPTH {
+            return Err(GoError::new(format!(
+                "multisig nesting depth exceeds {MAX_MULTISIG_DEPTH}"
+            )));
+        }
+        let depth = outer_multisig_count + 1;
+        pending.extend(multi.mode_infos.iter().map(|m| (Some(m), depth)));
+    }
+    Ok(())
 }
 
 fn build_tx(
