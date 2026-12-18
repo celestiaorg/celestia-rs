@@ -248,3 +248,105 @@ fn params_wire_nil_decimals_match_go_validation_order() {
         "downtime slash fraction cannot be nil: <nil>"
     );
 }
+
+/// A bonded validator created at `created` under slashing params with the
+/// signed blocks window `window`; returns the store and its consensus
+/// address.
+fn validator_with_window(window: &str, created: i64) -> (MultiStore, Vec<u8>) {
+    x_staking::set_hooks(Arc::new(Hooks));
+    let mut m = MultiStore::new();
+    for s in [
+        x_staking::STORE_KEY,
+        STORE_KEY,
+        x_auth::STORE_KEY,
+        x_bank::STORE_KEY,
+    ] {
+        m.mount(s, Kind::Iavl).unwrap();
+    }
+    let mut ctx = Context::new(&mut m, header(created, 1000), ExecMode::Finalize);
+    x_staking::init_genesis(
+        &mut ctx,
+        &serde_json::json!({
+            "params": {"unbonding_time": "1000s", "max_validators": 10, "max_entries": 7,
+                       "historical_entries": 0, "bond_denom": "utia", "min_commission_rate": "0.05"},
+            "last_total_power": "0"
+        }),
+    )
+    .unwrap();
+    init_genesis(
+        &mut ctx,
+        &serde_json::json!({"params": {
+            "signed_blocks_window": window,
+            "min_signed_per_window": "0.5",
+            "downtime_jail_duration": "60s",
+            "slash_fraction_double_sign": "0.05",
+            "slash_fraction_downtime": "0.01"
+        }}),
+    )
+    .unwrap();
+    let op = vec![1u8; 20];
+    let acct = x_auth::new_account_with_address(&mut ctx, &op).unwrap();
+    x_auth::set_account(&mut ctx, &acct).unwrap();
+    x_bank::set_balance(&mut ctx, &op, &sdk::coins::Coin::new("utia", 10_000_000)).unwrap();
+    let pk = ed25519::PubKey { key: vec![7; 32] };
+    x_staking::handle_create_validator(
+        &mut ctx,
+        &spb::MsgCreateValidator {
+            description: Some(spb::Description {
+                moniker: "v".into(),
+                ..Default::default()
+            }),
+            commission: Some(spb::CommissionRates {
+                rate: dec("0.1"),
+                max_rate: dec("0.2"),
+                max_change_rate: dec("0.01"),
+            }),
+            min_self_delegation: "1".into(),
+            delegator_address: String::new(),
+            validator_address: x_staking::addr::val_to_string(&op).unwrap(),
+            pubkey: Some(Any::pack(&pk)),
+            value: Some(PbCoin {
+                denom: "utia".into(),
+                amount: "5000000".into(),
+            }),
+        },
+    )
+    .unwrap();
+    x_staking::apply_and_return_validator_set_updates(&mut ctx).unwrap();
+    drop(ctx);
+    (m, hash::sha256(&pk.key)[..20].to_vec())
+}
+
+/// Go computes `StartHeight + SignedBlocksWindow` in `int64`, which wraps:
+/// a window near `MaxInt64` (governance allows any positive window) gives a
+/// negative minimum height and the liveness check goes on. Rust panicked
+/// with an add overflow in `begin_block`, halting the chain (fuzz-exec
+/// `deliver-consensus` seed 112003, #1105).
+#[test]
+fn liveness_check_wraps_like_go_int64() {
+    let (mut m, cons) = validator_with_window(&i64::MAX.to_string(), 1);
+    assert_eq!(
+        get_signing_info(
+            &mut Context::new(&mut m, header(1, 1001), ExecMode::Finalize),
+            &cons
+        )
+        .unwrap()
+        .unwrap()
+        .start_height,
+        1
+    );
+    let mut c = Context::new(&mut m, header(2, 1002), ExecMode::Finalize);
+    c.vote_infos = vec![VoteInfo {
+        validator: Some(AbciValidator {
+            address: cons.clone(),
+            power: 5,
+        }),
+        block_id_flag: BLOCK_ID_FLAG_ABSENT,
+    }];
+    begin_block(&mut c).unwrap();
+    // minHeight wraps to MinInt64, but missed (1) <= maxMissed: no slash.
+    let info = get_signing_info(&mut c, &cons).unwrap().unwrap();
+    assert_eq!((info.missed_blocks_counter, info.index_offset), (1, 1));
+    let ev: Vec<_> = c.events.events().iter().map(|e| e.r#type.clone()).collect();
+    assert_eq!(ev, ["liveness"]);
+}
