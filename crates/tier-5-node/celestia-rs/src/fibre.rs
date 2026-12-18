@@ -41,10 +41,10 @@ use crate::config::{ConfigFiles, File};
 pub const DEFAULT_STORE_DIR: &str = "data/fibre";
 /// How long a stop waits for in-flight requests before dropping them.
 pub const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
-/// First retry delay after a failed start; doubles up to [`MAX_BACKOFF`].
-const MIN_BACKOFF: Duration = Duration::from_secs(1);
+/// First retry delay after a failed start; doubles up to [`BACKOFF_MAX`].
+const BACKOFF_MIN: Duration = Duration::from_secs(1);
 /// Longest retry delay.
-const MAX_BACKOFF: Duration = Duration::from_secs(60);
+const BACKOFF_MAX: Duration = Duration::from_secs(60);
 /// A server that ran this long resets the backoff.
 const STABLE_UPTIME: Duration = Duration::from_secs(60);
 /// Extra time, beyond the drain, that a stop waits for the server.
@@ -243,7 +243,7 @@ pub fn worst_case_upload_bytes(cfg: &ServerConfig) -> u64 {
 
 /// Most module queries that may prepare a view (and so wait on the app
 /// lock) at once; more wait without holding a blocking thread.
-pub const MAX_VIEW_PREPARATIONS: usize = 2;
+pub const VIEW_PREPARATIONS_MAX: usize = 2;
 
 /// Module queries on detached views of the latest committed state.
 pub struct DetachedQueries {
@@ -258,7 +258,7 @@ impl DetachedQueries {
     pub fn new(app: Arc<Mutex<app::App>>) -> Self {
         Self {
             app,
-            prepare: Arc::new(tokio::sync::Semaphore::new(MAX_VIEW_PREPARATIONS)),
+            prepare: Arc::new(tokio::sync::Semaphore::new(VIEW_PREPARATIONS_MAX)),
             preparing: Arc::default(),
         }
     }
@@ -271,7 +271,7 @@ impl DetachedQueries {
 
     /// Runs module query `path` like Go's app gRPC client would see it:
     /// the view is built under the app lock (at most
-    /// [`MAX_VIEW_PREPARATIONS`] queries at once), the handler runs
+    /// [`VIEW_PREPARATIONS_MAX`] queries at once), the handler runs
     /// without it.
     pub async fn query<Req, Resp>(&self, path: &'static str, req: &Req) -> Result<Resp, StateError>
     where
@@ -664,7 +664,8 @@ impl Supervisor {
             .context("start the fibre runtime")?;
         let stop = CancellationToken::new();
         let metrics: MetricsSlot = Arc::default();
-        let (done, finished) = std::sync::mpsc::channel();
+        // One message: the thread is done.
+        let (done, finished) = std::sync::mpsc::sync_channel(1);
         let thread = {
             let (stop, metrics) = (stop.clone(), Arc::clone(&metrics));
             let inputs = Inputs {
@@ -743,7 +744,7 @@ struct Inputs {
 /// minting a new certificate), a stable one starts over.
 fn backoff_after_run(backoff: Duration, uptime: Duration) -> Duration {
     if uptime >= STABLE_UPTIME {
-        MIN_BACKOFF
+        BACKOFF_MIN
     } else {
         backoff
     }
@@ -752,14 +753,14 @@ fn backoff_after_run(backoff: Duration, uptime: Duration) -> Duration {
 /// Runs [`supervise`]; a panic in it is logged and the supervisor starts
 /// again after a backoff.
 async fn supervise_forever(inputs: Inputs) {
-    let mut backoff = MIN_BACKOFF;
+    let mut backoff = BACKOFF_MIN;
     loop {
         let run = tokio::spawn(supervise(inputs.clone()));
         match run.await {
             Ok(()) => return,
             Err(e) => {
                 let d = backoff;
-                backoff = (backoff * 2).min(MAX_BACKOFF);
+                backoff = (backoff * 2).min(BACKOFF_MAX);
                 tracing::error!(error = %e, retry_in = ?d, "fibre supervisor panicked; restarting it");
                 if wait(&inputs.stop, d).await {
                     return;
@@ -777,7 +778,10 @@ async fn wait(stop: &CancellationToken, d: Duration) -> bool {
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the supervisor loop keeps server build, restart and shutdown rules in one place"
+)]
 async fn supervise(inputs: Inputs) {
     let Inputs {
         cfg,
@@ -798,10 +802,10 @@ async fn supervise(inputs: Inputs) {
         stop.cancelled().await;
         Some(())
     };
-    let mut backoff = MIN_BACKOFF;
+    let mut backoff = BACKOFF_MIN;
     let retry = |backoff: &mut Duration| {
         let d = *backoff;
-        *backoff = (*backoff * 2).min(MAX_BACKOFF);
+        *backoff = (*backoff * 2).min(BACKOFF_MAX);
         d
     };
     // One set of metrics for the supervisor's lifetime: a restarted server
@@ -894,7 +898,7 @@ async fn supervise(inputs: Inputs) {
                 }
             }
             () = tokio::time::sleep(CERT_RENEWAL) => {
-                backoff = MIN_BACKOFF;
+                backoff = BACKOFF_MIN;
                 tracing::info!("restarting the fibre server to renew its TLS certificate");
                 if let Err(e) = server.stop(DRAIN_TIMEOUT).await {
                     tracing::error!(error = %e, "fibre server stopped with an error");
@@ -971,7 +975,7 @@ mod tests {
         let grown = Duration::from_secs(16);
         assert_eq!(backoff_after_run(grown, Duration::from_secs(1)), grown);
         assert_eq!(backoff_after_run(grown, Duration::from_secs(59)), grown);
-        assert_eq!(backoff_after_run(grown, STABLE_UPTIME), MIN_BACKOFF);
+        assert_eq!(backoff_after_run(grown, STABLE_UPTIME), BACKOFF_MIN);
     }
 
     /// A chain whose `chain_id` panics the first `panics` times and blocks
@@ -1076,7 +1080,7 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
     }
 
-    /// At most [`MAX_VIEW_PREPARATIONS`] queries wait on the app lock at
+    /// At most [`VIEW_PREPARATIONS_MAX`] queries wait on the app lock at
     /// once; the rest wait in async code, holding no blocking thread.
     #[test]
     fn view_preparations_are_bounded() {
@@ -1102,12 +1106,12 @@ mod tests {
             .collect();
         // Wait until the cap is reached, then check that it is not passed.
         let deadline = std::time::Instant::now() + Duration::from_secs(60);
-        while queries.preparing() < MAX_VIEW_PREPARATIONS {
+        while queries.preparing() < VIEW_PREPARATIONS_MAX {
             assert!(std::time::Instant::now() < deadline, "no query prepared");
             std::thread::sleep(Duration::from_millis(20));
         }
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(queries.preparing(), MAX_VIEW_PREPARATIONS);
+        assert_eq!(queries.preparing(), VIEW_PREPARATIONS_MAX);
         drop(held);
         for t in tasks {
             // No block is committed: every query fails like Go's would.

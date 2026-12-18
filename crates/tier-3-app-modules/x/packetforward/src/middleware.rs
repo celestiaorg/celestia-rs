@@ -208,9 +208,16 @@ pub fn forward_msg_transfer(
         Some(Err(e)) => return Err(sdk::error::sdk::json_marshal(e.clone())),
         None => String::new(),
     };
-    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+    #[expect(
+        clippy::cast_sign_loss,
+        clippy::cast_possible_truncation,
+        reason = "Go uses uint64(ctx.BlockTime().UnixNano()); block times fall in 1970 to 2262"
+    )]
     let now = x_ibc::lightclients::tendermint::block_time(ctx) as i64 as u64;
-    #[allow(clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "mirrors Go's uint64(timeout); the timeout is never negative"
+    )]
     Ok(MsgTransfer {
         source_port: md.port.clone(),
         source_channel: md.channel.clone(),
@@ -230,7 +237,10 @@ thread_local! {
 }
 
 /// `ForwardTransferPacket`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors Go's ForwardTransferPacket arguments"
+)]
 fn forward_transfer_packet(
     ctx: &mut Context<'_>,
     in_flight: Option<InFlightPacket>,
@@ -271,7 +281,10 @@ fn forward_transfer_packet(
                 &src.timeout_height.unwrap_or_default(),
             ),
             retries_remaining: i32::from(max_retries),
-            #[allow(clippy::cast_sign_loss)]
+            #[expect(
+                clippy::cast_sign_loss,
+                reason = "mirrors Go's uint64(timeout); the timeout is never negative"
+            )]
             timeout: timeout as u64,
             nonrefundable,
         },
@@ -485,7 +498,10 @@ fn fixed_forwarded_ack(ctx: &mut Context<'_>, ack: &AckResponse) -> Option<AckRe
 /// `ics4Wrapper.WriteAcknowledgement` on the reconstructed inbound packet:
 /// it writes `ack.Acknowledgement()`, so a nil `result` (`nil_result`)
 /// stays `{"result":null}`.
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "takes the capability by reference like the IBC capability helpers"
+)]
 fn write_refund_ack(
     ctx: &mut Context<'_>,
     cap: &Capability,
@@ -567,9 +583,16 @@ fn retry_timeout(
     })?;
     let denom = x_transfer::ibc_denom(&relay::parse_denom_trace(&data.denom));
     let token = relay::new_coin(&denom, amount)?;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "mirrors Go's uint8(inFlightPacket.RetriesRemaining)"
+    )]
     let retries = ifp.retries_remaining as u8;
-    #[allow(clippy::cast_possible_wrap)]
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "mirrors Go's time.Duration(inFlightPacket.Timeout)"
+    )]
     let timeout = ifp.timeout as i64;
     let nonrefundable = ifp.nonrefundable;
     forward_transfer_packet(
@@ -1507,10 +1530,8 @@ mod tests {
         ] {
             let (err, sent) = retry_sent(12, memo);
             // The retry reaches the transfer, which fails on missing stores.
-            assert!(
-                !err.is_empty() && !err.contains("memo"),
-                "{memo:.80}: {err}"
-            );
+            assert!(!err.is_empty(), "{memo:.80}: {err}");
+            assert!(!err.contains("memo"), "{memo:.80}: {err}");
             // It sent the memo exactly as the timed-out packet carried it.
             let sent = sent.unwrap_or_else(|| panic!("{memo:.80}: not sent"));
             assert_eq!(sent.memo, memo, "{memo:.80}");

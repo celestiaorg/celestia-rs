@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use celestia_proto::celestia_core_proto::tendermint::types::VersionParams;
 use protobuf_wkt::Timestamp;
 use sdk::{Context, ExecMode, Header, Kind, MultiStore};

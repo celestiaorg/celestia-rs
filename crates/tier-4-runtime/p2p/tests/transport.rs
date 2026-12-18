@@ -3,7 +3,11 @@
 //! to refuse a connection: a key that is not the dialed one, a NodeInfo
 //! for another key, a connection to ourselves, another network, a second
 //! connection from one IP, and a peer that stays silent.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -58,7 +58,7 @@ pub const FIBRE_SERVICE: &str = "celestia.fibre.v1.Fibre";
 pub const HEALTH_SERVICE: &str = "grpc.health.v1.Health";
 
 /// Health requests contain at most a service name.
-const MAX_HEALTH_REQUEST_SIZE: usize = 1024;
+const HEALTH_REQUEST_BYTES_MAX: usize = 1024;
 
 /// Transport settings derived from the configuration.
 #[derive(Debug, Clone, Copy)]
@@ -217,7 +217,10 @@ impl Drop for ActivityGuard {
 fn jittered(d: Duration) -> Duration {
     let mut b = [0u8; 8];
     let r = getrandom::fill(&mut b).map_or(0, |()| u64::from_le_bytes(b));
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "r >> 11 has 53 bits, which f64 holds exactly"
+    )]
     let f = 0.9 + 0.2 * ((r >> 11) as f64 / (1u64 << 53) as f64);
     d.mul_f64(f)
 }
@@ -624,9 +627,12 @@ impl Router {
                         Box::pin(async move { res })
                     }),
                 };
-                self.grpc::<HealthCheckRequest, HealthCheckResponse>(false, MAX_HEALTH_REQUEST_SIZE)
-                    .unary(method, req)
-                    .await
+                self.grpc::<HealthCheckRequest, HealthCheckResponse>(
+                    false,
+                    HEALTH_REQUEST_BYTES_MAX,
+                )
+                .unary(method, req)
+                .await
             }
             "/grpc.health.v1.Health/List" => {
                 let inner = Arc::clone(&self.inner);
@@ -641,7 +647,7 @@ impl Router {
                         Box::pin(async move { Ok(HealthListResponse { statuses }) })
                     }),
                 };
-                self.grpc::<HealthListRequest, HealthListResponse>(false, MAX_HEALTH_REQUEST_SIZE)
+                self.grpc::<HealthListRequest, HealthListResponse>(false, HEALTH_REQUEST_BYTES_MAX)
                     .unary(method, req)
                     .await
             }
@@ -692,7 +698,10 @@ mod tests {
 
     // Go TestRecoverUnaryInterceptor(+Passthrough).
     #[tokio::test]
-    #[allow(clippy::panic, clippy::manual_assert)]
+    #[expect(
+        clippy::manual_assert,
+        reason = "test code: the handler must panic to test the recovery"
+    )]
     async fn panics_become_internal() {
         let err = recovering("/test/Panic", async {
             if true {
@@ -722,7 +731,10 @@ mod tests {
     /// A recovered panic reaches the client as `Internal`; the handler's
     /// RPC timer must count it the same way, not as a client cancel.
     #[tokio::test]
-    #[allow(clippy::panic, clippy::manual_assert)]
+    #[expect(
+        clippy::manual_assert,
+        reason = "test code: the handler must panic to test the recovery"
+    )]
     async fn recovered_panics_count_as_internal() {
         use crate::metrics::{Rpc, ServerMetrics};
         let metrics = Arc::new(ServerMetrics::new(Arc::new(
@@ -777,7 +789,8 @@ mod tests {
     fn jitter_range() {
         for _ in 0..100 {
             let d = jittered(Duration::from_secs(100));
-            assert!(d >= Duration::from_secs(90) && d <= Duration::from_secs(110));
+            assert!(d >= Duration::from_secs(90));
+            assert!(d <= Duration::from_secs(110));
         }
     }
 }

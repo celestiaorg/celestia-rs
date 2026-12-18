@@ -10,7 +10,7 @@
 //! consensus.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -37,11 +37,11 @@ pub const REACTOR_INCOMING_MESSAGE_QUEUE_SIZE: usize = 100;
 
 /// While fewer peers than this can serve the pool height, peers that
 /// pruned it are replaced (not in Go).
-pub const MIN_SERVING_PEERS: usize = 4;
+pub const SERVING_PEERS_MIN: usize = 4;
 /// At most this many peers are replaced per status interval, so the node
 /// keeps most of its connections (and its view of the chain height) while
 /// it looks for peers that have the blocks.
-pub const MAX_EVICTIONS_PER_ROUND: usize = 3;
+pub const EVICTIONS_PER_ROUND_MAX: usize = 3;
 
 /// What the reactor needs from the p2p layer (implemented for the
 /// [`p2p::Switch`]; tests plug in an in-memory network).
@@ -67,7 +67,7 @@ pub trait Network: Send + Sync {
     /// that pruned it.
     fn want_height(&self, _height: i64) {}
     /// Tells peer discovery whether block sync lacks peers that hold the
-    /// blocks it needs (fewer than [`MIN_SERVING_PEERS`]), so that it
+    /// blocks it needs (fewer than [`SERVING_PEERS_MIN`]), so that it
     /// looks for peers faster; `false` once block sync stops.
     fn discovery_starved(&self, _starved: bool) {}
 }
@@ -259,7 +259,10 @@ impl SyncTimings {
     }
 
     fn per_block_ms(&self, d: Duration) -> f64 {
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "block counts are far below 2^52, so f64 holds them exactly"
+        )]
         let n = self.blocks.max(1) as f64;
         d.as_secs_f64() * 1e3 / n
     }
@@ -380,8 +383,8 @@ impl Reactor {
         if start_height == 1 {
             start_height = state.initial_height;
         }
-        let (rt, rr) = channel();
-        let (et, er) = channel();
+        let (rt, rr) = sync_channel(crate::pool::QUEUED_REQUESTS_MAX);
+        let (et, er) = sync_channel(crate::pool::QUEUED_ERRORS_MAX);
         Ok(Self {
             store,
             state_store,
@@ -618,7 +621,7 @@ impl Reactor {
         self.pool.set_height(start_height);
         if let Some(net) = self.net() {
             net.want_height(start_height);
-            net.discovery_starved(self.pool.peer_coverage().serving < MIN_SERVING_PEERS);
+            net.discovery_starved(self.pool.peer_coverage().serving < SERVING_PEERS_MIN);
         }
         self.pool.start(Instant::now());
         self.syncing.store(true, Ordering::SeqCst);
@@ -1091,14 +1094,14 @@ impl Reactor {
 /// address book until enough peers have the blocks.
 fn evict_pruned_peers(pool: &BlockPool, net: &dyn Network) -> usize {
     let coverage = pool.peer_coverage();
-    net.discovery_starved(coverage.serving < MIN_SERVING_PEERS);
-    if coverage.serving >= MIN_SERVING_PEERS {
+    net.discovery_starved(coverage.serving < SERVING_PEERS_MIN);
+    if coverage.serving >= SERVING_PEERS_MIN {
         return 0;
     }
     let pool_height = pool.height();
     let mut evicted = 0;
     for p in coverage.pruned {
-        if evicted == MAX_EVICTIONS_PER_ROUND {
+        if evicted == EVICTIONS_PER_ROUND_MAX {
             break;
         }
         if !net.evict_peer(&p.id, "peer pruned the blocks block sync needs") {
@@ -1194,7 +1197,7 @@ impl p2p::Reactor for Reactor {
 
 #[cfg(test)]
 mod eviction_tests {
-    use std::sync::mpsc::channel;
+    use std::sync::mpsc::sync_channel;
 
     use super::*;
 
@@ -1222,8 +1225,8 @@ mod eviction_tests {
     }
 
     fn pool_at(height: i64) -> BlockPool {
-        let (rt, _) = channel();
-        let (et, _) = channel();
+        let (rt, _) = sync_channel(1);
+        let (et, _) = sync_channel(1);
         BlockPool::new(height, rt, et, Instant::now())
     }
 
@@ -1245,10 +1248,10 @@ mod eviction_tests {
         };
 
         // A refused peer does not use up the round's budget.
-        assert_eq!(evict_pruned_peers(&pool, &net), MAX_EVICTIONS_PER_ROUND);
+        assert_eq!(evict_pruned_peers(&pool, &net), EVICTIONS_PER_ROUND_MAX);
         let evicted = net.evicted.lock().expect("evicted").clone();
         assert_eq!(evicted, ["p1", "p2", "p3"]);
-        assert_eq!(pool.num_peers(), 7 - MAX_EVICTIONS_PER_ROUND);
+        assert_eq!(pool.num_peers(), 7 - EVICTIONS_PER_ROUND_MAX);
 
         // The next round takes the rest; the refused peer and the serving
         // peer stay.
@@ -1262,14 +1265,14 @@ mod eviction_tests {
     fn keeps_pruned_peers_when_enough_peers_can_serve() {
         let pool = pool_at(1000);
         let now = Instant::now();
-        for i in 0..MIN_SERVING_PEERS {
+        for i in 0..SERVING_PEERS_MIN {
             pool.set_peer_range(&format!("archive{i}"), 1, 9000, now);
         }
         pool.set_peer_range("pruned", 8000, 9000, now);
         let net = FakeNet::default();
         assert_eq!(evict_pruned_peers(&pool, &net), 0);
         assert!(net.evicted.lock().expect("evicted").is_empty());
-        assert_eq!(pool.num_peers(), MIN_SERVING_PEERS + 1);
+        assert_eq!(pool.num_peers(), SERVING_PEERS_MIN + 1);
     }
 }
 

@@ -369,7 +369,10 @@ impl App {
     pub fn new() -> Self {
         let mut ms = MultiStore::new();
         for (name, kind) in stores::all() {
-            #[allow(clippy::expect_used)]
+            #[expect(
+                clippy::expect_used,
+                reason = "the static store list has unique names, so mounting cannot fail"
+            )]
             ms.mount(name, kind).expect("static store list is valid");
         }
         Self::from_multistore(ms)
@@ -1647,7 +1650,10 @@ fn execute_txs_sequential(ctx: &mut Context<'_>, txs: &[Vec<u8>]) -> Vec<abci::E
     results
 }
 
-#[allow(clippy::cast_possible_wrap)]
+#[expect(
+    clippy::cast_possible_wrap,
+    reason = "Go reports gas as int64(uint64), which wraps the same way"
+)]
 const fn as_i64(v: u64) -> i64 {
     v as i64
 }

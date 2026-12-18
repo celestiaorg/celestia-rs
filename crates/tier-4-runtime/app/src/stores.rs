@@ -136,11 +136,13 @@ mod tests {
                 let memory = release.commit_memory_stores.contains(&s.name.as_str());
                 assert_eq!(s.commit_id.is_none(), memory, "{} at v{v}", s.name);
             }
-            assert!(ms.is_mounted(TRANSIENT_PARAMS) && ms.is_mounted(MEMORY_CAPABILITY));
+            assert!(ms.is_mounted(TRANSIENT_PARAMS));
+            assert!(ms.is_mounted(MEMORY_CAPABILITY));
         }
         let v1 = Release::for_app_version(1).expect("v1");
         assert_eq!(v1.stores.len() + v1.commit_memory_stores.len(), 18);
-        assert!(v1.has_store("qgb") && v1.has_store("params"));
+        assert!(v1.has_store("qgb"));
+        assert!(v1.has_store("params"));
     }
 
     /// Before the release table, a name was missing only when a v9

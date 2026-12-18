@@ -167,7 +167,10 @@ impl Default for ServerConfig {
 impl ServerConfig {
     /// Go `NewServerConfigFromParams`.
     #[must_use]
-    #[allow(clippy::cast_possible_wrap)]
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "rows times min_row_size is far below i64::MAX"
+    )]
     pub fn from_params(p: &ProtocolParams) -> Self {
         Self {
             server_listen_address: DEFAULT_LISTEN_ADDRESS.into(),
@@ -208,7 +211,10 @@ impl ServerConfig {
                 }
             ))
         })?;
-        #[allow(clippy::cast_possible_wrap)]
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "max_blob_size is 128 MiB, far below i64::MAX"
+        )]
         let max_blob = DEFAULT_PROTOCOL_PARAMS.max_blob_size as i64;
         if self.min_upload_size < 1 || self.min_upload_size > max_blob {
             return Err(ConfigError(format!(
@@ -259,7 +265,6 @@ pub struct ConfigError(pub String);
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
 
     fn valid() -> ServerConfig {

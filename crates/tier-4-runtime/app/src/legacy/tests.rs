@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
 use std::collections::BTreeMap;
 use std::io::Read as _;
 
@@ -1756,7 +1754,10 @@ fn v046_auth_and_bank_store_access() {
 /// parameter twice (the check and the error message) and nothing else;
 /// staking's single-parameter getters read one subspace key.
 #[test]
-#[allow(deprecated)]
+#[expect(
+    deprecated,
+    reason = "v0.46 MsgCreateValidator still has the deprecated delegator_address"
+)]
 fn v046_create_validator_below_min_commission() {
     use celestia_proto::cosmos::staking::v1beta1 as staking;
     let _v046 = sdk::version::SdkV046Scope::enter(1);
@@ -2831,7 +2832,10 @@ fn v046_gov_vote_on_unknown_proposal() {
 /// the minimum is dropped (deleted, deposit refunded) after its deposit
 /// period.
 #[test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keeps one proposal lifecycle, from submit to tally and drop, in one test"
+)]
 fn v046_gov_community_pool_spend_proposal_lifecycle() {
     use celestia_proto::cosmos::gov::{v1, v1beta1};
     use prost::Message as _;

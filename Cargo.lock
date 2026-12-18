@@ -2097,6 +2097,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "dst"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "consensus",
+ "crypto",
+ "ctypes",
+ "hash",
+ "hex",
+ "kvdb",
+ "mempool",
+ "nodestore",
+ "privval",
+ "protobuf-wkt",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "dtls"
 version = "0.17.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

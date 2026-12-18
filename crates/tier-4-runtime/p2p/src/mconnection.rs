@@ -641,7 +641,11 @@ impl<W: ByteWrite> SendRoutine<W> {
                 _ = stats.tick() => {
                     for c in &self.shared.channels {
                         let v = c.recently_sent.load(Ordering::SeqCst);
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            clippy::cast_precision_loss,
+                            reason = "mirrors Go's 0.8 decay of recentlySent, a small byte count"
+                        )]
                         c.recently_sent.store((v as f64 * 0.8) as i64, Ordering::SeqCst);
                     }
                     Ok(())
@@ -773,7 +777,10 @@ impl<W: ByteWrite> SendRoutine<W> {
                 continue;
             }
             let c = &self.shared.channels[i];
-            #[allow(clippy::cast_precision_loss)]
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "Go compares float32 ratios of byte counts and priorities"
+            )]
             let ratio = c.recently_sent.load(Ordering::SeqCst) as f32 / c.desc.priority as f32;
             if ratio < least {
                 least = ratio;
@@ -1482,7 +1489,7 @@ mod tests {
     async fn byte_count_stress(seed: u64) {
         use rand::{Rng, SeedableRng};
         const LIMIT: usize = 64 * 1024;
-        const MAX_MSG: usize = 20_000;
+        const MESSAGE_BYTES_MAX: usize = 20_000;
         let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
         // A peer that reads with random stalls (the writer stalls with it).
         let (a, b) = tokio::io::duplex(4096);
@@ -1506,7 +1513,7 @@ mod tests {
                     let q = queued_bytes(&conn);
                     assert!(q >= 0, "negative byte count {q}");
                     assert!(
-                        usize::try_from(q).unwrap() <= LIMIT + MAX_MSG,
+                        usize::try_from(q).unwrap() <= LIMIT + MESSAGE_BYTES_MAX,
                         "{q} bytes queued"
                     );
                     tokio::time::sleep(Duration::from_millis(1)).await;
@@ -1514,7 +1521,13 @@ mod tests {
             })
         };
         let senders: Vec<_> = (0..8)
-            .map(|_| tokio::spawn(random_sends(conn.clone(), rng.random::<u64>(), MAX_MSG)))
+            .map(|_| {
+                tokio::spawn(random_sends(
+                    conn.clone(),
+                    rng.random::<u64>(),
+                    MESSAGE_BYTES_MAX,
+                ))
+            })
             .collect();
         if stop_at != 0 {
             tokio::time::sleep(Duration::from_millis(rng.random_range(0..200))).await;

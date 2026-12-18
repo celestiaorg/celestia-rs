@@ -1,7 +1,7 @@
 //! Ports of `blocksync/pool_test.go` on a simulated clock.
 
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, sync_channel};
 
 use super::*;
 
@@ -20,8 +20,8 @@ struct Harness {
 
 impl Harness {
     fn new(start: i64) -> Self {
-        let (rt, reqs) = channel();
-        let (et, errs) = channel();
+        let (rt, reqs) = sync_channel(QUEUED_REQUESTS_MAX);
+        let (et, errs) = sync_channel(QUEUED_ERRORS_MAX);
         let now = Instant::now();
         let pool = BlockPool::new(start, rt, et, now);
         pool.start(now);
@@ -69,7 +69,8 @@ fn block_pool_basic() {
                 r.height
             );
             let (_, base, height) = peers.iter().find(|p| p.0 == r.peer_id).unwrap();
-            assert!(r.height >= *base && r.height <= *height);
+            assert!(r.height >= *base);
+            assert!(r.height <= *height);
             h.pool
                 .add_block(&r.peer_id, block(r.height), None, 1000, h.now)
                 .unwrap();
@@ -310,8 +311,8 @@ fn recalculate_params() {
         (32 * MIB, 60, 2),
     ];
     for (size, secs, limit) in cases {
-        let (rt, _r) = channel();
-        let (et, _e) = channel();
+        let (rt, _r) = sync_channel(1);
+        let (et, _e) = sync_channel(1);
         let pool = BlockPool::new(1, rt, et, Instant::now());
         {
             let mut g = pool.lock();
@@ -324,8 +325,8 @@ fn recalculate_params() {
             "size {size}"
         );
     }
-    let (rt, _r) = channel();
-    let (et, _e) = channel();
+    let (rt, _r) = sync_channel(1);
+    let (et, _e) = sync_channel(1);
     let pool = BlockPool::new(1, rt, et, Instant::now());
     assert_eq!(pool.params(), (5, Duration::from_secs(30)));
 }
@@ -559,7 +560,8 @@ fn peek_shared_copies_the_extended_commit_only_with_both_blocks() {
         }
     }
     let alone = h.pool.peek_shared();
-    assert!(alone.first.is_some() && alone.second.is_none());
+    assert!(alone.first.is_some());
+    assert!(alone.second.is_none());
     assert!(alone.ext_commit.is_none());
 
     let peer = second_from.expect("height 2 requested");
@@ -616,7 +618,10 @@ fn simulate_sync(
     }
     let t0 = h.now;
     let mut exec_until = h.now;
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "test code: simulated block sizes are small enough for f64"
+    )]
     let send_time = |p: &SimPeer| Duration::from_secs_f64(size as f64 / p.rate);
     while h.pool.height() < start + blocks {
         h.advance(REQUEST_INTERVAL);
@@ -683,4 +688,33 @@ fn a_fast_peer_serves_most_blocks_beside_slow_ones() {
         took < Duration::from_millis(2000 * 25 * 5 / 4),
         "took {took:?}"
     );
+}
+
+/// The request and error queues are bounded (docs/style.md, "Bound every
+/// loop and queue"). The pool's ticker thread both fills and drains them,
+/// so a full queue drops the item instead of blocking that thread: a
+/// dropped request is sent again when its requester times out.
+#[test]
+fn full_queues_drop_instead_of_blocking() {
+    let (rt, reqs) = std::sync::mpsc::sync_channel(1);
+    let (et, errs) = std::sync::mpsc::sync_channel(1);
+    let now = Instant::now();
+    let pool = BlockPool::new(1, rt, et, now);
+    pool.start(now);
+
+    pool.send_request(1, "a".to_owned());
+    pool.send_request(2, "a".to_owned());
+    pool.send_error("first", "a".to_owned());
+    pool.send_error("second", "a".to_owned());
+
+    assert_eq!(reqs.try_iter().count(), 1);
+    assert_eq!(errs.try_iter().count(), 1);
+}
+
+/// The queue limits are Go's (`maxTotalRequesters`, `maxPeerErrBuffer`)
+/// and hold every request one tick can make.
+#[test]
+fn queue_limits_hold_one_tick() {
+    const _: () = assert!(QUEUED_REQUESTS_MAX >= DEFAULT_MAX_REQUESTERS);
+    const _: () = assert!(QUEUED_ERRORS_MAX > 0);
 }

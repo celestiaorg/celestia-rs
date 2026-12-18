@@ -6,11 +6,11 @@
 //! The node under test runs the real reactor. The peer is a reactor on
 //! the same channels that sends what a test tells it to and records what
 //! it gets.
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "test code: failures panic; each test keeps one hostile-peer scenario together"
 )]
 
 use std::sync::atomic::{AtomicUsize, Ordering};

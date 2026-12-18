@@ -5,7 +5,10 @@
 //! over leaves encoded by hand, sign bytes are decoded again with `prost`,
 //! and the time string is parsed back with a calendar written here.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use ctypes::block_id::BlockId;
 use ctypes::canonical::{proposal_sign_bytes, vote_extension_sign_bytes, vote_sign_bytes};
@@ -94,7 +97,10 @@ fn message_field(tag: u8, value: &[u8]) -> Vec<u8> {
 }
 
 /// A signed 64-bit value as protobuf writes it: two's complement.
-#[allow(clippy::cast_sign_loss)]
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "protobuf writes a negative int64 as its two's-complement u64 bit pattern"
+)]
 fn unsigned(value: i64) -> u64 {
     value as u64
 }

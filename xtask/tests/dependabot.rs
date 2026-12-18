@@ -5,8 +5,10 @@
 //! grouping and the `ignore` rules that keep pinned reference modules in
 //! place (docs/security.md, "Dependabot configuration").
 
-// Tests legitimately panic on assertion failures and unwrap result values.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap or expect is a test failure"
+)]
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -133,8 +135,11 @@ fn dependabot_opens_no_go_pull_requests() {
     assert!(!go.is_empty(), "no gomod entries found");
     for entry in &go {
         assert!(
-            entry.contains("open-pull-requests-limit: 0")
-                && entry.contains("- dependency-name: \"*\""),
+            entry.contains("open-pull-requests-limit: 0"),
+            "gomod entries must ignore every dependency (alerts only):\n{entry}"
+        );
+        assert!(
+            entry.contains("- dependency-name: \"*\""),
             "gomod entries must ignore every dependency (alerts only):\n{entry}"
         );
     }

@@ -4,7 +4,10 @@
 //! model. The fault and power-loss backends are checked against what they
 //! say a failed write or a crash leaves behind.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

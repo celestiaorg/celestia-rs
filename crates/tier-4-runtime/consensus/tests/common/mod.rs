@@ -2,7 +2,11 @@
 //! application that accepts every block, a settable clock, a WAL that
 //! records each write, and a propagator that serves held parts.
 
-#![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    dead_code,
+    clippy::unwrap_used,
+    reason = "test helpers: not every test file uses every helper, and failures panic"
+)]
 
 use std::sync::{Arc, Mutex};
 

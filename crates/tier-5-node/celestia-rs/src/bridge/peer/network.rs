@@ -5,8 +5,10 @@ use prost::Message;
 
 use super::HeaderWire;
 
-// libp2p's generated handler maps events from uninhabited handler variants.
-#[allow(unreachable_code)]
+#[expect(
+    unreachable_code,
+    reason = "the libp2p NetworkBehaviour derive maps events from uninhabited handler variants"
+)]
 mod composed {
     use super::{NetworkBehaviour, gossipsub, identify, kad};
     #[derive(NetworkBehaviour)]
@@ -61,24 +63,24 @@ pub(super) fn provider_key() -> kad::RecordKey {
 // (`nodebuilder/p2p/misc.go` `defaultConnManagerConfig`: low 800, high
 // 1000). The hard caps sit above that watermark, so they bound a flood
 // without refusing peers a Go bridge serves.
-const MAX_PENDING_INCOMING: u32 = 256;
-const MAX_PENDING_OUTGOING: u32 = 128;
-const MAX_ESTABLISHED_INCOMING: u32 = 1200;
-const MAX_ESTABLISHED_OUTGOING: u32 = 400;
-const MAX_ESTABLISHED: u32 = 1400;
+const PENDING_INCOMING_MAX: u32 = 256;
+const PENDING_OUTGOING_MAX: u32 = 128;
+const ESTABLISHED_INCOMING_MAX: u32 = 1200;
+const ESTABLISHED_OUTGOING_MAX: u32 = 400;
+const ESTABLISHED_MAX: u32 = 1400;
 /// libp2p's default resource manager allows 8 connections per peer.
-const MAX_ESTABLISHED_PER_PEER: u32 = 8;
+const ESTABLISHED_PER_PEER_MAX: u32 = 8;
 
 /// Hard connection caps, enforced before DA protocol handlers allocate
 /// stream state.
 fn connection_limits() -> libp2p::connection_limits::ConnectionLimits {
     libp2p::connection_limits::ConnectionLimits::default()
-        .with_max_pending_incoming(Some(MAX_PENDING_INCOMING))
-        .with_max_pending_outgoing(Some(MAX_PENDING_OUTGOING))
-        .with_max_established_incoming(Some(MAX_ESTABLISHED_INCOMING))
-        .with_max_established_outgoing(Some(MAX_ESTABLISHED_OUTGOING))
-        .with_max_established(Some(MAX_ESTABLISHED))
-        .with_max_established_per_peer(Some(MAX_ESTABLISHED_PER_PEER))
+        .with_max_pending_incoming(Some(PENDING_INCOMING_MAX))
+        .with_max_pending_outgoing(Some(PENDING_OUTGOING_MAX))
+        .with_max_established_incoming(Some(ESTABLISHED_INCOMING_MAX))
+        .with_max_established_outgoing(Some(ESTABLISHED_OUTGOING_MAX))
+        .with_max_established(Some(ESTABLISHED_MAX))
+        .with_max_established_per_peer(Some(ESTABLISHED_PER_PEER_MAX))
 }
 
 impl Behaviour {
@@ -314,12 +316,12 @@ mod tests {
 
     #[test]
     fn connection_caps_admit_what_a_go_bridge_serves() {
-        use super::{MAX_ESTABLISHED, MAX_ESTABLISHED_INCOMING, MAX_ESTABLISHED_OUTGOING};
+        use super::{ESTABLISHED_INCOMING_MAX, ESTABLISHED_MAX, ESTABLISHED_OUTGOING_MAX};
         // celestia-node `defaultConnManagerConfig(node.Bridge).High`.
         const GO_BRIDGE_HIGH_WATER: u32 = 1000;
-        const { assert!(MAX_ESTABLISHED_INCOMING > GO_BRIDGE_HIGH_WATER) };
-        const { assert!(MAX_ESTABLISHED >= MAX_ESTABLISHED_INCOMING) };
-        const { assert!(MAX_ESTABLISHED >= MAX_ESTABLISHED_OUTGOING) };
+        const { assert!(ESTABLISHED_INCOMING_MAX > GO_BRIDGE_HIGH_WATER) };
+        const { assert!(ESTABLISHED_MAX >= ESTABLISHED_INCOMING_MAX) };
+        const { assert!(ESTABLISHED_MAX >= ESTABLISHED_OUTGOING_MAX) };
         let _ = super::connection_limits();
     }
 

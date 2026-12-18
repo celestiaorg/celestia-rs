@@ -26,7 +26,10 @@ const HL: &str = x_hyperlane::STORE_KEY;
 const WARP: &str = x_warp::STORE_KEY;
 const ZK: &str = x_zkism::STORE_KEY;
 
-#[allow(clippy::many_single_char_names)]
+#[expect(
+    clippy::many_single_char_names,
+    reason = "one-letter service prefixes keep the long route table readable"
+)]
 pub(crate) fn register(r: &mut Router) {
     let c = "/hyperlane.core.v1.Query/";
     r.add(leak(c, "Mailboxes"), mailboxes);
@@ -147,7 +150,6 @@ fn with_deps<T>(f: impl FnOnce(&Deps<'_>) -> T) -> T {
 
 /// A hyperlane keeper error as the Go error it stands for: unregistered
 /// errors (`undefined`/1) are plain, recovered panics stay panics.
-#[allow(clippy::needless_pass_by_value)]
 fn hl(e: SdkError) -> QueryError {
     match (e.codespace, e.code) {
         ("undefined", 1) => QueryError::Plain(e.log),

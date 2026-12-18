@@ -180,7 +180,6 @@ pub fn load_genesis(scenario: &str) -> anyhow::Result<serde_json::Value> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod target_tests {
     use super::*;
 

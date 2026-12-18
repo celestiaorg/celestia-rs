@@ -3,7 +3,10 @@
 //! The reference is a table of pieces of text with the form that Go's
 //! `strconv.Quote` writes for each (taken from Go 1.24).
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use ctypes::block_id::BlockId;
 use ctypes::commit::{BLOCK_ID_FLAG_COMMIT, Commit, CommitSig};

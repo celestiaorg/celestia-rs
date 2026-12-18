@@ -2,7 +2,7 @@
 //!
 //! The extended data square and its NMT roots are independent per row /
 //! column, so they are spread over a few threads. The target machine has
-//! 10 cores (`docs/hardware.md`), so at most [`MAX_THREADS`] are used.
+//! 10 cores (`docs/hardware.md`), so at most [`THREADS_MAX`] are used.
 //! Results never depend on the thread count: every item is computed by the
 //! same function from the same inputs.
 
@@ -12,10 +12,10 @@ use std::sync::OnceLock;
 use crate::Result;
 
 /// Upper bound on worker threads (the reference machine's core count).
-pub const MAX_THREADS: usize = 10;
+pub const THREADS_MAX: usize = 10;
 
 /// Worker threads used for one parallel pass: the available parallelism,
-/// capped at [`MAX_THREADS`]. `CELESTIA_RS_SQUARE_THREADS` overrides it
+/// capped at [`THREADS_MAX`]. `CELESTIA_RS_SQUARE_THREADS` overrides it
 /// (1 = serial), for benchmarks.
 #[must_use]
 pub fn threads() -> usize {
@@ -28,7 +28,7 @@ pub fn threads() -> usize {
             .unwrap_or_else(|| {
                 std::thread::available_parallelism()
                     .map_or(1, NonZeroUsize::get)
-                    .min(MAX_THREADS)
+                    .min(THREADS_MAX)
             })
     })
 }

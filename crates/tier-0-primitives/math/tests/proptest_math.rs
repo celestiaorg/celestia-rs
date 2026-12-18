@@ -7,7 +7,11 @@
 //! `conformance.rs`; these tests cover the whole value range, the bounds
 //! and the rounding edges.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap or expect is a test failure"
+)]
 
 use math::{Int, LegacyDec, MathError, Uint};
 use num_bigint::{BigInt, BigUint, Sign};

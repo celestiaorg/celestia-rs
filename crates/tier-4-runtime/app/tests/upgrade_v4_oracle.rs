@@ -13,7 +13,11 @@
 //! `fixtures/synthetic/v3-history-v4` (1,005 historical infos, more than
 //! staking's historical info key migration moves at once).
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap or a panic is a test failure"
+)]
 
 mod common;
 
@@ -366,10 +370,11 @@ fn v4_begin_blockers_finish_the_continuations() {
     let got = pick(&contents(&ms, "slashing"), &[0xFF]);
     let w = pick(&want["slashing"], &[0xFF]);
     assert!(
-        got.is_empty() && got == w,
+        got.is_empty(),
         "slashing: rs vs go {}",
         describe(&diff(&w, &got))
     );
+    assert!(got == w, "slashing: rs vs go {}", describe(&diff(&w, &got)));
 }
 
 /// The history chain: staking's v5 migration moves 1,000 of the 1,005

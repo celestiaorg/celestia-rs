@@ -15,7 +15,10 @@ const CANTOR_BASIS: [u8; BITS] = [1, 214, 152, 146, 86, 200, 88, 230];
 
 /// `a + b (mod MODULUS)`, allowing `MODULUS` itself as a result.
 #[inline]
-#[allow(clippy::cast_possible_truncation)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the sum is at most 510 and adding its high bit back folds it below 256"
+)]
 pub const fn add_mod(a: u8, b: u8) -> u8 {
     let sum = a as u32 + b as u32;
     (sum + (sum >> BITS)) as u8
@@ -23,14 +26,20 @@ pub const fn add_mod(a: u8, b: u8) -> u8 {
 
 /// `a - b (mod MODULUS)`.
 #[inline]
-#[allow(clippy::cast_possible_truncation)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a + 256 - b is 1 to 511; the u8 cast is the mod-256 wrap the field math wants"
+)]
 pub const fn sub_mod(a: u8, b: u8) -> u8 {
     let b = if a < b { b as u32 + 1 } else { b as u32 };
     let a = a as u32 + ORDER as u32;
     (a - b) as u8
 }
 
-#[allow(clippy::cast_possible_truncation)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "loop counters stay below ORDER (256), so they fit in a u8"
+)]
 const fn log_exp() -> ([u8; ORDER], [u8; ORDER]) {
     let mut log = [0u8; ORDER];
     let mut exp = [0u8; ORDER];
@@ -79,8 +88,10 @@ pub static LOG: [u8; ORDER] = LOG_EXP.0;
 #[cfg(test)]
 pub static EXP: [u8; ORDER] = LOG_EXP.1;
 
-// Evaluated at compile time only.
-#[allow(clippy::large_stack_arrays)]
+#[expect(
+    clippy::large_stack_arrays,
+    reason = "evaluated at compile time only, so the 64 KiB table is never on a runtime stack"
+)]
 const fn mul_table() -> [[u8; ORDER]; ORDER] {
     let (log, exp) = LOG_EXP;
     let mut mul = [[0u8; ORDER]; ORDER];
@@ -89,7 +100,10 @@ const fn mul_table() -> [[u8; ORDER]; ORDER] {
         let log_x = log[x];
         let mut log_y = 0usize;
         while log_y < ORDER {
-            #[allow(clippy::cast_possible_truncation)]
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "log_y is below ORDER (256), so it fits in a u8"
+            )]
             let exp_index = add_mod(log_x, log_y as u8) as usize;
             mul[log_y][x] = exp[exp_index];
             log_y += 1;
@@ -101,8 +115,10 @@ const fn mul_table() -> [[u8; ORDER]; ORDER] {
 
 /// `MUL[log_m][x]`: `x` times the element whose logarithm is `log_m`.
 pub static MUL: [[u8; ORDER]; ORDER] = MUL_TABLE;
-// A const so that `nibble_tables` can read it at compile time.
-#[allow(clippy::large_const_arrays)]
+#[expect(
+    clippy::large_const_arrays,
+    reason = "a const so that nibble_tables can read the 64 KiB table at compile time"
+)]
 const MUL_TABLE: [[u8; ORDER]; ORDER] = mul_table();
 
 /// `x * exp(log_b)` where the right operand is already a logarithm.
@@ -114,7 +130,6 @@ const fn mul_log(a: u8, log_b: u8) -> u8 {
     }
 }
 
-#[allow(clippy::cast_possible_truncation)]
 const fn fft_skew() -> [u8; MODULUS as usize] {
     let log = LOG_EXP.0;
     let mut temp = [0u8; BITS - 1];

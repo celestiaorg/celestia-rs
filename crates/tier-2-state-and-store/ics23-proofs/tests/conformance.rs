@@ -1,6 +1,11 @@
 //! Go Cosmos SDK ICS-23 proof operation conformance tests.
 
-#![allow(clippy::expect_used, clippy::panic, dead_code)]
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    reason = "test code: failures panic, and fixture structs copy JSON fields that are not all read"
+)]
 
 use std::{fs, path::PathBuf};
 

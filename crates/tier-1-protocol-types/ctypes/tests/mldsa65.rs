@@ -3,7 +3,10 @@
 //! signatures of 3,309 bytes need. Expected values marked "Go" come from
 //! CometBFT v0.40.0 (`crypto/mldsa65`, `types`).
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap or panic is a test failure"
+)]
 
 use ctypes::commit::{
     BLOCK_ID_FLAG_COMMIT, Commit, CommitSig, MAX_COMMIT_SIG_BYTES, MAX_SIGNATURE_SIZE,
@@ -261,10 +264,8 @@ const EVIDENCE_MAX_MSG_SIZE: usize = 1_048_576;
 fn mldsa65_vote_fits_consensus_message_limit() {
     let vote = signed_vote(mldsa_key().address());
     let n = vote.to_proto().encode_to_vec().len();
-    assert!(
-        n > MLDSA65_SIGNATURE_SIZE && n < 4 * 1024,
-        "vote is {n} bytes"
-    );
+    assert!(n > MLDSA65_SIGNATURE_SIZE, "vote is {n} bytes");
+    assert!(n < 4 * 1024, "vote is {n} bytes");
     assert!(n < CONSENSUS_MAX_MSG_SIZE);
 }
 

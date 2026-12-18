@@ -97,7 +97,10 @@ struct Scenario {
     expiry: i64,
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the power fixture blocks in order, as one table"
+)]
 fn blocks(sc: &Scenario) -> Vec<(&'static str, Vec<Tx>)> {
     use celestia_proto::celestia::signal::v1 as signal;
     use celestia_proto::cosmos::{
@@ -343,7 +346,6 @@ fn blocks(sc: &Scenario) -> Vec<(&'static str, Vec<Tx>)> {
             substitute_client_id: substitute.into(),
         }))
     };
-    #[allow(deprecated)]
     let ibc_content = vec![
         fail(
             0,

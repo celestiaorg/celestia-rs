@@ -15,8 +15,6 @@
 //! conflicting header that freezes the client (block 34), and
 //! `MsgSubmitMisbehaviour` (block 36) and its repeat on the frozen client.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::print_stdout)]
-
 mod common;
 
 use common::fixture::Fixture;

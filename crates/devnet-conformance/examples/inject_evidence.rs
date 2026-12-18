@@ -9,7 +9,10 @@
 //! time of block h-1). The first height also carries a duplicate vote of an
 //! unknown validator (celestia ignores it) and an `UNKNOWN`-type entry. A
 //! repeated height for the same validator exercises the tombstone check.
-#![allow(clippy::print_stdout)]
+#![expect(
+    clippy::print_stdout,
+    reason = "printing the injected evidence is the point of this example"
+)]
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;

@@ -9,13 +9,14 @@
 //! the `ctypes-default` step.
 
 #![cfg(not(feature = "mldsa65-consensus"))]
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::panic,
     clippy::unwrap_used,
     clippy::too_many_lines,
     clippy::print_stderr,
-    clippy::many_single_char_names
+    clippy::many_single_char_names,
+    reason = "test code: failures panic and report to stderr; tests walk long Go vector files"
 )]
 
 use ctypes::proto::{abci, crypto as pbc, types as pb};
@@ -1493,7 +1494,11 @@ fn real_devnet_blocks() {
         "real_devnet_blocks: {n_blocks} blocks, {n_txs} txs ({n_blob_txs} blob txs), max {max_parts} parts"
     );
     assert!(
-        n_blob_txs > 0 && max_parts > 1,
+        n_blob_txs > 0,
+        "devnet corpus lacks blob txs / multi-part blocks"
+    );
+    assert!(
+        max_parts > 1,
         "devnet corpus lacks blob txs / multi-part blocks"
     );
     c.finish();

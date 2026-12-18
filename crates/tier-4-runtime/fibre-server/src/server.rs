@@ -354,7 +354,10 @@ impl Server {
     }
 
     /// Go `Server.Start`.
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "mirrors Go's Server.Start step by step"
+    )]
     pub async fn start(&self) -> Result<(), StartError> {
         let listener = {
             let mut lc = self.lifecycle();

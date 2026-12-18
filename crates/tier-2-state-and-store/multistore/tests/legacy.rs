@@ -2,7 +2,10 @@
 //! are listed with an empty commit ID. Checked against the Go v1 oracle
 //! and the pinned mainnet app hashes (`conformance/fixtures/mainnet`).
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use std::collections::BTreeMap;
 use std::io::Read as _;
@@ -139,7 +142,8 @@ fn memory_store_commits_an_empty_commit_id() {
     store
         .mount_store("mem_capability", StoreKind::Memory)
         .unwrap();
-    assert!(store.has_store("gov") && store.has_store("mem_capability"));
+    assert!(store.has_store("gov"));
+    assert!(store.has_store("mem_capability"));
     assert!(!store.has_store("bank"));
     store.load_latest_version().unwrap();
     store

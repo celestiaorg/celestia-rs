@@ -5,7 +5,10 @@
 //! from the leaves, and with a root computed here. The sign bytes are
 //! compared with bytes encoded by hand.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use ctypes::canonical::{RAW_BYTES_SIGN_BYTES_PREFIX, raw_bytes_message_sign_bytes};
 use ctypes::merkle_proof::{leaf_hash, proofs_from_byte_slices, proofs_from_leaf_hashes};

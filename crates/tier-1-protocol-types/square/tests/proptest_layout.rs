@@ -5,7 +5,10 @@
 //! with the transactions and blobs that went in. Commitments are compared
 //! with a namespaced Merkle tree written in this file.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::expect_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use proptest::prelude::*;
 use shares::{

@@ -1,7 +1,5 @@
 //! Public API coverage for the `nmt` crate.
 
-#![allow(clippy::expect_used)]
-
 use nmt::{
     Error, MAX_NAMESPACE, MIN_NAMESPACE, Namespace, NamespacedHash, NamespacedMerkleTree, Proof,
     ProofKind, TreeOptions, empty_root, hash_leaf, hash_node, subroot_paths,

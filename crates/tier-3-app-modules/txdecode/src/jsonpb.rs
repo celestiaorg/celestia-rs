@@ -41,7 +41,10 @@ use crate::registry;
 /// A Go struct field (or oneof member) as `jsonpb` sees it (the table keeps
 /// all of it; the decode reads what reachable types need).
 #[derive(Debug)]
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "the table keeps every jsonpb property; decoding reads only what it needs"
+)]
 pub(crate) struct F {
     /// Go field name (the oneof interface field for members).
     pub go_name: &'static str,
@@ -207,7 +210,10 @@ impl<'a> Dec<'a> {
     }
 
     /// `unmarshalValue(target, raw, prop)` for a target of Go type `sh`.
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "mirrors jsonpb's unmarshalValue: one branch per Go target type"
+    )]
     fn value(&self, sh: &[&str], prop: &F, v: &Value, nil: &mut bool) -> R<Out> {
         match sh[0] {
             "*" => {
@@ -228,7 +234,6 @@ impl<'a> Dec<'a> {
             "D" => {
                 let s = json_string(v)?.unwrap_or_default();
                 let ns = sdk::time::parse_duration(s).map_err(Fail::Err)?;
-                #[allow(clippy::cast_possible_truncation)]
                 let (secs, nanos) = (ns / 1_000_000_000, (ns % 1_000_000_000) as i32);
                 custom::validate_duration(secs, nanos).map_err(|e| Fail::Err(e.0))?;
                 return Ok(Out::Set(Val::Dur(secs, nanos)));
@@ -244,6 +249,10 @@ impl<'a> Dec<'a> {
             if sh[0] != "int32" {
                 return err(format!("invalid target for enum {}", prop.enum_name));
             }
+            #[expect(
+                clippy::cast_sign_loss,
+                reason = "Go stores an int32 enum as uint64(int64(n)), sign extended"
+            )]
             return Ok(Out::Set(Val::Num(i64::from(n) as u64)));
         }
         if let Some(go_type) = sh[0].strip_prefix("C:") {
@@ -556,7 +565,9 @@ mod tests {
         for m in MESSAGES {
             let info = gogo::info(m.name).unwrap();
             for f in m.fields.iter().chain(m.oneofs) {
-                assert!(f.key_enum.is_empty() && f.val_enum.is_empty() && !f.val_custom);
+                assert!(f.key_enum.is_empty());
+                assert!(f.val_enum.is_empty());
+                assert!(!f.val_custom);
                 assert!(!f.shape.contains('{'), "{}: maps are not ported", m.name);
                 // `C:` (an `UnmarshalJSON` type) is only reached as a
                 // customtype; scalars with methods would need porting.

@@ -1,6 +1,10 @@
 //! Message handler tests against an in-memory bank.
 
-#![allow(clippy::unwrap_used, clippy::too_many_lines)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::too_many_lines,
+    reason = "test code: unwraps fail the test; each handler flow stays in one test"
+)]
 
 use std::cell::RefCell;
 

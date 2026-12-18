@@ -143,6 +143,11 @@ fn wire_type(t: u8) -> Option<WireType> {
 }
 
 /// `varintInRange`: values decoders cannot truncate differently.
+#[expect(
+    clippy::cast_possible_wrap,
+    clippy::cast_possible_truncation,
+    reason = "the check compares Go's int64(v) with int32(v); both casts wrap on purpose"
+)]
 fn varint_in_range(v: u64, t: u8) -> bool {
     match t {
         ty::BOOL => v <= 1,
@@ -173,6 +178,10 @@ fn consume_bytes(b: &[u8]) -> Result<(&[u8], usize), &'static str> {
     if n < 0 {
         return Err("invalid length");
     }
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "the guard above makes n not negative"
+    )]
     let n = n as usize;
     if n - v.len() != protowire::size_varint(v.len() as u64) {
         return Err("length prefix is not minimal");
@@ -181,6 +190,7 @@ fn consume_bytes(b: &[u8]) -> Result<(&[u8], usize), &'static str> {
 }
 
 /// `checkPacked`.
+#[expect(clippy::cast_sign_loss, reason = "n < 0 is rejected before each cast")]
 fn check_packed(mut b: &[u8], t: u8) -> Result<(), &'static str> {
     match wire_type(t) {
         Some(protowire::FIXED32) if !b.len().is_multiple_of(4) => Err("packed fixed32 length"),
@@ -204,6 +214,12 @@ fn check_packed(mut b: &[u8], t: u8) -> Result<(), &'static str> {
 }
 
 /// `checkMessage`.
+#[expect(
+    clippy::cast_sign_loss,
+    clippy::cast_possible_truncation,
+    reason = "n and k are not negative after their guards; consume_tag gives num in \
+              1..=i32::MAX, so the u64 and u32 casts keep it"
+)]
 pub(crate) fn check_message(mut b: &[u8], info: &MessageInfo, depth: usize) -> Result<(), GoError> {
     if depth >= MAX_DEPTH {
         return Err(in_message(info, &format!("nested deeper than {MAX_DEPTH}")));
@@ -347,6 +363,10 @@ fn check_any_value(type_url: &[u8], value: &[u8], depth: usize) -> Result<(), Go
 /// `fieldValue`: the value of length-delimited field `num` in bytes that
 /// [`check_message`] accepted.
 #[cfg(test)]
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "k and m are not negative after their guards"
+)]
 fn field_value(mut b: &[u8], num: i64) -> &[u8] {
     while !b.is_empty() {
         let (n, typ, k) = protowire::consume_tag(b);
@@ -539,7 +559,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test code: keeps every v12-only ambiguous encoding case in one table"
+    )]
     fn rejects_ambiguous_encodings_from_v12_only() {
         let send_any = any(SEND, &canonical_send());
         let mut non_minimal = body(b"memo", std::slice::from_ref(&send_any));

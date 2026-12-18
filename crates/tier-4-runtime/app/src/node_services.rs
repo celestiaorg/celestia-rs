@@ -639,7 +639,6 @@ fn events(v: &Value) -> Vec<abcipb::Event> {
 }
 
 /// A Go error returned as is by a handler: unregistered errors are plain.
-#[allow(clippy::needless_pass_by_value)]
 fn go_err(e: sdk::SdkError) -> QueryError {
     match (e.codespace, e.code) {
         ("undefined", 1) => QueryError::Plain(e.log),
@@ -732,7 +731,10 @@ fn get_tx(req: txpb::GetTxRequest) -> QResult<txpb::GetTxResponse> {
     })
 }
 
-#[allow(deprecated)]
+#[expect(
+    deprecated,
+    reason = "Go still reads the deprecated page and limit fields and sets pagination"
+)]
 fn get_txs_event(req: txpb::GetTxsEventRequest) -> QResult<txpb::GetTxsEventResponse> {
     let internal = |e: QueryError| QueryError::Status(Code::Internal, e.go_error_string());
     let order_by = match req.order_by {
@@ -1051,14 +1053,19 @@ fn median(p: &[f64]) -> QResult<f64> {
     Ok(if n % 2 == 1 {
         p[n / 2]
     } else {
-        // Go: `(mid1 + mid2) / 2.0` (not a midpoint that avoids overflow).
-        #[allow(clippy::manual_midpoint)]
+        #[expect(
+            clippy::manual_midpoint,
+            reason = "Go computes (mid1 + mid2) / 2.0, not a midpoint that avoids overflow"
+        )]
         let m = (p[n / 2 - 1] + p[n / 2]) / 2.0;
         m
     })
 }
 
-#[allow(clippy::cast_precision_loss)]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "Go divides by float64(len(p)); the length is far below 2^52"
+)]
 fn mean(p: &[f64]) -> f64 {
     if p.is_empty() {
         return 0.0;
@@ -1066,7 +1073,10 @@ fn mean(p: &[f64]) -> f64 {
     p.iter().sum::<f64>() / p.len() as f64
 }
 
-#[allow(clippy::cast_precision_loss)]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "Go divides by float64(len(p)); the length is far below 2^52"
+)]
 fn std_dev(m: f64, p: &[f64]) -> f64 {
     if p.len() < 2 {
         return 0.0;
@@ -1107,7 +1117,10 @@ fn inner_tx(raw: &[u8]) -> Vec<u8> {
 }
 
 /// `SortAndExtractGasPrices`.
-#[allow(clippy::cast_precision_loss)]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "Go divides the fee by the gas limit as float64 values"
+)]
 fn sort_and_extract(txs: &[Vec<u8>], max_bytes: i64, app_version: u64) -> QResult<Vec<f64>> {
     let mut items = Vec::new();
     let strict = sdk::version::is_v12(app_version);
@@ -1142,7 +1155,10 @@ fn sort_and_extract(txs: &[Vec<u8>], max_bytes: i64, app_version: u64) -> QResul
     Ok(prices)
 }
 
-#[allow(clippy::cast_precision_loss)]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "Go compares the mempool bytes as float64 values"
+)]
 fn estimate_gas_price_inner(env: &Env<'_>, priority: i32) -> QResult<f64> {
     let r = call(
         "unconfirmed_txs",
@@ -1201,10 +1217,11 @@ fn estimate_gas_price(
     })
 }
 
-#[allow(
+#[expect(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
+    clippy::cast_sign_loss,
+    reason = "Go computes uint64(math.Round(float64(gasUsed) * multiplier))"
 )]
 fn estimate_gas_price_and_usage(
     env: &Env<'_>,

@@ -3,7 +3,10 @@
 //! Roots and proof shapes are compared with a bottom-up reference written
 //! here from RFC 6962 (the crate recurses top-down on a split point).
 
-#![allow(clippy::expect_used)]
+#![expect(
+    clippy::expect_used,
+    reason = "test code: a failed expect is a test failure"
+)]
 
 use std::collections::BTreeSet;
 

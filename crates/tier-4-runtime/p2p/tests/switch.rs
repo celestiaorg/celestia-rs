@@ -1,5 +1,9 @@
 //! Switch-level tests between Rust nodes over loopback TCP.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -198,7 +202,8 @@ async fn dial_exchange_pex_and_reconnect() {
 
     wait_for(|| a.peers().len() == 1 && b.peers().len() == 1).await;
     let pa = b.get_peer(&a.node_id()).unwrap();
-    assert!(pa.is_outbound() && pa.is_persistent());
+    assert!(pa.is_outbound());
+    assert!(pa.is_persistent());
     assert!(!a.get_peer(&b.node_id()).unwrap().is_outbound());
     assert_eq!(a.node_info().channels, vec![ECHO, 0x00]);
 
@@ -320,7 +325,11 @@ async fn redial_persistent_peers_dials_now() {
     wait_for(|| a.peers().is_empty()).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(
-        a.peers().is_empty() && b.peers().is_empty(),
+        a.peers().is_empty(),
+        "A and B reconnected before redial_persistent_peers"
+    );
+    assert!(
+        b.peers().is_empty(),
         "A and B reconnected before redial_persistent_peers"
     );
 
@@ -633,10 +642,8 @@ async fn a_stuck_reactor_delays_peer_removal_by_at_most_the_drain_limit() {
     // B is removed after the limit even though the reactor never returns.
     wait_for(|| a.get_peer(&b.node_id()).is_none()).await;
     let waited = closed.elapsed();
-    assert!(
-        waited >= Duration::from_secs(4) && waited < Duration::from_secs(8),
-        "{waited:?}"
-    );
+    assert!(waited >= Duration::from_secs(4), "{waited:?}");
+    assert!(waited < Duration::from_secs(8), "{waited:?}");
     assert!(a.get_peer(&c.node_id()).is_some());
 
     a.stop();
@@ -756,7 +763,10 @@ async fn a_connection_carries_block_sized_messages_at_the_configured_rate() {
             (from.status().send_monitor, "send"),
             (to.status().recv_monitor, "receive"),
         ];
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "test code: byte counts are small enough for f64"
+        )]
         for (limiter, which) in limiters {
             let bytes = limiter.bytes as f64;
             let rate = BULK_RATE as f64;

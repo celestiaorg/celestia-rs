@@ -1,4 +1,4 @@
-#![allow(clippy::panic)]
+#![expect(clippy::panic, reason = "a build script reports failure by panicking")]
 //! Compiles the vendored `.proto` sources into a `FileDescriptorSet` that the
 //! crate embeds. The legacy amino JSON sign mode (x/tx `aminojson`) and
 //! signer extraction are driven by proto options (`amino.*`,

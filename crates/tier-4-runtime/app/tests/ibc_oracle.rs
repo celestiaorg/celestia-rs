@@ -47,8 +47,6 @@
 //! other (block 165; B's error acknowledgement refunds it in block 169).
 //! The fixture keeps its `ibc-v2` name.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::print_stdout)]
-
 mod common;
 
 use common::fixture::Fixture;

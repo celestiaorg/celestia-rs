@@ -11,8 +11,6 @@
 //! hands out by itself. Only another caller of this picker can then collide,
 //! and each process starts at a random point in the range.
 
-#![allow(dead_code)]
-
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener};

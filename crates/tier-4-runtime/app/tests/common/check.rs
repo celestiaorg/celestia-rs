@@ -2,7 +2,10 @@
 //! it: KV changes, validator updates, transaction results and the block
 //! response.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, dead_code)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test helpers: a panic is a test failure; each test binary uses only some helpers"
+)]
 
 use celestia_proto::celestia_core_proto::abci::{ResponseFinalizeBlock, ValidatorUpdate};
 use celestia_proto::celestia_core_proto::tendermint::crypto::public_key::Sum;

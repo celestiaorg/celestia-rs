@@ -68,6 +68,7 @@ pub fn consume_varint(b: &[u8]) -> (u64, isize) {
             return (0, ERR_OVERFLOW);
         }
         if y < 0x80 {
+            #[expect(clippy::cast_possible_wrap, reason = "i is below 10")]
             return (v + (y << (7 * i)), i as isize + 1);
         }
         v += (y & 0x7f) << (7 * i);
@@ -81,6 +82,10 @@ pub fn decode_tag(x: u64) -> (i64, WireType) {
     if x >> 3 > i32::MAX as u64 {
         return (-1, 0);
     }
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "the guard above bounds x >> 3 by i32::MAX"
+    )]
     ((x >> 3) as i64, (x & 7) as WireType)
 }
 
@@ -100,6 +105,13 @@ pub fn consume_tag(b: &[u8]) -> (i64, WireType, isize) {
 
 /// `ConsumeBytes`: the total length of a length-prefixed value.
 #[must_use]
+#[expect(
+    clippy::cast_sign_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "n is not negative after its guard, m is at most rest.len(), and a slice length \
+              fits in isize"
+)]
 pub fn consume_bytes(b: &[u8]) -> (&[u8], isize) {
     let (m, n) = consume_varint(b);
     if n < 0 {
@@ -119,6 +131,11 @@ pub fn consume_field_value(num: i64, typ: WireType, b: &[u8]) -> isize {
     consume_field_value_d(num, typ, b, DEFAULT_RECURSION_LIMIT)
 }
 
+#[expect(
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    reason = "each n is not negative after its guard, and a slice length fits in isize"
+)]
 fn consume_field_value_d(num: i64, typ: WireType, mut b: &[u8], depth: i32) -> isize {
     match typ {
         VARINT => consume_varint(b).1,
@@ -168,6 +185,10 @@ fn consume_field_value_d(num: i64, typ: WireType, mut b: &[u8], depth: i32) -> i
 
 /// `ConsumeField`: tag plus value.
 #[must_use]
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "the guard above makes n not negative"
+)]
 pub fn consume_field(b: &[u8]) -> (i64, WireType, isize) {
     let (num, typ, n) = consume_tag(b);
     if n < 0 {
@@ -188,6 +209,10 @@ pub fn size_varint(v: u64) -> usize {
 }
 
 /// `AppendVarint`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "keeps the low byte of each group, as Go's byte(v) in protowire.AppendVarint"
+)]
 pub fn append_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push((v as u8) | 0x80);

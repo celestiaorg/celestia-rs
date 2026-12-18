@@ -1,6 +1,5 @@
 //! Peers learned from a public RPC node's `/net_info`, and the celestia-app
 //! release from a node's `/abci_info`.
-#![allow(clippy::unwrap_used)]
 
 use node_census::classify::Implementation;
 use std::net::IpAddr;

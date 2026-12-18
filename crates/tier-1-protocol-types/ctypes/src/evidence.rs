@@ -235,7 +235,11 @@ impl LightClientAttackEvidence {
     /// bytes are copied, a Go quirk preserved here) and the varint common
     /// height.
     #[must_use]
-    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+    #[expect(
+        clippy::cast_sign_loss,
+        clippy::cast_possible_truncation,
+        reason = "Go's zigzag varint of the height: the sign folds in, each byte keeps 7 bits"
+    )]
     pub fn hash(&self) -> Vec<u8> {
         let mut buf = Vec::new();
         let mut ux = (self.common_height as u64) << 1;

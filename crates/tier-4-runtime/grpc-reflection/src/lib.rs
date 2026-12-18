@@ -41,7 +41,10 @@ pub const V1ALPHA: &str = "/grpc.reflection.v1alpha.ServerReflection/ServerRefle
 impl Profile {
     /// Original listener-specific Go descriptors and advertised service list.
     #[must_use]
-    #[allow(clippy::expect_used)] // Embedded release data is checked by socket/integrity tests.
+    #[expect(
+        clippy::expect_used,
+        reason = "embedded release data is checked by socket and integrity tests"
+    )]
     pub fn registry(self) -> &'static Arc<Registry> {
         static APP: OnceLock<Arc<Registry>> = OnceLock::new();
         static CORE: OnceLock<Arc<Registry>> = OnceLock::new();

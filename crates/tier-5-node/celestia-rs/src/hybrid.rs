@@ -383,7 +383,10 @@ const STOP: &str = "hybrid-sync: stop";
 /// database from its latest height, checking every height against
 /// `expected.tsv`. It stops cleanly before the first height without a
 /// trusted row. A failed height is not written.
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ordered replay: open stores, check each height against expected.tsv, then write"
+)]
 pub fn apply(opts: &ApplyOptions, app: &app::AppOptions) -> anyhow::Result<ApplySummary> {
     let genesis = crate::node::load_genesis(&opts.home)?;
     let (_, ss) = crate::node::open_stores(&opts.home)?;
@@ -474,7 +477,10 @@ pub fn apply(opts: &ApplyOptions, app: &app::AppOptions) -> anyhow::Result<Apply
             a.apply(&b, want.as_deref())?;
             if opts.progress > 0 && b.height % opts.progress == 0 {
                 let s = a.stats();
-                #[allow(clippy::cast_precision_loss)]
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "applied count only feeds a logged rate, f64 precision is enough"
+                )]
                 let rate = (s.applied - last_log.1) as f64 / last_log.0.elapsed().as_secs_f64();
                 tracing::info!(
                     height = b.height,

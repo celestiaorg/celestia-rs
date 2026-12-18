@@ -2,7 +2,11 @@
 //! report. It holds the build, host, config, sign state, node RPC and log
 //! data that maintainers need, and never the home's private keys.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 #[path = "support/ports.rs"]
 mod ports;
@@ -421,9 +425,7 @@ fn default_output_is_a_timestamped_file_in_the_working_directory() {
     );
     let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
     let name = path.file_name().unwrap().to_str().unwrap();
-    assert!(
-        name.starts_with("celestia-rs-debug-") && name.ends_with(".tar.gz"),
-        "{name}"
-    );
+    assert!(name.starts_with("celestia-rs-debug-"), "{name}");
+    assert!(name.ends_with(".tar.gz"), "{name}");
     assert!(dir.path().join(name).is_file());
 }

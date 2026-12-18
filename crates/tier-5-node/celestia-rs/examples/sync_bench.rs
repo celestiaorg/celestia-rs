@@ -35,7 +35,11 @@
 //! the source's header `H+N+1`. `responses_digest` chains the SHA-256 of
 //! every FinalizeBlock response (as `replay_bench` does), so two builds
 //! that compute the same results print the same digest.
-#![allow(clippy::print_stdout, clippy::print_stderr)]
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "benchmark output on stdout and stderr is the point of this example"
+)]
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -343,7 +347,10 @@ struct Progress {
 }
 
 /// Sync phase times per block over `t.blocks` blocks of `wall`.
-#[allow(clippy::cast_precision_loss)]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "example code: timings are only printed"
+)]
 fn phases(t: &SyncTimings, wall: Duration) -> String {
     let n = t.blocks.max(1) as f64;
     let ms = |d: Duration| d.as_secs_f64() * 1e3 / n;
@@ -379,7 +386,10 @@ fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[allow(clippy::cast_precision_loss)]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "example code: timings are only printed"
+)]
 fn print_apply_steps(apply: &nodestore::ApplyTimings, commit: &multistore::CommitTimings) {
     let per = |d: Duration, n: u64| d.as_secs_f64() * 1e3 / n.max(1) as f64;
     println!(
@@ -398,7 +408,11 @@ fn print_apply_steps(apply: &nodestore::ApplyTimings, commit: &multistore::Commi
     }
 }
 
-#[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
+#[expect(
+    clippy::too_many_lines,
+    clippy::cast_precision_loss,
+    reason = "example code: main keeps the sync run and its report together"
+)]
 fn main() -> anyhow::Result<()> {
     let a = args()?;
     if let Ok(level) = std::env::var("SYNC_BENCH_LOG") {

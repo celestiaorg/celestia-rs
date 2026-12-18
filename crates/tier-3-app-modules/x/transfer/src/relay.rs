@@ -444,7 +444,10 @@ fn is_unbounded(a: &Amount) -> bool {
 }
 
 /// `sendTransfer`: returns the packet sequence.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors ibc-go's sendTransfer arguments"
+)]
 pub fn send_transfer(
     ctx: &mut Context<'_>,
     port: &str,
@@ -1032,7 +1035,6 @@ pub fn encode<M: Message>(m: &M) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use sdk::{ExecMode, Header, Kind, MultiStore};
 

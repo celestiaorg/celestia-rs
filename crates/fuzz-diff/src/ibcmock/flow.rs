@@ -237,7 +237,10 @@ impl Driver {
     }
 
     /// The messages of flow step `w` (`Ok(None)`: not yet).
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match arm per flow step, in relay order"
+    )]
     pub(super) fn flow_step(
         &mut self,
         c: &StepCtx<'_>,

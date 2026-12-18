@@ -287,7 +287,6 @@ pub fn spawn_replaying_mock(exchanges: &[RpcExchange]) -> anyhow::Result<String>
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod query_tests {
     use super::*;
     use celestia_proto::celestia_core_proto::abci::ResponseFlush;
@@ -400,7 +399,6 @@ mod query_tests {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod app_envelope_tests {
     use super::*;
 

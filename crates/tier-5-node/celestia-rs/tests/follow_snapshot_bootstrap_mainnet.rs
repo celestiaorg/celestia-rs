@@ -11,7 +11,6 @@
 //! CELESTIA_ARCHIVE_RPC=https://rpc-a,https://rpc-b \
 //!   cargo test -p celestia-rs --test follow_snapshot_bootstrap_mainnet -- --ignored
 //! ```
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use celestia_rs::{
     follow::{self, FollowOptions},

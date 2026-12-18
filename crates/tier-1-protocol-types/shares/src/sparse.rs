@@ -101,5 +101,4 @@ pub fn split_blobs(blobs: &[Blob]) -> Result<Vec<Share>> {
     Ok(splitter.export())
 }
 
-#[allow(dead_code)]
 const _: u8 = DEFAULT_SHARE_VERSION;

@@ -1105,7 +1105,11 @@ pub fn get_timestamp_at_height(
     match cs {
         ClientState::Tendermint(_) => tmc::get_timestamp_at_height(ctx, client_id, h),
         ClientState::Solomachine(c) => Ok(c.consensus_state.as_ref().map_or(0, |c| c.timestamp)),
-        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+        #[expect(
+            clippy::cast_sign_loss,
+            clippy::cast_possible_truncation,
+            reason = "Go uses uint64(ctx.BlockTime().UnixNano()); block times fall in 1970 to 2262"
+        )]
         ClientState::Localhost(_) => Ok(tmc::block_time(ctx) as u64),
     }
 }
@@ -1115,7 +1119,10 @@ pub const LOCALHOST_SENTINEL_PROOF: &[u8] = &[0x01];
 
 /// `ClientState.VerifyMembership` / `VerifyNonMembership` (`value = None`).
 /// For 09-localhost the store is the IBC store itself.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors ibc-go's ClientState.VerifyMembership arguments"
+)]
 pub fn verify_membership(
     ctx: &mut Context<'_>,
     client_id: &str,

@@ -802,7 +802,7 @@ impl Switch {
     /// opens on a full peer is not missed for minutes. It skips the flap
     /// delay: the caller's rate is the limit. A failed dial hands the peer
     /// back to the reconnect loop as usual.
-    #[allow(clippy::must_use_candidate)] // the count is informational
+    #[expect(clippy::must_use_candidate, reason = "the count is informational")]
     pub fn redial_persistent_peers(&self) -> usize {
         if !self.is_running() {
             return 0;

@@ -61,7 +61,6 @@ fn applied_plan(
     Ok(upb::QueryAppliedPlanResponse { height })
 }
 
-#[allow(deprecated)]
 fn upgraded_consensus_state(
     ctx: &mut Context<'_>,
     req: upb::QueryUpgradedConsensusStateRequest,

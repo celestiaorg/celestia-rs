@@ -1,7 +1,5 @@
 //! API contract tests for the encoding crate.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
 use encoding::{base64, bech32, hex, protobuf, varint};
 use prost::Message;
 

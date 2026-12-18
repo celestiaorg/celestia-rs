@@ -318,7 +318,11 @@ fn create_interchain_account(
 }
 
 /// Keeper `OnChanOpenTry`.
-#[allow(clippy::trivially_copy_pass_by_ref, clippy::single_match_else)]
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    clippy::single_match_else,
+    reason = "mirrors the Go keeper OnChanOpenTry: capability by reference, match with fallback"
+)]
 fn keeper_on_chan_open_try(
     ctx: &mut Context<'_>,
     hops: &[String],
@@ -701,7 +705,10 @@ fn execute_tx(
         }
     }
     ctx.write(cp);
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "Go leaves the deprecated TxMsgData.data field empty"
+    )]
     let data = TxMsgData {
         data: Vec::new(),
         msg_responses: responses,
@@ -1168,7 +1175,10 @@ pub fn module_query_safe(
         };
         responses.push(res?);
     }
-    #[allow(clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "mirrors Go's uint64(ctx.BlockHeight()); block heights are never negative"
+    )]
     let height = ctx.height() as u64;
     Ok(Any::pack(&MsgModuleQuerySafeResponse { height, responses }))
 }

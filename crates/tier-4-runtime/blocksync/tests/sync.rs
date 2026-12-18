@@ -5,12 +5,12 @@
 //! caught up; a peer serving a tampered block is disconnected and the
 //! sync completes from the honest peer; `NoBlockResponse` redirects the
 //! request.
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
     clippy::type_complexity,
-    clippy::items_after_statements
+    clippy::items_after_statements,
+    reason = "test code: failures panic; shared harness types and local helpers keep tests together"
 )]
 
 use std::collections::HashMap;
@@ -1065,7 +1065,7 @@ fn phase_timings_cover_every_synced_block() {
 }
 
 /// Block sync tells peer discovery that it lacks serving peers (here it
-/// has one, below `MIN_SERVING_PEERS`), and that it needs none once it
+/// has one, below `SERVING_PEERS_MIN`), and that it needs none once it
 /// stops.
 #[test]
 fn reports_a_lack_of_serving_peers_to_discovery() {
@@ -1299,7 +1299,9 @@ fn malformed_block_responses_are_errors_and_unsolicited_blocks_change_nothing() 
     rc.receive_bytes("p", &response(Some(block(2)), None))
         .unwrap();
     let (first, second, ext) = rc.pool().peek_two_blocks();
-    assert!(first.is_none() && second.is_none() && ext.is_none());
+    assert!(first.is_none());
+    assert!(second.is_none());
+    assert!(ext.is_none());
     assert!(!rc.pool().has_two_blocks());
     assert_eq!(rc.pool().height(), 1);
     assert_eq!(client.bs.height(), 0);

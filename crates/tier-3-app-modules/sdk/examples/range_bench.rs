@@ -7,7 +7,10 @@
 //! ```sh
 //! cargo run --release -p sdk --example range_bench
 //! ```
-#![allow(clippy::print_stdout)]
+#![expect(
+    clippy::print_stdout,
+    reason = "printing the timings to stdout is the point of this example"
+)]
 
 use std::time::Instant;
 

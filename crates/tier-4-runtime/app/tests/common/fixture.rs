@@ -2,12 +2,11 @@
 //! (`fixtures/synthetic/*`): its genesis, blocks and the oracle's record,
 //! and the replay of its blocks through the cosmos-sdk v0.46 driver.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     clippy::print_stdout,
     clippy::panic,
-    dead_code
+    reason = "test helpers: a panic is a test failure; not every test uses each helper"
 )]
 
 use std::collections::BTreeMap;
@@ -131,7 +130,10 @@ impl Fixture {
     /// store, its store roots, the app hash, every transaction result and
     /// the block's events, validator updates, consensus params and
     /// timeouts.
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "replays each block and checks every kind of output in one loop"
+    )]
     pub fn run_blocks(&self, through: i64) {
         let genesis = self.genesis();
         let r = self.roots();

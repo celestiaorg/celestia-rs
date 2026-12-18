@@ -19,7 +19,12 @@ fn assert_parity(scenario: &str) -> anyhow::Result<()> {
         "{scenario}: nothing replayed"
     );
     assert!(
-        r.compared.prepare > 0 && r.compared.process > 0,
+        r.compared.prepare > 0,
+        "{scenario}: proposals not replayed: {:?}",
+        r.compared
+    );
+    assert!(
+        r.compared.process > 0,
         "{scenario}: proposals not replayed: {:?}",
         r.compared
     );
@@ -98,7 +103,8 @@ fn upgrade_parity_and_halt() -> anyhow::Result<()> {
 fn fibre_parity() -> anyhow::Result<()> {
     assert_parity("fibre")?;
     let c = devnet_conformance::replay::replay("fibre")?.compared;
-    assert!(c.prepare_with_txs >= 15 && c.check_tx >= 40, "{c:?}");
+    assert!(c.prepare_with_txs >= 15, "{c:?}");
+    assert!(c.check_tx >= 40, "{c:?}");
     Ok(())
 }
 
@@ -115,7 +121,8 @@ fn zkism_forwarding_parity() -> anyhow::Result<()> {
 fn blob_parity() -> anyhow::Result<()> {
     assert_parity("blob")?;
     let c = devnet_conformance::replay::replay("blob")?.compared;
-    assert!(c.prepare_with_txs >= 7 && c.check_tx >= 50, "{c:?}");
+    assert!(c.prepare_with_txs >= 7, "{c:?}");
+    assert!(c.check_tx >= 50, "{c:?}");
     Ok(())
 }
 
@@ -276,7 +283,8 @@ fn v9_upgrade_switch_state() -> anyhow::Result<()> {
         .collect();
     let mut app = app::App::new();
     let r = devnet_conformance::replay::replay_into("v9-upgrade", &mut app, 0, Some(switch))?;
-    assert!(r.errors.is_empty() && r.first_mismatch.is_none(), "{r:?}");
+    assert!(r.errors.is_empty(), "{r:?}");
+    assert!(r.first_mismatch.is_none(), "{r:?}");
     let mut rejected = 0;
     for tx in txs {
         let c = app

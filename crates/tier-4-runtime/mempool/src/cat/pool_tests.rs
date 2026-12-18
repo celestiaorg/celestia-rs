@@ -1,11 +1,9 @@
 //! Ports of `mempool/cat/pool_test.go` and `priority_ordering_test.go`.
 
-#![allow(
-    clippy::cast_possible_truncation,
+#![expect(
     clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
     clippy::type_complexity,
-    clippy::needless_range_loop
+    reason = "test code ported from Go: keeps Go's int casts, nested types and index loops"
 )]
 
 use std::collections::HashMap;
@@ -66,7 +64,7 @@ fn highest_pending_sequence_tracks_each_signer_during_pool_updates() {
     for tx in ["alice=t=7", "alice=t=5", "bob=t=0"] {
         must_check_tx(&pool, tx);
     }
-    let (send, receive) = std::sync::mpsc::channel();
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
     std::thread::scope(|scope| {
         let guard = pool.lock();
         let pool = &pool;

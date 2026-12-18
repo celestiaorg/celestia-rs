@@ -1,7 +1,12 @@
 //! Replays Go-generated vectors (`conformance/txdecode`): every tx must decode
 //! to the same outcome as celestia-app v10.4.0's `TxDecoder`.
 
-#![allow(clippy::unwrap_used, clippy::panic, clippy::print_stderr)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::print_stderr,
+    reason = "test code: unwraps, panics and stderr output report vector failures"
+)]
 
 use std::collections::BTreeMap;
 

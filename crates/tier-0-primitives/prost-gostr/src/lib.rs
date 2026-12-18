@@ -17,7 +17,10 @@ pub mod encoding {
 
     /// Protobuf `string` fields as gogoproto handles them: no UTF-8 check
     /// on decode (bytes kept in Go form), Go bytes on encode.
-    #[allow(clippy::ptr_arg)]
+    #[expect(
+        clippy::ptr_arg,
+        reason = "signatures take &String to match the calls prost-build generates"
+    )]
     pub mod string {
         use prost::DecodeError;
         use prost::bytes::{Buf, BufMut};

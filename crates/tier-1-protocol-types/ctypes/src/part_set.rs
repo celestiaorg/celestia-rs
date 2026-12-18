@@ -16,7 +16,10 @@ pub const REDUCED_MAX_BLOCK_SIZE_BYTES: i64 = 8 * 1024 * 1024;
 /// `BlockPartSizeBytes` (64 KiB).
 pub const BLOCK_PART_SIZE_BYTES: u32 = 65_536;
 /// `MaxBlockPartsCount`.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "MAX_BLOCK_SIZE_BYTES is 128 MiB, a positive value that fits in u32"
+)]
 pub const MAX_BLOCK_PARTS_COUNT: u32 = (MAX_BLOCK_SIZE_BYTES as u32 / BLOCK_PART_SIZE_BYTES) + 1;
 
 /// Header identifying a part set: number of parts and Merkle root.
@@ -175,7 +178,10 @@ impl PartSet {
         if part_size == 0 {
             return Err(Error::msg("part size must be greater than zero"));
         }
-        #[allow(clippy::cast_possible_truncation)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "Go converts len(data) to uint32 the same way; blocks are at most 128 MiB"
+        )]
         let len32 = data.len() as u32;
         let total = len32.wrapping_add(part_size).wrapping_sub(1) / part_size;
         let mut chunks = Vec::with_capacity(total as usize);

@@ -14,15 +14,12 @@
 //! `codectypes.Any`, the amino key types, `LegacyAminoPubKey`,
 //! hyperlane's `HexAddress`) ported by hand.
 
-// go-amino's integer handling is a sequence of deliberate Go conversions
-// (`int64(u64)`, `uint64(int64)`, byte truncation), ported as casts; the
-// codec functions mirror Go's long functions one to one.
-#![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
+// The codec functions mirror Go's long functions one to one. Each Go integer
+// conversion ported as a cast carries its own `expect` and reason.
+#![expect(
     clippy::many_single_char_names,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "ports go-amino's long functions and short names one to one"
 )]
 
 /// Bytes as Go's `encoding/json` writes a string of them (each invalid

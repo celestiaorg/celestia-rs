@@ -167,7 +167,10 @@ fn gov_params(ctx: &mut Context<'_>) -> QResult<v1::Params> {
     })
 }
 
-#[allow(deprecated)]
+#[expect(
+    deprecated,
+    reason = "Go still fills the deprecated deposit_params, voting_params and tally_params"
+)]
 fn params(ctx: &mut Context<'_>, req: v1::QueryParamsRequest) -> QResult<v1::QueryParamsResponse> {
     let params = gov_params(ctx)?;
     let mut resp = v1::QueryParamsResponse::default();
@@ -193,10 +196,7 @@ fn params(ctx: &mut Context<'_>, req: v1::QueryParamsRequest) -> QResult<v1::Que
         "" => {}
         other => return Err(invalid_arg(format!("unknown params type: {other}"))),
     }
-    #[allow(deprecated)]
-    {
-        resp.params = Some(params);
-    }
+    resp.params = Some(params);
     Ok(resp)
 }
 
@@ -377,7 +377,10 @@ fn legacy_vote_of(v: v1::Vote) -> QResult<v1beta1::Vote> {
             })
         })
         .collect::<QResult<_>>()?;
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "Go's v1beta1 Vote still has the deprecated option field, set to 0 here"
+    )]
     Ok(v1beta1::Vote {
         proposal_id: v.proposal_id,
         voter: v.voter,
@@ -427,7 +430,10 @@ fn zero_dec_bytes() -> Vec<u8> {
     b"0".to_vec()
 }
 
-#[allow(deprecated)]
+#[expect(
+    deprecated,
+    reason = "builds the v1beta1 response from the deprecated v1 params fields, as Go does"
+)]
 fn legacy_params(
     ctx: &mut Context<'_>,
     req: v1beta1::QueryParamsRequest,

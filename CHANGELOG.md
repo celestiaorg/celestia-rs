@@ -4,6 +4,12 @@
 
 ### Added
 
+- Deterministic simulation testing (`crates/dst`, `docs/dst.md`): seeded
+  fault plans run validator clusters on simulated time and network, with
+  seed sweeps, exact replay, a determinism check and shrinking of failing
+  plans. A nightly job sweeps new seeds. Its first sweep found a liveness
+  stall after restarts, now reproduced by a test.
+
 - The remote-signer end-to-end tests run a validator with celestiaorg/kms
   v0.1.1-celestia, cosmos/kms with `SignRawBytes` added. It proposes
   blocks, signs compact blocks and survives a signer restart. Use it for a

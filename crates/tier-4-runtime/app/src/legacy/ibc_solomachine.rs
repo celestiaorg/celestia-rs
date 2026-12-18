@@ -228,7 +228,10 @@ fn path_escape(b: &[u8]) -> String {
 /// The 06-solomachine v6 `VerifyX` of `value` at `path` (a key under the
 /// counterparty `prefix`), with the proof at `proof_height`: on success
 /// the client's sequence is consumed and its timestamp is the proof's.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors 06-solomachine VerifyMembership: one argument per proof input"
+)]
 pub(super) fn verify(
     ctx: &mut Context<'_>,
     client_id: &str,

@@ -259,7 +259,10 @@ pub fn rust_out(op: &str, input: &[u8]) -> Out {
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match arm per oracle op, in the order of the Go oracle's consensus.go"
+)]
 fn run(op: &str, m: &BTreeMap<u64, Vec<Vec<u8>>>, c: &mut Res) {
     // The Go form: a chain id with invalid bytes signs as those bytes.
     let chain_id = || gostr::from_go_vec(first(m, 1).unwrap_or_default().to_vec());
@@ -654,7 +657,10 @@ fn run(op: &str, m: &BTreeMap<u64, Vec<Vec<u8>>>, c: &mut Res) {
             };
             c.put("block", "ok");
             let now = go_parse_int(first(m, 3).unwrap_or_default());
-            #[allow(clippy::cast_possible_truncation)]
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "rem_euclid by 1e9 is between 0 and 999,999,999, so it fits in i32"
+            )]
             let now = ctypes::Time::from_unix(
                 now.div_euclid(1_000_000_000),
                 now.rem_euclid(1_000_000_000) as i32,
@@ -1016,7 +1022,10 @@ fn go_parse_int(b: &[u8]) -> i64 {
     if neg && (range || n > cutoff) {
         return i64::MIN;
     }
-    #[allow(clippy::cast_possible_wrap)]
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "n is at most 2^63 here; 2^63 wraps to i64::MIN, which is Go's ParseInt result"
+    )]
     let v = n as i64;
     if neg { v.wrapping_neg() } else { v }
 }
@@ -1057,7 +1066,10 @@ fn go_parse_i32(b: &[u8]) -> i32 {
     if neg && (range || n > cutoff) {
         return i32::MIN;
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "n is at most 2^31 here; 2^31 wraps to i32::MIN, which is Go's ParseInt result"
+    )]
     let v = n as i32;
     if neg { v.wrapping_neg() } else { v }
 }
@@ -3066,14 +3078,20 @@ mod tests {
         for app_version in [9, 10] {
             let original = crate::rust_out(app_version, "c_proposal", &replay_pairs[0][0]).out;
             assert!(
-                original.contains("\nfrom_proto=ok\nvalidate=ok\n")
-                    && original.ends_with("verify=true\n"),
+                original.contains("\nfrom_proto=ok\nvalidate=ok\n"),
+                "v{app_version}: {original}"
+            );
+            assert!(
+                original.ends_with("verify=true\n"),
                 "v{app_version}: {original}"
             );
             let replay = crate::rust_out(app_version, "c_proposal", &replay_pairs[0][1]).out;
             assert!(
-                replay.contains("\nfrom_proto=ok\nvalidate=ok\n")
-                    && replay.ends_with("verify=false\n"),
+                replay.contains("\nfrom_proto=ok\nvalidate=ok\n"),
+                "v{app_version}: {replay}"
+            );
+            assert!(
+                replay.ends_with("verify=false\n"),
                 "v{app_version}: {replay}"
             );
         }

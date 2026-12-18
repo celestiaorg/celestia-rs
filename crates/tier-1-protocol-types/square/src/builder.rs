@@ -527,5 +527,4 @@ fn sparse_shares_needed(data_len: usize) -> usize {
         .div_ceil(shares::CONTINUATION_SPARSE_SHARE_CONTENT_SIZE)
 }
 
-#[allow(dead_code)]
 const _: usize = DEFAULT_SUBTREE_ROOT_THRESHOLD;

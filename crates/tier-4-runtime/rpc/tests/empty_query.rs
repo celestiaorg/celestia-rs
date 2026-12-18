@@ -1,6 +1,10 @@
 //! Current-release real-transport regression for Go's missing ABCI Query value.
 //! The P2P-filter routes are stateless; a real Rust App handles every request.
-#![allow(clippy::unwrap_used, clippy::panic, clippy::too_many_lines)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: failures panic; each replay keeps its whole fixture flow together"
+)]
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
@@ -155,7 +159,10 @@ async fn p2p_empty_query_matches_target_go_over_reusable_http_and_websocket() {
     .await;
 }
 
-#[allow(clippy::if_not_else)] // Keep the blocking HTTP arm outside the async WS arm.
+#[expect(
+    clippy::if_not_else,
+    reason = "the blocking HTTP arm stays outside the async WebSocket arm"
+)]
 async fn empty_query_matches(fixture: &str) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

@@ -31,11 +31,15 @@ impl Network {
     }
 }
 
-#[allow(clippy::expect_used)] // Invalid compiled consensus data must fail like Go mustDecode.
+#[expect(
+    clippy::expect_used,
+    reason = "invalid compiled consensus data must fail like Go mustDecode"
+)]
 fn decode(text: &str) -> Vec<u8> {
     let (prefix, bytes) =
         encoding::bech32::decode_and_convert(text).expect("valid embedded frozen address");
-    assert!(prefix == "celestia" && matches!(bytes.len(), 20 | 32));
+    assert_eq!(prefix, "celestia");
+    assert!(matches!(bytes.len(), 20 | 32));
     bytes
 }
 

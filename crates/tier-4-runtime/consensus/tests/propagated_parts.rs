@@ -7,7 +7,12 @@
 //! non-validating observer run the real [`ConsensusState`]; the observer's
 //! propagator already holds the proposer's parts.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 mod common;
 

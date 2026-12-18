@@ -10,7 +10,7 @@
 //! ones the handshake recovers from.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -51,7 +51,13 @@ pub(crate) struct Job {
 
 type Outcome = (Result<(), String>, Duration);
 /// A job and where its outcome goes.
-pub(crate) type Request = (Job, Sender<Outcome>);
+pub(crate) type Request = (Job, SyncSender<Outcome>);
+
+/// Jobs queued for the writer at once. The executor waits for the save of
+/// block `H` before it submits `H + 1` (see the module docs), so one job
+/// is queued or in flight at a time; a second slot keeps `submit` from
+/// waiting while the writer reports the previous outcome.
+const QUEUED_JOBS_MAX: usize = 2;
 
 /// A save in progress.
 pub(crate) struct Pending(Receiver<Outcome>);
@@ -68,13 +74,13 @@ impl Pending {
 /// Handle to the writer thread (absent outside a running sync).
 #[derive(Default)]
 pub(crate) struct Saver {
-    jobs: Mutex<Option<Sender<Request>>>,
+    jobs: Mutex<Option<SyncSender<Request>>>,
 }
 
 impl Saver {
     /// Opens the queue; the returned receiver is for [`run`].
     pub(crate) fn open(&self) -> Receiver<Request> {
-        let (tx, rx) = channel();
+        let (tx, rx) = sync_channel(QUEUED_JOBS_MAX);
         *self.jobs.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
         rx
     }
@@ -94,7 +100,8 @@ impl Saver {
 
     /// Hands a block to the writer. Without a writer the job comes back.
     pub(crate) fn submit(&self, job: Job) -> Result<Pending, Box<Job>> {
-        let (done, result) = channel();
+        // One outcome per job.
+        let (done, result) = sync_channel(1);
         let g = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         match g.as_ref() {
             Some(tx) => tx

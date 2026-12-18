@@ -45,15 +45,13 @@
 //! three: after it returns, `ctx.gas` is the meter Go would report and
 //! [`AnteOutcome::gas_wanted`] / [`AnteError::gas_wanted`] the gas wanted.
 
-// JSON is assembled with `format!` pushes; Go lengths/indices are `int`
-// (i64) and bit-array arithmetic mirrors Go's signed math.
-#![allow(
+#![expect(
     clippy::format_push_string,
-    clippy::cast_possible_wrap,
     clippy::too_many_lines,
     clippy::similar_names,
     clippy::match_same_arms,
-    clippy::items_after_statements
+    clippy::items_after_statements,
+    reason = "JSON uses format! pushes and code follows Go's layout"
 )]
 
 pub mod aminojson;

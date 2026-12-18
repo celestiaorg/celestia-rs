@@ -12,12 +12,13 @@
 //! and to the Rust code. Each distinct mismatch is printed and written to
 //! `DIR/<n>.json` (`{app_version, op, input, go, rust, diff}`); the exit
 //! status is 1 if any was found.
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::print_stderr,
     clippy::many_single_char_names,
     clippy::too_many_lines,
-    clippy::cast_possible_truncation
+    clippy::cast_possible_truncation,
+    reason = "a CLI that prints its findings; commands stay whole and follow the Go oracle"
 )]
 
 use std::collections::BTreeMap;
@@ -145,10 +146,11 @@ fn signature(op: &str, diff: &str) -> String {
 /// `aminosign`) and as an ICA `CosmosTx` message (`json_ica_pb`); the
 /// `TxBody` and `AuthInfo` of a valid tx are enumerated too. Prints each
 /// distinct mismatch and the volume per level and class.
-#[allow(
+#[expect(
     clippy::similar_names,
     clippy::items_after_statements,
-    clippy::type_complexity
+    clippy::type_complexity,
+    reason = "enumerates wire variants of many types in one function, with local helper types"
 )]
 fn wire(args: &[String]) -> anyhow::Result<()> {
     use fuzz_diff::deliver::{WireWrap, wire_bases, wire_envelope, wire_input, wire_tx};

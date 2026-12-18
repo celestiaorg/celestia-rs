@@ -1,6 +1,10 @@
 //! Public API tests for ICS-23 proof operations.
 
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap or panic is a test failure"
+)]
 
 use iavl::Tree;
 use ics23_proofs::{

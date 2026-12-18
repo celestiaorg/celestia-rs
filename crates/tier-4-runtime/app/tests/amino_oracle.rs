@@ -22,8 +22,6 @@
 //! `conformance/amino-sign-bytes-v046.md` lists the codec of every
 //! message's sign bytes.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
 mod common;
 
 use common::fixture::Fixture;

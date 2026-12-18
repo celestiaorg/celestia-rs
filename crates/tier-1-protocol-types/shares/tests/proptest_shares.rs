@@ -4,7 +4,11 @@
 //! from the share format specification, so that a splitter and a parser
 //! that are wrong in the same way do not pass.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use std::collections::BTreeMap;
 

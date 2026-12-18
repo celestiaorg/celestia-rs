@@ -9,11 +9,11 @@
 //! usage: double_sign --key <priv_validator_key.json> --val-index <i>
 //!   --chain-id <id> --dial <id@host:port> --listen <host:port> --at-height <h>
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::print_stdout,
-    clippy::panic
+    clippy::panic,
+    reason = "devnet test tool: it prints progress and stops on the first failure"
 )]
 
 use std::sync::atomic::{AtomicI64, Ordering};

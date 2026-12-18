@@ -171,7 +171,10 @@ fn pay_fee(ctx: &mut Context<'_>, token: &Coin, receiver: &str) -> Result<Coin> 
 
 /// `ForwardTransferPacket`: the transfer msg server sends the token on,
 /// and the in-flight packet is stored under the new packet's key.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors packet-forward-middleware ForwardTransferPacket argument for argument"
+)]
 fn forward_transfer_packet(
     ctx: &mut Context<'_>,
     in_flight: Option<InFlightPacket>,
@@ -205,7 +208,10 @@ fn forward_transfer_packet(
                 &src.timeout_height.unwrap_or_default(),
             ),
             retries_remaining: i32::from(max_retries),
-            #[allow(clippy::cast_sign_loss)]
+            #[expect(
+                clippy::cast_sign_loss,
+                reason = "Go's uint64(timeout) wraps the same way"
+            )]
             timeout: timeout as u64,
             nonrefundable: false,
         },
@@ -297,9 +303,16 @@ fn retry_timeout(
     })?;
     let denom = x_transfer::ibc_denom(&tr::parse_denom_trace(&data.denom));
     let token = tr::new_coin(&denom, amount)?;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "Go's uint8(inFlightPacket.RetriesRemaining) wraps the same way"
+    )]
     let retries = ifp.retries_remaining as u8;
-    #[allow(clippy::cast_possible_wrap)]
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "Go's int64(inFlightPacket.Timeout) wraps the same way"
+    )]
     let timeout = ifp.timeout as i64;
     forward_transfer_packet(
         ctx,

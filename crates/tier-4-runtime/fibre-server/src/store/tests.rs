@@ -2,8 +2,6 @@
 //! `store_cancel_test.go`, `store_cleanup_test.go`, `store_local_test.go`
 //! and `server_prune_test.go` (local backend only).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::fs;
 use std::io;
 use std::sync::Arc;
@@ -453,7 +451,8 @@ fn get_corrupt_payload_is_an_error_not_not_found() {
         .unwrap();
     let err = s.get(&c).unwrap_err();
     assert!(matches!(err, StoreError::Codec(_)), "{err}");
-    assert!(!err.is_not_found() && !err.is_integrity());
+    assert!(!err.is_not_found());
+    assert!(!err.is_integrity());
 
     // A readable sibling still wins over the corrupt one.
     let p2 = promise(101, &c);
@@ -858,16 +857,20 @@ fn shard_status() {
     let s = open_store();
     let c = commitment(1);
     let st = s.shard_status(&c, &[1]).unwrap();
-    assert!(!st.has && !st.accounted);
+    assert!(!st.has);
+    assert!(!st.accounted);
     s.raw_set(&shard_key(&c, &[1]), &[]);
     let st = s.shard_status(&c, &[1]).unwrap();
-    assert!(!st.has && !st.accounted, "legacy marker is not accounted");
+    assert!(!st.has, "legacy marker is not accounted");
+    assert!(!st.accounted, "legacy marker is not accounted");
     s.raw_set(&shard_key(&c, &[1]), &local_marker(1));
     let st = s.shard_status(&c, &[1]).unwrap();
-    assert!(!st.has && st.accounted);
+    assert!(!st.has);
+    assert!(st.accounted);
     write_marker_test_shard(&s, &c, &[1]);
     let st = s.shard_status(&c, &[1]).unwrap();
-    assert!(st.has && st.accounted);
+    assert!(st.has);
+    assert!(st.accounted);
 }
 
 #[test]
@@ -1254,7 +1257,8 @@ fn orphan_payload_without_metadata_is_invisible() {
     assert!(s.get(&c).unwrap_err().is_not_found());
     assert_eq!(s.size(&never()).unwrap().bytes, 0);
     let st = s.shard_status(&c, &hash_of(&p)).unwrap();
-    assert!(!st.has && !st.accounted);
+    assert!(!st.has);
+    assert!(!st.accounted);
     s.put(&p, &shard(&[5]), creation_time(), &never()).unwrap();
     assert_eq!(s.get(&c).unwrap().rows[0].index, 5);
 }

@@ -75,7 +75,7 @@ pub fn is_go_prepare_abort(req: &RequestPrepareProposal, resp: &ResponsePrepareP
 
 /// A Go panic (or handler error) that aborts the whole handler.
 #[derive(Debug)]
-struct Abort(#[allow(dead_code)] String);
+struct Abort(String);
 
 impl From<SdkError> for Abort {
     fn from(e: SdkError) -> Self {
@@ -1360,7 +1360,8 @@ mod tests {
         assert!(txdecode::decode(&raw).is_err_and(|e| e.is_panic()));
         take_panic_drops();
         let s = separate(std::iter::once(raw.as_slice()));
-        assert!(s.normal.is_empty() && s.pff.is_empty());
+        assert!(s.normal.is_empty());
+        assert!(s.pff.is_empty());
         assert!(fill_decode(txdecode::decode(b"\x01"), b"\x01").is_none());
         // Only the panicking decode is recorded, not the plain decode error.
         assert_eq!(take_panic_drops(), vec![raw]);
@@ -1449,10 +1450,8 @@ mod tests {
                 }
                 adapter.handle(req);
             }
-            assert!(
-                compared > 0 && warm_hits > 0,
-                "{fixture}: {compared} {warm_hits}"
-            );
+            assert!(compared > 0, "{fixture}: {compared} {warm_hits}");
+            assert!(warm_hits > 0, "{fixture}: {compared} {warm_hits}");
         }
         Ok(())
     }

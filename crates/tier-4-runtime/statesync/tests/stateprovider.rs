@@ -5,7 +5,11 @@
 //!
 //! The tests build a chain of signed headers with three validators and
 //! serve it (or a forged version) through mock providers.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -20,7 +24,7 @@ use ctypes::{
 };
 use light::{MockProvider, Provider, TrustOptions};
 use statesync::messages::{Msg, validate_msg};
-use statesync::snapshots::MAX_SNAPSHOT_HEIGHT;
+use statesync::snapshots::SNAPSHOT_HEIGHT_MAX;
 use statesync::syncer::{Config, SyncError, Syncer};
 use statesync::{
     AppConn, LightClientStateProvider, ParamsSource, PeerHandle, PeerRef, Snapshot, StateProvider,
@@ -412,9 +416,10 @@ fn consensus_params_must_hash_to_the_verified_header() {
         err.starts_with(&format!(
             "unable to fetch consensus parameters for height {}: params hash ",
             h + 1
-        )) && err.contains(" does not match trusted hash "),
+        )),
         "{err}"
     );
+    assert!(err.contains(" does not match trusted hash "), "{err}");
 
     let mut other_height = RpcAnswer::honest();
     other_height.height_shift = 1;
@@ -494,7 +499,7 @@ fn the_trust_root_must_match_and_must_not_be_expired() {
     );
 }
 
-/// The heights above [`MAX_SNAPSHOT_HEIGHT`] that the tests use.
+/// The heights above [`SNAPSHOT_HEIGHT_MAX`] that the tests use.
 const TOO_HIGH: [u64; 3] = [u64::MAX, i64::MAX as u64, i64::MAX as u64 - 1];
 
 /// A snapshot height whose successor heights do not fit a block height
@@ -635,10 +640,10 @@ fn an_offer_above_the_largest_snapshot_height_is_not_tried() {
 #[test]
 fn an_offer_at_the_largest_snapshot_height_is_rejected_by_verification() {
     let s = syncer();
-    assert!(deliver_offer(&s, MAX_SNAPSHOT_HEIGHT));
+    assert!(deliver_offer(&s, SNAPSHOT_HEIGHT_MAX));
     assert_eq!(
         s.snapshots().best().map(|b| b.height),
-        Some(MAX_SNAPSHOT_HEIGHT)
+        Some(SNAPSHOT_HEIGHT_MAX)
     );
     assert_eq!(
         s.sync_any(Duration::ZERO, &|| {}).err(),

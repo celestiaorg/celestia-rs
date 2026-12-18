@@ -293,7 +293,10 @@ fn setup() -> Vec<Tx> {
         10,
         localhost_conn,
     ));
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "the deprecated MsgConnectionOpenTry fields are still decoded by Go"
+    )]
     txs.push(fail(
         RELAYER,
         Any::pack(&conn::MsgConnectionOpenTry {
@@ -451,7 +454,10 @@ fn timeout(sequence: u64) -> Any {
 /// proposal allowing only tendermint clients.
 fn localhost() -> Vec<Tx> {
     let accts = accounts(0);
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "previous_channel_id is deprecated in ibc-go, but Go still decodes it"
+    )]
     let try_with = |proof: u8, version: &str| {
         Any::pack(&ch::MsgChannelOpenTry {
             port_id: "transfer".into(),

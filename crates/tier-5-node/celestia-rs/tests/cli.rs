@@ -10,7 +10,10 @@
 //! - `genesis validate` accepts it and runs its InitChain;
 //! - `config set` keeps the file layout.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::path::Path;
 
@@ -293,7 +296,10 @@ fn config_set_get() {
 /// closed). A key name opens the keyring and fails without the passphrase,
 /// as in Go.
 #[test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "test keeps the fixture setup and every generate-only command check together"
+)]
 fn generate_only_address_from_needs_no_passphrase() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();

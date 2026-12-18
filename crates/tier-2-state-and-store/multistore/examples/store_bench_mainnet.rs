@@ -28,13 +28,14 @@
 //! commit, 1), `compact_every` (redb: reopen with `compact()` every N blocks,
 //! 0 = never), `dir` (database directory; deleted at the end).
 
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
     clippy::too_many_lines,
     clippy::many_single_char_names,
-    clippy::cast_sign_loss
+    clippy::cast_sign_loss,
+    reason = "bench output is the point; one loop drives the workload; rates are floats"
 )]
 
 use std::collections::{BTreeMap, VecDeque};

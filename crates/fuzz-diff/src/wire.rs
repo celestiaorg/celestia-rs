@@ -48,7 +48,7 @@ pub const MAX_DEPTH: usize = 5;
 
 /// The enumeration of one message stops descending past this many
 /// mutations (messages with long repeated fields).
-pub const MAX_MUTATIONS: usize = 6000;
+pub const MUTATIONS_MAX: usize = 6000;
 
 /// The schema name of a type URL (the part after the last `/`).
 #[must_use]
@@ -312,7 +312,10 @@ const UNKNOWN_NUMS: &[u64] = &[
 
 type Wrap<'a> = &'a dyn Fn(Vec<u8>) -> Vec<u8>;
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one recursive walk over every protobuf wire type and field kind"
+)]
 fn walk(
     info: &'static MessageInfo,
     b: &[u8],
@@ -603,7 +606,7 @@ fn walk(
         };
         let k = seen.entry(n).or_default();
         *k += 1;
-        if *k > 2 || out.len() >= MAX_MUTATIONS {
+        if *k > 2 || out.len() >= MUTATIONS_MAX {
             continue;
         }
         let nat = natural_wt(f);

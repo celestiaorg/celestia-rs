@@ -2,8 +2,6 @@
 //! and light client attack evidence matches celestia-core v0.42.3
 //! (`conformance/evidencevectors`, field `evidence_json`).
 
-#![allow(clippy::unwrap_used, clippy::panic)]
-
 use prost::Message as _;
 
 #[test]

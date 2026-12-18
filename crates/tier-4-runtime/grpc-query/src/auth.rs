@@ -52,7 +52,10 @@ fn stored_account(ctx: &mut Context<'_>, addr: &[u8]) -> QResult<Option<Any>> {
     ctx.get(STORE, &key)?.map(|b| decode(&b)).transpose()
 }
 
-#[allow(deprecated)]
+#[expect(
+    deprecated,
+    reason = "reads the deprecated id field of the request to refuse it, as Go does"
+)]
 fn account_address_by_id(
     ctx: &mut Context<'_>,
     req: QueryAccountAddressByIdRequest,

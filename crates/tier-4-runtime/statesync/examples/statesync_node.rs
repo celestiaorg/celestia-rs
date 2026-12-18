@@ -21,13 +21,14 @@
 //!     --listen 127.0.0.1:P --peer ID@127.0.0.1:Q --rpc 127.0.0.1:R --rpc 127.0.0.1:R \
 //!     --trust-height H --trust-hash HEX [--serve-secs 120]
 //! ```
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::print_stderr,
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "example binary: prints progress and panics on setup failure in one main flow"
 )]
 
 use std::path::PathBuf;

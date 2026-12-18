@@ -1,6 +1,11 @@
 //! Authentic mixed Go/Rust devnet block validation through the persistent pool.
 //! Regeneration and source provenance: conformance/fixtures/evidence/full-block.
-#![allow(clippy::unwrap_used, clippy::panic, clippy::too_many_lines)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::too_many_lines,
+    reason = "test code: failures panic; the block check keeps the whole fixture flow together"
+)]
 
 use std::{collections::BTreeMap, io::Read, path::Path, sync::Arc};
 
@@ -134,7 +139,8 @@ fn authentic_evidence_block_with_persistent_pool() {
         meta.sources["celestia_core_commit"],
         "a5537d84a008d566abc503d2ea41e30f2301403d"
     );
-    assert!(meta.evidence_vote_height > 1 && meta.evidence_vote_height < meta.evidence_height);
+    assert!(meta.evidence_vote_height > 1);
+    assert!(meta.evidence_vote_height < meta.evidence_height);
     assert_eq!(meta.sha256.len(), 4);
     for name in [
         "genesis.json",

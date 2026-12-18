@@ -17,8 +17,6 @@
 //! cancelled unbonding, a redelegation and a vesting account's
 //! undelegation, maturing in blocks 30 and 31.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::print_stdout)]
-
 mod common;
 
 use common::fixture::Fixture;

@@ -14,7 +14,7 @@
 //! `TransferAuthorization`. Any authorization type the v1 interface
 //! registry does not know (a decode failure in Go) is not ported.
 
-#![allow(clippy::similar_names)] // granter / grantee
+#![expect(clippy::similar_names, reason = "granter and grantee are the Go names")]
 
 use celestia_proto::Any;
 use celestia_proto::cosmos::authz::v1beta1::{
@@ -1074,7 +1074,8 @@ mod stake_max_tokens_tests {
         assert_eq!(u.max_tokens, Some(coin("utia", "60")));
         assert_eq!(u.authorization_type, 1);
         let r = accept(coin("utia", "100"), coin("utia", "100")).unwrap();
-        assert!(r.delete && r.updated.is_none());
+        assert!(r.delete);
+        assert!(r.updated.is_none());
         for (max, amount) in [
             (coin("utia", "100"), coin("utia", "101")),
             (coin("uatom", "100"), coin("utia", "1")),
@@ -1144,7 +1145,10 @@ mod transfer_authorization_tests {
     /// `IterNextCostFlat` (30) per entry looked at; the max-uint256
     /// sentinel is never reduced.
     #[test]
-    #[allow(clippy::many_single_char_names)]
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "test code: short names for the allocations and results under test"
+    )]
     fn accept_spends_removes_and_deletes() {
         let a = vec![
             alloc("channel-0", vec![coin("utia", "100")], &[]),
@@ -1169,13 +1173,15 @@ mod transfer_authorization_tests {
         let one = vec![alloc("channel-0", vec![coin("utia", "7")], &[])];
         let (r, _) = accept(one, &msg("channel-0", coin("utia", "7"), "r"));
         let r = r.unwrap();
-        assert!(r.delete && r.updated.is_none());
+        assert!(r.delete);
+        assert!(r.updated.is_none());
         // Sentinel: accepted without an update.
         let max = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
         let s = vec![alloc("channel-0", vec![coin("utia", max)], &[])];
         let (r, _) = accept(s, &msg("channel-0", coin("utia", "7"), "r"));
         let r = r.unwrap();
-        assert!(!r.delete && r.updated.is_none());
+        assert!(!r.delete);
+        assert!(r.updated.is_none());
         // Allow list: gas per entry looked at.
         let l = vec![alloc(
             "channel-0",
@@ -1335,7 +1341,8 @@ mod send_authorization_tests {
             &send(vec![coin("uatom", "3"), coin("utia", "10")]),
         )
         .unwrap();
-        assert!(r.delete && r.updated.is_none());
+        assert!(r.delete);
+        assert!(r.updated.is_none());
         for amount in [vec![coin("utia", "11")], vec![coin("ufoo", "1")]] {
             let e = accept(limit.clone(), &send(amount)).err().unwrap();
             assert_eq!((e.codespace, e.code), ("sdk", 5), "{}", e.log);

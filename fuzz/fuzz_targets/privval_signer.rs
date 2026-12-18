@@ -37,7 +37,7 @@ use privval::{FilePvKey, PrivValidator as _, RemotePv};
 use prost::Message as _;
 
 const CHAIN: &str = "fuzz-signer";
-const MAX_OPS: usize = 12;
+const OPS_MAX: usize = 12;
 const START: i64 = 1_800_000_000;
 
 type Priv = crypto::ed25519::PrivateKeyBytes;
@@ -386,7 +386,7 @@ fn run(data: &[u8]) {
         // response while the signer still works on the new request, so
         // the signer's request counter runs behind.
         let mut in_step = true;
-        for op in script.chunks_exact(4).take(MAX_OPS) {
+        for op in script.chunks_exact(4).take(OPS_MAX) {
             let [kind, behaviour, a, b] = [op[0], op[1], op[2], op[3]];
             let start = usize::from(a) % data.len();
             let end = (start + usize::from(b)).min(data.len());
@@ -493,10 +493,8 @@ fn run(data: &[u8]) {
                 5 => {
                     let mut v = vote(ctypes::vote::PREVOTE_TYPE, a, b);
                     assert!(pv.sign_vote("other-chain", &mut v).is_err());
-                    assert!(
-                        pv.sign_raw_bytes("other-chain", "id", &[a]).is_err()
-                            && raw.sign_raw_bytes("other-chain", "id", &[a]).is_err()
-                    );
+                    assert!(pv.sign_raw_bytes("other-chain", "id", &[a]).is_err());
+                    assert!(raw.sign_raw_bytes("other-chain", "id", &[a]).is_err());
                     if in_step {
                         assert_eq!(
                             shared.seen.load(Ordering::SeqCst),

@@ -823,6 +823,10 @@ impl Reactor {
         if hc.is_empty() {
             return;
         }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "Go's uint32(index) truncates the same way; part indexes are below the part total, a uint32"
+        )]
         for index in hc.true_indices() {
             p.push_have(Request {
                 height,
@@ -837,6 +841,11 @@ impl Reactor {
     /// queued haves into one `WantParts` within the concurrency limit.
     fn process_requests(st: &mut State, peer: NodeId) {
         let npeers = st.peers.len();
+        #[expect(
+            clippy::cast_sign_loss,
+            clippy::cast_possible_truncation,
+            reason = "copies Go's int(...) conversion of the part count, which is not negative"
+        )]
         let limit = concurrent_request_limit(npeers, st.current_proposal_parts_count as usize);
         let Some(ps) = st.peers.get(&peer) else {
             return;
@@ -845,6 +854,7 @@ impl Reactor {
         if can_send <= 0 || ps.received_haves.is_empty() {
             return;
         }
+        #[expect(clippy::cast_possible_wrap, reason = "a queue length fits in i64")]
         let mut i = can_send.min(ps.received_haves.len() as i64);
         let mut wants: Option<WantParts> = None;
         let mut cur: Option<(i64, i32)> = None;
@@ -1019,6 +1029,10 @@ impl Reactor {
             round: want.round,
             parts: Vec::new(),
         };
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "Go's uint32(index) truncates the same way; part indexes are below the part total, a uint32"
+        )]
         for index in want.parts.true_indices() {
             let Some(h) = cb.parts_hashes.get(index) else {
                 tracing::error!(index, "couldn't find part hash");
@@ -1045,7 +1059,9 @@ impl Reactor {
             return;
         }
         ps.add_requests(want.height, want.round, &want.parts);
-        ps.concurrent_reqs += want.parts.count() as i64;
+        #[expect(clippy::cast_possible_wrap, reason = "a bit count fits in i64")]
+        let count = want.parts.count() as i64;
+        ps.concurrent_reqs += count;
     }
 
     /// `handleWants`: sends the peer the wanted parts that this node has
@@ -1120,6 +1136,10 @@ impl Reactor {
             .is_some_and(|rounds| rounds.contains_key(&round))
             && p.set_remaining_requests(height, round, untracked_remaining);
         let mut sent = Vec::new();
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "Go's uint32(index) truncates the same way; part indexes are below the part total, a uint32"
+        )]
         for idx in to_send.true_indices() {
             let remaining = if tracked {
                 p.remaining_requests(height, round)
@@ -1706,6 +1726,10 @@ impl Propagator for Reactor {
                 proofs.push(p.proof);
             }
         }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "last_len is the length of one part, at most BLOCK_PART_SIZE_BYTES"
+        )]
         let mut cb = CompactBlock {
             proposal: proposal.clone(),
             last_len: last_len as u32,
@@ -1756,6 +1780,10 @@ impl Propagator for Reactor {
                 continue;
             };
             let mut meta = initial.clone();
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "Go's uint32(index) truncates the same way; part indexes are below the part total, a uint32"
+            )]
             for pi in chunks[index].true_indices() {
                 if let Some(p) = parity.get_part(pi) {
                     meta.push(PartMetaData {
@@ -2124,7 +2152,7 @@ impl Reactor {
 
 #[cfg(test)]
 mod forwarding_tests {
-    use std::sync::mpsc::{channel, sync_channel};
+    use std::sync::mpsc::sync_channel;
     use std::time::{Duration, Instant};
 
     use kvdb::MemBackend;
@@ -2205,9 +2233,9 @@ mod forwarding_tests {
             blobs: vec![TxMetaData {
                 hash: vec![3; 32],
                 start: 0,
-                end: wrapped.len() as u32,
+                end: u32::try_from(wrapped.len()).unwrap(),
             }],
-            last_len: last_len as u32,
+            last_len: u32::try_from(last_len).unwrap(),
             parts_hashes,
             ..CompactBlock::default()
         };
@@ -2320,8 +2348,9 @@ mod forwarding_tests {
             &cb.proposal.block_id.part_set_header,
         );
 
-        let (proposal_send, proposal_receive) = channel();
-        let (part_started_send, part_started_receive) = channel();
+        // Each output may come once per delivery; the test makes two.
+        let (proposal_send, proposal_receive) = sync_channel(4);
+        let (part_started_send, part_started_receive) = sync_channel(4);
         let (part_send, part_receive) = sync_channel(0);
         reactor.set_output(Arc::new(move |output| match output {
             Output::Proposal { .. } => proposal_send.send(()).unwrap(),

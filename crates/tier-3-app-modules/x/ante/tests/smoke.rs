@@ -1,6 +1,9 @@
 //! End-to-end smoke test: a DIRECT-signed MsgSend through the full chain.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap or expect is a test failure"
+)]
 
 use celestia_proto::Any;
 use celestia_proto::cosmos::auth::v1beta1::{BaseAccount, Params as AuthParams};
@@ -405,7 +408,10 @@ fn v12_ante_limits_module_query_requests() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // Keep the signed callback and rollback assertions together.
+#[expect(
+    clippy::too_many_lines,
+    reason = "test code: keeps the signed callback and rollback assertions together"
+)]
 fn ibc_callback_cannot_translate_or_swallow_out_of_gas() {
     use celestia_proto::ibc::core::channel::v1::{MsgAcknowledgement, Packet};
     use x_ante::deps::{IbcHooks, IbcPacketMsg};
@@ -497,7 +503,8 @@ fn ibc_callback_cannot_translate_or_swallow_out_of_gas() {
                 "{}",
                 error.error.log
             );
-            assert!(!error.panicked && !error.zero_ctx);
+            assert!(!error.panicked);
+            assert!(!error.zero_ctx);
             assert_eq!(error.gas_wanted, 100_000);
             let (location, used) = ctx.gas.first_out_of_gas().unwrap();
             assert_eq!(location, "ReadFlat");

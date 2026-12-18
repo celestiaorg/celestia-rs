@@ -222,7 +222,10 @@ pub fn handle_update_params(
 ) -> Result<celestia_proto::cosmos::bank::v1beta1::MsgUpdateParamsResponse> {
     check_authority(&msg.authority)?;
     let params = msg.params.clone().unwrap_or_default();
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "Go rejects a set send_enabled field, so the deprecated field must be read"
+    )]
     if !params.send_enabled.is_empty() {
         return Err(sdk::address::undefined(
             "use of send_enabled in params is no longer supported",

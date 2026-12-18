@@ -2,12 +2,13 @@
 //! requires an exact match of result code/codespace, gas wanted/used,
 //! priority, events and state writes.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::print_stderr,
     clippy::panic,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "test code: unwraps, panics and stderr report vector failures in one replay"
 )]
 
 use std::collections::BTreeMap;

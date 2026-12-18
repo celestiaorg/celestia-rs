@@ -70,7 +70,8 @@ fuzz_target!(|data: &[u8]| {
         calls += 1;
         let handler = grpc_query::router().route(method);
         // Node services (tx status, broadcast) are not module queries.
-        assert!(method.starts_with('/') && method.matches('/').count() == 2);
+        assert!(method.starts_with('/'));
+        assert!(method.matches('/').count() == 2);
         match (case.backend, handler) {
             (0, _) | (1, None) => Ok((case.response.clone(), height.max(1))),
             (1, Some(handler)) => {

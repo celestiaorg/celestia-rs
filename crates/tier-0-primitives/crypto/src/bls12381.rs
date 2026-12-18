@@ -148,7 +148,6 @@ fn parse_signature(signature: &SignatureBytes) -> Result<Signature, Error> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
 

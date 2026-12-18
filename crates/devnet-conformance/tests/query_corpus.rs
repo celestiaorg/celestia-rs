@@ -420,7 +420,10 @@ fn corpus_v105_authz_feegrant() -> anyhow::Result<()> {
 /// `oracle`). Its version answers are current, so nothing is adapted. Skips
 /// with a message while the capture is listed as pending.
 #[test]
-#[allow(clippy::print_stderr)] // Says that a pending capture was skipped.
+#[expect(
+    clippy::print_stderr,
+    reason = "says that a pending capture was skipped"
+)]
 fn corpus_target_authz_feegrant() -> anyhow::Result<()> {
     let Some(scenario) = devnet_conformance::target_scenario("authz-feegrant")? else {
         eprintln!("{}", devnet_conformance::skip_pending("authz-feegrant"));

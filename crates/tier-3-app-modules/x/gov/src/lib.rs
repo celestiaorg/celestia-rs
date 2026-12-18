@@ -280,7 +280,10 @@ pub fn init_genesis(ctx: &mut Context<'_>, gs: &GenesisState) -> Result<()> {
     set_proposal_id(ctx, gs.starting_proposal_id)?;
     if legacy {
         // v0.46 dereferences `*data.DepositParams` etc. (panics when nil).
-        #[allow(deprecated)]
+        #[expect(
+            deprecated,
+            reason = "v0.46 genesis keeps the deprecated deposit, voting and tally params"
+        )]
         let (Some(d), Some(v), Some(t)) = (&gs.deposit_params, &gs.voting_params, &gs.tally_params)
         else {
             return Err(sdkerr::logic("gov genesis legacy params are nil"));
@@ -850,7 +853,10 @@ mod tests {
         use celestia_proto::cosmos::crypto::ed25519;
         use celestia_proto::cosmos::staking::v1beta1 as staking_pb;
 
-        #[allow(deprecated)]
+        #[expect(
+            deprecated,
+            reason = "test code: sets the deprecated MsgCreateValidator.delegator_address"
+        )]
         staking_pb::MsgCreateValidator {
             description: Some(staking_pb::Description {
                 moniker: "val".into(),

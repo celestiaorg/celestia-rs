@@ -62,7 +62,10 @@ pub mod encoding {
             if (buf.remaining() as u64) < n {
                 return Err(DecodeError::new("unexpected EOF"));
             }
-            #[allow(clippy::cast_possible_truncation)]
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "n is at most buf.remaining(), which is a usize"
+            )]
             buf.advance(n as usize);
             Ok(())
         }
@@ -167,7 +170,10 @@ pub mod encoding {
                         if len > rem {
                             return Err(DecodeError::new("unexpected EOF"));
                         }
-                        #[allow(clippy::cast_possible_truncation)]
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            reason = "rem - len is at most buf.remaining(), which is a usize"
+                        )]
                         let end = (rem - len) as usize;
                         while buf.remaining() > end {
                             values.push($conv(gogo_varint(buf)?));
@@ -182,7 +188,11 @@ pub mod encoding {
         };
     }
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "gogoproto's generated Unmarshal truncates and wraps varints the same way"
+    )]
     mod conv {
         pub(super) fn i32(v: u64) -> i32 {
             v as i32
@@ -252,7 +262,6 @@ pub mod encoding {
 
     /// `string` fields (Go form, [`prost_gostr`]) with gogoproto's length
     /// prefix.
-    #[allow(clippy::ptr_arg)]
     pub mod string {
         pub use prost_gostr::encoding::string::*;
 
@@ -296,7 +305,11 @@ pub mod encoding {
     ) -> Result<(), DecodeError> {
         while buf.has_remaining() {
             let key = gogo_varint(buf)?;
-            #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_possible_wrap,
+                reason = "mirrors gogoproto's int32(wire >> 3), which truncates and wraps"
+            )]
             let num = (key >> 3) as u32 as i32;
             let wt = key & 7;
             if wt == 4 {
@@ -307,11 +320,13 @@ pub mod encoding {
                     "proto: illegal tag {num} (wire type {key})"
                 )));
             }
-            #[allow(clippy::cast_possible_truncation)]
             let Ok(wire_type) = WireType::try_from(wt) else {
                 return Err(DecodeError::new(format!("proto: illegal wireType {wt}")));
             };
-            #[allow(clippy::cast_sign_loss)]
+            #[expect(
+                clippy::cast_sign_loss,
+                reason = "num is positive here: the num <= 0 check above returned"
+            )]
             msg.merge_field(num as u32, wire_type, buf, ctx.clone())?;
         }
         Ok(())
@@ -329,7 +344,10 @@ pub mod encoding {
         if n > buf.remaining() as u64 {
             return Err(DecodeError::new("unexpected EOF"));
         }
-        #[allow(clippy::cast_possible_truncation)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "n is at most buf.remaining(), which is a usize"
+        )]
         Ok(n as usize)
     }
 
@@ -412,7 +430,11 @@ pub mod encoding {
             let (mut s, mut n) = (0i64, 0i32);
             while buf.has_remaining() {
                 let key = super::gogo_varint(buf)?;
-                #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_possible_wrap,
+                    reason = "mirrors gogoproto's int32(wire >> 3), which truncates and wraps"
+                )]
                 let num = (key >> 3) as u32 as i32;
                 let wt = key & 7;
                 if wt == 4 {
@@ -431,7 +453,11 @@ pub mod encoding {
                             )));
                         }
                         let v = super::gogo_varint(buf)?;
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            clippy::cast_possible_wrap,
+                            reason = "mirrors gogoproto int64(v) and int32(v), which wrap"
+                        )]
                         if num == 1 {
                             s = v as i64;
                         } else {

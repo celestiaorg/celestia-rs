@@ -6,7 +6,10 @@
 //! the commit hash, and votes are compared with the votes a commit gives
 //! back.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use ctypes::block::{Block, Data, max_data_bytes, max_data_bytes_no_evidence};
 use ctypes::block_id::BlockId;

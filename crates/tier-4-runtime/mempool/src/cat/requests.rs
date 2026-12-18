@@ -181,7 +181,10 @@ impl RequestScheduler {
 
     /// `ClearAllRequestsFrom`: drops the peer's requests, returning their
     /// keys.
-    #[allow(clippy::must_use_candidate)]
+    #[expect(
+        clippy::must_use_candidate,
+        reason = "a cleanup call: a caller that only clears may ignore the keys"
+    )]
     pub fn clear_all_requests_from(&self, peer: u16) -> Vec<TxKey> {
         let mut s = self.lock();
         let Some(requests) = s.by_peer.remove(&peer) else {
@@ -197,7 +200,10 @@ impl RequestScheduler {
     }
 
     /// `Remove`: drops the request if it still belongs to `peer`.
-    #[allow(clippy::must_use_candidate)]
+    #[expect(
+        clippy::must_use_candidate,
+        reason = "a caller may remove a request without checking the result"
+    )]
     pub fn remove(&self, key: &TxKey, peer: u16) -> bool {
         let mut s = self.lock();
         if s.by_tx.get(key) != Some(&peer) {
@@ -212,7 +218,10 @@ impl RequestScheduler {
     }
 
     /// `MarkReceived`: true if `peer` had a request slot for the tx.
-    #[allow(clippy::must_use_candidate)]
+    #[expect(
+        clippy::must_use_candidate,
+        reason = "the reactor ignores the result, as Go's reactor does"
+    )]
     pub fn mark_received(&self, peer: u16, key: &TxKey) -> bool {
         let mut s = self.lock();
         let Some(set) = s.by_peer.get_mut(&peer) else {
@@ -242,12 +251,9 @@ impl RequestScheduler {
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::type_complexity,
-    clippy::needless_range_loop
+    reason = "test code ported from Go: keeps Go's int casts, nested types and index loops"
 )]
 mod tests {
     use std::sync::mpsc;
@@ -273,7 +279,7 @@ mod tests {
         assert!(!r.has(1, &key));
         assert!(!r.mark_received(1, &key));
 
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(1);
         let r2 = r.clone();
         assert!(r.add(
             key,
@@ -307,7 +313,7 @@ mod tests {
     async fn late_response_does_not_clobber_rerequest() {
         let r = RequestScheduler::new(RESPONSE, MINUTE);
         let key = tx_key(b"tx");
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(1);
         let r2 = r.clone();
         assert!(r.add(
             key,
@@ -337,8 +343,8 @@ mod tests {
     async fn timed_out_peer_cannot_be_readded() {
         let r = RequestScheduler::new(10 * MS, MINUTE);
         let key = tx_key(b"tx");
-        let (entered_tx, entered_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel::<()>(1);
         let release_rx = Mutex::new(release_rx);
         assert!(r.add(
             key,

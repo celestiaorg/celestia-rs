@@ -396,7 +396,10 @@ pub struct TxSuccess {
     pub log: String,
 }
 
-#[allow(clippy::cast_possible_wrap)]
+#[expect(
+    clippy::cast_possible_wrap,
+    reason = "Go's int64(uint64) wraps the same way"
+)]
 const fn go_int64(v: u64) -> i64 {
     // Go `int64(uint64)`.
     v as i64

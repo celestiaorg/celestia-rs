@@ -259,7 +259,6 @@ fn usize_to_u64(value: usize) -> u64 {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
 

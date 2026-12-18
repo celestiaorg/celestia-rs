@@ -86,8 +86,10 @@ pub fn contains_fibre_state_msg(tx: &Tx) -> bool {
 /// `MsgPayForFibre` first message that the v9 decoder never sees.
 /// `Ok(None)`: not a fibre tx; `Err`: a malformed `MsgPayForFibre` (rc4's
 /// `Construct` fails).
-// protobuf-go truncates a uint32 varint like Go's `uint32(v)`.
-#[allow(clippy::cast_possible_truncation)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "protobuf-go truncates a uint32 varint like Go's uint32(v)"
+)]
 pub fn try_parse_v9(raw: &[u8]) -> Result<Option<square::v4::FibreTx>, String> {
     use txdecode::{PgoField, pgo_fields};
     // proto.Unmarshal(txBytes, &cosmostx.Tx{}): any error means "not a

@@ -1,8 +1,6 @@
 //! Go vectors (`conformance/consensusvectors/propagation`, celestia-core
 //! v0.42.3 + klauspost/reedsolomon v1.14.2) and unit tests.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use ctypes::{BLOCK_PART_SIZE_BYTES, BitArray, PartSet, Proof};
 use prost::Message as _;
 use serde_json::Value;
@@ -41,7 +39,7 @@ fn erasure_matches_klauspost() {
     let doc = fixture();
     for c in doc["erasure"].as_array().unwrap() {
         let seed = s(&c["seed"]);
-        let n = c["len"].as_u64().unwrap() as usize;
+        let n = usize::try_from(c["len"].as_u64().unwrap()).unwrap();
         let ops = PartSet::from_data(&data(seed, n), BLOCK_PART_SIZE_BYTES).unwrap();
         assert_eq!(
             u64::from(ops.total()),
@@ -84,7 +82,8 @@ fn erasure_matches_klauspost() {
             have += 1;
         }
         erasure::decode(&mut o2, &mut e2, last_len).unwrap();
-        assert!(o2.is_complete() && e2.is_complete(), "{seed}");
+        assert!(o2.is_complete(), "{seed}");
+        assert!(e2.is_complete(), "{seed}");
         assert_eq!(hex::encode(o2.hash()), s(&c["decoded_root"]));
         assert_eq!(o2.get_bytes(), ops.get_bytes(), "{seed}");
     }
@@ -196,7 +195,7 @@ fn compact_block_proofs_check_roots() {
     }
     let mut cb = CompactBlock {
         bp_hash: eps.hash().to_vec(),
-        last_len: last_len as u32,
+        last_len: u32::try_from(last_len).unwrap(),
         parts_hashes: hashes,
         ..CompactBlock::default()
     };

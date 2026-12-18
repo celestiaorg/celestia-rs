@@ -2,7 +2,6 @@
 //! every archived block of app versions 1 to 8 rebuild its committed data
 //! root, a changed tx does not, and blocks of v9 and later go to
 //! ProcessProposal.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::io::{BufRead as _, BufReader};
 

@@ -14,13 +14,18 @@
 //! (`appconsts.MaxSDKMessages`, `MaxPFBMessages`), so the defaults (600 +
 //! 180) fill blocks to ~780 txs.
 //!
-//! usage: `bench_load --print-addresses [--accounts N]`
-//!        `bench_load --node URL --chain-id ID --heights H [--bank N] [--pfbs N] [--big-every N] [--accounts N]`
-#![allow(
+//! Usage:
+//!
+//! ```text
+//! bench_load --print-addresses [--accounts N]
+//! bench_load --node URL --chain-id ID --heights H [--bank N] [--pfbs N] [--big-every N] [--accounts N]
+//! ```
+#![expect(
     clippy::print_stdout,
     clippy::print_stderr,
     clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap
+    clippy::cast_possible_wrap,
+    reason = "benchmark output is the point of this example, and its counts are small"
 )]
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -290,7 +295,10 @@ fn status_height(hostport: &str) -> Option<i64> {
         .ok()
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "example code: main keeps argument parsing, load generation and the report together"
+)]
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |name: &str| {

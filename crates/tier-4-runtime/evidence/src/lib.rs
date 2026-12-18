@@ -17,8 +17,6 @@
 //!   height (and within the max age), and everything again every 10 s.
 
 #![forbid(unsafe_code)]
-// Ported Go functions keep Go's structure (and length) for reviewability.
-#![allow(clippy::too_many_lines)]
 
 pub mod pool;
 pub mod reactor;

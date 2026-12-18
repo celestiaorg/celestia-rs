@@ -4,11 +4,10 @@
 //! state / block store / validator sets (Go `Pool.CheckEvidence` on a fresh
 //! pool), and the pure `VerifyDuplicateVote` / `VerifyLightClientAttack`
 //! (plus the derived byzantine validators) must give Go's exact result.
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "test code: failures panic; each vector check keeps its scenario together"
 )]
 
 use std::collections::HashMap;
@@ -282,7 +281,8 @@ fn go_evidence_vectors() {
         failures.len(),
         failures.join("\n")
     );
-    assert!(ok >= 8 && rejected >= 20, "ok {ok} rejected {rejected}");
+    assert!(ok >= 8, "ok {ok} rejected {rejected}");
+    assert!(rejected >= 20, "ok {ok} rejected {rejected}");
 }
 
 #[test]

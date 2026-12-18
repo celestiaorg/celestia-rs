@@ -1,6 +1,9 @@
 //! Replays a scenario's REST corpus against the Rust gateway and prints
 //! mismatches grouped by gRPC method: `rest_diff <scenario> [filter]`.
-#![allow(clippy::print_stdout)]
+#![expect(
+    clippy::print_stdout,
+    reason = "printing the mismatches is the point of this example"
+)]
 use std::collections::BTreeMap;
 
 fn main() -> anyhow::Result<()> {

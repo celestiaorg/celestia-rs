@@ -1,6 +1,9 @@
 //! Checks `support::ports`, the port picker for tests that start a node process.
 
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap or panic is a test failure"
+)]
 
 #[path = "support/ports.rs"]
 mod ports;

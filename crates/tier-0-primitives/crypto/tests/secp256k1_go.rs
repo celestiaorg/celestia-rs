@@ -7,7 +7,11 @@
 //! with a k256 implementation of the same rules (the verifier libsecp256k1
 //! replaced).
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use crypto::secp256k1::{verify, verify_go};
 use k256::ecdsa::SigningKey;
@@ -81,10 +85,8 @@ fn cometbft_vectors() {
             compressed.1 += usize::from(v.valid);
         }
     }
-    assert!(
-        compressed.0 > 300 && compressed.1 > 30,
-        "33-byte coverage {compressed:?}"
-    );
+    assert!(compressed.0 > 300, "33-byte coverage {compressed:?}");
+    assert!(compressed.1 > 30, "33-byte coverage {compressed:?}");
     assert!(
         failures.is_empty(),
         "{} mismatches with Go:\n{}",
@@ -97,7 +99,8 @@ fn cometbft_vectors() {
 fn go_vectors() {
     let vectors = vectors("verify.json");
     assert!(vectors.len() > 500);
-    assert!(vectors.iter().any(|v| v.valid) && vectors.iter().any(|v| !v.valid));
+    assert!(vectors.iter().any(|v| v.valid));
+    assert!(vectors.iter().any(|v| !v.valid));
     let mut failures = Vec::new();
     for v in &vectors {
         let key = hex::decode(&v.pub_key).unwrap();
@@ -239,5 +242,6 @@ fn random_inputs_match_k256() {
         valid += usize::from(got);
         total += 1;
     }
-    assert!(valid > 500 && valid < total, "{valid} of {total} valid");
+    assert!(valid > 500, "{valid} of {total} valid");
+    assert!(valid < total, "{valid} of {total} valid");
 }

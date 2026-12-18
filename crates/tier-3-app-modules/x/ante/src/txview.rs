@@ -262,7 +262,11 @@ pub fn decode_multisignatures(bz: &[u8]) -> Result<Vec<Vec<u8>>, SdkError> {
         buf = &buf[n..];
         // gogoproto: `int32(wire >> 3)`, so keys past `u32::MAX` truncate
         // (a field number of 1 in the low 32 bits is a signature).
-        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "gogoproto computes int32(wire >> 3), which truncates and wraps the same way"
+        )]
         let field = (key >> 3) as u32 as i32;
         let wire = key & 7;
         if wire == 4 {
@@ -383,6 +387,7 @@ pub fn signatures_v2(tx: &Tx) -> R<Vec<SignatureV2>> {
 
 /// `CompactBitArray.Count` (nil → 0; may be negative for malformed input).
 #[must_use]
+#[expect(clippy::cast_possible_wrap, reason = "a slice length fits in i64")]
 pub fn bit_count(ba: Option<&CompactBitArray>) -> i64 {
     match ba {
         None => 0,
@@ -413,6 +418,7 @@ pub fn bit_num_true_before(ba: Option<&CompactBitArray>, index: i64) -> R<i64> {
     let index = index.min(max);
     let mut ones = 0i64;
     for (elem, byte) in b.elems.iter().enumerate() {
+        #[expect(clippy::cast_possible_wrap, reason = "a slice index fits in i64")]
         let elem = elem as i64;
         if elem * 8 + 7 >= index {
             // Go: shift by (7 - index%8 + 1); a shift >= 8 yields 0. A
@@ -500,7 +506,8 @@ mod tests {
             unreachable!()
         };
         assert_eq!(signatures.len(), 2);
-        assert!(signatures[0].is_some() && signatures[1].is_none());
+        assert!(signatures[0].is_some());
+        assert!(signatures[1].is_none());
         // More mode infos than signatures: index out of range.
         let r = mode_info_to_sig_data(&multi(vec![single(), single(), single()]), &sig);
         assert!(matches!(r, Err(Fail::Panic(_))));

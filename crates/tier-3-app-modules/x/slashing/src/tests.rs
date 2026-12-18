@@ -1,4 +1,7 @@
-#![allow(deprecated)] // MsgCreateValidator.delegator_address
+#![expect(
+    deprecated,
+    reason = "test code: sets the deprecated MsgCreateValidator.delegator_address"
+)]
 use super::*;
 
 use std::sync::Arc;
@@ -25,7 +28,10 @@ fn dec(s: &str) -> String {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "test code: keeps the downtime, jail, slash and unjail flow in one test"
+)]
 fn downtime_jails_slashes_and_unjail_waits() {
     x_staking::set_hooks(Arc::new(Hooks));
     let mut m = MultiStore::new();

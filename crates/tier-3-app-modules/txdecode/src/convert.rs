@@ -59,6 +59,10 @@ pub(crate) fn tx_body(d: &Dyn) -> TxBody {
     }
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "Go decodes int32 and uint32 varint fields as int32(v) and uint32(v), which truncate"
+)]
 fn mode_info(d: &Dyn) -> ModeInfo {
     let sum = match d.oneofs.values().next() {
         Some(1) => msg(d, 1).map(|s| {
@@ -82,7 +86,10 @@ fn mode_info(d: &Dyn) -> ModeInfo {
 
 /// `AuthInfo`.
 pub(crate) fn auth_info(d: &Dyn) -> AuthInfo {
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "AuthInfo.tip is deprecated but Go still decodes it"
+    )]
     AuthInfo {
         signer_infos: d
             .msg_list(1)

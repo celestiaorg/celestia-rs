@@ -2,7 +2,11 @@
 //! through its statesync reactor, the other discovers it, fetches every
 //! chunk (one of them is first served corrupted and refetched) and
 //! restores it (cf. celestia-core `statesync/reactor_test.go`).
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -345,7 +349,7 @@ fn restore_over_rpc_without_peers() {
         client.clone(),
     ));
     let stop = Arc::clone(&r);
-    let (done, wait) = std::sync::mpsc::channel();
+    let (done, wait) = std::sync::mpsc::sync_channel(1);
     let watchdog = std::thread::spawn(move || {
         if wait.recv_timeout(Duration::from_secs(20)).is_err() {
             stop.stop_sync();

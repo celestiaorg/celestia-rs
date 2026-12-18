@@ -27,7 +27,11 @@
 //! Transactions are not executed, so the EndBlock of these blocks is
 //! not checked here (the blobstream EndBlocker is, in `x-qgb`).
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::print_stdout)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    reason = "test code: a failed unwrap is a test failure; the printed lines report progress"
+)]
 
 mod common;
 
@@ -63,7 +67,10 @@ fn iavl_stores() -> Vec<String> {
 
 #[test]
 #[ignore = "needs the mainnet genesis: CELESTIA_MAINNET_GENESIS=<genesis.json>"]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one test replays the blocks and compares every kind of output against the oracle"
+)]
 fn v1_blocks_match_the_oracle() {
     let genesis = common::mainnet_genesis();
     let mut oracle = common::OracleStream::open();

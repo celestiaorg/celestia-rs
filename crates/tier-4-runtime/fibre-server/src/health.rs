@@ -539,7 +539,6 @@ fn atoi(s: &str) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::occupancy::Occupancy;
     use crate::state::{
@@ -676,7 +675,10 @@ mod tests {
 
     // Go TestHealthManager.
     #[tokio::test]
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "ports Go's TestHealthManager as one sequence of states"
+    )]
     async fn every_failure_reason_and_recovery() {
         let (fake, m, _dir) = setup(Duration::from_secs(30));
         let ready = |m: &HealthManager| m.check("").unwrap();

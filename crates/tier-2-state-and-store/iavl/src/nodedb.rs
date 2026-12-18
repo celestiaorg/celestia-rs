@@ -277,7 +277,10 @@ impl NodeDb {
     /// Whether walks follow the child a link remembers (always outside
     /// tests).
     #[inline]
-    #[cfg_attr(not(test), allow(clippy::unused_self))] // Reads `self` in tests.
+    #[cfg_attr(
+        not(test),
+        allow(clippy::unused_self, reason = "reads self only in tests")
+    )]
     pub(crate) fn remembers_children(&self) -> bool {
         #[cfg(test)]
         return self.remember.load(Ordering::Relaxed);

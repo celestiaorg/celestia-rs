@@ -1,5 +1,8 @@
 //! Submit a real ICS-20 transfer through the v12 packet-forward middleware and retry it.
-#![allow(clippy::unwrap_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 use celestia_proto::ibc::core::channel::v1::{Channel, Counterparty, Order, Packet, State};
 use celestia_proto::packetforward::v1::InFlightPacket;
 use prost::Message;

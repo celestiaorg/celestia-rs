@@ -1,7 +1,11 @@
 //! End to end over TLS: a tonic client that verifies the server's tlsid
 //! certificate talks to a server on 127.0.0.1:0 with a fake chain and the
 //! Go-generated shard of validator 0.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::result_large_err)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::result_large_err,
+    reason = "test code: a panic is a test failure; tonic::Status is the gRPC error type"
+)]
 
 mod common;
 
@@ -141,7 +145,10 @@ async fn tls_identity_is_checked_by_the_client() {
 
 /// Every rejection class of UploadShard with Go's code and message.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every rejection class shares one server and one channel"
+)]
 async fn upload_rejections() {
     let t = start().await;
     let ch = channel(t.server.listen_address(), t.fixture.validator_key())

@@ -14,7 +14,10 @@ pub fn describe(go: &[u8], rust: &[u8]) -> String {
         return format!("gas_info: go={:?} rust={:?}", g.gas_info, r.gas_info);
     }
     let (g, r) = (g.result.unwrap_or_default(), r.result.unwrap_or_default());
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "Result.data is deprecated, but Go still fills it and simulate returns it"
+    )]
     if g.data != r.data {
         return format!(
             "data: go={} rust={}",

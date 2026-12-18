@@ -100,7 +100,10 @@ fn non_empty_proof(p: &[u8], log: &str) -> Result<()> {
 
 /// `ValidateBasic` of IBC core messages (`None` for other messages).
 #[must_use]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ValidateBasic check per IBC core message type"
+)]
 pub fn validate_basic(msg: &Any) -> Option<Result<()>> {
     let url = msg.type_url.as_str();
     macro_rules! vb {
@@ -134,7 +137,6 @@ pub fn validate_basic(msg: &Any) -> Option<Result<()>> {
         check_signer(&m.signer)?;
         host::client_identifier_validator(&m.client_id)
     });
-    #[allow(deprecated)]
     {
         vb!(
             clpb::MsgSubmitMisbehaviour,
@@ -209,7 +211,10 @@ pub fn validate_basic(msg: &Any) -> Option<Result<()>> {
                     "localhost connection handshakes are disallowed",
                 ));
             }
-            #[allow(deprecated)]
+            #[expect(
+                deprecated,
+                reason = "Go rejects a set previous_connection_id, a deprecated field"
+            )]
             if !m.previous_connection_id.is_empty() {
                 return Err(conerr::invalid_connection_identifier(
                     "previous connection identifier must be empty, this field has been deprecated as crossing hellos are no longer supported",
@@ -287,7 +292,10 @@ pub fn validate_basic(msg: &Any) -> Option<Result<()>> {
     });
     vb!(chpb::MsgChannelOpenTry, |m: &chpb::MsgChannelOpenTry| {
         host::port_identifier_validator(&m.port_id).map_err(|e| e.wrap("invalid port ID"))?;
-        #[allow(deprecated)]
+        #[expect(
+            deprecated,
+            reason = "Go rejects a set previous_channel_id, so the deprecated field must be read"
+        )]
         if !m.previous_channel_id.is_empty() {
             return Err(cherr::invalid_channel_identifier(
                 "previous channel identifier must be empty, this field has been deprecated as crossing hellos are no longer supported",
@@ -561,7 +569,10 @@ fn validate_upgrade(u: &chpb::Upgrade) -> Result<()> {
 /// `upgradetypes.Plan.ValidateBasic`.
 fn validate_plan(p: Option<&celestia_proto::cosmos::upgrade::v1beta1::Plan>) -> Result<()> {
     let p = p.cloned().unwrap_or_default();
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "Go rejects a set Plan.time, so the deprecated field must be read"
+    )]
     if p.time.is_some_and(|t| {
         !(t.seconds == crate::lightclients::light::GO_ZERO_TIME_SECONDS && t.nanos == 0)
     }) {
@@ -569,7 +580,10 @@ fn validate_plan(p: Option<&celestia_proto::cosmos::upgrade::v1beta1::Plan>) -> 
             "time-based upgrades have been deprecated in the SDK",
         ));
     }
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "Go rejects a set upgraded_client_state, so the deprecated field must be read"
+    )]
     if p.upgraded_client_state.is_some() {
         return Err(sdk::error::sdk::invalid_request(
             "upgrade logic for IBC has been moved to the IBC module",
@@ -618,7 +632,6 @@ pub fn handle(ctx: &mut Context<'_>, router: &dyn Router, msg: &Any) -> Option<R
     h!(clpb::MsgCreateClient, create_client);
     h!(clpb::MsgUpdateClient, update_client);
     h!(clpb::MsgUpgradeClient, upgrade_client);
-    #[allow(deprecated)]
     {
         h!(clpb::MsgSubmitMisbehaviour, submit_misbehaviour);
     }
@@ -1043,7 +1056,6 @@ fn update_client(ctx: &mut Context<'_>, _: &dyn Router, m: &clpb::MsgUpdateClien
     Ok(Any::pack(&clpb::MsgUpdateClientResponse {}))
 }
 
-#[allow(deprecated)]
 fn submit_misbehaviour(
     ctx: &mut Context<'_>,
     _: &dyn Router,

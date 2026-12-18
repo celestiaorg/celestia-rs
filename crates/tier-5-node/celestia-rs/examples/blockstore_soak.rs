@@ -9,7 +9,10 @@
 //! cargo run --release -p celestia-rs --example blockstore_soak -- \
 //!   --dir /data/soak --blocks 20000 --mib 3.8 --retain 3000 [--report-every 1000]
 //! ```
-#![allow(clippy::print_stdout, clippy::print_stderr)]
+#![expect(
+    clippy::print_stdout,
+    reason = "soak test output on stdout and stderr is the point of this example"
+)]
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -61,10 +64,11 @@ fn payload(height: i64, len: usize) -> Vec<u8> {
     out
 }
 
-#[allow(
+#[expect(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
+    clippy::cast_sign_loss,
+    reason = "example code: sizes and rates are small and only printed"
 )]
 fn main() -> anyhow::Result<()> {
     let (mut dir, mut blocks, mut mib, mut retain, mut every) =

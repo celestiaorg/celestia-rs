@@ -214,6 +214,10 @@ pub struct RpcConfig {
     pub tls_key_file: String,
     /// `max_concurrent_heavy_requests` (0 = default 20, <0 = unlimited).
     pub max_concurrent_heavy_requests: i64,
+    /// Go `rpcserver.Config.ReadTimeout` (ms). Go sets it to 10 s and does
+    /// not read it from `config.toml`. It bounds the TLS handshake, the
+    /// request headers and the request body.
+    pub read_timeout_ms: u64,
 }
 
 impl Default for RpcConfig {
@@ -245,6 +249,7 @@ impl Default for RpcConfig {
             tls_cert_file: String::new(),
             tls_key_file: String::new(),
             max_concurrent_heavy_requests: 20,
+            read_timeout_ms: 10_000,
         }
     }
 }
@@ -644,7 +649,8 @@ pub fn encode_data_root_tuple(height: u64, data_root: &[u8]) -> Vec<u8> {
     out
 }
 
-/// ABI-encode each committed block height and data root in an already validated, end-exclusive range.
+/// ABI-encode each committed block height and data root in an already validated, end-exclusive
+/// range.
 pub fn data_root_tuples(blocks: &BlockStore, start: u64, end: u64) -> Result<Vec<Vec<u8>>, String> {
     let mut out = Vec::new();
     for h in start..end {
@@ -668,7 +674,10 @@ pub fn data_root_tuples(blocks: &BlockStore, start: u64, end: u64) -> Result<Vec
 
 impl Environment {
     /// A new environment.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per field of Go's rpc/core Environment"
+    )]
     #[must_use]
     pub fn new(
         block_store: BlockStore,
@@ -1619,7 +1628,10 @@ impl Environment {
         end: u64,
     ) -> Result<ctypes::Proof, String> {
         self.validate_data_commitment_range(start, end)?;
-        #[allow(clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "as Go's uint64(height): a negative height wraps and fails the range check"
+        )]
         let uh = height as u64;
         if uh < start || uh >= end {
             return Err(format!(

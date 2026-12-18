@@ -5,7 +5,10 @@
 //! before it must turn into the oracle's `qgb` store after the block, with
 //! the block's `AttestationRequest` events.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Read as _};

@@ -1,5 +1,4 @@
 //! SDK errors send height metadata before their status trailers in grpc-go.
-#![allow(clippy::unwrap_used)]
 use http_body_util::BodyExt as _;
 
 #[tokio::test]

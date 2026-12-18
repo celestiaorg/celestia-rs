@@ -1,17 +1,17 @@
-//! Probe blocks per release, as the Go oracles ran them (`-heights 19
-//! -probes` in `conformance/v{4,5,6,8,9}-oracle`, `probes.go`,
-//! `warpprobes.go`, `pfmprobes.go` and `icaprobes.go`; fixtures
-//! `conformance/fixtures/synthetic/v*-probes`): after each release's usual
-//! five blocks, fourteen blocks of transactions whose outcome differs
-//! between releases. Blocks +5 to +7 probe module rules; blocks +8 to +13 set up a
-//! hyperlane route and send warp transactions signed in
-//! SIGN_MODE_LEGACY_AMINO_JSON; from v6, where the chain has the solo
-//! machine's transfer channel, blocks +14 and +15 receive packets that
-//! packet-forward-middleware forwards, and blocks +16 to +18 open an
-//! interchain-account channel and execute a transaction through it. These tests pin Go's outcome per
-//! release, the target of the per-release rules.
+//! Probe blocks per release, as the Go oracles ran them (`-heights 19 -probes` in
+//! `conformance/v{4,5,6,8,9}-oracle`, `probes.go`, `warpprobes.go`, `pfmprobes.go` and
+//! `icaprobes.go`; fixtures `conformance/fixtures/synthetic/v*-probes`): after each release's usual
+//! five blocks, fourteen blocks of transactions whose outcome differs between releases. Blocks +5
+//! to +7 probe module rules; blocks +8 to +13 set up a hyperlane route and send warp transactions
+//! signed in SIGN_MODE_LEGACY_AMINO_JSON; from v6, where the chain has the solo machine's transfer
+//! channel, blocks +14 and +15 receive packets that packet-forward-middleware forwards, and blocks
+//! +16 to +18 open an interchain-account channel and execute a transaction through it. These tests
+//! pin Go's outcome per release, the target of the per-release rules.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 mod common;
 

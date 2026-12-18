@@ -1,6 +1,9 @@
 //! End-to-end crawl over loopback against in-process P2P nodes that speak
 //! the real SecretConnection, NodeInfo handshake and PEX protocol.
-#![allow(clippy::unwrap_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use std::sync::Arc;
 use std::time::Duration;

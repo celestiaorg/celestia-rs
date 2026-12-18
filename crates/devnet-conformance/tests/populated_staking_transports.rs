@@ -5,11 +5,12 @@
 //! height and app hashes, then sends each recorded protobuf request through
 //! direct ABCI, Comet JSON-RPC, Cosmos gRPC and REST.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::panic,
     clippy::print_stderr,
-    clippy::unwrap_used
+    clippy::unwrap_used,
+    reason = "test code: failures panic, and skip messages go to stderr"
 )]
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};

@@ -1,5 +1,10 @@
 //! Fresh populated module comparisons over real ABCI, Comet, gRPC and REST listeners.
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap or panic is a test failure"
+)]
 use prost::Message as _;
 use serde_json::json;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -69,7 +74,10 @@ fn expected_bytes(case: &Value, transport: &str) -> Vec<u8> {
         hex_bytes(&case["transports"][transport]["response_hex"])
     }
 }
-#[allow(clippy::collapsible_if)] // Preserve the explicit fallback when descriptor decoding fails.
+#[expect(
+    clippy::collapsible_if,
+    reason = "preserve the explicit fallback when descriptor decoding fails"
+)]
 fn assert_value(case: &Value, bytes: &[u8], transport: &str) {
     let path = case["method"].as_str().unwrap();
     let expected = expected_bytes(case, transport);
@@ -439,7 +447,11 @@ fn verify_proofs(app: &mut app::App, capture: &Value, scenario: &str) {
     assert_eq!(checked, official.len());
     assert!(verified > 0, "no independently verified proofs");
 }
-#[allow(clippy::too_many_lines, clippy::result_large_err)] // One ordered owner for listener lifetimes; tonic requires Status.
+#[expect(
+    clippy::too_many_lines,
+    clippy::result_large_err,
+    reason = "one ordered owner for listener lifetimes; tonic requires Status as the error type"
+)]
 async fn verify_scenario(scenario: &str) {
     let capture = load_capture(scenario);
     let mut direct = replayed_app(scenario, &capture);

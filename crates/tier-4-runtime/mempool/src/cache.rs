@@ -177,13 +177,6 @@ impl RejectedTxCache {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::type_complexity,
-    clippy::needless_range_loop
-)]
 mod tests {
     use super::*;
     use crate::types::tx_key;
@@ -218,7 +211,9 @@ mod tests {
         assert!(cache.push(b));
         assert!(!cache.push(a)); // a moves to the back
         assert!(cache.push(c)); // evicts b
-        assert!(cache.has(&a) && cache.has(&c) && !cache.has(&b));
+        assert!(cache.has(&a));
+        assert!(cache.has(&c));
+        assert!(!cache.has(&b));
     }
 
     #[test]

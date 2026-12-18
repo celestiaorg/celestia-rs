@@ -925,7 +925,8 @@ impl Group {
 /// `Group.processTicks`.
 #[derive(Debug)]
 struct Ticker {
-    stop: mpsc::Sender<()>,
+    /// Dropped to stop the thread; nothing is ever sent.
+    stop: mpsc::SyncSender<()>,
     handle: std::thread::JoinHandle<()>,
 }
 
@@ -935,7 +936,7 @@ fn spawn_ticker(group: Arc<Mutex<Group>>, opts: GroupOptions) -> Result<Option<T
     if flush.is_zero() && check.is_zero() {
         return Ok(None);
     }
-    let (stop, rx) = mpsc::channel::<()>();
+    let (stop, rx) = mpsc::sync_channel::<()>(0);
     let handle = std::thread::Builder::new()
         .name("cs-wal".into())
         .spawn(move || {

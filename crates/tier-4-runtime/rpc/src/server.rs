@@ -276,7 +276,10 @@ fn request_from_node(n: &Node<'_>) -> Result<RpcRequest, String> {
             Val::Str(s) => Some(Id::Str(s.clone())),
             Val::Num(t) => {
                 let f: f64 = t.parse().unwrap_or(0.0);
-                #[allow(clippy::cast_possible_truncation)]
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "Go decodes a numeric id as float64 and keeps its integer part"
+                )]
                 Some(Id::Int(f as i64))
             }
             _ => {
@@ -572,12 +575,26 @@ fn framing_error(status: StatusCode, body: &'static str) -> Response<Body> {
     response
 }
 
+/// The body was not read within `RpcConfig.read_timeout_ms`.
+#[derive(Debug)]
+struct BodyReadTimeout;
+
+impl std::fmt::Display for BodyReadTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BodyReadTimeout")
+    }
+}
+
+impl std::error::Error for BodyReadTimeout {}
+
 fn body_read_error(error: &axum::Error) -> &'static str {
     // Hyper preserves the underlying framing reason in its debug chain while
     // exposing one generic Display string. The dependency is lockfile-pinned;
     // map the bounded reasons observed from the tagged net/http oracle.
     let detail = format!("{error:?}");
-    if detail.contains("Invalid chunk size line") {
+    if detail.contains("BodyReadTimeout") {
+        "i/o timeout"
+    } else if detail.contains("Invalid chunk size line") {
         "invalid byte in chunk length"
     } else if detail.contains("Invalid chunk body") {
         "malformed chunked encoding"
@@ -1052,7 +1069,11 @@ async fn handle_inner(ctx: &Ctx, req: Request<Body>) -> Response<Body> {
         return r;
     }
     let max = ctx.env.config.max_body_bytes;
-    let body = match axum::body::to_bytes(body, max).await {
+    let read_timeout = Duration::from_millis(ctx.env.config.read_timeout_ms);
+    // Go `ReadTimeout` also bounds the body; a slow body read fails with a
+    // network timeout error.
+    let read = tokio::time::timeout(read_timeout, axum::body::to_bytes(body, max)).await;
+    let body = match read.unwrap_or_else(|_| Err(axum::Error::new(BodyReadTimeout))) {
         Ok(body) => body,
         Err(error) => {
             let reason = body_read_error(&error);
@@ -1231,15 +1252,23 @@ async fn serve_transport(
         let (stream, remote) = listener.accept().await?;
         let app = router(Arc::clone(&env), remote);
         let configured_header_limit = env.config.max_header_bytes;
+        // Go `rpcserver.Serve` sets `ReadHeaderTimeout = ReadTimeout`.
+        let read_timeout = Duration::from_millis(env.config.read_timeout_ms);
         let tls = tls.clone();
         tokio::spawn(async move {
             let _permit = permit;
             let header_limit = request_header_limit(configured_header_limit);
             if let Some(acceptor) = tls {
-                let stream = match acceptor.accept(stream).await {
-                    Ok(stream) => stream,
-                    Err(error) => {
+                // Go's read deadline is set before the TLS handshake.
+                let stream = match tokio::time::timeout(read_timeout, acceptor.accept(stream)).await
+                {
+                    Ok(Ok(stream)) => stream,
+                    Ok(Err(error)) => {
                         tracing::debug!(%error, %remote, "rpc TLS handshake failed");
+                        return;
+                    }
+                    Err(_) => {
+                        tracing::debug!(%remote, "rpc TLS handshake timed out");
                         return;
                     }
                 };
@@ -1258,6 +1287,8 @@ async fn serve_transport(
                     }
                 } else {
                     let mut builder = hyper::server::conn::http1::Builder::new();
+                    builder.timer(hyper_util::rt::TokioTimer::new());
+                    builder.header_read_timeout(Some(read_timeout));
                     builder.max_header_size(header_limit);
                     builder.max_buf_size(header_limit.max(8192));
                     if let Err(error) = builder
@@ -1271,6 +1302,8 @@ async fn serve_transport(
             } else {
                 let svc = hyper_util::service::TowerToHyperService::new(app);
                 let mut builder = hyper::server::conn::http1::Builder::new();
+                builder.timer(hyper_util::rt::TokioTimer::new());
+                builder.header_read_timeout(Some(read_timeout));
                 builder.max_header_size(header_limit);
                 // Hyper's default connection buffer is smaller than Go's
                 // default header allowance.
@@ -1617,7 +1650,6 @@ pub fn events_map(m: &crate::events::Message) -> BTreeMap<String, Vec<String>> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, missing_docs)]
 pub(crate) mod broadcast_tests {
     use super::*;
     use std::sync::Mutex;

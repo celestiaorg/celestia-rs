@@ -175,7 +175,10 @@ pub enum Event {
 }
 
 /// The consensus state machine.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the flags mirror the boolean fields of Go's consensus State struct"
+)]
 pub struct ConsensusState {
     config: ConsensusConfig,
     priv_validator: Option<Box<dyn PrivValidator>>,

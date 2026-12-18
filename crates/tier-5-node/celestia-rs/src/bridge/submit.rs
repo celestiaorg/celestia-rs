@@ -119,7 +119,10 @@ impl Wallet {
             self.message_fee(&message, options)?
         };
         flags.fee.gas = gas;
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "Go also computes the fee as a float, and the range check below bounds it"
+        )]
         let fee = (price * flags.fee.gas as f64).ceil();
         ensure!(
             fee.is_finite() && fee >= 0.0 && fee < 2_f64.powi(63),

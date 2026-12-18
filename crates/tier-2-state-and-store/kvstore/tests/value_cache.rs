@@ -2,8 +2,6 @@
 //! (in verify mode, so a stale hit also panics) and a plain store receive
 //! the same random operations and must answer every read identically.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::sync::Arc;
 
 use kvstore::{Store, ValueCache};
@@ -129,9 +127,7 @@ fn cached_store_reads_what_the_plain_store_reads() {
             }
         }
         let (hits, misses) = cache.stats();
-        assert!(
-            hits > 0 && misses > 0,
-            "seed {seed}: {hits} hits, {misses} misses"
-        );
+        assert!(hits > 0, "seed {seed}: {hits} hits, {misses} misses");
+        assert!(misses > 0, "seed {seed}: {hits} hits, {misses} misses");
     }
 }

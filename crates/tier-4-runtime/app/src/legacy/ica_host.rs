@@ -209,7 +209,11 @@ fn create_interchain_account(
 
 /// `IBCModule.OnChanOpenTry` and the keeper's: the version with the
 /// interchain account address.
-#[allow(clippy::trivially_copy_pass_by_ref, clippy::too_many_arguments)]
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    clippy::too_many_arguments,
+    reason = "mirrors Go's OnChanOpenTry; a capability is passed by reference as in x-ibc"
+)]
 pub(super) fn on_chan_open_try(
     ctx: &mut Context<'_>,
     order: i32,
@@ -434,7 +438,10 @@ fn execute_tx(
         }
     }
     ctx.write(cp);
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "v0.46 still sets the deprecated TxMsgData.data field"
+    )]
     let data = TxMsgData {
         data: Vec::new(),
         msg_responses: responses,
@@ -504,7 +511,10 @@ mod tests {
     /// The v0.46 `GetSigners` of the messages beyond authz's dispatch
     /// list: an address that does not parse is an empty signer.
     #[test]
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "test code: v0.46 MsgCreateValidator still has delegator_address"
+    )]
     fn signers_of_the_v1_handlers() -> Result<()> {
         use celestia_proto::cosmos::bank::v1beta1 as bank;
         use celestia_proto::cosmos::gov;

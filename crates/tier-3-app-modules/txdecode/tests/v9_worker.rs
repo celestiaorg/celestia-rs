@@ -1,7 +1,5 @@
 //! Large-stack decoding must retain the historical interface registry.
 
-#![allow(clippy::unwrap_used)]
-
 use celestia_proto::Any;
 use celestia_proto::celestia::fibre::v1::MsgDepositToEscrow;
 use celestia_proto::cosmos::tx::v1beta1::{TxBody, TxRaw};

@@ -2,12 +2,11 @@
 //! thread) against the serial path (`ReactorOptions::pipeline == false`):
 //! both must store the same blocks and states, reject the same blocks with
 //! the same errors, and never save a block that failed a check.
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
-    clippy::panic,
     clippy::type_complexity,
-    clippy::items_after_statements
+    reason = "test code: failures panic; shared harness types and local helpers keep tests together"
 )]
 
 use std::collections::{BTreeSet, HashMap};
@@ -725,7 +724,10 @@ fn to_tip(server: &Served) -> End {
 
 /// As [`sync_from`] for a node on `home`; the error when block sync
 /// failed.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test helper: one argument per part of the node run it starts, as sync_from takes"
+)]
 fn sync_home(
     g: &GenesisDoc,
     server: &Served,
@@ -826,7 +828,7 @@ fn within<T: Send + 'static>(
     secs: u64,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> std::thread::Result<T> {
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let _ = tx.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
     });
@@ -967,9 +969,10 @@ fn tampered_in_transit(edit: BlockEdit, tampered_height: i64, expect: &str) {
         assert!(!run.stopped.is_empty());
         for (peer, reason) in &run.stopped {
             assert!(
-                reason.starts_with("reactor validation error: ") && reason.contains(expect),
+                reason.starts_with("reactor validation error: "),
                 "{peer}: {reason}"
             );
+            assert!(reason.contains(expect), "{peer}: {reason}");
         }
         for h in 1..=29 {
             assert_eq!(
@@ -1001,7 +1004,8 @@ fn block_replaced_after_look_ahead_is_verified_again() {
         let (seen, tamper) = tamper(vec![(11, 0), (12, 1)], flip_tx);
         let run = sync_from(&g, &server, &app, &PEERS, pipeline, tamper, 60);
         let seen = seen.lock().unwrap();
-        assert!(seen[&11] >= 2 && seen[&12] >= 3, "{seen:?}");
+        assert!(seen[&11] >= 2, "{seen:?}");
+        assert!(seen[&12] >= 3, "{seen:?}");
         run
     });
     for run in [&serial, &piped] {

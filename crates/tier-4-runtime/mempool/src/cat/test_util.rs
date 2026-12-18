@@ -1,14 +1,6 @@
 //! Test doubles: the Go tests' kvstore-based `application` /
 //! `sequenceTrackingApp` and a recording mock peer.
 
-#![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::type_complexity,
-    clippy::needless_range_loop
-)]
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

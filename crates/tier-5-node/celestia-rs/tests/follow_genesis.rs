@@ -1,5 +1,8 @@
 //! Genesis bootstrapping, resume and first-commit authentication over offline RPC.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};

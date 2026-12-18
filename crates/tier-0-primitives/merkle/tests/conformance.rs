@@ -1,6 +1,10 @@
 //! Conformance tests for the merkle crate against committed fixture files.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use merkle::{
     Error, HASH_LENGTH, Hash, MAX_AUNTS, Proof, empty_hash, inner_hash, leaf_hash,

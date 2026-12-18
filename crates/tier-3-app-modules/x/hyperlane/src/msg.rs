@@ -69,7 +69,10 @@ pub const MSG_TYPE_URLS: &[&str] = &[
 
 /// Executes a hyperlane core message. Returns `None` if `any` is not a
 /// message of this module, otherwise the packed response.
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one dispatch branch per hyperlane core message type"
+)]
 pub fn handle_msg(ctx: &mut Context<'_>, deps: &Deps<'_>, any: &Any) -> Option<Result<Any>> {
     let url = any.type_url.as_str();
     (|| -> Option<Result<Any>> {

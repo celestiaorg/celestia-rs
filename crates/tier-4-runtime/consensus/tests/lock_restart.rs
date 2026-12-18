@@ -11,7 +11,12 @@
 //! nor the round 1 proposer, so with `only_internal_wal` its WAL never holds
 //! the locked block's bytes: the lock comes back by ID only.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 mod common;
 

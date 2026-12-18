@@ -5,7 +5,10 @@
 //! makes verifies) and soundness (a changed proof, leaf, namespace or root
 //! does not verify).
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::expect_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use nmt::{
     Error, MAX_NAMESPACE, NODE_SIZE, Namespace, NamespacedHash, NamespacedMerkleTree, Proof,

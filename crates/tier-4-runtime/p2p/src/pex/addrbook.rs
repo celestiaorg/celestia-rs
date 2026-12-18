@@ -607,10 +607,11 @@ impl AddrBook {
         let num = (MIN_GET_SELECTION.min(size)).max(size * GET_SELECTION_PERCENT / 100);
         let num = MAX_GET_SELECTION.min(num);
         // math.Round(p/100 * n)
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            clippy::cast_precision_loss
+            clippy::cast_precision_loss,
+            reason = "the result is a small non-negative address count"
         )]
         let pct = ((bias as f64 / 100.0) * num as f64).round() as usize;
         let required_new = pct.max(num.saturating_sub(b.n_old));

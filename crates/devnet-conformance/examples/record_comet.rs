@@ -9,7 +9,10 @@
 //! (`<comet-rpc>`), issues the corpus requests over ABCI `Query` and REST,
 //! and writes the corpus and every JSON-RPC exchange the Go app made (see
 //! `conformance/querycorpus/record-comet.sh`).
-#![allow(clippy::print_stderr, clippy::too_many_lines)]
+#![expect(
+    clippy::print_stderr,
+    reason = "this recording tool prints progress to stderr; one main drives the session"
+)]
 use std::net::{TcpListener, TcpStream};
 
 use base64::Engine as _;

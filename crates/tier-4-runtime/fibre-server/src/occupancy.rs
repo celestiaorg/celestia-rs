@@ -202,7 +202,6 @@ impl Drop for UploadGuard {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use std::sync::Arc;
     use std::sync::atomic::{AtomicI64, Ordering};

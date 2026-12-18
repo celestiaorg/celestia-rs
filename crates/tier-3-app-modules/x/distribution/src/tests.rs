@@ -1,5 +1,8 @@
 //! Reward flow tests with the distribution staking hooks installed.
-#![allow(deprecated)] // MsgCreateValidator.delegator_address
+#![expect(
+    deprecated,
+    reason = "test code: sets the deprecated MsgCreateValidator.delegator_address"
+)]
 
 use std::sync::Arc;
 
@@ -32,7 +35,10 @@ fn dec(s: &str) -> String {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "test code: keeps the allocate, withdraw and commission flow in one test"
+)]
 fn allocate_withdraw_rewards_and_commission() {
     x_staking::set_hooks(Arc::new(crate::Hooks));
     let mut m = MultiStore::new();

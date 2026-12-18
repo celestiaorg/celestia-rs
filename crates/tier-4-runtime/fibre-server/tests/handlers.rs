@@ -1,7 +1,10 @@
 //! Ports of Go's in-process server tests (`server_test.go`,
 //! `server_upload_test.go`, `server_upload_chain_parity_test.go`,
 //! `server_upload_metrics_test.go`, `server_download_test.go`).
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::result_large_err)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a panic is a test failure; tonic::Status is the gRPC error type"
+)]
 
 mod common;
 

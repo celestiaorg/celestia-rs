@@ -69,8 +69,10 @@ impl Monitor {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    // f64 precision is ample for byte counts and rates.
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "f64 precision is ample for byte counts and rates"
+    )]
     fn refill(st: &mut State, rate: i64, want: usize) {
         let now = Instant::now();
         let elapsed = now.duration_since(st.last).as_secs_f64();
@@ -95,7 +97,10 @@ impl Monitor {
                     return;
                 }
                 // Negative tokens: wait for the debt to be repaid.
-                #[allow(clippy::cast_precision_loss)]
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "f64 precision is ample for byte counts and rates"
+                )]
                 let owed = Duration::from_secs_f64(-st.tokens / rate as f64);
                 st.throttled += owed;
                 owed
@@ -105,7 +110,10 @@ impl Monitor {
     }
 
     /// Record `n` transferred bytes against `rate`.
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "f64 precision is ample for byte counts and rates"
+    )]
     pub fn update(&self, n: usize, rate: i64) {
         let mut st = self.lock();
         st.bytes += n as u64;
@@ -120,7 +128,10 @@ impl Monitor {
     pub fn status(&self) -> MonitorStatus {
         let st = self.lock();
         let duration = self.start.elapsed();
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "f64 precision is ample for byte counts and rates"
+        )]
         let avg_rate = st.bytes as f64 / duration.as_secs_f64().max(1e-9);
         MonitorStatus {
             bytes: st.bytes,
@@ -163,16 +174,18 @@ mod tests {
         }
         let el = start.elapsed();
         // 49 waits of 100 ms; a timer may add up to 1 ms to each.
-        assert!(
-            el >= Duration::from_millis(4_900) && el <= Duration::from_millis(4_950),
-            "{el:?}"
-        );
+        assert!(el >= Duration::from_millis(4_900), "{el:?}");
+        assert!(el <= Duration::from_millis(4_950), "{el:?}");
         let st = m.status();
         assert_eq!(st.bytes, 50_000);
         // The accounted wait is the debt at the rate: 49,000 bytes.
         assert!(
-            st.throttled <= Duration::from_millis(4_900)
-                && st.throttled >= Duration::from_millis(4_850),
+            st.throttled <= Duration::from_millis(4_900),
+            "{:?}",
+            st.throttled
+        );
+        assert!(
+            st.throttled >= Duration::from_millis(4_850),
             "{:?}",
             st.throttled
         );

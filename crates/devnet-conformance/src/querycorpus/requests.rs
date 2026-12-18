@@ -6,11 +6,12 @@
 //! is issued at several heights; list queries also get pagination variants
 //! (limit, offset, count_total, reverse and a follow-up `next_key` page).
 
-#![allow(
+#![expect(
     clippy::panic,
     clippy::too_many_lines,
     clippy::many_single_char_names,
-    clippy::map_unwrap_or
+    clippy::map_unwrap_or,
+    reason = "offline corpus builder: a bad request panics; module request lists stay whole"
 )]
 
 use std::collections::BTreeSet;
@@ -252,7 +253,6 @@ impl<'a> Builder<'a> {
     }
 
     /// Builds the full request set.
-    #[allow(clippy::too_many_lines)]
     pub fn build(&mut self) {
         // Every registered (or not) method with an empty request.
         for m in celestia_proto::services::METHODS {
@@ -338,7 +338,10 @@ impl<'a> Builder<'a> {
     /// service's block/index/broadcast methods, tx status, gas estimation)
     /// over the chain's `blocks` (height, txs), all at query height `at`
     /// (the recording node keeps producing blocks).
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one request list for all CometBFT service methods, in a stable corpus order"
+    )]
     pub fn comet(&mut self, blocks: &[(i64, Vec<Vec<u8>>)], at: i64) {
         use base64::Engine as _;
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
@@ -1051,7 +1054,10 @@ impl<'a> Builder<'a> {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one request list for the small modules, in a stable corpus order"
+    )]
     fn small_modules(&mut self, addrs: &[String], vals: &[(String, String)]) {
         let m = "/celestia.mint.v1.Query/";
         for q in ["InflationRate", "AnnualProvisions", "GenesisTime"] {
@@ -1496,7 +1502,6 @@ fn sdk_bech32(prefix: &str, bz: &[u8]) -> String {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod discovery_tests {
     use super::*;
 

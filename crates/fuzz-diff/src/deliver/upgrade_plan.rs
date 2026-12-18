@@ -72,7 +72,10 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn new(height: i64, app_version: u64) -> Self {
-        #[allow(deprecated)]
+        #[expect(
+            deprecated,
+            reason = "deprecated Plan fields are still encoded and stored by Go"
+        )]
         let plan = |name: &str, offset: i64, info: &str| upgrade::Plan {
             name: name.into(),
             time: None,
@@ -930,7 +933,10 @@ impl Fixture {
         Ok(())
     }
 
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "deprecated Plan fields are still encoded and stored by Go"
+    )]
     fn failure_message(&self) -> upgrade::MsgSoftwareUpgrade {
         let index = self.stage - SUCCESS_STAGES;
         let mut plan = upgrade::Plan {
@@ -975,7 +981,10 @@ impl Fixture {
         }
     }
 
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "deprecated Plan fields are still encoded and stored by Go"
+    )]
     fn stored_payload(&self) -> Option<Any> {
         let payload = self.payload()?;
         if payload.type_url != SOFTWARE_UPGRADE_URL {
@@ -1080,7 +1089,10 @@ pub(super) fn info_both(
     Ok((go_info, rust.info()))
 }
 
-#[allow(deprecated)]
+#[expect(
+    deprecated,
+    reason = "Plan.time is deprecated in the Cosmos SDK, but Go still stores it as the zero time"
+)]
 fn canonical(plan: &upgrade::Plan) -> upgrade::Plan {
     let mut plan = plan.clone();
     plan.time = Some(sdk::time::go_zero());

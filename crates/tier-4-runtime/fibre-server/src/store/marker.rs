@@ -69,7 +69,6 @@ pub(crate) fn decode_marker(data: &[u8]) -> Result<(BackendTag, i64), StoreError
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
 

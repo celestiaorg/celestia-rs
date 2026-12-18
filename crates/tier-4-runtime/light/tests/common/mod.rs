@@ -1,6 +1,9 @@
 //! Helpers shared by the light client tests: a set of three validators
 //! and light blocks that they sign.
-#![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test helpers: not every test file uses every helper, and failures panic"
+)]
 
 use ctypes::light::SignedHeader;
 use ctypes::{

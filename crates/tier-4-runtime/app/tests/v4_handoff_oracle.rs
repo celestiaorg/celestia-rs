@@ -6,7 +6,11 @@
 //! app hash must equal Go's, so the app syncs the synthetic chain from
 //! genesis to block 20. The test also requires Go's transaction results.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap or a panic is a test failure"
+)]
 
 mod common;
 

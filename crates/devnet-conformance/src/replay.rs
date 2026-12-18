@@ -134,7 +134,6 @@ pub fn replay(scenario: &str) -> anyhow::Result<Report> {
 /// must already be at height `from`; InitChain is only replayed when `from`
 /// is 0), stopping after the commit of height `until` when given, or at the
 /// first app-hash mismatch.
-#[allow(clippy::too_many_lines)]
 pub fn replay_into(
     scenario: &str,
     app: &mut App,

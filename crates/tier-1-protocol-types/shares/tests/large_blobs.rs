@@ -4,8 +4,6 @@
 //! a few large PFBs (256x256 squares) made Rust proposers miss their round
 //! and Rust validators prevote late: the mixed devnet stalled for minutes.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::time::{Duration, Instant};
 
 use shares::{Blob, Namespace, parse_blobs, split_blobs};

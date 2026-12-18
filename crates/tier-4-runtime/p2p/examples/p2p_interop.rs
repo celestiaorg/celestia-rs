@@ -16,13 +16,14 @@
 //! cargo run -p p2p --example p2p_interop -- --home DIR --chain-id C \
 //!     --listen 127.0.0.1:P --expect-peer GOID [--dial GOID@127.0.0.1:Q] [--duration 40]
 //! ```
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::print_stderr,
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "example binary: prints progress and panics on setup failure in one main flow"
 )]
 
 use std::collections::BTreeMap;

@@ -3,7 +3,10 @@
 //! `encoding/json` accepts 10 000 levels; the parser, the tree's drop and
 //! the id formatting must handle that depth without recursion.
 
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap or panic is a test failure"
+)]
 
 fn on_worker_stack(f: impl FnOnce() + Send + 'static) {
     // tokio's default worker stack size.

@@ -415,7 +415,10 @@ pub fn validate_payment_promise_stateful_internal(
         }
         let height = ctx.header.height;
         let window = params.payment_promise_height_window;
-        #[allow(clippy::cast_possible_wrap)]
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "mirrors Go's int64(window) cast of the u64 param"
+        )]
         if height.wrapping_sub(p.height) > window as i64 {
             return Ok(Err(format!(
                 "payment promise height {} is too far in the past (current height: {height}, max window: {window})",

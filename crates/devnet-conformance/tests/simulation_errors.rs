@@ -2,7 +2,10 @@
 //! target oracle) through actual gRPC sockets.
 //! Go diagnostic source frames are the one documented message deviation.
 
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test code: each test walks a full recorded scenario in order"
+)]
 
 use std::collections::BTreeMap;
 use std::path::Path;

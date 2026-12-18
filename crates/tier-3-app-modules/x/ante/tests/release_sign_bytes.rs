@@ -11,7 +11,11 @@
 //! explicit fee payer, and `SIGN_MODE_TEXTUAL`) and Go's sign bytes, or that
 //! Go returned an error. Rust must return the same bytes, or an error.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::io::Read as _;
 

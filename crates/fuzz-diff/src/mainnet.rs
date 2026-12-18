@@ -186,10 +186,11 @@ impl Shape {
     /// tokens keeps at least one delegation.
     #[must_use]
     pub fn scaled(&self, f: f64) -> Self {
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            clippy::cast_precision_loss
+            clippy::cast_precision_loss,
+            reason = "scales small counts by a positive factor; rounding to usize is the intent"
         )]
         let scale = |n: usize| (n as f64 * f).round() as usize;
         let mut out = self.clone();
@@ -274,7 +275,10 @@ impl Rng {
 
     /// A fraction in `(0, 1]` for weights, heavy-tailed.
     fn weight(&mut self) -> f64 {
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "the value is below 2^30 + 1, which f64 holds exactly"
+        )]
         let u = (self.below(1 << 30) + 1) as f64 / f64::from(1u32 << 30);
         1.0 / u.powf(0.9)
     }
@@ -377,10 +381,11 @@ fn split(rng: &mut Rng, total: u128, n: usize) -> Vec<u128> {
     let sum: f64 = w.iter().sum();
     let n128 = n as u128;
     let spare = total - n128;
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        clippy::cast_precision_loss
+        clippy::cast_precision_loss,
+        reason = "splits token totals by float weights; the floor of a positive share fits in u128"
     )]
     let mut parts: Vec<u128> = w
         .iter()
@@ -430,7 +435,10 @@ impl Builder<'_> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per validator field the mainnet-like genesis sets"
+    )]
     fn validator(
         &mut self,
         operator: &str,

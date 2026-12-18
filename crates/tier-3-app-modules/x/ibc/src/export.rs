@@ -113,7 +113,10 @@ pub fn export_client_genesis(ctx: &mut Context<'_>) -> Result<clpb::GenesisState
         clients_consensus,
         clients_metadata,
         params: Some(crate::client::get_params(ctx)?),
-        #[allow(deprecated)]
+        #[expect(
+            deprecated,
+            reason = "Go still writes the deprecated create_localhost field as false"
+        )]
         create_localhost: false,
         next_client_sequence: crate::client::get_next_client_sequence(ctx)?,
     })

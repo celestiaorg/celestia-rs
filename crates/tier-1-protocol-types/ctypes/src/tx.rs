@@ -239,7 +239,10 @@ fn read_varint_u32(data: &[u8], idx: &mut usize) -> Result<u32, GogoErr> {
 
 /// A length read into a Go `int` (wrapping), checked like the generated
 /// code (`< 0` and `postIndex < 0` are invalid, `> l` truncated).
-#[allow(clippy::cast_possible_wrap)]
+#[expect(
+    clippy::cast_possible_wrap,
+    reason = "gogo reads a varint into a Go int and lets it wrap; the checks below copy that"
+)]
 fn read_len(data: &[u8], idx: &mut usize) -> Result<usize, GogoErr> {
     let v = read_varint(data, idx)? as i64;
     if v < 0 {
@@ -249,15 +252,20 @@ fn read_len(data: &[u8], idx: &mut usize) -> Result<usize, GogoErr> {
     if post < 0 || post > i64::try_from(data.len()).unwrap_or(i64::MAX) {
         return Err(GogoErr);
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "post is checked above to be between 0 and data.len()"
+    )]
     Ok(post as usize)
 }
 
 /// gogo `skip<File>`: returns the number of bytes of the field at `data`.
-#[allow(
+#[expect(
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
-    clippy::cast_possible_truncation
+    clippy::cast_possible_truncation,
+    reason = "copies gogo's skip, which does index math in a Go int within data.len()"
 )]
 fn skip(data: &[u8]) -> Result<usize, GogoErr> {
     let l = data.len() as i64;
@@ -326,7 +334,10 @@ fn unmarshal(
     while idx < l {
         let pre = idx;
         let wire = read_varint(data, &mut idx)?;
-        #[allow(clippy::cast_possible_truncation)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "copies gogo's int32(wire >> 3), which keeps the low 32 bits"
+        )]
         let field_num = (wire >> 3) as i32;
         let wire_type = wire & 7;
         if wire_type == 4 || field_num <= 0 {

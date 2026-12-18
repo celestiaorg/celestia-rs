@@ -47,9 +47,9 @@ pub const COMPRESSION_LEVEL: u32 = 7;
 /// Largest accepted item (Go `snapshotMaxItemSize`, 64 MiB).
 pub const MAX_ITEM_SIZE: usize = 64 << 20;
 /// Maximum compressed bytes accepted for one network snapshot.
-pub const MAX_NETWORK_SNAPSHOT_BYTES: u64 = 16 << 30;
+pub const NETWORK_SNAPSHOT_BYTES_MAX: u64 = 16 << 30;
 /// Maximum decompressed bytes accepted for one network snapshot.
-const MAX_NETWORK_DECODED_BYTES: u64 = 64 << 30;
+const NETWORK_DECODED_BYTES_MAX: u64 = 64 << 30;
 
 /// Protobuf types of `cosmos.store.snapshots.v1`.
 pub mod proto {
@@ -1039,7 +1039,7 @@ impl Manager {
             return Err(Error::ChunkHashMismatch(index));
         }
         let bytes = restore.bytes.saturating_add(chunk.len() as u64);
-        if bytes > MAX_NETWORK_SNAPSHOT_BYTES {
+        if bytes > NETWORK_SNAPSHOT_BYTES_MAX {
             return Err(Error::InvalidMetadata(
                 "snapshot exceeds the compressed byte budget".into(),
             ));
@@ -1107,7 +1107,7 @@ fn restore_from(
     network: bool,
 ) -> Result<multistore::CommitId> {
     let mut stream = ItemStream::restore(ChunkReader {
-        decoded_limit: network.then_some(MAX_NETWORK_DECODED_BYTES),
+        decoded_limit: network.then_some(NETWORK_DECODED_BYTES_MAX),
         paths: paths.into_iter(),
         current: None,
     });
@@ -1118,7 +1118,7 @@ fn restore_from(
 
 fn snapshot_store_names(paths: Vec<PathBuf>) -> Result<BTreeSet<String>> {
     let mut decoder = ItemStream::restore(ChunkReader {
-        decoded_limit: Some(MAX_NETWORK_DECODED_BYTES),
+        decoded_limit: Some(NETWORK_DECODED_BYTES_MAX),
         paths: paths.into_iter(),
         current: None,
     });
@@ -1516,7 +1516,6 @@ impl Drop for Manager {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
     use std::sync::Arc;
@@ -1568,7 +1567,8 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(manager.should_snapshot(3) && !manager.should_snapshot(4));
+        assert!(manager.should_snapshot(3));
+        assert!(!manager.should_snapshot(4));
         manager.create(&src, 3).unwrap();
         let snap = manager.create(&src, 6).unwrap();
         // keep_recent = 1 pruned height 3.
@@ -1869,9 +1869,13 @@ mod tests {
     /// A hook that reports the snapshot start and blocks it until released.
     fn blocking_hook(
         manager: &mut Manager,
-    ) -> (std::sync::mpsc::Receiver<u64>, std::sync::mpsc::Sender<()>) {
-        let (started_tx, started_rx) = std::sync::mpsc::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    ) -> (
+        std::sync::mpsc::Receiver<u64>,
+        std::sync::mpsc::SyncSender<()>,
+    ) {
+        // The hook reports each snapshot start; snapshots run one at a time.
+        let (started_tx, started_rx) = std::sync::mpsc::sync_channel(4);
+        let (release_tx, release_rx) = std::sync::mpsc::sync_channel::<()>(1);
         let release_rx = std::sync::Mutex::new(release_rx);
         manager.set_snapshot_hook(move |height| {
             started_tx.send(height).unwrap();

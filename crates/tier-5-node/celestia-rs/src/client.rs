@@ -140,7 +140,10 @@ pub fn send_tx(
     send_with_signer(home, f, &from, true, msgs)
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one linear flow: account lookup, gas estimate, sign, broadcast, wait"
+)]
 pub(crate) fn send_with_signer(
     home: &Path,
     f: &TxFlags,
@@ -196,7 +199,10 @@ pub(crate) fn send_with_signer(
             timeout_height: f.timeout_height,
             ..Default::default()
         };
-        #[allow(deprecated)]
+        #[expect(
+            deprecated,
+            reason = "AuthInfo.tip is deprecated, but a struct literal must set it (to None)"
+        )]
         let tx = celestia_proto::cosmos::tx::v1beta1::Tx {
             body: Some(body),
             auth_info: Some(celestia_proto::cosmos::tx::v1beta1::AuthInfo {
@@ -440,7 +446,10 @@ pub fn staking_create_validator(home: &Path, f: &TxFlags, path: &Path) -> anyhow
                 }),
                 commission: Some(commission),
                 min_self_delegation: min_self,
-                #[allow(deprecated)]
+                #[expect(
+                    deprecated,
+                    reason = "delegator_address is deprecated; Go leaves it empty"
+                )]
                 delegator_address: String::new(),
                 validator_address: k.bech32(VAL_PREFIX),
                 pubkey: Some(pubkey),
@@ -651,7 +660,10 @@ pub fn query<Req: prost::Name>(
 }
 
 /// Query commands (`query <module> <cmd> [args]`).
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match arm per query subcommand, a flat table is easier to read than a split one"
+)]
 pub fn query_cmd(home: &Path, node: &str, height: i64, args: &[String]) -> anyhow::Result<Value> {
     use celestia_proto::celestia::valaddr;
     use celestia_proto::cosmos::{auth, bank, slashing, staking};

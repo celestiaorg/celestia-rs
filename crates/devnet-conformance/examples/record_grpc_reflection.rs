@@ -2,7 +2,10 @@
 //! answers (served by the gRPC server only, not over ABCI).
 //!
 //! usage: `record_grpc_reflection <grpc-addr> <out.json>`
-#![allow(clippy::print_stderr)]
+#![expect(
+    clippy::print_stderr,
+    reason = "progress output of this recording tool goes to stderr"
+)]
 
 use api_server::RawCodec;
 

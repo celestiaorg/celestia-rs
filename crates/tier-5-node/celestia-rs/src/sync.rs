@@ -133,7 +133,10 @@ pub fn blocksync_options(local_addr: Option<Vec<u8>>) -> blocksync::ReactorOptio
 
 /// Creates the block sync, evidence and state sync reactors and adds them
 /// to the switch.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a store or service one of the three reactors needs"
+)]
 pub fn add_sync_reactors(
     sw: &Switch,
     home: &Path,
@@ -362,7 +365,7 @@ mod tests {
         let shutdown = crate::ops::Shutdown::new();
         stop_state_sync_on_shutdown(&reactor, &shutdown);
         let r = Arc::clone(&reactor);
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
         std::thread::spawn(move || {
             let _ = tx.send(r.sync(Arc::new(NoLight), Duration::from_secs(60)));
         });

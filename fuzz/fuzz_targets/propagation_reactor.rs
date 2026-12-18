@@ -55,7 +55,7 @@ use prost::Message as _;
 
 const CHAIN_ID: &str = "fuzz-chain";
 const PEERS: usize = 3;
-const MAX_OPS: usize = 64;
+const OPS_MAX: usize = 64;
 /// Heights 1 and 2, rounds 0 and 1, blocks A and B.
 const ENTRIES: usize = 8;
 
@@ -446,7 +446,7 @@ fn run(data: &[u8]) {
         });
     };
 
-    for op in data.chunks_exact(4).take(MAX_OPS) {
+    for op in data.chunks_exact(4).take(OPS_MAX) {
         let [kind, a, b, c] = [op[0], op[1], op[2], op[3]];
         let peer = usize::from(a) % PEERS;
         let e = entry(b);

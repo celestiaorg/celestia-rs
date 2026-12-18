@@ -1,6 +1,10 @@
 //! Warp message handler tests against an in-memory bank.
 
-#![allow(clippy::unwrap_used, clippy::too_many_lines)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::too_many_lines,
+    reason = "test code: unwraps fail the test; each handler flow stays in one test"
+)]
 
 use celestia_proto::Any;
 use celestia_proto::hyperlane::warp::v1 as pb;
@@ -129,7 +133,8 @@ fn genesis_params_key_and_export() {
     x_warp::init_genesis_json(&mut c, &json).unwrap();
     assert_eq!(c.get(x_warp::STORE_KEY, &[0]).unwrap(), Some(vec![]));
     let gs = x_warp::export_genesis(&mut c).unwrap();
-    assert!(gs.tokens.is_empty() && gs.params.is_some());
+    assert!(gs.tokens.is_empty());
+    assert!(gs.params.is_some());
 }
 
 #[test]

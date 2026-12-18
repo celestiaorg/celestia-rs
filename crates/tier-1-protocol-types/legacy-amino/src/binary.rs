@@ -62,6 +62,10 @@ fn uvarint_size(u: u64) -> usize {
     }
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "keeps the low byte of each group, as Go's byte(x) in binary.PutUvarint"
+)]
 pub(crate) fn put_uvarint(out: &mut Vec<u8>, mut u: u64) {
     while u >= 0x80 {
         out.push((u as u8) | 0x80);
@@ -255,6 +259,10 @@ impl Schema {
                 if let Some(e) = e {
                     return (n, Err(e));
                 }
+                #[expect(
+                    clippy::cast_possible_wrap,
+                    reason = "go-amino decodeReflectBinary converts with int64(u), which wraps"
+                )]
                 let v = match t.kind {
                     Kind::Int64 => V::Int(u as i64),
                     Kind::Int32 => {
@@ -745,6 +753,10 @@ impl Schema {
                 }
             }
             Kind::Int32 | Kind::Int64 => {
+                #[expect(
+                    clippy::cast_sign_loss,
+                    reason = "go-amino encodeReflectBinary converts with uint64(i), which wraps"
+                )]
                 put_uvarint(out, if let V::Int(x) = v { *x as u64 } else { 0 });
             }
             Kind::Uint | Kind::Uint8 | Kind::Uint32 | Kind::Uint64 => {
@@ -823,6 +835,10 @@ fn decode_time(bz: &[u8]) -> (i64, u32, usize, Option<Error>) {
             if let Some(e) = e {
                 return (0, 0, n, Some(e));
             }
+            #[expect(
+                clippy::cast_possible_wrap,
+                reason = "go-amino DecodeTime converts with int64(u), which wraps"
+            )]
             let res = u as i64;
             if !(MIN_SECS..MAX_SECS).contains(&res) {
                 return (
@@ -884,6 +900,10 @@ fn encode_time(out: &mut Vec<u8>, s: i64, ns: u32) -> Res<()> {
             )));
         }
         put_key(out, 1, VARINT);
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "go-amino EncodeTime converts with uint64(s), which wraps"
+        )]
         put_uvarint(out, s as u64);
     }
     if ns != 0 {

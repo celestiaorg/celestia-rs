@@ -287,7 +287,10 @@ impl Mutator {
         (0..n).map(|_| self.rng.next_u64() as u8).collect()
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match arm per field mutation, chosen by one random number"
+    )]
     fn field_edit(&mut self, mut fs: Vec<Field>) -> Vec<u8> {
         let n = fs.len();
         match self.rng.below(16) {

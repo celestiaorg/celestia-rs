@@ -590,6 +590,10 @@ pub(crate) fn base64_decode(src: &[u8]) -> Result<Vec<u8>, String> {
             break;
         }
         let v = dbuf[0] << 18 | dbuf[1] << 12 | dbuf[2] << 6 | dbuf[3];
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "each cast keeps one byte of the 24-bit group, as Go's base64 decode"
+        )]
         let bytes = [(v >> 16) as u8, (v >> 8) as u8, v as u8];
         out.extend_from_slice(&bytes[..dlen - 1]);
         if let Some(at) = trailing {

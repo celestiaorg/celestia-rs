@@ -80,7 +80,10 @@ pub fn last_validator_power(op: &[u8]) -> Vec<u8> {
 #[must_use]
 pub fn power_index(consensus_power: i64, op: &[u8]) -> Vec<u8> {
     let inv: Vec<u8> = op.iter().map(|b| !b).collect();
-    #[allow(clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "mirrors Go's uint64(consensusPower) in the key"
+    )]
     let power = (consensus_power as u64).to_be_bytes();
     cat(VALIDATORS_BY_POWER_INDEX, &[&power, &lp(&inv)])
 }
@@ -239,7 +242,10 @@ pub fn red_queue(t: &Timestamp) -> Vec<u8> {
 #[must_use]
 pub fn validator_queue(t: &Timestamp, height: i64) -> Vec<u8> {
     let tb = sdk::time::format_time_bytes(t);
-    #[allow(clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "mirrors Go's uint64(height) in the key"
+    )]
     let h = (height as u64).to_be_bytes();
     cat(
         VALIDATOR_QUEUE,
@@ -253,14 +259,20 @@ pub fn parse_validator_queue(key: &[u8]) -> Option<(Vec<u8>, i64)> {
     let len = usize::try_from(u64::from_be_bytes(key.get(1..9)?.try_into().ok()?)).ok()?;
     let tb = key.get(9..9 + len)?.to_vec();
     let h = u64::from_be_bytes(key.get(9 + len..)?.try_into().ok()?);
-    #[allow(clippy::cast_possible_wrap)]
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "mirrors Go's int64 cast of the height in the key"
+    )]
     Some((tb, h as i64))
 }
 
 /// `GetHistoricalInfoKey`.
 #[must_use]
 pub fn historical_info(height: i64) -> Vec<u8> {
-    #[allow(clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "mirrors Go's uint64(height) in the key"
+    )]
     let h = (height as u64).to_be_bytes();
     cat(HISTORICAL_INFO, &[&h])
 }

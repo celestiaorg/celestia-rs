@@ -1,5 +1,8 @@
 //! Prints a replay report: `replay <scenario>`.
-#![allow(clippy::print_stdout)]
+#![expect(
+    clippy::print_stdout,
+    reason = "printing the replay report is the point of this example"
+)]
 
 fn printable(b: &[u8]) -> String {
     b.iter()

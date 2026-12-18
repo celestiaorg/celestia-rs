@@ -146,10 +146,11 @@ impl FeeOptions {
 
     /// `CalculateGas`: `uint64(gasAdjustment * float64(gasUsed))`.
     #[must_use]
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        clippy::cast_precision_loss
+        clippy::cast_precision_loss,
+        reason = "mirrors Go CalculateGas: uint64(gasAdjustment * float64(gasUsed))"
     )]
     pub fn adjusted_gas(&self, gas_used: u64) -> u64 {
         (self.gas_adjustment.unwrap_or(1.0) * gas_used as f64) as u64
@@ -175,7 +176,10 @@ pub fn sim_tx_bytes(
         extension_options: Vec::new(),
         non_critical_extension_options: Vec::new(),
     };
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "AuthInfo.tip is deprecated, but a struct literal must set it (to None)"
+    )]
     let auth_info = AuthInfo {
         signer_infos: vec![SignerInfo {
             public_key: Some(pubkey),
@@ -240,7 +244,10 @@ pub fn sign(utx: &UnsignedTx, key: &keyring::KeyRecord) -> anyhow::Result<Signed
         extension_options: Vec::new(),
         non_critical_extension_options: Vec::new(),
     };
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "AuthInfo.tip is deprecated, but a struct literal must set it (to None)"
+    )]
     let auth_info = AuthInfo {
         signer_infos: vec![SignerInfo {
             public_key: Some(key.pubkey_any()),
@@ -520,7 +527,10 @@ impl Node {
     /// `Service.Simulate` over ABCI: the simulated gas used.
     pub fn simulate(&self, tx_bytes: &[u8]) -> anyhow::Result<u64> {
         use celestia_proto::cosmos::tx::v1beta1::{SimulateRequest, SimulateResponse};
-        #[allow(deprecated)]
+        #[expect(
+            deprecated,
+            reason = "SimulateRequest.tx is deprecated, but a struct literal must set it"
+        )]
         let req = SimulateRequest {
             tx: None,
             tx_bytes: tx_bytes.to_vec(),

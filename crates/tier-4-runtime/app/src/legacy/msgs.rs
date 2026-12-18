@@ -110,7 +110,10 @@ fn valid_shares_amount(
 /// staking `MsgCreateValidator.ValidateBasic` (v0.46): returns the
 /// validated commission rates (at a zero update time) and minimum self
 /// delegation. (v0.46 still uses the delegator address.)
-#[allow(deprecated)]
+#[expect(
+    deprecated,
+    reason = "v0.46 still reads the deprecated delegator_address"
+)]
 fn validate_create_validator(
     m: &staking::MsgCreateValidator,
 ) -> Result<(x_staking::types::Commission, math::Int)> {
@@ -426,9 +429,11 @@ pub fn route(ctx: &mut Context<'_>, msg: &Any) -> Result<Any> {
 /// (`SendEnabledDenom`: the denom's entry, else the default).
 pub(super) fn is_send_enabled_coins(ctx: &mut Context<'_>, coins: &Coins) -> Result<()> {
     for c in coins {
-        #[allow(deprecated)]
         let p = x_bank::get_params(ctx)?;
-        #[allow(deprecated)]
+        #[expect(
+            deprecated,
+            reason = "v0.46 reads the deprecated per-denom send_enabled list"
+        )]
         let enabled = p
             .send_enabled
             .iter()
@@ -594,7 +599,10 @@ fn delegate_amount(
 }
 
 /// staking `msgServer.CreateValidator` (v0.46).
-#[allow(deprecated)]
+#[expect(
+    deprecated,
+    reason = "v0.46 still reads the deprecated delegator_address"
+)]
 fn create_validator(
     ctx: &mut Context<'_>,
     msg: &staking::MsgCreateValidator,

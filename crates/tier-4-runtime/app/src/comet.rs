@@ -276,7 +276,10 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 }
 
 /// RFC 3339 time (`time.Time` JSON).
-#[allow(clippy::many_single_char_names)]
+#[expect(
+    clippy::many_single_char_names,
+    reason = "year, month, day and time parts of RFC 3339 read best as short names"
+)]
 pub fn time(v: &Value) -> Result<Timestamp, String> {
     let s = v.as_str().ok_or_else(|| bad("time"))?;
     let b = s.as_bytes();

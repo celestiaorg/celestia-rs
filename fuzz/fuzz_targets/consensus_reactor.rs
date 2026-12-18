@@ -56,7 +56,7 @@ const START: i64 = 1_800_000_000;
 /// The node, then three more validators.
 const POWERS: [i64; 4] = [7, 1, 1, 1];
 const PEERS: usize = 3;
-const MAX_OPS: usize = 64;
+const OPS_MAX: usize = 64;
 const CHANNELS: [u8; 4] = [
     STATE_CHANNEL,
     DATA_CHANNEL,
@@ -476,6 +476,7 @@ fn run(data: &[u8]) {
             peer_gossip_sleep: Duration::from_millis(1),
             peer_query_maj23_sleep: Duration::from_millis(1),
             gossip_data_enabled: legacy & 1 == 1,
+            ..ReactorConfig::default()
         },
         setup.blocks.clone(),
         setup.snapshots[snapshot].clone(),
@@ -499,7 +500,7 @@ fn run(data: &[u8]) {
         .map(|p| p.block_id.clone())
         .unwrap_or_default();
 
-    for op in script.chunks_exact(4).take(MAX_OPS) {
+    for op in script.chunks_exact(4).take(OPS_MAX) {
         let [kind, a, b, c] = [op[0], op[1], op[2], op[3]];
         let from = usize::from(kind >> 4) % PEERS;
         let peer = &net.peers[from];
@@ -665,7 +666,9 @@ fn run(data: &[u8]) {
             }
             for input in &forwarded {
                 match input {
-                    Input::Peer { msg, peer: sender } => {
+                    Input::Peer {
+                        msg, peer: sender, ..
+                    } => {
                         assert!(!wait_sync, "a message reached consensus during sync");
                         assert_eq!(*msg, message, "the message was changed");
                         assert_eq!(*sender, peer.id().to_string());
@@ -809,7 +812,8 @@ fn run(data: &[u8]) {
                 "{parts} block part bits for {} parts",
                 state.proposal_block_part_set_header.total
             );
-            assert!(state.round >= -1 && state.height >= 0);
+            assert!(state.round >= -1);
+            assert!(state.height >= 0);
         }
     }
     reactor.on_stop();

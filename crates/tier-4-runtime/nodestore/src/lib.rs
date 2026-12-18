@@ -5,8 +5,11 @@
 //! [`Handshaker`].
 
 #![forbid(unsafe_code)]
-// Ported Go functions keep Go's structure (and length) for reviewability.
-#![allow(clippy::too_many_lines, clippy::many_single_char_names)]
+#![expect(
+    clippy::too_many_lines,
+    clippy::many_single_char_names,
+    reason = "ported Go functions keep Go's structure, length and short names for review"
+)]
 
 pub mod block_store;
 pub mod evidence;

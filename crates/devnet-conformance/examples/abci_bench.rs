@@ -19,13 +19,14 @@
 //!
 //! Output: per-height timings and per-batch CheckTx timings as JSON, and a
 //! summary on stdout.
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::similar_names,
-    clippy::many_single_char_names
+    clippy::many_single_char_names,
+    reason = "bench output is the point; timings are rough floats; short names keep math readable"
 )]
 use std::collections::HashMap;
 use std::io::{BufReader, Read, Write};
@@ -134,7 +135,10 @@ fn pct(v: &mut [f64], p: f64) -> f64 {
     v[i]
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one main function drives the bench: arguments, replay, timings and summary"
+)]
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let [_, rec, addr, out, rest @ ..] = args.as_slice() else {

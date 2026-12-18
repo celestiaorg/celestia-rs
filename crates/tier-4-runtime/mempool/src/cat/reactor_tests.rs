@@ -1,11 +1,10 @@
 //! Ports of `mempool/cat/reactor_test.go` and `reactor_sequence_test.go`.
 
-#![allow(
+#![expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::type_complexity,
-    clippy::needless_range_loop
+    clippy::needless_range_loop,
+    reason = "test code ported from Go: keeps Go's int casts, nested types and index loops"
 )]
 
 use std::collections::{HashMap, HashSet};
@@ -1116,12 +1115,15 @@ fn single_outstanding_request_per_signer() {
 
 // --- multi-reactor gossip over an in-memory network ---
 
+/// Messages a test peer's inbox holds; far more than a test sends.
+const INBOX_MESSAGES_MAX: usize = 4096;
+
 /// A peer that delivers into another reactor's inbox (as the real switch
 /// would, asynchronously).
 struct Link {
     remote_id: String,
     local_id: String,
-    inbox: tokio::sync::mpsc::UnboundedSender<(String, u8, Vec<u8>)>,
+    inbox: tokio::sync::mpsc::Sender<(String, u8, Vec<u8>)>,
 }
 
 impl MempoolPeer for Link {
@@ -1135,7 +1137,8 @@ impl MempoolPeer for Link {
         Some(Arc::new(super::test_util::FixedHeight(1)))
     }
     fn send(&self, ch: u8, m: Vec<u8>) -> bool {
-        self.inbox.send((self.local_id.clone(), ch, m)).is_ok()
+        // A full inbox fails the send, as a full peer queue does.
+        self.inbox.try_send((self.local_id.clone(), ch, m)).is_ok()
     }
     fn try_send(&self, ch: u8, m: Vec<u8>) -> bool {
         self.send(ch, m)
@@ -1153,7 +1156,7 @@ async fn broadcast_txs_across_reactors() {
         let (r, _, _) = setup_reactor();
         r.set_sticky_salt(&[i as u8 + 1]);
         r.start();
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, rx) = tokio::sync::mpsc::channel(INBOX_MESSAGES_MAX);
         reactors.push(r);
         inboxes.push((tx, Some(rx)));
     }
@@ -1225,8 +1228,8 @@ async fn sequential_txs_gossip_in_order() {
     let (r1, pool1, app1) = setup_reactor();
     r0.start();
     r1.start();
-    let (tx0, mut rx0) = tokio::sync::mpsc::unbounded_channel();
-    let (tx1, mut rx1) = tokio::sync::mpsc::unbounded_channel();
+    let (tx0, mut rx0) = tokio::sync::mpsc::channel(INBOX_MESSAGES_MAX);
+    let (tx1, mut rx1) = tokio::sync::mpsc::channel(INBOX_MESSAGES_MAX);
     r0.init_peer(Arc::new(Link {
         remote_id: "n1".into(),
         local_id: "n0".into(),

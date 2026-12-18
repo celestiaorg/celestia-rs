@@ -25,7 +25,7 @@ use statesync::chunks::{Chunk, ChunkError, ChunkQueue};
 use statesync::snapshots::{PeerHandle, PeerRef, Snapshot, SnapshotPool};
 
 const PEERS: [&str; 3] = ["peer-a", "peer-b", "peer-c"];
-const MAX_OPS: usize = 64;
+const OPS_MAX: usize = 64;
 const HEIGHT: u64 = 7;
 const FORMAT: u32 = 3;
 
@@ -143,7 +143,7 @@ fn run(data: &[u8]) -> Option<()> {
     let mut to_allocate: BTreeSet<u32> = (0..chunks).collect();
     let mut to_return: BTreeSet<u32> = (0..chunks).collect();
 
-    for _ in 0..MAX_OPS {
+    for _ in 0..OPS_MAX {
         let op = script.byte()?;
         match op % 12 {
             // A peer offers a snapshot.
@@ -222,10 +222,14 @@ fn run(data: &[u8]) -> Option<()> {
                     && !chunk.chunk.is_empty();
                 match queue.add(&chunk) {
                     Ok(true) => {
-                        assert!(valid && !files.contains_key(&index), "accepted a bad chunk");
+                        assert!(valid, "accepted a bad chunk");
+                        assert!(!files.contains_key(&index), "accepted a bad chunk");
                         files.insert(index, (chunk.chunk, sender));
                     }
-                    Ok(false) => assert!(valid && files.contains_key(&index)),
+                    Ok(false) => {
+                        assert!(valid);
+                        assert!(files.contains_key(&index));
+                    }
                     Err(_) => assert!(!valid, "refused a good chunk"),
                 }
             }

@@ -5,7 +5,10 @@
 //! syntax-only scan (`IgnoredAny`) for which bytes are valid JSON; and the
 //! `base64` crate for byte strings.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap or expect is a test failure"
+)]
 
 use std::fmt::Write as _;
 

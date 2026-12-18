@@ -63,12 +63,18 @@ pub const OID_KP_CLIENT_AUTH: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03
 
 fn der_len(out: &mut Vec<u8>, len: usize) {
     if len < 0x80 {
-        #[allow(clippy::cast_possible_truncation)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the length is below 0x80 in this branch"
+        )]
         out.push(len as u8);
     } else {
         let bytes = len.to_be_bytes();
         let skip = bytes.iter().take_while(|&&b| b == 0).count();
-        #[allow(clippy::cast_possible_truncation)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a usize has at most 8 bytes"
+        )]
         out.push(0x80 | (bytes.len() - skip) as u8);
         out.extend_from_slice(&bytes[skip..]);
     }
@@ -122,9 +128,17 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the day of the month is 1 to 31"
+    )]
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the month is 1 to 12"
+    )]
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
@@ -242,11 +256,17 @@ pub fn signed_bytes(payload_der: &[u8]) -> Vec<u8> {
 
 fn put_uvarint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
-        #[allow(clippy::cast_possible_truncation)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a varint byte keeps only the low 7 bits"
+        )]
         out.push((v as u8) | 0x80);
         v >>= 7;
     }
-    #[allow(clippy::cast_possible_truncation)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the value is below 0x80 after the loop"
+    )]
     out.push(v as u8);
 }
 
@@ -1047,7 +1067,10 @@ mod tests {
     /// extension and (for every case) the certificate are reproduced
     /// byte-for-byte.
     #[test]
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one loop checks every field of the 21 Go vectors"
+    )]
     fn producer_matches_go_vectors() {
         let f = vectors();
         assert_eq!(f.cases.len(), 21);
@@ -1310,6 +1333,10 @@ mod tests {
     /// client that verifies the peer with `verify_cert` completes the
     /// handshake (TLS 1.3 CertificateVerify proves possession of the key).
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one handshake: the verifier, both endpoints and the exchange loop"
+    )]
     fn rustls_tls13_handshake() {
         use rustls::client::danger::{
             HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
@@ -1409,7 +1436,8 @@ mod tests {
                 break;
             }
         }
-        assert!(!client.is_handshaking() && !server.is_handshaking());
+        assert!(!client.is_handshaking());
+        assert!(!server.is_handshaking());
         assert_eq!(
             client.protocol_version(),
             Some(rustls::ProtocolVersion::TLSv1_3)

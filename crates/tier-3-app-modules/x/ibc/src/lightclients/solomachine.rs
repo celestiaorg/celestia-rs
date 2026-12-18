@@ -641,7 +641,6 @@ pub fn check_substitute_and_update_state(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

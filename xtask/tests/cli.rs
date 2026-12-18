@@ -1,7 +1,9 @@
 //! Integration tests for the xtask CLI.
 
-// Tests legitimately panic on assertion failures and unwrap result values.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap or expect is a test failure"
+)]
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -108,7 +110,11 @@ fn repo_health_dry_run_lists_checks() {
         "dry-run should list cargo clippy; got: {stdout}"
     );
     assert!(
-        stdout.contains("GOCACHE=") && stdout.contains("GOSUMDB=off GOPROXY=off go test ./..."),
+        stdout.contains("GOCACHE="),
+        "dry-run should list Go fixturegen tests; got: {stdout}"
+    );
+    assert!(
+        stdout.contains("GOSUMDB=off GOPROXY=off go test ./..."),
         "dry-run should list Go fixturegen tests; got: {stdout}"
     );
     assert!(
@@ -130,7 +136,11 @@ fn repo_health_skip_go_dry_run_omits_go_tests() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        !stdout.contains("go test ./...") && !stdout.contains("go build ./..."),
+        !stdout.contains("go test ./..."),
+        "skip-go should omit Go fixturegen checks; got: {stdout}"
+    );
+    assert!(
+        !stdout.contains("go build ./..."),
         "skip-go should omit Go fixturegen checks; got: {stdout}"
     );
 }

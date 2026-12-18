@@ -280,7 +280,11 @@ fn increasing(what: &str, prev: Option<&str>, name: &str) -> DResult<()> {
 /// or store types, store names out of order or repeated, counts the
 /// payload cannot hold and trailing bytes are errors (as in Go
 /// `DecodeBlock`).
-#[allow(clippy::too_many_lines, clippy::many_single_char_names)]
+#[expect(
+    clippy::too_many_lines,
+    clippy::many_single_char_names,
+    reason = "one decoder walk in Go's DecodeBlock field order; short names follow Go"
+)]
 pub fn decode_block(payload: &[u8]) -> Result<Block, DecodeError> {
     let mut d = Dec { b: payload };
     let mut b = Block {

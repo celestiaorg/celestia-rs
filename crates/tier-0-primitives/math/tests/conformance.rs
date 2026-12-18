@@ -1,7 +1,11 @@
 //! Replays the Go-generated golden vectors in
 //! `conformance/fixtures/math/vectors.json` (generator: `conformance/mathvectors`).
 
-#![allow(clippy::expect_used, clippy::panic, clippy::too_many_lines)]
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed expect is a test failure, one test walks a whole fixture file"
+)]
 
 use std::collections::BTreeMap;
 

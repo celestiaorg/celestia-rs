@@ -24,10 +24,8 @@ fn v11_tagged_upgrade() -> anyhow::Result<()> {
         (1..=SIGNAL_HEIGHT).collect::<Vec<_>>()
     );
     assert_eq!(report.halted_at, Some(UPGRADE_HEIGHT));
-    assert!(
-        report.errors.is_empty() && report.first_mismatch.is_none(),
-        "{report:?}"
-    );
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert!(report.first_mismatch.is_none(), "{report:?}");
     let before = app.info();
     assert_eq!(before.last_block_height, SIGNAL_HEIGHT);
     assert_eq!(before.app_version, 11);
@@ -70,10 +68,8 @@ fn assert_embedded_upgrade(reopen: bool) -> anyhow::Result<()> {
         report.matched_heights,
         (1..=SIGNAL_HEIGHT).collect::<Vec<_>>()
     );
-    assert!(
-        report.errors.is_empty() && report.first_mismatch.is_none(),
-        "{report:?}"
-    );
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert!(report.first_mismatch.is_none(), "{report:?}");
     assert_eq!(app.info().app_version, 11);
     if reopen {
         drop(app);

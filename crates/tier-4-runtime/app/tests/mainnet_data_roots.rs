@@ -11,7 +11,11 @@
 //! `fixtures/mainnet/data-root-hard-cases.jsonl.gz`, all of them from a
 //! fresh fetch when `DATA_ROOT_BLOCKS` names one.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap or a panic is a test failure"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::BufRead as _;

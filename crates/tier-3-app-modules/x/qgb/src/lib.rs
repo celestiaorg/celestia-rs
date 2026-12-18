@@ -248,7 +248,10 @@ impl x_staking::StakingHooks for Hooks {
         if !hooks_active(ctx) {
             return Ok(());
         }
-        #[allow(clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "mirrors Go's uint64(ctx.BlockHeight()); block heights are never negative"
+        )]
         let height = ctx.header.height as u64;
         set_latest_unbonding_block_height(ctx, height)
     }

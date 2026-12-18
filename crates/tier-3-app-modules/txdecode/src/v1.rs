@@ -92,7 +92,9 @@ mod tests {
         assert!(lookup(b"/cosmos.bank.v1beta1.MsgUpdateParams").is_none());
         // v0.46's SendAuthorization has no allow list (field 2).
         let send = message("cosmos.bank.v1beta1.SendAuthorization").unwrap();
-        assert!(send.field(1).is_some() && send.field(2).is_none());
-        assert!(has_impls(iface::HEADER) && !has_impls(iface::CLIENT_MESSAGE));
+        assert!(send.field(1).is_some());
+        assert!(send.field(2).is_none());
+        assert!(has_impls(iface::HEADER));
+        assert!(!has_impls(iface::CLIENT_MESSAGE));
     }
 }

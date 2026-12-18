@@ -12,8 +12,6 @@
 //! transaction result and the block's events, validator updates,
 //! consensus params and timeouts.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::print_stdout)]
-
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -104,9 +102,11 @@ fn synthetic_chain_crosses_app_versions_1_to_3() {
     };
     let v1 = stores(4);
     let v2 = stores(5);
-    assert!(v1.contains("qgb") && !v2.contains("qgb"));
+    assert!(v1.contains("qgb"));
+    assert!(!v2.contains("qgb"));
     for s in ["icahost", "packetfowardmiddleware", "signal"] {
-        assert!(!v1.contains(s) && v2.contains(s), "{s}");
+        assert!(!v1.contains(s), "{s}");
+        assert!(v2.contains(s), "{s}");
     }
     assert_eq!(stores(15), v2);
     // The upgrade store holds the plan only after block 15.

@@ -2,7 +2,10 @@
 //! state-syncing node trusts a header only after a witness has the same
 //! one, so the tests cover witnesses that lag, fail, lie or disagree, and
 //! a primary that fails.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -170,7 +173,8 @@ fn header_is_trusted_when_a_witness_has_the_same_one() {
     assert_eq!(hash_of(&got), hash_of(&block(TARGET)));
     assert_eq!(c.last_trusted_height().unwrap(), TARGET);
     assert!(witness.calls().contains(&TARGET));
-    assert!(witness.evidence().is_empty() && primary.evidence().is_empty());
+    assert!(witness.evidence().is_empty());
+    assert!(primary.evidence().is_empty());
 }
 
 #[test]

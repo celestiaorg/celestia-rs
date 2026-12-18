@@ -13,7 +13,10 @@
 //! 6,748,821 (`conformance/mainnet-usage-v4-v9.md`). These tests pin that
 //! target for the Rust v4 rules.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 mod common;
 

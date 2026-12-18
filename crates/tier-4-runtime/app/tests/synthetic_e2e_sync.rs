@@ -28,11 +28,11 @@
 //!   killed after it wrote `data/upgrade-info.json`, or after it switched
 //!   but before it committed, restarts into the same state.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     clippy::panic,
-    clippy::print_stdout
+    clippy::print_stdout,
+    reason = "test code: a panic is a test failure; the printed lines report progress"
 )]
 
 mod common;

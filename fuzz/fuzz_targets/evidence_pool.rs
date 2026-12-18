@@ -50,7 +50,7 @@ use prost::Message as _;
 const CHAIN: i64 = 6;
 const VALIDATORS: u8 = 4;
 const PEERS: [&str; 3] = ["peer-a", "peer-b", "peer-c"];
-const MAX_OPS: usize = 48;
+const OPS_MAX: usize = 48;
 /// Evidence parameters of the test chain.
 const MAX_AGE_BLOCKS: i64 = 3;
 const MAX_AGE_NANOS: i64 = 3_000_000_000;
@@ -532,7 +532,7 @@ fn run(data: &[u8]) {
     let mut now = Instant::now();
     let mut buffered = false;
 
-    for op in data.chunks_exact(4).take(MAX_OPS) {
+    for op in data.chunks_exact(4).take(OPS_MAX) {
         let [kind, a, b, c] = [op[0], op[1], op[2], op[3]];
         match kind % 9 {
             // A peer sends one or two pieces of evidence.
@@ -681,7 +681,12 @@ fn run(data: &[u8]) {
             );
             let height = height.expect("no evidence for a peer without a height");
             assert!(
-                ev.height() < height && height - ev.height() <= MAX_AGE_BLOCKS,
+                ev.height() < height,
+                "evidence of height {} sent to a peer at height {height}",
+                ev.height()
+            );
+            assert!(
+                height - ev.height() <= MAX_AGE_BLOCKS,
                 "evidence of height {} sent to a peer at height {height}",
                 ev.height()
             );

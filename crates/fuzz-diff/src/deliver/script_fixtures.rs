@@ -2,17 +2,15 @@
 //! `DELIVER_SCRIPT_REQUIRE`) that reach handler and ante outcomes of the
 //! F1.3 message review (`crates/fuzz-diff/msg-review.tsv`).
 //!
-//! `circuit-breaker-boundaries`: a passed governance proposal makes fuzz
-//! account 1 a circuit super admin. The account then sends the reachable `MsgAuthorizeCircuitBreaker` and
-//! `MsgResetCircuitBreaker` handler errors, re-enables the two upgrade
-//! messages that genesis disables (so their direct authority errors are
-//! reached), and finally trips batches of message types. In each trip block
-//! the other accounts send one transaction of every tripped type after the
-//! trip. `CheckTx`, `PrepareProposal` and `ProcessProposal` see state without
-//! the trip, so the block is valid. In `FinalizeBlock` the trip executes
-//! first; each later transaction passes the ante and its message fails the
-//! message router's circuit check (`undefined/1` with the SDK message index,
-//! `baseapp/msg_service_router.go:192`), so it is a handler error.
+//! `circuit-breaker-boundaries`: a passed governance proposal makes fuzz account 1 a circuit super
+//! admin. The account then sends the reachable `MsgAuthorizeCircuitBreaker` and
+//! `MsgResetCircuitBreaker` handler errors, re-enables the two upgrade messages that genesis
+//! disables (so their direct authority errors are reached), and finally trips batches of message
+//! types. In each trip block the other accounts send one transaction of every tripped type after
+//! the trip. `CheckTx`, `PrepareProposal` and `ProcessProposal` see state without the trip, so the
+//! block is valid. In `FinalizeBlock` the trip executes first; each later transaction passes the
+//! ante and its message fails the message router's circuit check (`undefined/1` with the SDK
+//! message index, `baseapp/msg_service_router.go:192`), so it is a handler error.
 //!
 //! `handler-boundaries`: direct transactions that reach handler errors on
 //! the recorded `authz-feegrant` state (one bonded validator, no proposal):
@@ -146,11 +144,17 @@ fn time(seconds: i64) -> Option<protobuf_wkt::Timestamp> {
     Some(protobuf_wkt::Timestamp { seconds, nanos: 0 })
 }
 
-#[allow(deprecated)]
+#[expect(
+    deprecated,
+    reason = "some tripped message types use fields Go deprecates but still accepts"
+)]
 /// A valid instance of every tripped type, signed by `acc` (operator
 /// `val`). Each passes the stateless ante, so only the circuit check of
 /// `FinalizeBlock` rejects it.
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match arm per tripped message type URL"
+)]
 fn tripped_message(type_url: &str, acc: &str, val: &str) -> Any {
     use celestia_proto::celestia::{
         blob::v1 as blob, fibre::v1 as fibre, minfee::v1 as minfee, signal::v1 as signal,
@@ -757,7 +761,10 @@ fn commission(
 
 fn create_validator(acct: &super::Acct, key: u8, value: &str, min_self: &str, change: &str) -> Any {
     use celestia_proto::cosmos::{crypto::ed25519, staking::v1beta1 as staking};
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "delegator_address is deprecated; Go still decodes it"
+    )]
     let msg = staking::MsgCreateValidator {
         description: Some(staking::Description {
             moniker: format!("boundary{key}"),
@@ -775,7 +782,10 @@ fn create_validator(acct: &super::Acct, key: u8, value: &str, min_self: &str, ch
 
 /// Blocks of the `handler-boundaries` fixture on a recorded state whose only
 /// bonded validator is `validator` and whose next proposal id is `proposal`.
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the handler-boundaries fixture blocks in order, as one table"
+)]
 fn handler_blocks(validator: &str, proposal_id: u64) -> Vec<(&'static str, Vec<Tx>)> {
     use celestia_proto::celestia::{
         fibre::v1 as fibre, valaddr::v1 as valaddr, zkism::v1 as zkism,

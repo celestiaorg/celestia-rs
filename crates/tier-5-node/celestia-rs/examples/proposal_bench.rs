@@ -12,13 +12,13 @@
 //! usage: `proposal_bench [--heights 6] [--big-every 2] [--bank 600]
 //!        [--pfbs 180] [--reps 3] [--home DIR] [--keep]`
 //!        `proposal_bench --open-only --home DIR` (time to reopen a kept state)
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::print_stderr,
-    clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_precision_loss,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "benchmark output is the point; counts are small; main runs one scenario"
 )]
 use std::time::{Duration, Instant};
 

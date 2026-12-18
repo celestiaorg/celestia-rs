@@ -51,7 +51,10 @@ pub fn sticky_score64(signer: &[u8], peer_id: &str, ranking_salt: &[u8]) -> u64 
 /// `selectStickyPeers`: up to `limit` peers, highest score first (ties:
 /// peer ID, then mempool ID).
 #[must_use]
-#[allow(clippy::implicit_hasher)]
+#[expect(
+    clippy::implicit_hasher,
+    reason = "callers pass the peer map with the default hasher"
+)]
 pub fn select_sticky_peers(
     signer: &[u8],
     peers: &HashMap<u16, Arc<dyn MempoolPeer>>,
@@ -86,13 +89,6 @@ pub fn select_sticky_peers(
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::type_complexity,
-    clippy::needless_range_loop
-)]
 mod tests {
     use super::*;
     use crate::cat::peers::PeerState;

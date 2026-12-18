@@ -607,7 +607,6 @@ pub fn strip_proof(mut p: ptypes::Part) -> ptypes::Part {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -708,7 +707,6 @@ mod tests {
 
 #[cfg(test)]
 mod subscription_tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]

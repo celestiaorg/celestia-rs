@@ -14,8 +14,6 @@
 //! v1 messages, `MsgExecLegacyContent`, a second `MsgDeposit` that
 //! starts the voting period, and weighted votes.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::print_stdout)]
-
 mod common;
 
 use common::fixture::Fixture;

@@ -206,7 +206,6 @@ fn add_one_be(value: &mut SecretKeyBytes) {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
 

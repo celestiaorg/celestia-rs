@@ -1,7 +1,10 @@
 //! Storage-backed multistore: restart, crash consistency, pruning and
 //! snapshot export/restore.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use std::path::Path;
 use std::sync::Arc;

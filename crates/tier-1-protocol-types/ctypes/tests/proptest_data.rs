@@ -5,7 +5,10 @@
 //! compared with roots over leaves made by hand, and the parameter rules
 //! are compared with predicates written from the rule, not from the code.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use ctypes::block_id::BlockId;
 use ctypes::evidence::{DuplicateVoteEvidence, Evidence, evidence_list_has, evidence_list_hash};
@@ -27,7 +30,7 @@ use ctypes::{PubKey, Validator, ValidatorSet};
 use proptest::prelude::*;
 use prost::Message as _;
 
-const MAX_BLOCK_BYTES: i64 = 128 * 1024 * 1024;
+const BLOCK_BYTES_MAX: i64 = 128 * 1024 * 1024;
 
 fn uvarint(mut n: u64) -> Vec<u8> {
     let mut out = Vec::new();
@@ -125,11 +128,11 @@ fn near(bounds: &'static [i64]) -> impl Strategy<Value = i64> {
 
 fn any_params() -> impl Strategy<Value = ConsensusParams> {
     (
-        near(&[-1, 0, MAX_BLOCK_BYTES]),
+        near(&[-1, 0, BLOCK_BYTES_MAX]),
         near(&[-1, 0]),
         near(&[0, 1]),
         near(&[0, 1]),
-        near(&[-1, 0, MAX_BLOCK_BYTES]),
+        near(&[-1, 0, BLOCK_BYTES_MAX]),
         proptest::collection::vec(
             prop_oneof![3 => Just("ed25519"), 2 => Just("secp256k1"), 1 => Just("sr25519"), 1 => Just("")],
             0..3,
@@ -154,7 +157,7 @@ fn params() -> impl Strategy<Value = ConsensusParams> {
         match field {
             0 => {
                 params.block.max_bytes = if high {
-                    MAX_BLOCK_BYTES + offset
+                    BLOCK_BYTES_MAX + offset
                 } else {
                     offset
                 };
@@ -168,7 +171,7 @@ fn params() -> impl Strategy<Value = ConsensusParams> {
                 params.evidence.max_bytes = if offset < 0 {
                     offset
                 } else if high {
-                    MAX_BLOCK_BYTES - 1 + offset
+                    BLOCK_BYTES_MAX - 1 + offset
                 } else {
                     999 + offset
                 };
@@ -398,8 +401,8 @@ proptest! {
     #[test]
     fn consensus_params_follow_the_rules(params in params(), other in params()) {
         let block_bytes = params.block.max_bytes;
-        let limit = if block_bytes == -1 { MAX_BLOCK_BYTES } else { block_bytes };
-        let valid = (block_bytes == -1 || (1..=MAX_BLOCK_BYTES).contains(&block_bytes))
+        let limit = if block_bytes == -1 { BLOCK_BYTES_MAX } else { block_bytes };
+        let valid = (block_bytes == -1 || (1..=BLOCK_BYTES_MAX).contains(&block_bytes))
             && params.block.max_gas >= -1
             && params.evidence.max_age_num_blocks > 0
             && params.evidence.max_age_duration > 0

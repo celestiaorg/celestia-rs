@@ -194,7 +194,6 @@ fn put_uvarint(buf: &mut [u8; 10], mut v: u64) -> usize {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
 

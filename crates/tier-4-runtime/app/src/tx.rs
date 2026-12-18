@@ -253,7 +253,10 @@ fn attr(k: &str, v: &str) -> EventAttribute {
     }
 }
 
-#[allow(clippy::cast_possible_wrap)]
+#[expect(
+    clippy::cast_possible_wrap,
+    reason = "Go reports gas as int64(uint64), which wraps the same way"
+)]
 fn as_i64(v: u64) -> i64 {
     v as i64
 }
