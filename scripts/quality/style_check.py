@@ -11,13 +11,25 @@ Rules (docs/style.md):
   `rustfmt` keeps code to. A comment that holds a word too long to fit
   on any line, such as a URL, is allowed, and so are Markdown table rows
   and lines in a code block. Generated files are skipped.
+- ignored-result: `let _ = expr;` or `_ = expr;` drops a value, often a
+  `Result`. A comment on the line before or at the end of the line says
+  why the value does not matter ("Handle all errors").
 
-Usage: style_check.py [ROOT]. Exits 1 and prints `path:line: rule` for
-each finding.
+Ratcheted rules (RATCHETED) allow each file the number of findings in
+`scripts/quality/style-baseline.json`, so old code passes while new code
+follows the rule. A file over its count reports all of its findings.
+The baseline only goes down: after a fix, run
+`style_check.py --update-baseline` to lower it. Updating never raises a
+count, and CI fails while the baseline is higher than the tree needs.
+
+Usage: style_check.py [--update-baseline] [ROOT]. Exits 1 and prints
+`path:line: rule` for each finding.
 """
 
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+import json
 import re
 import sys
 
@@ -28,6 +40,10 @@ SKIPPED_PARTS = {"gen", "target", "vendor", "celestia-proto", "celestia-core-pro
 ASSERTION = re.compile(r"(?<![A-Za-z0-9_])(?:debug_)?assert!\s*\(")
 COMMENT_LINE = re.compile(r"^([ \t]*//[/!]?\s*)(.*)$")
 MAX_COLUMNS = 100
+IGNORED_RESULT = re.compile(r"^[ \t]*(?:let[ \t]+)?_[ \t]*=(?![=>])", re.MULTILINE)
+BASELINE = Path("scripts/quality/style-baseline.json")
+# Rules with existing findings in the tree; see the module docs.
+RATCHETED = ("ignored-result",)
 
 
 @dataclass(frozen=True)
@@ -37,10 +53,11 @@ class Finding:
     rule: str
 
 
-def blank(source):
+def blank(source, comments=True):
     """Return source with comments, strings and char literals made spaces.
 
-    Newlines stay, so offsets and line numbers do not change.
+    With comments=False, comments stay. Newlines stay, so offsets and
+    line numbers do not change.
     """
     out = list(source)
     i = 0
@@ -56,7 +73,8 @@ def blank(source):
         if source.startswith("//", i):
             end = source.find("\n", i)
             end = n if end < 0 else end
-            clear(i, end)
+            if comments:
+                clear(i, end)
             i = end
         elif source.startswith("/*", i):
             depth = 1
@@ -70,7 +88,8 @@ def blank(source):
                     j += 2
                 else:
                     j += 1
-            clear(i, j)
+            if comments:
+                clear(i, j)
             i = j
         elif raw := re.match(r'b?r(#*)"', source[i:i + 260]):
             if i and (source[i - 1].isalnum() or source[i - 1] == "_"):
@@ -157,9 +176,25 @@ def long_comments(path, source):
     return found
 
 
+def ignored_results(path, source, text):
+    """Find `let _ =` and `_ =` statements without a comment saying why."""
+    # Strings blanked, comments kept: a `//` here starts a real comment.
+    lines = blank(source, comments=False).splitlines()
+    found = []
+    for match in IGNORED_RESULT.finditer(text):
+        index = text.count("\n", 0, match.start())
+        line = lines[index]
+        previous = lines[index - 1].strip() if index else ""
+        if "//" in line or previous.startswith("//"):
+            continue
+        found.append(Finding(path, index + 1, "ignored-result"))
+    return found
+
+
 def check_source(path, source):
     text = blank(source)
     found = long_comments(path, source)
+    found.extend(ignored_results(path, source, text))
     for match in ASSERTION.finditer(text):
         has_and, has_or = first_argument_operators(text, match.end())
         if has_and and not has_or:
@@ -178,7 +213,7 @@ def rust_files(root):
                 yield path
 
 
-def check_tree(root):
+def all_findings(root):
     found = []
     for path in rust_files(root):
         relative = path.relative_to(root).as_posix()
@@ -186,11 +221,67 @@ def check_tree(root):
     return found
 
 
+def counts(found):
+    """Findings of each ratcheted rule, per file."""
+    result = {rule: Counter() for rule in RATCHETED}
+    for finding in found:
+        if finding.rule in result:
+            result[finding.rule][finding.path] += 1
+    return result
+
+
+def check_tree(root, baseline=None):
+    """Findings, less those of ratcheted rules within the baseline."""
+    baseline = load_baseline(root) if baseline is None else baseline
+    found = all_findings(root)
+    over = counts(found)
+    return [
+        f for f in found
+        if f.rule not in RATCHETED
+        or over[f.rule][f.path] > baseline.get(f.rule, {}).get(f.path, 0)
+    ]
+
+
+def load_baseline(root):
+    path = root / BASELINE
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def updated_baseline(root, old):
+    """The baseline lowered to the tree's counts; no count goes up."""
+    current = counts(all_findings(root))
+    result = {}
+    for rule in RATCHETED:
+        allowed = old.get(rule, {})
+        kept = {
+            path: min(count, allowed[path])
+            for path, count in sorted(current[rule].items())
+            if path in allowed
+        }
+        result[rule] = kept
+    return result
+
+
 def main(argv):
-    root = Path(argv[1]) if len(argv) > 1 else Path(__file__).resolve().parents[2]
-    found = check_tree(root)
+    arguments = argv[1:]
+    update = "--update-baseline" in arguments
+    arguments = [a for a in arguments if a != "--update-baseline"]
+    root = Path(arguments[0]) if arguments else Path(__file__).resolve().parents[2]
+    baseline = load_baseline(root)
+    if update:
+        lowered = updated_baseline(root, baseline)
+        text = json.dumps(lowered, indent=2, sort_keys=True) + "\n"
+        (root / BASELINE).write_text(text, encoding="utf-8")
+        return 0
+    found = check_tree(root, baseline)
     for finding in found:
         print(f"{finding.path}:{finding.line}: {finding.rule} (see docs/style.md)")
+    if updated_baseline(root, baseline) != baseline:
+        print(f"{BASELINE} allows more than the tree needs: run "
+              "scripts/quality/style_check.py --update-baseline")
+        return 1
     return 1 if found else 0
 
 
