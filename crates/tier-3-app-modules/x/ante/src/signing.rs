@@ -492,17 +492,20 @@ mod multisig_threshold_tests {
         result.unwrap()
     }
 
+    /// Before app version 12, a threshold of 0 verifies with no signatures.
     #[test]
     fn zero_threshold_multisig_verifies_without_signatures_before_version_12() {
         assert_eq!(verify_at(11, 0), Ok(()));
     }
 
+    /// From app version 12, a threshold of 0 fails.
     #[test]
     fn zero_threshold_multisig_fails_from_version_12() {
         let err = verify_at(12, 0).unwrap_err();
         assert_eq!(err, "threshold 0 is invalid for 1 public keys");
     }
 
+    /// From app version 12, a threshold above the key count fails with its own error.
     #[test]
     fn threshold_above_key_count_fails_from_version_12() {
         assert_eq!(

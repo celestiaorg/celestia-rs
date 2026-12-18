@@ -400,12 +400,14 @@ mod tests {
         data
     }
 
+    /// A single signature gives only its raw bytes.
     #[test]
     fn single_signature_gives_its_bytes() {
         let out = signature_data_to_bz(single(b"a").as_ref()).unwrap();
         assert_eq!(out, vec![b"a".to_vec()]);
     }
 
+    /// A multisig of single signers keeps the pre-patch output.
     #[test]
     fn flat_multisig_aggregates_its_signatures() {
         let out = signature_data_to_bz(nested(1).as_ref()).unwrap();
@@ -413,6 +415,7 @@ mod tests {
         assert_eq!(out, vec![b"a".to_vec(), b"b".to_vec(), agg]);
     }
 
+    /// A nested aggregate holds the signature of each direct child, not every signature below it.
     #[test]
     fn nested_multisig_aggregates_only_direct_children() {
         let out = signature_data_to_bz(nested(2).as_ref()).unwrap();
@@ -422,6 +425,7 @@ mod tests {
         assert_eq!(out, expected);
     }
 
+    /// A multisig at the event depth limit still gives its signatures.
     #[test]
     fn multisig_at_event_depth_limit_gives_signatures() {
         let out = signature_data_to_bz(nested(MAX_SIGNATURE_EVENT_DEPTH).as_ref()).unwrap();
@@ -429,12 +433,14 @@ mod tests {
         assert_eq!(out.len(), 1 + 2 * MAX_SIGNATURE_EVENT_DEPTH);
     }
 
+    /// A multisig past the event depth limit gives no signatures.
     #[test]
     fn multisig_past_event_depth_limit_gives_no_signatures() {
         let out = signature_data_to_bz(nested(MAX_SIGNATURE_EVENT_DEPTH + 1).as_ref()).unwrap();
         assert!(out.is_empty());
     }
 
+    /// A deep multisig gives bounded output.
     #[test]
     fn deep_multisig_output_does_not_grow_exponentially() {
         // The aggregate of every signature below doubled the output per
@@ -443,6 +449,7 @@ mod tests {
         assert!(out.is_empty());
     }
 
+    /// Missing signature data fails, also past the event depth limit.
     #[test]
     fn empty_signature_data_fails_at_any_depth() {
         let mut data = multi(vec![single(b"a"), None]);

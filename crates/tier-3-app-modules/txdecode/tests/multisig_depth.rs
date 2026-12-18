@@ -53,6 +53,7 @@ fn tx_with_multisig_depth(depth: usize) -> Vec<u8> {
     .encode_to_vec()
 }
 
+/// A multisig at MaxMultisigDepth decodes at every app version.
 #[test]
 fn multisig_at_max_depth_decodes_at_every_version() {
     let raw = tx_with_multisig_depth(MAX_MULTISIG_DEPTH);
@@ -62,6 +63,7 @@ fn multisig_at_max_depth_decodes_at_every_version() {
     }
 }
 
+/// Before app version 12, a multisig past MaxMultisigDepth decodes.
 #[test]
 fn multisig_past_max_depth_decodes_before_version_12() {
     let raw = tx_with_multisig_depth(MAX_MULTISIG_DEPTH + 1);
@@ -71,6 +73,7 @@ fn multisig_past_max_depth_decodes_before_version_12() {
     }
 }
 
+/// From app version 12, a multisig past MaxMultisigDepth fails with ErrTxDecode.
 #[test]
 fn multisig_past_max_depth_fails_to_decode_from_version_12() {
     let raw = tx_with_multisig_depth(MAX_MULTISIG_DEPTH + 1);
@@ -79,6 +82,7 @@ fn multisig_past_max_depth_fails_to_decode_from_version_12() {
     assert_eq!(err.log, "multisig nesting depth exceeds 4: tx parse error");
 }
 
+/// From app version 12, a very deep multisig fails to decode.
 #[test]
 fn very_deep_multisig_fails_to_decode_from_version_12() {
     // The strict decoder's canonical check (100 nested messages) fails first.
@@ -87,6 +91,7 @@ fn very_deep_multisig_fails_to_decode_from_version_12() {
     assert_eq!((err.codespace, err.code), ("sdk", 2));
 }
 
+/// The default decoder also applies MaxMultisigDepth from app version 12 only.
 #[test]
 fn default_decoder_also_bounds_multisig_depth_from_version_12() {
     let raw = tx_with_multisig_depth(MAX_MULTISIG_DEPTH + 1);
