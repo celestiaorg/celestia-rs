@@ -571,6 +571,7 @@ pub fn int_param(v: i64) -> Value {
 mod tests {
     use super::*;
 
+    /// RFC 3339 times parse with nanoseconds and with a UTC offset.
     #[test]
     fn rfc3339() -> Result<(), String> {
         let t = time(&json!("2026-10-14T08:22:44.892553519Z"))?;
@@ -583,6 +584,8 @@ mod tests {
         Ok(())
     }
 
+    /// `https://` node addresses select TLS, `tcp://` ones plain HTTP, and an
+    /// HTTP/1.1 error response is read with its status and JSON body.
     #[test]
     fn https_nodes() -> Result<(), String> {
         let c = client_for("https://rpc.example.org:443/");
@@ -767,6 +770,7 @@ mod tests {
         assert_eq!(result.err().as_deref(), Some("malformed HTTP response"));
     }
 
+    /// The default response body cap is Go's 512 MiB.
     #[test]
     fn the_default_limit_is_go_s() {
         assert_eq!(RESPONSE_BODY_BYTES_MAX, 512 * 1024 * 1024);
@@ -776,6 +780,7 @@ mod tests {
         );
     }
 
+    /// Without an RPC address the client reports offline mode.
     #[test]
     fn offline() {
         set_rpc_address(None);
