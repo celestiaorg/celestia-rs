@@ -314,9 +314,16 @@ jobs:
     timeout-minutes: 90
     env:
       FUZZ_SECONDS: ${{ inputs.fuzz_seconds || '60' }}
+      # Pinned: rustc 1.102.0-nightly 781473635 (2026-12-17 build) reports
+      # "higher-ranked lifetime error" on p2p's Send futures (switch.rs,
+      # pex/reactor.rs), which build on stable and on the previous
+      # nightly. Move the pin forward once a newer nightly builds p2p.
+      FUZZ_TOOLCHAIN: nightly-2026-12-17
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.FUZZ_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: fuzz
@@ -331,7 +338,7 @@ jobs:
       - name: Build all targets and fuzz each one
         run: |
           mkdir -p ${{ runner.temp }}/fuzz-out
-          rustc +nightly -Vv > ${{ runner.temp }}/fuzz-out/toolchain.txt
+          rustc +"$FUZZ_TOOLCHAIN" -Vv > ${{ runner.temp }}/fuzz-out/toolchain.txt
           cargo fuzz --version >> ${{ runner.temp }}/fuzz-out/toolchain.txt
           # A failed target fails the step: the script exits with status 1.
           scripts/fuzz/run-all.sh --out ${{ runner.temp }}/fuzz-out --corpus fuzz/corpus-cache
