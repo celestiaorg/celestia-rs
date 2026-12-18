@@ -1,0 +1,72 @@
+name: toolchain-updates
+
+# rust-toolchain.toml pins an exact stable Rust and nightly.yml pins the
+# nightly that cargo-fuzz uses, so a new Rust release cannot turn main red
+# by itself. This workflow keeps the pins from going stale: once a week it
+# opens (or updates) one `toolchain-update` issue when a newer stable is out
+# or the fuzz nightly is older than 14 days, and closes the issue once both
+# pins are current. The bump itself is an ordinary pull request, so CI
+# tests the new toolchain before main uses it.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      LABEL: toolchain-update
+      MAX_FUZZ_DAYS: 14
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            rust-toolchain.toml
+            .github/workflows/nightly.yml
+          sparse-checkout-cone-mode: false
+      - name: Open, update or close the toolchain-update issue
+        run: |
+          set -euo pipefail
+          pinned=$(sed -nE 's/^channel = "([0-9.]+)"$/\1/p' rust-toolchain.toml)
+          manifest=$(curl -fsSL https://static.rust-lang.org/dist/channel-rust-stable.toml)
+          latest=$(awk '/^\[pkg\.rust\]$/{f=1; next} /^\[/{f=0} f && /^version = /{print; exit}' <<< "$manifest" |
+            sed -E 's/^version = "([0-9.]+).*/\1/')
+          fuzz=$(sed -nE 's/^ *FUZZ_TOOLCHAIN: (nightly-[0-9-]+)$/\1/p' .github/workflows/nightly.yml)
+          if [[ -z "$pinned" || -z "$latest" || -z "$fuzz" ]]; then
+            echo "::error::could not read the pins (stable '$pinned', latest '$latest', fuzz '$fuzz')"
+            exit 1
+          fi
+          fuzz_days=$(( ( $(date -u +%s) - $(date -u -d "${fuzz#nightly-}" +%s) ) / 86400 ))
+          echo "stable: pinned $pinned, latest $latest; fuzz nightly: $fuzz ($fuzz_days days old)"
+
+          body=$(mktemp)
+          if [[ "$pinned" != "$latest" ]]; then
+            echo "- Stable Rust $latest is out; \`rust-toolchain.toml\` pins $pinned. Bump \`channel\` and fix any new lints in the same pull request." >> "$body"
+          fi
+          if (( fuzz_days > MAX_FUZZ_DAYS )); then
+            echo "- \`FUZZ_TOOLCHAIN\` in \`.github/workflows/nightly.yml\` is \`$fuzz\`, $fuzz_days days old. Move it to a recent nightly once cargo-fuzz builds on it (see #1112 for why it is pinned)." >> "$body"
+          fi
+
+          open=$(gh issue list --label "$LABEL" --state open --json number --jq '.[0].number // empty')
+          if [[ ! -s "$body" ]]; then
+            if [[ -n "$open" ]]; then
+              gh issue close "$open" --comment "Both toolchain pins are current (stable $pinned, fuzz $fuzz)."
+            fi
+            exit 0
+          fi
+          if [[ -n "$open" ]]; then
+            gh issue edit "$open" --body-file "$body"
+          else
+            gh label create "$LABEL" --color 0E8A16 --description "A pinned Rust toolchain has a newer release" --force
+            gh issue create --title "Update the pinned Rust toolchains" --label "$LABEL" --body-file "$body"
+          fi

@@ -209,7 +209,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-          targets: ${{ matrix.target }}
+      # rust-toolchain.toml pins the compiler, so the build target must be
+      # installed for that toolchain, not for the stable one set up above.
+      - name: Build target for the pinned toolchain
+        run: rustup target add ${{ matrix.target }}
       - name: Cross toolchain (aarch64 Linux)
         if: matrix.cross
         run: |
