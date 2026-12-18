@@ -29,9 +29,10 @@ A rule with many findings in existing code starts as a ratchet.
 had when the rule was enforced, so old code passes and new code follows
 the rule. The counts only go down. A file over its count fails CI. After
 a fix, run `scripts/quality/style_check.py --update-baseline`, which
-lowers the counts and never raises one; CI fails while the baseline
-allows more than the tree has. Do not raise a count by hand: fix the new
-finding instead.
+lowers the counts and never raises one. A baseline looser than the tree
+prints a note but does not fail, because two pull requests that each pass
+could otherwise fail together after both merge. Do not raise a count by
+hand: fix the new finding instead.
 
 ## Safety
 
