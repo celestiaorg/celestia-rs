@@ -28,7 +28,8 @@ Ratcheted rules (RATCHETED) allow each file the number of findings in
 follows the rule. A file over its count reports all of its findings.
 The baseline only goes down: after a fix, run
 `style_check.py --update-baseline` to lower it. Updating never raises a
-count, and CI fails while the baseline is higher than the tree needs.
+count. A baseline looser than the tree prints a note but passes, so
+two pull requests that each pass cannot fail together once merged.
 
 Usage: style_check.py [--update-baseline] [ROOT]. Exits 1 and prints
 `path:line: rule` for each finding.
@@ -399,9 +400,10 @@ def main(argv):
     for finding in found:
         print(f"{finding.path}:{finding.line}: {finding.rule} (see docs/style.md)")
     if updated_baseline(root, baseline) != baseline:
-        print(f"{BASELINE} allows more than the tree needs: run "
+        # A note, not a failure: two pull requests that each pass can
+        # leave the baseline loose once both merge.
+        print(f"note: {BASELINE} allows more than the tree needs: run "
               "scripts/quality/style_check.py --update-baseline")
-        return 1
     return 1 if found else 0
 
 
