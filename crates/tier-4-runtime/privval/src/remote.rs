@@ -62,7 +62,7 @@ pub const RAW_QUEUE_CAP: usize = 2;
 /// queue fills only if this many threads sign at the same time. Then a
 /// request fails at once with [`QUEUE_FULL`] instead of growing the queue
 /// (docs/style.md, "Bound every loop and queue").
-pub const REQUEST_QUEUE_MAX_COUNT: usize = 64;
+pub const QUEUED_REQUESTS_MAX: usize = 64;
 
 /// The error of a request that finds the queue full.
 pub(crate) const QUEUE_FULL: &str = "remote signer request queue is full";
@@ -366,7 +366,7 @@ impl RemotePv {
         signers: Vec<[u8; 32]>,
         retry: Retry,
     ) -> Result<Self> {
-        let (requests, incoming) = async_mpsc::channel(REQUEST_QUEUE_MAX_COUNT);
+        let (requests, incoming) = async_mpsc::channel(QUEUED_REQUESTS_MAX);
         let (raw_requests, raw_incoming) = async_mpsc::channel(RAW_QUEUE_CAP);
         let (ready, started) = mpsc::sync_channel(1);
         let (stop, stopped) = oneshot::channel();

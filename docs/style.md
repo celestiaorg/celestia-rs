@@ -61,7 +61,7 @@ count assertions, because a count rewards assertions that cannot fail.
 - **Adopted: bound every loop and queue.** A loop that reads from the
   network, a peer or a file has a limit: a count, a size in bytes or a
   deadline. Write the limit as a named constant with a unit
-  (`MESSAGE_SIZE_MAX_BYTES`).
+  (`MESSAGE_BYTES_MAX`).
 - **Enforced: bounded channels.** Channels between tasks and threads have
   a capacity. `clippy.toml` disallows the unbounded constructors
   (`std::sync::mpsc::channel`, `tokio::sync::mpsc::unbounded_channel` and

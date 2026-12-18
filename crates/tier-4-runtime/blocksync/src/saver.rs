@@ -57,7 +57,7 @@ pub(crate) type Request = (Job, SyncSender<Outcome>);
 /// block `H` before it submits `H + 1` (see the module docs), so one job
 /// is queued or in flight at a time; a second slot keeps `submit` from
 /// waiting while the writer reports the previous outcome.
-const JOB_QUEUE_MAX_COUNT: usize = 2;
+const QUEUED_JOBS_MAX: usize = 2;
 
 /// A save in progress.
 pub(crate) struct Pending(Receiver<Outcome>);
@@ -80,7 +80,7 @@ pub(crate) struct Saver {
 impl Saver {
     /// Opens the queue; the returned receiver is for [`run`].
     pub(crate) fn open(&self) -> Receiver<Request> {
-        let (tx, rx) = sync_channel(JOB_QUEUE_MAX_COUNT);
+        let (tx, rx) = sync_channel(QUEUED_JOBS_MAX);
         *self.jobs.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
         rx
     }

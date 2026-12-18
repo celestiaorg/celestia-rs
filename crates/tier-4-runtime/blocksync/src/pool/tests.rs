@@ -20,8 +20,8 @@ struct Harness {
 
 impl Harness {
     fn new(start: i64) -> Self {
-        let (rt, reqs) = sync_channel(REQUEST_QUEUE_MAX_COUNT);
-        let (et, errs) = sync_channel(ERROR_QUEUE_MAX_COUNT);
+        let (rt, reqs) = sync_channel(QUEUED_REQUESTS_MAX);
+        let (et, errs) = sync_channel(QUEUED_ERRORS_MAX);
         let now = Instant::now();
         let pool = BlockPool::new(start, rt, et, now);
         pool.start(now);
@@ -715,6 +715,6 @@ fn full_queues_drop_instead_of_blocking() {
 /// and hold every request one tick can make.
 #[test]
 fn queue_limits_hold_one_tick() {
-    const _: () = assert!(REQUEST_QUEUE_MAX_COUNT >= DEFAULT_MAX_REQUESTERS);
-    const _: () = assert!(ERROR_QUEUE_MAX_COUNT > 0);
+    const _: () = assert!(QUEUED_REQUESTS_MAX >= DEFAULT_MAX_REQUESTERS);
+    const _: () = assert!(QUEUED_ERRORS_MAX > 0);
 }

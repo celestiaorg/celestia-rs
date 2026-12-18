@@ -49,10 +49,10 @@ pub const DEFAULT_MAX_REQUESTERS: usize = 40;
 /// `maxTotalRequesters`, the capacity of `requestsCh` (celestia-core
 /// `blocksync/pool.go`). A request that finds the queue full is dropped
 /// and sent again when its requester times out.
-pub const REQUEST_QUEUE_MAX_COUNT: usize = 600;
+pub const QUEUED_REQUESTS_MAX: usize = 600;
 /// Peer errors queued at once: Go's `maxPeerErrBuffer`, the capacity of
 /// `errorsCh` (celestia-core `blocksync/reactor.go`).
-pub const ERROR_QUEUE_MAX_COUNT: usize = 1000;
+pub const QUEUED_ERRORS_MAX: usize = 1000;
 /// `peerTimeout` (a variable in Go so tests can shorten it).
 pub const PEER_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long a banned peer stays banned.

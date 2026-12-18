@@ -10,9 +10,9 @@ use serde::de::Visitor;
 use std::fmt::Write;
 
 /// First day Chrono can represent (-262143-01-01), in days since 1970-01-01.
-const MIN_DAY: i64 = -96_465_292;
+const DAY_MIN: i64 = -96_465_292;
 /// Last day Chrono can represent (+262142-12-31), in days since 1970-01-01.
-const MAX_DAY: i64 = 95_026_236;
+const DAY_MAX: i64 = 95_026_236;
 
 const NANOS_PER_SEC: u32 = 1_000_000_000;
 
@@ -71,7 +71,7 @@ fn to_rfc3339(ts: Timestamp) -> Result<String, &'static str> {
 
     let days = seconds.div_euclid(86_400);
     let secs_of_day = seconds.rem_euclid(86_400) as u32;
-    if !(MIN_DAY..=MAX_DAY).contains(&days) {
+    if !(DAY_MIN..=DAY_MAX).contains(&days) {
         return Err(INVALID_DATETIME);
     }
     // Chrono keeps a leap second as nanos in 1e9..2e9 on second 59.
@@ -340,14 +340,14 @@ mod tests {
 
     #[test]
     fn civil_round_trip() {
-        for days in (MIN_DAY..=MAX_DAY)
+        for days in (DAY_MIN..=DAY_MAX)
             .step_by(9_973)
-            .chain([MIN_DAY, -1, 0, 1, MAX_DAY])
+            .chain([DAY_MIN, -1, 0, 1, DAY_MAX])
         {
             let (y, m, d) = civil_from_days(days);
             assert_eq!(days_from_civil(y, m, d), days);
         }
-        assert_eq!(civil_from_days(MIN_DAY), (-262_143, 1, 1));
-        assert_eq!(civil_from_days(MAX_DAY), (262_142, 12, 31));
+        assert_eq!(civil_from_days(DAY_MIN), (-262_143, 1, 1));
+        assert_eq!(civil_from_days(DAY_MAX), (262_142, 12, 31));
     }
 }

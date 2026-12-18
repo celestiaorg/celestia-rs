@@ -99,7 +99,7 @@ enum Event {
 }
 
 /// Frames read from either side and not yet proxied, per connection.
-const EVENT_QUEUE_MAX_COUNT: usize = 1024;
+const QUEUED_EVENTS_MAX: usize = 1024;
 
 fn spawn_reader(
     r: OwnedReadHalf,
@@ -166,7 +166,7 @@ async fn proxy(conn: u32, down: TcpStream, shared: Arc<Shared>) -> anyhow::Resul
     down.set_nodelay(true)?;
     let (dr, mut dw) = down.into_split();
     // A full queue holds back the readers, and so the sockets.
-    let (tx, mut rx) = mpsc::channel(EVENT_QUEUE_MAX_COUNT);
+    let (tx, mut rx) = mpsc::channel(QUEUED_EVENTS_MAX);
     spawn_reader(dr, tx.clone(), Event::Down);
     let mut epoch = shared.epoch.load(Ordering::SeqCst);
     let mut uw = connect_up(&shared, &tx, epoch).await?;

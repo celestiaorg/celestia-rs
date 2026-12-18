@@ -383,8 +383,8 @@ impl Reactor {
         if start_height == 1 {
             start_height = state.initial_height;
         }
-        let (rt, rr) = sync_channel(crate::pool::REQUEST_QUEUE_MAX_COUNT);
-        let (et, er) = sync_channel(crate::pool::ERROR_QUEUE_MAX_COUNT);
+        let (rt, rr) = sync_channel(crate::pool::QUEUED_REQUESTS_MAX);
+        let (et, er) = sync_channel(crate::pool::QUEUED_ERRORS_MAX);
         Ok(Self {
             store,
             state_store,

@@ -260,7 +260,7 @@ fn consensus_requests_are_served_before_raw_requests() {
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let (consensus_tx, consensus) = async_mpsc::channel(REQUEST_QUEUE_MAX_COUNT);
+    let (consensus_tx, consensus) = async_mpsc::channel(QUEUED_REQUESTS_MAX);
     let (raw_tx, raw) = async_mpsc::channel(RAW_QUEUE_CAP);
     let mut queues = Queues { consensus, raw };
     let request = |message| Request {
@@ -1262,7 +1262,7 @@ async fn a_queued_raw_request_is_not_sent_once_the_raw_path_is_disabled() {
     let (node, mut signer) = tokio::net::UnixStream::pair().unwrap();
     let (reader, writer) = node.into_split();
     let mut session = Session::Unix(reader, writer);
-    let (consensus_tx, consensus) = async_mpsc::channel(REQUEST_QUEUE_MAX_COUNT);
+    let (consensus_tx, consensus) = async_mpsc::channel(QUEUED_REQUESTS_MAX);
     let (raw_tx, raw) = async_mpsc::channel(RAW_QUEUE_CAP);
     let mut queues = Queues { consensus, raw };
 
@@ -1584,6 +1584,6 @@ fn a_request_to_a_full_queue_fails_at_once() {
 /// a full queue means a caller is stuck, never ordinary load.
 #[test]
 fn queue_limits_fit_their_callers() {
-    const _: () = assert!(REQUEST_QUEUE_MAX_COUNT >= RAW_QUEUE_CAP);
-    const _: () = assert!(REQUEST_QUEUE_MAX_COUNT > 0);
+    const _: () = assert!(QUEUED_REQUESTS_MAX >= RAW_QUEUE_CAP);
+    const _: () = assert!(QUEUED_REQUESTS_MAX > 0);
 }

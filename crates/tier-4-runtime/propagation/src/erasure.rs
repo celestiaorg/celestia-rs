@@ -11,12 +11,12 @@ use ctypes::{Part, PartSet, PartSetHeader};
 use crate::gf8;
 
 /// Shard count up to which klauspost uses the GF(2^8) code.
-const MAX_GF8_SHARDS: usize = gf8::MAX_SHARDS;
+const GF8_SHARDS_MAX: usize = gf8::MAX_SHARDS;
 
 /// Parity shards of `data` (shards of one length).
 fn encode_shards(data: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, String> {
     let total = data.len();
-    if 2 * total <= MAX_GF8_SHARDS {
+    if 2 * total <= GF8_SHARDS_MAX {
         gf8::Code::new(total)?.encode(data)
     } else {
         reed_solomon_simd::encode(total, total, data).map_err(|e| e.to_string())
@@ -92,7 +92,7 @@ pub fn decode(ops: &mut PartSet, eps: &mut PartSet, last_part_len: usize) -> Res
     let mut parity: Vec<Option<Vec<u8>>> = (0..total)
         .map(|i| eps.get_part_bytes(i).map(<[u8]>::to_vec))
         .collect();
-    if 2 * total <= MAX_GF8_SHARDS {
+    if 2 * total <= GF8_SHARDS_MAX {
         let mut shards: Vec<Option<Vec<u8>>> = originals;
         shards.append(&mut parity);
         gf8::Code::new(total)?.reconstruct(&mut shards)?;
