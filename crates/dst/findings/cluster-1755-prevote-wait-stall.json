@@ -1,0 +1,34 @@
+{
+  "validators": 3,
+  "target_height": 6,
+  "net": {
+    "drop_per_mille": 0,
+    "dup_per_mille": 0,
+    "min_delay_ms": 1,
+    "max_delay_ms": 1
+  },
+  "partitions": [],
+  "crashes": [
+    {
+      "node": 1,
+      "at_ms": 7052,
+      "down_ms": 4648
+    },
+    {
+      "node": 2,
+      "at_ms": 3836,
+      "down_ms": 9087
+    },
+    {
+      "node": 0,
+      "at_ms": 2668,
+      "down_ms": 5395
+    }
+  ],
+  "skew_ms": [],
+  "byzantine": [],
+  "vote_extensions_height": 0,
+  "heal_ms": 13745,
+  "liveness_window_ms": 120000,
+  "sabotage": null
+}

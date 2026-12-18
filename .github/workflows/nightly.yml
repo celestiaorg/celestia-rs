@@ -274,6 +274,34 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # Deterministic simulation (docs/dst.md): validator clusters under
+  # generated fault plans (loss, partitions, crashes, clock skew,
+  # equivocation), 30 minutes of seeds from a new start seed each night.
+  # Each failure is uploaded with its seed, plan and replay command.
+  # Not blocking until the known prevote-wait stall (docs/dst.md,
+  # "Findings") is fixed: it failed 1 seed in the first 3000.
+  dst:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --release -p dst
+      - name: Seed sweep
+        continue-on-error: true
+        run: |
+          start=$(( ${{ github.run_number }} * 1000000 ))
+          target/release/dst sweep cluster --seeds "$start..$(( start + 1000000 ))" \
+            --max-secs 1800 --max-failures 20 --determinism-every 10 --findings dst-findings
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dst-findings
+          path: dst-findings
+          if-no-files-found: ignore
+          retention-days: 14
+
   # Crash-only libFuzzer targets (fuzz/, cargo-fuzz on nightly Rust): panics,
   # stack overflows, OOM (> 2 GB) and timeouts from untrusted input.
   #
@@ -368,7 +396,7 @@ jobs:
   # log tails (or comments on the open one, so a red streak stays one
   # thread) and posts to #protocol-ci; the next green nightly closes it.
   report:
-    needs: [advisories, devnet-bins, devnet-interop, devnet-stalls, soak, fuzz-diff, cargo-fuzz, coverage, go-oracles]
+    needs: [advisories, devnet-bins, devnet-interop, devnet-stalls, soak, fuzz-diff, dst, cargo-fuzz, coverage, go-oracles]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10

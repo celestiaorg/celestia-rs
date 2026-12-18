@@ -77,6 +77,7 @@ members = [
     "crates/tier-4-runtime/propagation",
     "crates/tier-4-runtime/fibre-server",
     "crates/devnet-conformance",
+    "crates/dst",
     "crates/fuzz-diff",
     "crates/tier-5-node/celestia-rs",
     "crates/tier-5-node/keyring",
