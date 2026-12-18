@@ -765,7 +765,11 @@ mod tests {
             &field(3, &signature),
         ]);
         assert_eq!(super::check_tx(&raw), Ok(()));
-        assert!(decode_at(12, &raw).is_ok());
+        // The canonical check accepts it, but from app version 12 the decoder
+        // rejects multisigs nested deeper than `MaxMultisigDepth` (4).
+        let err = decode_at(12, &raw).unwrap_err();
+        assert_eq!(err.log, "multisig nesting depth exceeds 4: tx parse error");
+        assert!(decode_at(11, &raw).is_ok());
         let too_deep = field(2, &field(2, &mode));
         let raw = tx(
             &body(b"", &[any(SEND, &canonical_send())]),
