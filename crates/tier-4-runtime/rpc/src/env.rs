@@ -644,7 +644,8 @@ pub fn encode_data_root_tuple(height: u64, data_root: &[u8]) -> Vec<u8> {
     out
 }
 
-/// ABI-encode each committed block height and data root in an already validated, end-exclusive range.
+/// ABI-encode each committed block height and data root in an already validated, end-exclusive
+/// range.
 pub fn data_root_tuples(blocks: &BlockStore, start: u64, end: u64) -> Result<Vec<Vec<u8>>, String> {
     let mut out = Vec::new();
     for h in start..end {

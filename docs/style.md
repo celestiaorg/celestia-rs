@@ -151,8 +151,13 @@ messages, signature checks) instead of one item at a time.
 ### Layout
 
 - **Enforced:** `rustfmt` with `max_width = 100`.
-- **Adopted:** comments and string literals also stay within 100 columns.
-  `rustfmt` does not wrap them, so this is a review rule.
+- **Enforced:** comments also stay within 100 columns.
+  `scripts/quality/style_check.py` checks this, because `rustfmt` does not
+  wrap comments. It allows Markdown table rows, lines in a code block, and a
+  word that cannot fit on any line, such as a URL. It skips generated files.
+- **Adopted:** string literals stay within 100 columns where they can be
+  split without changing the value. `rustfmt` does not wrap them, so this is
+  a review rule.
 
 ### Dependencies
 

@@ -1,11 +1,10 @@
 //! Built-in networks (`--network mainnet|mocha|arabica|local`).
 //!
 //! Chain IDs and genesis SHA-256 hashes come from celestia-app v10.4.0
-//! (`pkg/appconsts/chain_ids.go`, `cmd/celestia-appd/cmd/download_genesis.go`),
-//! seeds / peers / state-sync RPC servers from its `scripts/mainnet.sh` and
-//! `scripts/mocha.sh` (mainnet seeds and peers: see [`MAINNET`]). Genesis files are fetched at runtime from the URL list
-//! and verified against the embedded hash; nothing here is contacted at
-//! build or test time.
+//! (`pkg/appconsts/chain_ids.go`, `cmd/celestia-appd/cmd/download_genesis.go`), seeds / peers /
+//! state-sync RPC servers from its `scripts/mainnet.sh` and `scripts/mocha.sh` (mainnet seeds and
+//! peers: see [`MAINNET`]). Genesis files are fetched at runtime from the URL list and verified
+//! against the embedded hash; nothing here is contacted at build or test time.
 //!
 //! Arabica (`arabica-11`) has no genesis hash in celestia-app and no
 //! seeds in its scripts: its genesis is accepted when the chain ID matches,
