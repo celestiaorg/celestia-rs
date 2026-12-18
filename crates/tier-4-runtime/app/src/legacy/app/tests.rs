@@ -410,8 +410,9 @@ fn finish_snapshots_takes_the_snapshot_a_conflict_refused() {
         ..AppOptions::default()
     };
     let mut app = App::open_with(home.path(), options).unwrap();
-    let (started_tx, started_rx) = std::sync::mpsc::channel();
-    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    // The hook reports each snapshot start; the test reads two.
+    let (started_tx, started_rx) = std::sync::mpsc::sync_channel(4);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel::<()>(1);
     let release_rx = std::sync::Mutex::new(release_rx);
     app.snapshot_manager_mut()
         .unwrap()

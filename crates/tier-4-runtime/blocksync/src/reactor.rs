@@ -10,7 +10,7 @@
 //! consensus.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -383,8 +383,8 @@ impl Reactor {
         if start_height == 1 {
             start_height = state.initial_height;
         }
-        let (rt, rr) = channel();
-        let (et, er) = channel();
+        let (rt, rr) = sync_channel(crate::pool::QUEUED_REQUESTS_MAX);
+        let (et, er) = sync_channel(crate::pool::QUEUED_ERRORS_MAX);
         Ok(Self {
             store,
             state_store,
@@ -1197,7 +1197,7 @@ impl p2p::Reactor for Reactor {
 
 #[cfg(test)]
 mod eviction_tests {
-    use std::sync::mpsc::channel;
+    use std::sync::mpsc::sync_channel;
 
     use super::*;
 
@@ -1225,8 +1225,8 @@ mod eviction_tests {
     }
 
     fn pool_at(height: i64) -> BlockPool {
-        let (rt, _) = channel();
-        let (et, _) = channel();
+        let (rt, _) = sync_channel(1);
+        let (et, _) = sync_channel(1);
         BlockPool::new(height, rt, et, Instant::now())
     }
 

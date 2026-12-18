@@ -456,8 +456,9 @@ fn snapshot_is_written_in_background_while_commits_continue() -> anyhow::Result<
         keep_recent: 1,
     };
     let mut src = App::open_with(src_home.path(), opts)?;
-    let (started_tx, started_rx) = std::sync::mpsc::channel();
-    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    // The hook reports each snapshot start; the test takes the first.
+    let (started_tx, started_rx) = std::sync::mpsc::sync_channel(4);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel::<()>(1);
     let release_rx = std::sync::Mutex::new(release_rx);
     src.snapshot_manager_mut()
         .expect("snapshot manager")

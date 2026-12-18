@@ -279,7 +279,7 @@ mod tests {
         assert!(!r.has(1, &key));
         assert!(!r.mark_received(1, &key));
 
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(1);
         let r2 = r.clone();
         assert!(r.add(
             key,
@@ -313,7 +313,7 @@ mod tests {
     async fn late_response_does_not_clobber_rerequest() {
         let r = RequestScheduler::new(RESPONSE, MINUTE);
         let key = tx_key(b"tx");
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(1);
         let r2 = r.clone();
         assert!(r.add(
             key,
@@ -343,8 +343,8 @@ mod tests {
     async fn timed_out_peer_cannot_be_readded() {
         let r = RequestScheduler::new(10 * MS, MINUTE);
         let key = tx_key(b"tx");
-        let (entered_tx, entered_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel::<()>(1);
         let release_rx = Mutex::new(release_rx);
         assert!(r.add(
             key,

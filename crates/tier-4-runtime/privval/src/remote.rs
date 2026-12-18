@@ -57,6 +57,16 @@ pub(crate) const NO_RETRY: Retry = Retry {
 /// Raw-bytes requests ([`RemoteRawBytesSigner`]) queued or in flight at
 /// once; callers beyond it fail at once with a "busy" error.
 pub const RAW_QUEUE_CAP: usize = 2;
+/// Requests queued for the connection worker at once. Each caller waits
+/// for its answer, so a caller holds at most one queued request: the
+/// queue fills only if this many threads sign at the same time. Then a
+/// request fails at once with [`QUEUE_FULL`] instead of growing the queue
+/// (docs/style.md, "Bound every loop and queue").
+pub const QUEUED_REQUESTS_MAX: usize = 64;
+
+/// The error of a request that finds the queue full.
+pub(crate) const QUEUE_FULL: &str = "remote signer request queue is full";
+
 /// A raw-bytes request not sent within this long after it was queued is
 /// dropped unsent (its caller has most likely given up).
 pub const RAW_DEADLINE: Duration = Duration::from_secs(1);
@@ -131,10 +141,10 @@ impl Drop for RawSlot {
 pub struct RemotePv {
     chain_id: String,
     pub_key: PubKey,
-    requests: async_mpsc::UnboundedSender<Request>,
+    requests: async_mpsc::Sender<Request>,
     /// Requests of [`RemoteRawBytesSigner`] handles: served after any
     /// pending consensus request.
-    raw_requests: async_mpsc::UnboundedSender<Request>,
+    raw_requests: async_mpsc::Sender<Request>,
     raw: std::sync::Arc<RawPath>,
     retry: Retry,
     worker: Option<(oneshot::Sender<()>, JoinHandle<()>)>,
@@ -169,7 +179,7 @@ pub struct RemotePv {
 pub struct RemoteRawBytesSigner {
     chain_id: String,
     pub_key: PubKey,
-    requests: async_mpsc::UnboundedSender<Request>,
+    requests: async_mpsc::Sender<Request>,
     raw: std::sync::Arc<RawPath>,
 }
 
@@ -235,7 +245,7 @@ impl RemoteRawBytesSigner {
 /// Sends `message` to the connection worker and waits for the answer.
 fn send_request(
     expected_chain: &str,
-    requests: &async_mpsc::UnboundedSender<Request>,
+    requests: &async_mpsc::Sender<Request>,
     chain_id: &str,
     message: Sum,
     raw: Option<(std::time::Instant, RawSlot)>,
@@ -247,14 +257,17 @@ fn send_request(
     }
     let (reply, result) = mpsc::sync_channel(1);
     let (deadline, slot) = raw.map_or((None, None), |(d, s)| (Some(d), Some(s)));
-    requests
-        .send(Request {
-            message,
-            reply,
-            deadline,
-            slot,
-        })
-        .map_err(|_| worker_stopped())?;
+    let request = Request {
+        message,
+        reply,
+        deadline,
+        slot,
+    };
+    match requests.try_send(request) {
+        Ok(()) => {}
+        Err(async_mpsc::error::TrySendError::Full(_)) => return Err(Error::new(QUEUE_FULL)),
+        Err(async_mpsc::error::TrySendError::Closed(_)) => return Err(worker_stopped()),
+    }
     result.recv().map_err(|_| worker_stopped())?
 }
 
@@ -353,8 +366,8 @@ impl RemotePv {
         signers: Vec<[u8; 32]>,
         retry: Retry,
     ) -> Result<Self> {
-        let (requests, incoming) = async_mpsc::unbounded_channel();
-        let (raw_requests, raw_incoming) = async_mpsc::unbounded_channel();
+        let (requests, incoming) = async_mpsc::channel(QUEUED_REQUESTS_MAX);
+        let (raw_requests, raw_incoming) = async_mpsc::channel(RAW_QUEUE_CAP);
         let (ready, started) = mpsc::sync_channel(1);
         let (stop, stopped) = oneshot::channel();
         let worker_chain = chain_id.to_owned();
@@ -700,9 +713,9 @@ fn transport_error(error: io::Error) -> Error {
 /// The connection worker's request queues.
 struct Queues {
     /// Consensus requests ([`RemotePv`]); closed when it is dropped.
-    consensus: async_mpsc::UnboundedReceiver<Request>,
+    consensus: async_mpsc::Receiver<Request>,
     /// [`RemoteRawBytesSigner`] requests, served after consensus ones.
-    raw: async_mpsc::UnboundedReceiver<Request>,
+    raw: async_mpsc::Receiver<Request>,
 }
 
 impl Queues {

@@ -664,7 +664,8 @@ impl Supervisor {
             .context("start the fibre runtime")?;
         let stop = CancellationToken::new();
         let metrics: MetricsSlot = Arc::default();
-        let (done, finished) = std::sync::mpsc::channel();
+        // One message: the thread is done.
+        let (done, finished) = std::sync::mpsc::sync_channel(1);
         let thread = {
             let (stop, metrics) = (stop.clone(), Arc::clone(&metrics));
             let inputs = Inputs {

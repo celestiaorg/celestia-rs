@@ -228,6 +228,10 @@ async fn pair_with(wait_sync: bool, gossip_sleep: Duration, block_store: BlockSt
         snapshot(round_state()),
         wait_sync,
     );
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the consensus input queue is unbounded, as `consensus::service` takes a `Sender`; bounding it needs Go's separate internal queue (docs/style.md)"
+    )]
     let (tx, inputs) = std::sync::mpsc::channel();
     reactor.set_inputs(tx);
     node.add_reactor(reactor.clone()).unwrap();
