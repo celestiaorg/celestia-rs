@@ -56,7 +56,7 @@ const START: i64 = 1_800_000_000;
 /// The node, then three more validators.
 const POWERS: [i64; 4] = [7, 1, 1, 1];
 const PEERS: usize = 3;
-const MAX_OPS: usize = 64;
+const OPS_MAX: usize = 64;
 const CHANNELS: [u8; 4] = [
     STATE_CHANNEL,
     DATA_CHANNEL,
@@ -499,7 +499,7 @@ fn run(data: &[u8]) {
         .map(|p| p.block_id.clone())
         .unwrap_or_default();
 
-    for op in script.chunks_exact(4).take(MAX_OPS) {
+    for op in script.chunks_exact(4).take(OPS_MAX) {
         let [kind, a, b, c] = [op[0], op[1], op[2], op[3]];
         let from = usize::from(kind >> 4) % PEERS;
         let peer = &net.peers[from];

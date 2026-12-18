@@ -147,14 +147,14 @@ struct ClientCase {
     ops: Vec<Op>,
 }
 
-const MAX_PROVIDERS: usize = 4;
-const MAX_BLOCKS: usize = 48;
-const MAX_OPS: usize = 8;
+const PROVIDERS_MAX: usize = 4;
+const BLOCKS_MAX: usize = 48;
+const OPS_MAX: usize = 8;
 
 fn chain(spec: &ProviderSpec) -> BTreeMap<i64, LightBlock> {
     spec.blocks
         .iter()
-        .take(MAX_BLOCKS)
+        .take(BLOCKS_MAX)
         .filter_map(|b| LightBlock::from_proto(b).ok())
         .filter_map(|b| Some((b.header()?.height, b)))
         .collect()
@@ -208,7 +208,7 @@ fn client(body: &[u8]) -> Option<()> {
     };
     let witnesses = witness_specs
         .iter()
-        .take(MAX_PROVIDERS - 1)
+        .take(PROVIDERS_MAX - 1)
         .map(|spec| provider(&case.chain_id, spec))
         .collect();
     let mut client = Client::new(
@@ -224,7 +224,7 @@ fn client(body: &[u8]) -> Option<()> {
         options,
     )
     .ok()?;
-    for op in case.ops.iter().take(MAX_OPS) {
+    for op in case.ops.iter().take(OPS_MAX) {
         let now = time(op.now_seconds, 0);
         match op.kind {
             0 => {

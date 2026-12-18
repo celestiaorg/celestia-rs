@@ -32,9 +32,9 @@ use snapshots::proto::{SnapshotItem, snapshot_item::Item};
 use snapshots::{CURRENT_FORMAT, FORMAT_V046, Manager, Snapshot, SnapshotOptions};
 
 /// The harness inflates at most this much of a peer chunk.
-const MAX_INFLATED: u64 = 32 << 20;
+const INFLATED_BYTES_MAX: u64 = 32 << 20;
 /// A real snapshot has about 20 stores.
-const MAX_STORES: usize = 32;
+const STORES_MAX: usize = 32;
 
 /// The store names of an item stream, as far as it parses.
 fn store_names(mut stream: &[u8]) -> BTreeSet<String> {
@@ -42,7 +42,7 @@ fn store_names(mut stream: &[u8]) -> BTreeSet<String> {
     while let Ok(item) = SnapshotItem::decode_length_delimited(&mut stream) {
         if let Some(Item::Store(s)) = item.item {
             names.insert(s.name);
-            if names.len() == MAX_STORES {
+            if names.len() == STORES_MAX {
                 break;
             }
         }
@@ -138,7 +138,7 @@ fuzz_target!(|data: &[u8]| {
     if mode & 1 == 1 {
         // One chunk straight from a peer.
         let mut stream = Vec::new();
-        let mut inflater = flate2::read::ZlibDecoder::new(body).take(MAX_INFLATED);
+        let mut inflater = flate2::read::ZlibDecoder::new(body).take(INFLATED_BYTES_MAX);
         let inflated = inflater.read_to_end(&mut stream).is_ok();
         let names = store_names(&stream);
         let Some(mut store) = backed_store(&names) else {
@@ -149,7 +149,7 @@ fuzz_target!(|data: &[u8]| {
             check_reexport(&store, &names, height, commit);
             assert!(inflated, "accepted a chunk that does not inflate");
             // A stream at the cap is cut: the restore read more of it.
-            if (stream.len() as u64) < MAX_INFLATED {
+            if (stream.len() as u64) < INFLATED_BYTES_MAX {
                 let plain = items(&names, height, &stream).expect("mounted before");
                 assert_eq!(plain.ok().as_ref(), Some(commit));
             }
