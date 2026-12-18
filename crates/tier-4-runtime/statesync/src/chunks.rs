@@ -183,7 +183,7 @@ impl ChunkQueue {
             return Ok(false);
         }
         let bytes = q.bytes.saturating_add(chunk.chunk.len() as u64);
-        if q.over_budget || bytes > ::snapshots::MAX_NETWORK_SNAPSHOT_BYTES {
+        if q.over_budget || bytes > ::snapshots::NETWORK_SNAPSHOT_BYTES_MAX {
             q.over_budget = true;
             drop(q);
             self.cond.notify_all();
@@ -576,7 +576,7 @@ mod tests {
         assert_eq!(q.lock().bytes, 3);
         assert_eq!(q.next().map(|c| c.index), Ok(0));
         // Exactly at the budget is accepted (chunks are three bytes long).
-        q.lock().bytes = ::snapshots::MAX_NETWORK_SNAPSHOT_BYTES - 3;
+        q.lock().bytes = ::snapshots::NETWORK_SNAPSHOT_BYTES_MAX - 3;
         assert_eq!(q.add(&chunk(1, "a")), Ok(true));
         assert!(!q.budget_exceeded());
         assert_eq!(q.next().map(|c| c.index), Ok(1));

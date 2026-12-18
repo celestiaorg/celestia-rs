@@ -101,7 +101,7 @@ pub fn sort_json(bz: &[u8]) -> Result<String, String> {
 /// decoders of this crate's callers read nests that deep (Go fails such
 /// an input on an unknown field or a type mismatch, or at the interface
 /// registry's 10 nested `Any`s), so the call fails either way.
-pub const MAX_SERDE_DEPTH: usize = 128;
+pub const SERDE_DEPTH_MAX: usize = 128;
 
 /// A `gojson` tree as a `serde_json` value (Go's unquoted strings; a
 /// number out of `float64` range is an error, as for every `jsonpb`
@@ -109,7 +109,7 @@ pub const MAX_SERDE_DEPTH: usize = 128;
 fn to_serde(v: &gojson::Value) -> Result<Value, String> {
     fn conv(v: &gojson::Value, depth: usize) -> Result<Value, String> {
         use gojson::Kind;
-        if depth > MAX_SERDE_DEPTH {
+        if depth > SERDE_DEPTH_MAX {
             return Err("exceeded max depth".into());
         }
         Ok(match &v.kind {
@@ -158,7 +158,7 @@ fn to_serde(v: &gojson::Value) -> Result<Value, String> {
 /// reads one value and ignores whatever follows): Go's scanner (10 000
 /// nested levels) and string unquoting (a lone surrogate escape or invalid
 /// UTF-8 inside a string is U+FFFD); values deeper than
-/// [`MAX_SERDE_DEPTH`] are an error.
+/// [`SERDE_DEPTH_MAX`] are an error.
 pub fn first_value(bz: &[u8]) -> Result<Value, String> {
     to_serde(&gojson::parse_first(bz)?)
 }

@@ -47,9 +47,9 @@ pub const COMPRESSION_LEVEL: u32 = 7;
 /// Largest accepted item (Go `snapshotMaxItemSize`, 64 MiB).
 pub const MAX_ITEM_SIZE: usize = 64 << 20;
 /// Maximum compressed bytes accepted for one network snapshot.
-pub const MAX_NETWORK_SNAPSHOT_BYTES: u64 = 16 << 30;
+pub const NETWORK_SNAPSHOT_BYTES_MAX: u64 = 16 << 30;
 /// Maximum decompressed bytes accepted for one network snapshot.
-const MAX_NETWORK_DECODED_BYTES: u64 = 64 << 30;
+const NETWORK_DECODED_BYTES_MAX: u64 = 64 << 30;
 
 /// Protobuf types of `cosmos.store.snapshots.v1`.
 pub mod proto {
@@ -1039,7 +1039,7 @@ impl Manager {
             return Err(Error::ChunkHashMismatch(index));
         }
         let bytes = restore.bytes.saturating_add(chunk.len() as u64);
-        if bytes > MAX_NETWORK_SNAPSHOT_BYTES {
+        if bytes > NETWORK_SNAPSHOT_BYTES_MAX {
             return Err(Error::InvalidMetadata(
                 "snapshot exceeds the compressed byte budget".into(),
             ));
@@ -1107,7 +1107,7 @@ fn restore_from(
     network: bool,
 ) -> Result<multistore::CommitId> {
     let mut stream = ItemStream::restore(ChunkReader {
-        decoded_limit: network.then_some(MAX_NETWORK_DECODED_BYTES),
+        decoded_limit: network.then_some(NETWORK_DECODED_BYTES_MAX),
         paths: paths.into_iter(),
         current: None,
     });
@@ -1118,7 +1118,7 @@ fn restore_from(
 
 fn snapshot_store_names(paths: Vec<PathBuf>) -> Result<BTreeSet<String>> {
     let mut decoder = ItemStream::restore(ChunkReader {
-        decoded_limit: Some(MAX_NETWORK_DECODED_BYTES),
+        decoded_limit: Some(NETWORK_DECODED_BYTES_MAX),
         paths: paths.into_iter(),
         current: None,
     });
