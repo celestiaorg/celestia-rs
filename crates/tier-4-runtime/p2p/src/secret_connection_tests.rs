@@ -770,3 +770,17 @@ async fn no_frame_is_accepted_after_a_failed_frame() {
     // The receive nonce did not move: one handshake frame was read.
     assert_eq!(format!("{br:?}"), "SecretReader { nonce: 1, .. }");
 }
+
+/// The handshake future over a TCP stream is `Send`, so the switch can
+/// spawn the dials and accepts that run it. The `cargo-fuzz` nightly job
+/// checks this on new rustc releases: nightly rustc 2026-12-17 could not
+/// prove `Send` while the key exchange read through `Plain(&mut rd)`.
+#[test]
+fn handshake_future_is_send() {
+    fn assert_send<T: Send>(_: &T) {}
+    fn check(stream: tokio::net::TcpStream, node_key: &NodeKey) {
+        assert_send(&SecretConnection::handshake(stream, node_key));
+    }
+    // The check is at compile time: `check` is never called.
+    let _ = check;
+}

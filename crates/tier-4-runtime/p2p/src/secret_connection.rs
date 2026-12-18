@@ -455,7 +455,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SecretConnection<S> {
         node_key: &NodeKey,
         eph_secret: [u8; 32],
     ) -> Result<Self, SecretConnectionError> {
-        let (mut rd, mut wr) = tokio::io::split(stream);
+        let (rd, mut wr) = tokio::io::split(stream);
 
         let secret = XSecretKey::from_bytes(eph_secret);
         let loc_eph_pub = secret.public_key();
@@ -464,10 +464,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SecretConnection<S> {
         let out = encode_delimited(&BytesValue {
             value: loc_eph_pub.to_vec(),
         });
-        let (w, r) = tokio::join!(wr.write_all(&out), async {
-            let mut src = Plain(&mut rd);
-            read_delimited(&mut src, HANDSHAKE_MAX_MSG).await
-        });
+        // `Plain` owns the read half here and gives it back after. A
+        // `Plain(&mut rd)` makes this future fail the `Send` check on
+        // nightly rustc 2026-12-17 ("higher-ranked lifetime error").
+        let mut src = Plain(rd);
+        let (w, r) = tokio::join!(
+            wr.write_all(&out),
+            read_delimited(&mut src, HANDSHAKE_MAX_MSG)
+        );
+        let Plain(rd) = src;
         w?;
         let (body, _) = r?;
         let bv = celestia_core_proto::gogo_decode::<BytesValue>(body.as_slice())
