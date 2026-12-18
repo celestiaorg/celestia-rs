@@ -167,6 +167,18 @@ class TodoCommentTest(unittest.TestCase):
     def test_todo_with_a_linear_id_is_not_a_finding(self):
         self.assertEqual(findings("// TODO(PROTOCO-123): later.\n"), [])
 
+    def test_todo_inside_a_block_comment_is_a_finding(self):
+        self.assertEqual(findings("/*\n * TODO: implement validation.\n */\nfn t() {}\n"),
+                         ["todo-comment"])
+
+    def test_block_comment_with_the_issue_on_another_line_is_not_a_finding(self):
+        source = "/* TODO: implement validation,\n * see #123.\n */\nfn t() {}\n"
+        self.assertEqual(findings(source), [])
+
+    def test_block_todo_reports_its_own_line(self):
+        found = MODULE.check_source("x.rs", "/*\n * Notes.\n * FIXME later.\n */\n")
+        self.assertEqual([(f.line, f.rule) for f in found], [(3, "todo-comment")])
+
     def test_todo_in_a_string_is_not_a_finding(self):
         self.assertEqual(findings('fn t() { s("// TODO"); }\n'), [])
 

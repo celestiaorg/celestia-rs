@@ -292,19 +292,47 @@ def uncommented_tests(path, source, text):
     return found
 
 
+def comment_spans(kept):
+    """(start, end) offsets of each comment in `kept` (strings blanked)."""
+    spans = []
+    i = 0
+    n = len(kept)
+    while i < n:
+        if kept.startswith("//", i):
+            end = kept.find("\n", i)
+            end = n if end < 0 else end
+            spans.append((i, end))
+            i = end
+        elif kept.startswith("/*", i):
+            depth = 1
+            j = i + 2
+            while j < n and depth:
+                if kept.startswith("/*", j):
+                    depth += 1
+                    j += 2
+                elif kept.startswith("*/", j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            spans.append((i, j))
+            i = j
+        else:
+            i += 1
+    return spans
+
+
 def todo_comments(path, source):
-    """Find TODO-style comments that name no issue."""
+    """Find TODO-style comments that name no issue anywhere in the comment."""
     found = []
     kept = blank(source, comments=False)
-    for number, line in enumerate(kept.splitlines(), 1):
-        start = line.find("//")
-        block = line.find("/*")
-        starts = [p for p in (start, block) if p >= 0]
-        if not starts:
+    for start, end in comment_spans(kept):
+        comment = kept[start:end]
+        if ISSUE.search(comment):
             continue
-        comment = line[min(starts):]
-        if TODO.search(comment) and not ISSUE.search(comment):
-            found.append(Finding(path, number, "todo-comment"))
+        for match in TODO.finditer(comment):
+            line = kept.count("\n", 0, start + match.start()) + 1
+            found.append(Finding(path, line, "todo-comment"))
     return found
 
 
