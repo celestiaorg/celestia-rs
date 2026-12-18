@@ -665,7 +665,7 @@
       "comparison": "paired-frozen-module-closure",
       "receipt": {
         "path": "conformance/mainnet-rpc/module-closure/evidence/manifest.json",
-        "sha256": "5bedf0e4c020f075f38efcc1176a447eacf1a2cf073fcca9805766e4a34a8c89"
+        "sha256": "25515190591abcaaa880322424b6905e9ee19580c5cca4f55e39d39cd729ca98"
       },
       "documentation": {
         "path": "conformance/mainnet-rpc/module-closure/README.md"

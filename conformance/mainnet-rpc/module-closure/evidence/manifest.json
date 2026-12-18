@@ -205,16 +205,16 @@
     "conformance/mainnet-rpc/module-closure/evidence/v105-closure-vesting-rust.json.gz": "9bd0232d348222929a9114f5c05ff066aacaf41200f481e6c20b4e98ea447780",
     "conformance/mainnet-rpc/module-closure/evidence/v105-closure-zkism-forwarding-rust.json.gz": "e4a3b439d2167a363d1912902b3a98caf62b5d3acce53f4d51ab07cce2e71d7d"
   },
-  "sources": {
-    "conformance/mainnet-rpc/module-closure/verify.py": "fe7ccffd66d8c31d6ceffa048ca12369c27404340c912ac0945bfb0f70ad80f2",
-    "conformance/mainnet-rpc/module-closure/README.md": "bab6c7981fafae168bfbfd75f88278278597ee4766ff03d63d2e39ad172369c4",
-    "conformance/mainnet-rpc/module-closure/campaigns.json": "3246b3d2f015c5ed3cbb1f664166df0254d36b23fc3409adeba70d842f00e5d7",
-    "crates/devnet-conformance/tests/populated_module_matrix.rs": "4aee8cd37f0af0bba0ff4a5583e52ccfa023f8bd638bdd64ba36dc42a7551fb4",
-    "crates/tier-4-runtime/api-server/src/lib.rs": "18e1fed09d2f4332324bc4207abc5fcc0894d537856d0371f47fecfac0f1aa78",
-    "crates/tier-4-runtime/grpc-transport/src/lib.rs": "0e745a290ba160e3b7df0155355b6683e61199ba34815f0cb6059e46cf04e7e2",
-    "crates/tier-4-runtime/grpc-transport/tests/query_headers.rs": "33e94ae81c626b0c918cd3c760e1deb0a6aa19d2930969899059daf5400e7fcc",
-    "conformance/mainnet-rpc/populated-governance/verify.py": "988daf12dc7bea7100c6baa861362d46843c8da7aeab3691a57ad6d75bbeb95f"
-  },
+  "sources": [
+    "conformance/mainnet-rpc/module-closure/verify.py",
+    "conformance/mainnet-rpc/module-closure/README.md",
+    "conformance/mainnet-rpc/module-closure/campaigns.json",
+    "crates/devnet-conformance/tests/populated_module_matrix.rs",
+    "crates/tier-4-runtime/api-server/src/lib.rs",
+    "crates/tier-4-runtime/grpc-transport/src/lib.rs",
+    "crates/tier-4-runtime/grpc-transport/tests/query_headers.rs",
+    "conformance/mainnet-rpc/populated-governance/verify.py"
+  ],
   "normalized_payload_differences": [
     [
       "v105-closure-authz-feegrant",
