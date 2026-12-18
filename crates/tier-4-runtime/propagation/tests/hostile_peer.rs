@@ -2925,11 +2925,28 @@ async fn sim_proposal(
     }
 }
 
+/// Which of `heights` heights first get a round 0 proposal that is left
+/// half served: about one in four, at least one. The choice uses its own
+/// generator, because the serve loop in `sim_proposal` draws from `rng`
+/// once per poll, so the number of draws, and every later draw, depends
+/// on timing.
+fn later_round_steps(seed: u64, heights: usize) -> Vec<bool> {
+    let mut schedule = Rng(seed ^ 0x9E3A_5EED_0F1A_7E20);
+    let mut steps: Vec<bool> = (0..heights).map(|_| schedule.below(4) == 0).collect();
+    if !steps.contains(&true)
+        && let Some(step) = steps.get_mut(schedule.below(heights.max(1)))
+    {
+        *step = true;
+    }
+    steps
+}
+
 /// Runs `cfg.heights` heights with one seed. About one height in four
 /// first gets a round 0 proposal that is left half served, then a round 1
 /// proposal: the peers asked in round 0 still have open requests then.
 async fn simulate(seed: u64, cfg: SimConfig) -> SimResult {
     let mut rng = Rng(seed);
+    let later_round = later_round_steps(seed, cfg.heights);
     let height_now = Arc::new(std::sync::atomic::AtomicI64::new(0));
     let node = switch(1);
     let reactor = Reactor::new(
@@ -2967,12 +2984,12 @@ async fn simulate(seed: u64, cfg: SimConfig) -> SimResult {
     }
 
     let mut out = SimResult::default();
-    for step in 0..cfg.heights {
+    for (step, &later) in later_round.iter().enumerate() {
         let height = 10 + i64::try_from(step).unwrap();
         height_now.store(height, Ordering::SeqCst);
         let start = std::time::Instant::now();
         let mut retried = false;
-        if rng.below(4) == 0 {
+        if later {
             reactor.set_consensus_state(height, 0, &pub_key(&proposer()));
             let (r0, starved) =
                 sim_proposal(&reactor, &peers, &mut rng, cfg, (height, 0), true).await;
@@ -3034,6 +3051,22 @@ async fn honest_peers_serve_every_height_without_the_retry() {
             "seed {seed}: the retry was needed at heights {:?}",
             r.retried
         );
+    }
+}
+
+/// The heights that get a round 1 proposal depend on the seed alone, not
+/// on how many values the timing-driven serve loop drew, and every seed
+/// the simulations use has at least one. Before, `seed 3` drew none in
+/// some runs and `honest_peers_serve_every_height_without_the_retry`
+/// failed.
+#[test]
+fn later_round_schedule_is_fixed_by_the_seed() {
+    for seed in [1, 2, 3, 11, 12] {
+        let first = later_round_steps(seed, 20);
+        let second = later_round_steps(seed, 20);
+        assert_eq!(first, second, "seed {seed}: schedule changed");
+        assert_eq!(first.len(), 20, "seed {seed}: one entry per height");
+        assert!(first.contains(&true), "seed {seed}: no round 1 height");
     }
 }
 
