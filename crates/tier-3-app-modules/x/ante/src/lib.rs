@@ -47,12 +47,11 @@
 
 #![expect(
     clippy::format_push_string,
-    clippy::cast_possible_wrap,
     clippy::too_many_lines,
     clippy::similar_names,
     clippy::match_same_arms,
     clippy::items_after_statements,
-    reason = "JSON uses format! pushes, Go int math is signed, code follows Go's layout"
+    reason = "JSON uses format! pushes and code follows Go's layout"
 )]
 
 pub mod aminojson;

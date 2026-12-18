@@ -386,6 +386,10 @@ impl WantParts {
         if self.missing_parts_count <= 0 {
             return Err("WantParts: MissingPartsCount cannot be negative or zero".into());
         }
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "the guard above returns an error for a count <= 0"
+        )]
         let missing = self.missing_parts_count as usize;
         if missing > self.parts.size() {
             return Err(format!(
