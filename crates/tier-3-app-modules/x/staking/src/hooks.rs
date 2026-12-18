@@ -11,7 +11,7 @@ use math::LegacyDec;
 use sdk::{Context, Result};
 
 /// `StakingHooks`. Every method defaults to a no-op.
-#[allow(
+#[expect(
     unused_variables,
     reason = "default no-op methods keep the Go parameter names for implementors"
 )]

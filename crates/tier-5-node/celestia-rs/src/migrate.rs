@@ -226,7 +226,7 @@ fn sync_dir(p: &Path) {
 /// Every check (and the state-sync RPC reads) runs before the first
 /// change; then it backs up, edits `[statesync]`, stages a new `data/`
 /// with the sign state and swaps it in with two renames.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "all checks run before the first change, so the steps stay in one function"
 )]
@@ -365,12 +365,6 @@ fn failure_hint(data: &Path, go: &Path, backup: &Path) -> String {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "test code: a failed unwrap, expect or panic is a test failure"
-)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;

@@ -10,10 +10,8 @@
 //! - `genesis validate` accepts it and runs its InitChain;
 //! - `config set` keeps the file layout.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
     reason = "test code: a failed unwrap, expect or panic is a test failure"
 )]
 
@@ -298,7 +296,7 @@ fn config_set_get() {
 /// closed). A key name opens the keyring and fails without the passphrase,
 /// as in Go.
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "test keeps the fixture setup and every generate-only command check together"
 )]

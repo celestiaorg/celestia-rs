@@ -35,7 +35,7 @@
 //! the source's header `H+N+1`. `responses_digest` chains the SHA-256 of
 //! every FinalizeBlock response (as `replay_bench` does), so two builds
 //! that compute the same results print the same digest.
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::print_stderr,
     reason = "benchmark output on stdout and stderr is the point of this example"
@@ -347,7 +347,7 @@ struct Progress {
 }
 
 /// Sync phase times per block over `t.blocks` blocks of `wall`.
-#[allow(
+#[expect(
     clippy::cast_precision_loss,
     reason = "example code: timings are only printed"
 )]
@@ -386,7 +386,7 @@ fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[allow(
+#[expect(
     clippy::cast_precision_loss,
     reason = "example code: timings are only printed"
 )]
@@ -408,7 +408,7 @@ fn print_apply_steps(apply: &nodestore::ApplyTimings, commit: &multistore::Commi
     }
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     clippy::cast_precision_loss,
     reason = "example code: main keeps the sync run and its report together"

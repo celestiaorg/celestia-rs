@@ -1,9 +1,3 @@
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "test code: a failed unwrap is a test failure"
-)]
-
 use celestia_proto::celestia_core_proto::abci::{self, ValidatorUpdate};
 use celestia_proto::celestia_core_proto::tendermint::types::{
     BlockParams, ConsensusParams, EvidenceParams, Header as TmHeader, ValidatorParams,

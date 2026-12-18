@@ -420,7 +420,7 @@ fn corpus_v105_authz_feegrant() -> anyhow::Result<()> {
 /// `oracle`). Its version answers are current, so nothing is adapted. Skips
 /// with a message while the capture is listed as pending.
 #[test]
-#[allow(
+#[expect(
     clippy::print_stderr,
     reason = "says that a pending capture was skipped"
 )]

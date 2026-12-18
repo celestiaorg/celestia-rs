@@ -1,7 +1,7 @@
 //! The applier against a reference multi-store built with the same
 //! semantics by hand.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     reason = "test code: a failed expect is a test failure"
 )]

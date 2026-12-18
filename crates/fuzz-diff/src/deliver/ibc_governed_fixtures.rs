@@ -293,7 +293,7 @@ fn setup() -> Vec<Tx> {
         10,
         localhost_conn,
     ));
-    #[allow(
+    #[expect(
         deprecated,
         reason = "the deprecated MsgConnectionOpenTry fields are still decoded by Go"
     )]
@@ -454,7 +454,7 @@ fn timeout(sequence: u64) -> Any {
 /// proposal allowing only tendermint clients.
 fn localhost() -> Vec<Tx> {
     let accts = accounts(0);
-    #[allow(
+    #[expect(
         deprecated,
         reason = "previous_channel_id is deprecated in ibc-go, but Go still decodes it"
     )]

@@ -1,5 +1,5 @@
 //! Keeper flow tests (no hooks installed).
-#![allow(
+#![expect(
     deprecated,
     reason = "test code: sets the deprecated MsgCreateValidator.delegator_address"
 )]

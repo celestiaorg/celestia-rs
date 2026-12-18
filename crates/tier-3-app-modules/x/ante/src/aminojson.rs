@@ -1168,7 +1168,7 @@ fn wire_varint(b: &mut &[u8]) -> Option<u64> {
     None
 }
 
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "varint encoding keeps the low 7 bits of each byte on purpose"
 )]

@@ -5,7 +5,7 @@
 //! cargo run -p devnet-conformance --example replay_stats -- <mem|rocksdb|redb> <scenario> [keep_recent]
 //! ```
 
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::cast_precision_loss,
     reason = "printing replay stats is the point of this example; rates are shown as floats"

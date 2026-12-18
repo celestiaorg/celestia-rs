@@ -5,8 +5,7 @@
 //! hand-encoded `SimpleValidator` messages, and change sets with a map
 //! from address to voting power.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     reason = "test code: a failed unwrap is a test failure"
 )]

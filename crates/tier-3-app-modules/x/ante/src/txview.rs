@@ -262,7 +262,7 @@ pub fn decode_multisignatures(bz: &[u8]) -> Result<Vec<Vec<u8>>, SdkError> {
         buf = &buf[n..];
         // gogoproto: `int32(wire >> 3)`, so keys past `u32::MAX` truncate
         // (a field number of 1 in the low 32 bits is a signature).
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_possible_wrap,
             reason = "gogoproto computes int32(wire >> 3), which truncates and wraps the same way"

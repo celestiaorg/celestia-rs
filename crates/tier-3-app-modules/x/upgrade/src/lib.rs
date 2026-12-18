@@ -125,7 +125,7 @@ pub fn clear_upgrade_plan(ctx: &mut Context<'_>) -> Result<()> {
 
 fn done_key(name: &str, height: i64) -> Vec<u8> {
     let mut k = vec![DONE_BYTE];
-    #[allow(
+    #[expect(
         clippy::cast_sign_loss,
         reason = "mirrors Go's uint64(height) in the key"
     )]
@@ -139,7 +139,7 @@ fn parse_done_key(k: &[u8]) -> Result<(String, i64)> {
         return Err(sdk::error::go_panic("key length should be at least 10"));
     }
     let h = <[u8; 8]>::try_from(&k[1..9]).map_or(0, u64::from_be_bytes);
-    #[allow(
+    #[expect(
         clippy::cast_possible_wrap,
         reason = "mirrors Go's int64 cast of the height in the key"
     )]
@@ -171,7 +171,7 @@ pub fn get_last_completed_upgrade(ctx: &mut Context<'_>) -> Result<(String, i64)
 
 /// `Plan.ValidateBasic`.
 pub fn validate_plan(p: &Plan) -> Result<()> {
-    #[allow(
+    #[expect(
         deprecated,
         reason = "Go rejects a set Plan.time, so the deprecated field must be read"
     )]
@@ -180,7 +180,7 @@ pub fn validate_plan(p: &Plan) -> Result<()> {
             "time-based upgrades have been deprecated in the SDK",
         ));
     }
-    #[allow(
+    #[expect(
         deprecated,
         reason = "Go rejects a set upgraded_client_state, so the deprecated field must be read"
     )]
@@ -203,7 +203,7 @@ pub fn validate_plan(p: &Plan) -> Result<()> {
 #[must_use]
 pub fn canonical_plan(p: &Plan) -> Plan {
     let mut p = p.clone();
-    #[allow(
+    #[expect(
         deprecated,
         reason = "gogoproto always writes the deprecated non-nullable Plan.time"
     )]

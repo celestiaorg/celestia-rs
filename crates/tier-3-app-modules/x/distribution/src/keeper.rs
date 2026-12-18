@@ -151,7 +151,7 @@ pub fn update_validator_slash_fraction(
     let new_period = increment_validator_period(ctx, &v)?;
     // Go ignores this error.
     let _ = increment_reference_count(ctx, val, new_period);
-    #[allow(
+    #[expect(
         clippy::cast_sign_loss,
         reason = "mirrors Go's uint64(ctx.BlockHeight()); block heights are never negative"
     )]
@@ -167,7 +167,7 @@ pub fn initialize_delegation(ctx: &mut Context<'_>, val: &[u8], del: &[u8]) -> R
     let v = staking_validator(ctx, val)?;
     let d = staking_delegation(ctx, del, val)?;
     let stake = v.tokens_from_shares_truncated(&d.shares)?;
-    #[allow(
+    #[expect(
         clippy::cast_sign_loss,
         reason = "mirrors Go's uint64(ctx.BlockHeight()); block heights are never negative"
     )]
@@ -223,7 +223,7 @@ pub fn calculate_delegation_rewards(
     let del = x_auth::parse_bech32(&d.delegator_address)?;
     let val = x_staking::addr::val_from_string(&d.validator_address)?;
     let info = store::get_starting_info(ctx, &val, &del)?;
-    #[allow(
+    #[expect(
         clippy::cast_sign_loss,
         reason = "mirrors Go's uint64(ctx.BlockHeight()); block heights are never negative"
     )]

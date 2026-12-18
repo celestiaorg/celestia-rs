@@ -2,9 +2,8 @@
 //! celestia-app v10.4.0's interface registry and gogoproto descriptors
 //! (`conformance/fixtures/txdecode/registry.json`).
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::panic,
     clippy::struct_excessive_bools,
     clippy::items_after_statements,
     reason = "test code: failed unwraps fail the test; the serde structs mirror the Go dump"

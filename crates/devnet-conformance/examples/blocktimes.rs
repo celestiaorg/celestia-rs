@@ -1,6 +1,6 @@
 //! Prints each recorded block's height, time and the interval to the
 //! previous block: `blocktimes <scenario>`.
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::cast_precision_loss,
     reason = "printing block times is the point of this example; intervals are floats"

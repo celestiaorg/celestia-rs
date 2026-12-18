@@ -12,7 +12,7 @@
 //! and to the Rust code. Each distinct mismatch is printed and written to
 //! `DIR/<n>.json` (`{app_version, op, input, go, rust, diff}`); the exit
 //! status is 1 if any was found.
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::print_stderr,
     clippy::many_single_char_names,
@@ -146,7 +146,7 @@ fn signature(op: &str, diff: &str) -> String {
 /// `aminosign`) and as an ICA `CosmosTx` message (`json_ica_pb`); the
 /// `TxBody` and `AuthInfo` of a valid tx are enumerated too. Prints each
 /// distinct mismatch and the volume per level and class.
-#[allow(
+#[expect(
     clippy::similar_names,
     clippy::items_after_statements,
     clippy::type_complexity,

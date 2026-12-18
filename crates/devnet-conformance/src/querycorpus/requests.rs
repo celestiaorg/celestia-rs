@@ -6,7 +6,7 @@
 //! is issued at several heights; list queries also get pagination variants
 //! (limit, offset, count_total, reverse and a follow-up `next_key` page).
 
-#![allow(
+#![expect(
     clippy::panic,
     clippy::too_many_lines,
     clippy::many_single_char_names,
@@ -253,10 +253,6 @@ impl<'a> Builder<'a> {
     }
 
     /// Builds the full request set.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one pass over every registered method keeps the corpus order stable"
-    )]
     pub fn build(&mut self) {
         // Every registered (or not) method with an empty request.
         for m in celestia_proto::services::METHODS {
@@ -342,7 +338,7 @@ impl<'a> Builder<'a> {
     /// service's block/index/broadcast methods, tx status, gas estimation)
     /// over the chain's `blocks` (height, txs), all at query height `at`
     /// (the recording node keeps producing blocks).
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one request list for all CometBFT service methods, in a stable corpus order"
     )]
@@ -1058,7 +1054,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one request list for the small modules, in a stable corpus order"
     )]
@@ -1506,10 +1502,6 @@ fn sdk_bech32(prefix: &str, bz: &[u8]) -> String {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    reason = "test code: a failed unwrap is a test failure"
-)]
 mod discovery_tests {
     use super::*;
 

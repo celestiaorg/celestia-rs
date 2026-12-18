@@ -539,11 +539,6 @@ fn atoi(s: &str) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        reason = "test code: a failed unwrap is a test failure"
-    )]
     use super::*;
     use crate::occupancy::Occupancy;
     use crate::state::{
@@ -680,7 +675,7 @@ mod tests {
 
     // Go TestHealthManager.
     #[tokio::test]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "ports Go's TestHealthManager as one sequence of states"
     )]

@@ -27,7 +27,7 @@ fn repack_writes_gogoproto_canonical_bytes() {
             .as_slice(),
     )
     .unwrap_or_default();
-    #[allow(
+    #[expect(
         deprecated,
         reason = "test code: checks the deprecated Plan.time that Go still encodes"
     )]

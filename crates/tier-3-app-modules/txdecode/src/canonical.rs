@@ -539,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "test code: keeps every v12-only ambiguous encoding case in one table"
     )]

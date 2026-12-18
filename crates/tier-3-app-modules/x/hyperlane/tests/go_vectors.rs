@@ -1,8 +1,7 @@
 //! Vectors produced by Go hyperlane-cosmos v1.3.0 (`util`, gogoproto
 //! encodings, `sdk.TypedEventToEvent`).
 
-#![allow(
-    clippy::unwrap_used,
+#![expect(
     clippy::format_push_string,
     reason = "test code: unwraps fail the test; expected strings are built with format pushes"
 )]

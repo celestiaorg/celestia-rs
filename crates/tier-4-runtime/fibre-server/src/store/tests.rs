@@ -2,13 +2,6 @@
 //! `store_cancel_test.go`, `store_cleanup_test.go`, `store_local_test.go`
 //! and `server_prune_test.go` (local backend only).
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "test code: a failed unwrap or a panic is a test failure"
-)]
-
 use std::fs;
 use std::io;
 use std::sync::Arc;

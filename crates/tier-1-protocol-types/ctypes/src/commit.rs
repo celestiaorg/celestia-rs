@@ -35,7 +35,7 @@ pub const MAX_COMMIT_OVERHEAD_BYTES: i64 = 91;
 /// (`2 + 22 + 19 + 1 + 2 + MaxSignatureSize`), for every validator set. It
 /// sizes `MaxDataBytes`, so it sets how much block space the proposer gives
 /// the app.
-#[allow(
+#[expect(
     clippy::cast_possible_wrap,
     reason = "MAX_SIGNATURE_SIZE is 64 or 3,309, far below i64::MAX"
 )]
@@ -55,7 +55,7 @@ pub fn max_commit_bytes(val_count: usize) -> i64 {
     } else {
         2
     };
-    #[allow(
+    #[expect(
         clippy::cast_possible_wrap,
         reason = "a validator count is at most a few thousand, far below i64::MAX"
     )]
@@ -146,7 +146,7 @@ impl CommitSig {
     /// Converts without validation (`BlockIDFlag(int32)` truncates to a byte).
     pub fn from_proto_unvalidated(p: &pb::CommitSig) -> Result<Self> {
         Ok(Self {
-            #[allow(
+            #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
                 reason = "Go converts BlockIDFlag(int32) to a byte and keeps the low 8 bits"
@@ -282,7 +282,7 @@ impl ExtendedCommitSig {
     pub fn from_proto(p: &pb::ExtendedCommitSig) -> Result<Self> {
         let ecs = Self {
             commit_sig: CommitSig {
-                #[allow(
+                #[expect(
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss,
                     reason = "Go converts BlockIDFlag(int32) to a byte and keeps the low 8 bits"

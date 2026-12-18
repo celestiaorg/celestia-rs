@@ -1,9 +1,6 @@
 //! Ports of `evidence/pool_test.go` and `evidence/reactor_test.go` on
 //! in-memory stores.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
+#![expect(
     clippy::many_single_char_names,
     reason = "test code ported from Go: failures panic and Go's short names are kept"
 )]

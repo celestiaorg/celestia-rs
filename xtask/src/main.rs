@@ -7,7 +7,7 @@
 //! - `gen-proto` — regenerate committed prost bindings from `proto/`.
 //! - `bump-version` — set the `celestia-rs` binary's version for a release.
 
-#![allow(
+#![expect(
     clippy::print_stdout,
     reason = "xtask is an internal CLI tool, not a library, and stdout is its primary output"
 )]

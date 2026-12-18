@@ -5,7 +5,7 @@
 //! [`Handshaker`].
 
 #![forbid(unsafe_code)]
-#![allow(
+#![expect(
     clippy::too_many_lines,
     clippy::many_single_char_names,
     reason = "ported Go functions keep Go's structure, length and short names for review"

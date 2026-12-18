@@ -7,9 +7,8 @@
 //! fails its checks, pass proposals and votes to the state machine only
 //! when the node is not syncing, and never pass a message on the wrong
 //! channel.
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
     reason = "test code: a failed unwrap, expect or panic is a test failure"
 )]

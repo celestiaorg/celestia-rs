@@ -4,10 +4,8 @@
 //! derivation and signing). Inputs mix real signatures with small-order
 //! and mixed-order points, non-canonical encodings and out-of-range `s`.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
-    clippy::panic,
     reason = "test code: a failed unwrap, expect or panic is a test failure"
 )]
 

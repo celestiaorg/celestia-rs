@@ -310,7 +310,7 @@ pub fn unmarshal_state_transition(
                 "invalid state length, must be between {MIN_STATE_BYTES} and {MAX_STATE_BYTES}"
             ));
         }
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             reason = "l is at most MAX_STATE_BYTES by the check above"
         )]
@@ -372,7 +372,7 @@ pub fn unmarshal_state_membership_for(
             "message ids count {count} exceeds maximum allowed {MAX_MESSAGE_IDS_COUNT}"
         ));
     }
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "count is at most MAX_MESSAGE_IDS_COUNT, so count * 32 cannot overflow"
     )]

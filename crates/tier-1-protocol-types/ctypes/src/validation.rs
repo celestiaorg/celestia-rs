@@ -170,7 +170,7 @@ pub fn verify_commit_light_trusting_all_signatures(
     verify_commit_light_trusting_internal(chain_id, vals, commit, trust_level, true)
 }
 
-#[allow(
+#[expect(
     clippy::cast_possible_wrap,
     reason = "Go casts the u64 trust level fields to int64 the same way"
 )]
@@ -250,7 +250,7 @@ fn idx_i32(idx: usize) -> i32 {
     i32::try_from(idx).unwrap_or(i32::MAX)
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "mirrors CometBFT's verifyCommitBatch in types/validation.go argument for argument"
 )]
@@ -347,7 +347,7 @@ fn all_signatures_valid(commit: &Commit, part: &[(usize, Validator, Vec<u8>)]) -
     crypto::ed25519::verify_all(items)
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "mirrors CometBFT's verifyCommitSingle in types/validation.go argument for argument"
 )]

@@ -19,8 +19,7 @@
 //! app hash, and then executes every later block of the chain (across the
 //! later upgrades) with the oracle's app hash and transaction results.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     clippy::print_stdout,
     clippy::panic,

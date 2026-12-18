@@ -12,13 +12,6 @@
 //! transaction result and the block's events, validator updates,
 //! consensus params and timeouts.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::print_stdout,
-    reason = "test code: a failed unwrap is a test failure; the printed lines report progress"
-)]
-
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};

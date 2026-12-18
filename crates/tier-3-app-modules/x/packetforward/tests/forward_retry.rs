@@ -1,5 +1,5 @@
 //! Submit a real ICS-20 transfer through the v12 packet-forward middleware and retry it.
-#![allow(
+#![expect(
     clippy::unwrap_used,
     reason = "test code: a failed unwrap is a test failure"
 )]

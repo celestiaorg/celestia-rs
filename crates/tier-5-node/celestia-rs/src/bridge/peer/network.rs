@@ -5,7 +5,7 @@ use prost::Message;
 
 use super::HeaderWire;
 
-#[allow(
+#[expect(
     unreachable_code,
     reason = "the libp2p NetworkBehaviour derive maps events from uninhabited handler variants"
 )]

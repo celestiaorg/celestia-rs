@@ -66,7 +66,7 @@ fn ibc_signer(m: &Any) -> Result<Option<String>> {
 }
 
 /// `msg.GetSigners()`; `None` for a type outside the v1 registry.
-#[allow(
+#[expect(
     deprecated,
     reason = "v0.46 GetSigners reads MsgCreateValidator.delegator_address"
 )]

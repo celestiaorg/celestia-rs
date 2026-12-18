@@ -318,7 +318,7 @@ fn create_interchain_account(
 }
 
 /// Keeper `OnChanOpenTry`.
-#[allow(
+#[expect(
     clippy::trivially_copy_pass_by_ref,
     clippy::single_match_else,
     reason = "mirrors the Go keeper OnChanOpenTry: capability by reference, match with fallback"
@@ -705,7 +705,7 @@ fn execute_tx(
         }
     }
     ctx.write(cp);
-    #[allow(
+    #[expect(
         deprecated,
         reason = "Go leaves the deprecated TxMsgData.data field empty"
     )]
@@ -1175,7 +1175,7 @@ pub fn module_query_safe(
         };
         responses.push(res?);
     }
-    #[allow(
+    #[expect(
         clippy::cast_sign_loss,
         reason = "mirrors Go's uint64(ctx.BlockHeight()); block heights are never negative"
     )]

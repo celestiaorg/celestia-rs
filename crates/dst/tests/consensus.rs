@@ -1,9 +1,7 @@
 //! The consensus cluster under deterministic simulation.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
     reason = "test code: a failed unwrap, expect or panic is a test failure"
 )]
 

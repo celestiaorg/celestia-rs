@@ -16,9 +16,8 @@ pub const REDUCED_MAX_BLOCK_SIZE_BYTES: i64 = 8 * 1024 * 1024;
 /// `BlockPartSizeBytes` (64 KiB).
 pub const BLOCK_PART_SIZE_BYTES: u32 = 65_536;
 /// `MaxBlockPartsCount`.
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
     reason = "MAX_BLOCK_SIZE_BYTES is 128 MiB, a positive value that fits in u32"
 )]
 pub const MAX_BLOCK_PARTS_COUNT: u32 = (MAX_BLOCK_SIZE_BYTES as u32 / BLOCK_PART_SIZE_BYTES) + 1;
@@ -179,7 +178,7 @@ impl PartSet {
         if part_size == 0 {
             return Err(Error::msg("part size must be greater than zero"));
         }
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             reason = "Go converts len(data) to uint32 the same way; blocks are at most 128 MiB"
         )]

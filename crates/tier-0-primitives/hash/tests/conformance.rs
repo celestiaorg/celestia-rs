@@ -3,9 +3,8 @@
 //! Fixture files live at `conformance/fixtures/hash/` (workspace root).
 //! The path is derived by walking up from `CARGO_MANIFEST_DIR`.
 
-#![allow(
+#![expect(
     clippy::expect_used,
-    clippy::unwrap_used,
     clippy::panic,
     reason = "test code: fixture parsing failures are test failures"
 )]

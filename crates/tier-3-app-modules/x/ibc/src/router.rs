@@ -74,7 +74,7 @@ pub fn base64_std(b: &[u8]) -> String {
 /// The application callbacks (`porttypes.IBCModule`).
 pub trait IbcModule {
     /// `OnChanOpenInit`: returns the version.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "mirrors Go's porttypes.IBCModule OnChanOpenInit arguments"
     )]
@@ -91,7 +91,7 @@ pub trait IbcModule {
     ) -> Result<String>;
 
     /// `OnChanOpenTry`: returns the version.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "mirrors Go's porttypes.IBCModule OnChanOpenTry arguments"
     )]

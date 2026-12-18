@@ -5,9 +5,8 @@
 //! caught up; a peer serving a tampered block is disconnected and the
 //! sync completes from the honest peer; `NoBlockResponse` redirects the
 //! request.
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
     clippy::type_complexity,
     clippy::items_after_statements,

@@ -1,4 +1,4 @@
-#![allow(
+#![expect(
     deprecated,
     reason = "test code: sets the deprecated MsgCreateValidator.delegator_address"
 )]
@@ -28,7 +28,7 @@ fn dec(s: &str) -> String {
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "test code: keeps the downtime, jail, slash and unjail flow in one test"
 )]

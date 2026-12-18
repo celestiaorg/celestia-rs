@@ -407,7 +407,7 @@ impl ValidatorSet {
 
     /// `ProposerPriorityHash` (`None` for an empty set).
     #[must_use]
-    #[allow(
+    #[expect(
         clippy::cast_sign_loss,
         clippy::cast_possible_truncation,
         reason = "Go's zigzag varint: the sign bit folds in and each byte keeps 7 bits"

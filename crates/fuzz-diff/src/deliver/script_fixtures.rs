@@ -144,14 +144,14 @@ fn time(seconds: i64) -> Option<protobuf_wkt::Timestamp> {
     Some(protobuf_wkt::Timestamp { seconds, nanos: 0 })
 }
 
-#[allow(
+#[expect(
     deprecated,
     reason = "some tripped message types use fields Go deprecates but still accepts"
 )]
 /// A valid instance of every tripped type, signed by `acc` (operator
 /// `val`). Each passes the stateless ante, so only the circuit check of
 /// `FinalizeBlock` rejects it.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one match arm per tripped message type URL"
 )]
@@ -761,7 +761,7 @@ fn commission(
 
 fn create_validator(acct: &super::Acct, key: u8, value: &str, min_self: &str, change: &str) -> Any {
     use celestia_proto::cosmos::{crypto::ed25519, staking::v1beta1 as staking};
-    #[allow(
+    #[expect(
         deprecated,
         reason = "delegator_address is deprecated; Go still decodes it"
     )]
@@ -782,7 +782,7 @@ fn create_validator(acct: &super::Acct, key: u8, value: &str, min_self: &str, ch
 
 /// Blocks of the `handler-boundaries` fixture on a recorded state whose only
 /// bonded validator is `validator` and whose next proposal id is `proposal`.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the handler-boundaries fixture blocks in order, as one table"
 )]

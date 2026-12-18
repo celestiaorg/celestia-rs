@@ -12,9 +12,8 @@
 //!   `$CARGO_TARGET_TMPDIR/mainnet-cache`).
 //! - `CELESTIA_BLOCKSYNC_HEIGHT`: last height to sync (default 300).
 //! - `CELESTIA_ARCHIVE_RPC`: archive RPC (default polkachu archive).
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
     clippy::print_stderr,
     reason = "test code: a failed unwrap is a test failure, stderr shows progress of the long sync"

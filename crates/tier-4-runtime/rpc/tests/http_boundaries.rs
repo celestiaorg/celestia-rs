@@ -1,5 +1,5 @@
 //! Tagged-Go HTTP/1 boundary replay for Comet RPC prechecks and CORS order.
-#![allow(
+#![expect(
     clippy::panic,
     clippy::too_many_lines,
     clippy::unwrap_used,
@@ -637,7 +637,7 @@ async fn target_go_tls_and_config_boundaries_match_or_are_bounded() {
     .await;
 }
 
-#[allow(
+#[expect(
     clippy::expect_used,
     reason = "test code: the shared body of two tests, where a failed expect is a test failure"
 )]

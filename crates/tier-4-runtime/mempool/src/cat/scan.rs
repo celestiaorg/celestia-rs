@@ -27,14 +27,6 @@ pub fn validate_mempool_bytes(msg: &[u8]) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::type_complexity,
-    clippy::needless_range_loop,
-    reason = "test code ported from Go: keeps Go's int casts, nested types and index loops"
-)]
 mod tests {
     use celestia_core_proto::tendermint::mempool::{Message, SeenTx, Txs, WantTx, message::Sum};
     use prost::Message as _;

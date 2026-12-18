@@ -383,7 +383,7 @@ const STOP: &str = "hybrid-sync: stop";
 /// database from its latest height, checking every height against
 /// `expected.tsv`. It stops cleanly before the first height without a
 /// trusted row. A failed height is not written.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one ordered replay: open stores, check each height against expected.tsv, then write"
 )]
@@ -477,7 +477,7 @@ pub fn apply(opts: &ApplyOptions, app: &app::AppOptions) -> anyhow::Result<Apply
             a.apply(&b, want.as_deref())?;
             if opts.progress > 0 && b.height % opts.progress == 0 {
                 let s = a.stats();
-                #[allow(
+                #[expect(
                     clippy::cast_precision_loss,
                     reason = "applied count only feeds a logged rate, f64 precision is enough"
                 )]

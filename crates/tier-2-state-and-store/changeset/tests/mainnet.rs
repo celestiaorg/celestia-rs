@@ -6,10 +6,8 @@
 //!   TO_HEIGHT=5000 cargo test --release -p changeset --test mainnet -- --ignored --nocapture
 //! ```
 
-#![allow(
+#![expect(
     clippy::expect_used,
-    clippy::panic,
-    clippy::print_stdout,
     reason = "test code: failures panic, and progress goes to stdout"
 )]
 
@@ -51,7 +49,7 @@ fn open_expected(tsv: &std::path::Path, chain: &str) -> Reader {
 
 #[test]
 #[ignore = "needs a changeset bundle and expected.tsv (CHANGESET_DIR, EXPECTED_TSV)"]
-#[allow(
+#[expect(
     clippy::print_stdout,
     reason = "progress of the replay goes to stdout, shown with --nocapture"
 )]

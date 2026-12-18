@@ -14,7 +14,7 @@
 //! `TransferAuthorization`. Any authorization type the v1 interface
 //! registry does not know (a decode failure in Go) is not ported.
 
-#![allow(clippy::similar_names, reason = "granter and grantee are the Go names")]
+#![expect(clippy::similar_names, reason = "granter and grantee are the Go names")]
 
 use celestia_proto::Any;
 use celestia_proto::cosmos::authz::v1beta1::{
@@ -1145,7 +1145,7 @@ mod transfer_authorization_tests {
     /// `IterNextCostFlat` (30) per entry looked at; the max-uint256
     /// sentinel is never reduced.
     #[test]
-    #[allow(
+    #[expect(
         clippy::many_single_char_names,
         reason = "test code: short names for the allocations and results under test"
     )]

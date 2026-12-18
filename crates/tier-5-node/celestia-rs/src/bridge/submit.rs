@@ -119,7 +119,7 @@ impl Wallet {
             self.message_fee(&message, options)?
         };
         flags.fee.gas = gas;
-        #[allow(
+        #[expect(
             clippy::cast_precision_loss,
             reason = "Go also computes the fee as a float, and the range check below bounds it"
         )]

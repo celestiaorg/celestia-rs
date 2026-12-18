@@ -43,7 +43,7 @@
 //! `--per-block-csv FILE` writes one row per block ([`BlockRow::HEADER`]):
 //! its size and tx count next to its time and node-cache work, to see
 //! which blocks (and so which workloads) are slow.
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::print_stderr,
     reason = "benchmark output on stdout and stderr is the point of this example"
@@ -76,7 +76,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
-#[allow(
+#[expect(
     clippy::struct_excessive_bools,
     reason = "independent command-line switches"
 )]
@@ -331,7 +331,7 @@ impl Probes {
         let (len, capacity) = (self.cache_len)();
         println!("node cache: {len} of {capacity} nodes");
         if let Some((hits, misses)) = (self.values)() {
-            #[allow(
+            #[expect(
                 clippy::cast_precision_loss,
                 reason = "example code: cache hit rates are only printed"
             )]
@@ -364,7 +364,7 @@ struct Sample {
 
 impl Sample {
     /// What happened between `earlier` and `self`, per block over `n`.
-    #[allow(
+    #[expect(
         clippy::cast_precision_loss,
         reason = "example code: counts and timings are only printed"
     )]
@@ -486,7 +486,7 @@ fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
 }
 
 fn percentile(sorted: &[Duration], p: f64) -> f64 {
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         clippy::cast_precision_loss,
@@ -520,7 +520,7 @@ fn base_copy(a: &Args) -> anyhow::Result<tempfile::TempDir> {
 fn summary(times: &[Duration], txs: usize, total: Duration, digest: &[u8]) {
     let mut sorted = times.to_vec();
     sorted.sort();
-    #[allow(
+    #[expect(
         clippy::cast_precision_loss,
         reason = "example code: timings are only printed"
     )]
@@ -541,7 +541,7 @@ fn summary(times: &[Duration], txs: usize, total: Duration, digest: &[u8]) {
 
 /// Per-phase profile of FinalizeBlock over `blocks` blocks
 /// (`CELESTIA_PHASE_PROFILE=1`).
-#[allow(
+#[expect(
     clippy::cast_precision_loss,
     reason = "example code: timings are only printed"
 )]
@@ -560,7 +560,7 @@ fn print_phases(blocks: usize) {
 
 /// Where the time of applying a block goes: every step of
 /// `apply_verified_block`, and the multi-store's part of Commit.
-#[allow(
+#[expect(
     clippy::cast_precision_loss,
     reason = "example code: timings are only printed"
 )]

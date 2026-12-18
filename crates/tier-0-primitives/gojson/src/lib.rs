@@ -523,7 +523,7 @@ fn string_end(b: &[u8], mut i: usize) -> usize {
 }
 
 /// Builds the tree of a value the scanner accepted.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one state machine over the tokens; a split would scatter the stack handling"
 )]

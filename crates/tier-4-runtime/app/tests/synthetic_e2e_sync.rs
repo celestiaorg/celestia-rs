@@ -28,8 +28,7 @@
 //!   killed after it wrote `data/upgrade-info.json`, or after it switched
 //!   but before it committed, restarts into the same state.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     clippy::panic,
     clippy::print_stdout,

@@ -312,7 +312,7 @@ const UNKNOWN_NUMS: &[u64] = &[
 
 type Wrap<'a> = &'a dyn Fn(Vec<u8>) -> Vec<u8>;
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one recursive walk over every protobuf wire type and field kind"
 )]

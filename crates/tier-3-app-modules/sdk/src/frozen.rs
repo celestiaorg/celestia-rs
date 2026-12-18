@@ -31,7 +31,7 @@ impl Network {
     }
 }
 
-#[allow(
+#[expect(
     clippy::expect_used,
     reason = "invalid compiled consensus data must fail like Go mustDecode"
 )]

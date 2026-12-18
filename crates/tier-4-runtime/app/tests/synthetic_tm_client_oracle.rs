@@ -8,8 +8,7 @@
 //! client store changes, the target of the light-client rules (and of the
 //! order in which the parallel commit checks report errors).
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     reason = "test code: a failed unwrap is a test failure"
 )]

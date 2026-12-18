@@ -186,7 +186,7 @@ impl Shape {
     /// tokens keeps at least one delegation.
     #[must_use]
     pub fn scaled(&self, f: f64) -> Self {
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             clippy::cast_precision_loss,
@@ -275,7 +275,7 @@ impl Rng {
 
     /// A fraction in `(0, 1]` for weights, heavy-tailed.
     fn weight(&mut self) -> f64 {
-        #[allow(
+        #[expect(
             clippy::cast_precision_loss,
             reason = "the value is below 2^30 + 1, which f64 holds exactly"
         )]
@@ -381,7 +381,7 @@ fn split(rng: &mut Rng, total: u128, n: usize) -> Vec<u128> {
     let sum: f64 = w.iter().sum();
     let n128 = n as u128;
     let spare = total - n128;
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         clippy::cast_precision_loss,
@@ -435,7 +435,7 @@ impl Builder<'_> {
         Ok(())
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "one argument per validator field the mainnet-like genesis sets"
     )]

@@ -1,10 +1,5 @@
 //! Go-generated vectors (`conformance/mintvectors`, using celestia-app
 //! v10.4.0 `x/mint/types`) for the inflation schedule and block provisions.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "test code: a failed unwrap or expect is a test failure"
-)]
 
 use math::LegacyDec;
 use protobuf_wkt::Timestamp;

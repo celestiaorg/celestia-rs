@@ -6,8 +6,7 @@
 //! the commit hash, and votes are compared with the votes a commit gives
 //! back.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     reason = "test code: a failed unwrap is a test failure"
 )]

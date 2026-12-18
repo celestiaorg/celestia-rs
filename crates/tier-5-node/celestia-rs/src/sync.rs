@@ -133,7 +133,7 @@ pub fn blocksync_options(local_addr: Option<Vec<u8>>) -> blocksync::ReactorOptio
 
 /// Creates the block sync, evidence and state sync reactors and adds them
 /// to the switch.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "each argument is a store or service one of the three reactors needs"
 )]

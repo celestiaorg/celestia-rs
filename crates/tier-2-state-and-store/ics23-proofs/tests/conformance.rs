@@ -1,6 +1,6 @@
 //! Go Cosmos SDK ICS-23 proof operation conformance tests.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::panic,
     dead_code,

@@ -97,7 +97,7 @@ pub fn msg_signers(msg: &Any) -> Result<Vec<Vec<u8>>> {
 pub const MSG_EXEC_LEGACY_CONTENT: &str = "/cosmos.gov.v1.MsgExecLegacyContent";
 
 /// `Keeper.SubmitProposal`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "mirrors Go's Keeper.SubmitProposal arguments"
 )]
@@ -564,7 +564,7 @@ pub fn weighted_option_string(o: &WeightedVoteOption) -> String {
     use std::fmt::Write as _;
     let mut s = String::new();
     if o.option != 0 {
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "the text marshaler prints an unnamed value as byte(vo), VoteOption.Format %v"

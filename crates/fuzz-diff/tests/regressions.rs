@@ -3,12 +3,6 @@
 //! implementation (`conformance/fuzzoracle`, celestia-app v10.4.0 / v9.0.8)
 //! produced for it (`fuzz-diff record`). The Rust outcome must agree.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test code: a failed unwrap or panic is a test failure"
-)]
-
 use serde::Deserialize;
 
 #[derive(Deserialize)]

@@ -13,10 +13,8 @@
 //! params and timeouts. IAVL roots are not compared: the seeded trees do
 //! not have the oracle's shape.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
-    clippy::print_stdout,
     reason = "test code: a failed unwrap is a test failure; the printed lines report progress"
 )]
 
@@ -207,7 +205,7 @@ fn replace(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 /// to 20 make the oracle's KV changes, transaction results and block
 /// responses.
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one test replays the blocks and compares every kind of output against the oracle"
 )]

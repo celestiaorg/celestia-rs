@@ -259,7 +259,7 @@ fn reconstruct_inner(
     fwht(&mut err_locs, ORDER, m + data_shards);
     for (err, &log_walsh) in err_locs.iter_mut().zip(LOG_WALSH.iter()) {
         let product = usize::from(*err) * usize::from(log_walsh);
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             reason = "the value is reduced modulo 255, so it fits in a u8"
         )]

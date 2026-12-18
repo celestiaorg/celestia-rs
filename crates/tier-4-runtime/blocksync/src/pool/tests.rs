@@ -618,7 +618,7 @@ fn simulate_sync(
     }
     let t0 = h.now;
     let mut exec_until = h.now;
-    #[allow(
+    #[expect(
         clippy::cast_precision_loss,
         reason = "test code: simulated block sizes are small enough for f64"
     )]

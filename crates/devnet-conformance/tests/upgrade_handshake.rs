@@ -1,7 +1,7 @@
 //! Real-App upgrade recovery from authenticated Go blocks. These are
 //! controlled reopen and Unix SIGKILL boundaries; they do not model power loss.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
     reason = "test helpers fail at once on poisoned locks or missing oracle results"

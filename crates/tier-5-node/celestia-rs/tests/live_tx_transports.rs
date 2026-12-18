@@ -10,9 +10,8 @@
 //! are intentionally compared semantically; request bytes, transaction hashes,
 //! CheckTx/DeliverTx results and the final account sequence remain deterministic.
 
-#![allow(
+#![expect(
     clippy::expect_used,
-    clippy::panic,
     clippy::result_large_err,
     clippy::too_many_lines,
     clippy::unwrap_used,

@@ -97,7 +97,7 @@ struct Scenario {
     expiry: i64,
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the power fixture blocks in order, as one table"
 )]
@@ -346,10 +346,6 @@ fn blocks(sc: &Scenario) -> Vec<(&'static str, Vec<Tx>)> {
             substitute_client_id: substitute.into(),
         }))
     };
-    #[allow(
-        deprecated,
-        reason = "upgraded_client_state is deprecated in ibc-go, but Go still decodes it"
-    )]
     let ibc_content = vec![
         fail(
             0,

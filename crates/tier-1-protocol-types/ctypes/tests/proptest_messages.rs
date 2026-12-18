@@ -6,8 +6,7 @@
 //! here over the sign bytes, and a duration string is read back by a
 //! parser written here.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     reason = "test code: a failed unwrap is a test failure"
 )]

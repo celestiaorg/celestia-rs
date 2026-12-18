@@ -1460,7 +1460,7 @@ fn encode_varint(out: &mut Vec<u8>, value: i64) {
     encode_uvarint(out, ux);
 }
 
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "each byte keeps the low 7 bits of the varint on purpose"
 )]
@@ -1474,9 +1474,7 @@ fn encode_uvarint(out: &mut Vec<u8>, mut value: u64) {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
+    #![expect(
         clippy::similar_names,
         clippy::type_complexity,
         reason = "test code: failures panic; names and types follow the Go tests"

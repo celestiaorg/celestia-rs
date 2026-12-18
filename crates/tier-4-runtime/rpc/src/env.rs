@@ -669,7 +669,7 @@ pub fn data_root_tuples(blocks: &BlockStore, start: u64, end: u64) -> Result<Vec
 
 impl Environment {
     /// A new environment.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "one argument per field of Go's rpc/core Environment"
     )]
@@ -1623,7 +1623,7 @@ impl Environment {
         end: u64,
     ) -> Result<ctypes::Proof, String> {
         self.validate_data_commitment_range(start, end)?;
-        #[allow(
+        #[expect(
             clippy::cast_sign_loss,
             reason = "as Go's uint64(height): a negative height wraps and fails the range check"
         )]

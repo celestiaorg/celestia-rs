@@ -305,7 +305,7 @@ fn get_begin_info_v046(ctx: &mut Context<'_>, src: &[u8]) -> Result<(Timestamp, 
 }
 
 /// `SetRedelegationEntry`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "mirrors Go's SetRedelegationEntry arguments"
 )]

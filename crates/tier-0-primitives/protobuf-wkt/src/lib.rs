@@ -10,7 +10,7 @@
 //! output and accepted input are the same as before (see
 //! `tests/timestamp_vectors.rs`).
 
-#![allow(
+#![expect(
     missing_docs,
     clippy::all,
     clippy::pedantic,
@@ -18,13 +18,7 @@
     reason = "copied unchanged from pbjson-types, kept as upstream wrote it"
 )]
 
-#[allow(
-    unused_imports,
-    clippy::redundant_static_lifetimes,
-    clippy::redundant_closure,
-    clippy::redundant_field_names,
-    clippy::clone_on_ref_ptr,
-    clippy::enum_variant_names,
+#[expect(
     clippy::use_self,
     clippy::allow_attributes_without_reason,
     reason = "src/gen is pbjson-types build-script output, committed unchanged"

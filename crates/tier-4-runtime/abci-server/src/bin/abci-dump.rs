@@ -2,7 +2,7 @@
 //!
 //! Usage: `abci-dump <recording>`
 
-#![allow(
+#![expect(
     clippy::print_stdout,
     reason = "a command-line tool: the dump on stdout is its output"
 )]

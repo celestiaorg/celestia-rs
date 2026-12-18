@@ -18,7 +18,7 @@ use crate::proposal::{MAX_SDK_GAS, MAX_TX_SIZE, remaining_sdk_gas, validate_blob
 use crate::{App, fibre_tx, tx};
 
 /// `responseCheckTxWithEvents(err, gw, gu, nil, false)`.
-#[allow(
+#[expect(
     clippy::cast_possible_wrap,
     reason = "Go reports gas as int64(uint64), which wraps the same way"
 )]
@@ -229,7 +229,7 @@ impl App {
     }
 
     /// `BaseApp.CheckTx` → `runTx(execModeCheck|ReCheck)`.
-    #[allow(
+    #[expect(
         clippy::cast_possible_wrap,
         reason = "Go reports gas as int64(uint64), which wraps the same way"
     )]

@@ -14,12 +14,10 @@
 //! rejected for a signature / sequence / decoding reason must be rejected
 //! by v10 with the same code.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::print_stderr,
     clippy::panic,
-    clippy::too_many_lines,
     reason = "test code: unwraps, panics and stderr report corpus failures in one replay"
 )]
 

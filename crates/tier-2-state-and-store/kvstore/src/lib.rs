@@ -4,7 +4,7 @@
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
-#![allow(
+#![expect(
     clippy::iter_not_returning_iterator,
     clippy::needless_pass_by_value,
     reason = "iter returns a Result like Go's Iterator; stores take owned keys and values"

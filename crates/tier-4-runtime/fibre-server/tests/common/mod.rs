@@ -2,11 +2,9 @@
 //! `conformance/fixtures/fibre-server/shard-verify.json.zst` (validator 0
 //! of 100 equal validators whose keys are `seed = [0x70 + i; 32]`), and a
 //! tonic client that verifies the server certificate with `tlsid`.
-#![allow(
+#![expect(
     dead_code,
     clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::missing_panics_doc,
     clippy::result_large_err,
     reason = "test helpers: panics fail tests, binaries use some helpers, Status is gRPC's error"
 )]

@@ -72,7 +72,7 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn new(height: i64, app_version: u64) -> Self {
-        #[allow(
+        #[expect(
             deprecated,
             reason = "deprecated Plan fields are still encoded and stored by Go"
         )]
@@ -933,7 +933,7 @@ impl Fixture {
         Ok(())
     }
 
-    #[allow(
+    #[expect(
         deprecated,
         reason = "deprecated Plan fields are still encoded and stored by Go"
     )]
@@ -981,7 +981,7 @@ impl Fixture {
         }
     }
 
-    #[allow(
+    #[expect(
         deprecated,
         reason = "deprecated Plan fields are still encoded and stored by Go"
     )]
@@ -1089,7 +1089,7 @@ pub(super) fn info_both(
     Ok((go_info, rust.info()))
 }
 
-#[allow(
+#[expect(
     deprecated,
     reason = "Plan.time is deprecated in the Cosmos SDK, but Go still stores it as the zero time"
 )]
