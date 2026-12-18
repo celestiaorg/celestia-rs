@@ -217,20 +217,21 @@ fn snapshot(rs: RoundState) -> Snapshot {
 }
 
 async fn pair_with(wait_sync: bool, gossip_sleep: Duration, block_store: BlockStore) -> Pair {
+    let config = ReactorConfig {
+        gossip_data_enabled: true,
+        peer_gossip_sleep: gossip_sleep,
+        peer_query_maj23_sleep: gossip_sleep,
+        ..ReactorConfig::default()
+    };
+    pair_with_config(wait_sync, config, block_store).await
+}
+
+async fn pair_with_config(wait_sync: bool, config: ReactorConfig, block_store: BlockStore) -> Pair {
     let node = switch(1);
-    let reactor = Reactor::new(
-        ReactorConfig {
-            gossip_data_enabled: true,
-            peer_gossip_sleep: gossip_sleep,
-            peer_query_maj23_sleep: gossip_sleep,
-        },
-        block_store,
-        snapshot(round_state()),
-        wait_sync,
-    );
+    let reactor = Reactor::new(config, block_store, snapshot(round_state()), wait_sync);
     #[expect(
         clippy::disallowed_methods,
-        reason = "the consensus input queue is unbounded, as `consensus::service` takes a `Sender`; bounding it needs Go's separate internal queue (docs/style.md)"
+        reason = "the consensus input channel is unbounded, as `consensus::service` takes a `Sender`; `PeerQueue` bounds the peer inputs in it to Go's `msgQueueSize`"
     )]
     let (tx, inputs) = std::sync::mpsc::channel();
     reactor.set_inputs(tx);
@@ -523,6 +524,7 @@ async fn proposals_and_votes_reach_the_state_machine_only_after_sync() {
         Input::Peer {
             msg: ConsensusMessage::Vote(v),
             peer,
+            ..
         } => {
             assert_eq!(v, prevote);
             assert_eq!(peer, id.to_string());
@@ -541,6 +543,7 @@ async fn proposals_and_votes_reach_the_state_machine_only_after_sync() {
         Input::Peer {
             msg: ConsensusMessage::Proposal(got),
             peer,
+            ..
         } => {
             assert_eq!(got, proposal());
             assert_eq!(peer, id.to_string());
@@ -554,6 +557,40 @@ async fn proposals_and_votes_reach_the_state_machine_only_after_sync() {
         block_id().part_set_header
     );
     p.no_input();
+    p.stop();
+}
+
+/// Go blocks a peer's receive routine while `msgQueueSize` peer messages
+/// wait for the state machine (`peerMsgQueue`), so a flood of votes cannot
+/// grow the queue. With room for 2, 2 of 4 votes wait; each of the others
+/// passes only when the state machine takes a message, and the peer stays
+/// connected.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn peer_messages_wait_while_the_state_machine_queue_is_full() {
+    let config = ReactorConfig {
+        gossip_data_enabled: true,
+        peer_gossip_sleep: Duration::from_secs(3600),
+        peer_query_maj23_sleep: Duration::from_secs(3600),
+        msg_queue_size: 2,
+    };
+    let p = pair_with_config(false, config, empty_store()).await;
+    for index in 0..4 {
+        let prevote = vote(HEIGHT, PREVOTE_TYPE, index);
+        p.send(VOTE_CHANNEL, &ConsensusMessage::Vote(prevote)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let waiting: Vec<Input> = p.inputs.try_iter().collect();
+    assert_eq!(waiting.len(), 2);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    p.no_input();
+
+    drop(waiting);
+    for _ in 0..2 {
+        drop(p.inputs.recv_timeout(Duration::from_secs(5)).unwrap());
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    p.no_input();
+    assert_eq!(p.node.peers().len(), 1);
     p.stop();
 }
 
@@ -595,6 +632,7 @@ async fn majority_claims_and_misplaced_messages() {
             vote_type,
             peer,
             block_id: claimed,
+            ..
         } => {
             assert_eq!((height, round, vote_type), (HEIGHT, 0, PRECOMMIT_TYPE));
             assert_eq!(peer, id);

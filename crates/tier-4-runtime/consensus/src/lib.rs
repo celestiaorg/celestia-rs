@@ -18,6 +18,7 @@
 
 pub mod gossip;
 pub mod height_vote_set;
+pub mod peer_queue;
 pub mod peer_state;
 pub mod reactor;
 pub mod service;

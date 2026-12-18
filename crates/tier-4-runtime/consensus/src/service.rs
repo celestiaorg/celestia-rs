@@ -17,6 +17,7 @@ use ctypes::BlockId;
 use nodestore::state::State;
 use p2p::NodeId;
 
+use crate::peer_queue::QueueSlot;
 use crate::peer_state::NewRoundStep;
 use crate::reactor::{Reactor, Snapshot};
 use crate::state::{ConsensusState, Event};
@@ -31,6 +32,8 @@ pub enum Input {
         msg: ConsensusMessage,
         /// Sender (empty for local).
         peer: String,
+        /// The message's place in the queue, freed when the input drops.
+        slot: QueueSlot,
     },
     /// A proposal or part from the propagation reactor.
     Propagation(propagation::Output),
@@ -46,6 +49,8 @@ pub enum Input {
         peer: NodeId,
         /// Claimed block.
         block_id: BlockId,
+        /// The message's place in the queue, freed when the input drops.
+        slot: QueueSlot,
     },
     /// The mempool has transactions.
     TxsAvailable,
@@ -128,7 +133,7 @@ fn dispatch(reactor: &Reactor, ev: &Event) {
 
 fn handle(cs: &mut ConsensusState, reactor: &Reactor, input: Input) -> bool {
     match input {
-        Input::Peer { msg, peer } => cs.receive_peer(msg, &peer),
+        Input::Peer { msg, peer, .. } => cs.receive_peer(msg, &peer),
         Input::Propagation(propagation::Output::Proposal { proposal, from }) => {
             cs.receive_peer(ConsensusMessage::Proposal(proposal), &from);
         }
@@ -143,6 +148,7 @@ fn handle(cs: &mut ConsensusState, reactor: &Reactor, input: Input) -> bool {
             vote_type,
             peer,
             block_id,
+            ..
         } => match cs.set_peer_maj23(height, round, vote_type, &peer.to_string(), &block_id) {
             Ok(Some(votes)) => {
                 reactor.send_vote_set_bits(&peer, height, round, vote_type, block_id, votes);
@@ -189,6 +195,8 @@ pub fn run(
     cs.set_before_wait(Some(Box::new(hook)));
     let res = run_loop(cs, reactor, inputs, &on_event, &stop);
     cs.set_before_wait(None);
+    // Peers' receive tasks may wait for room in the queue: release them.
+    reactor.close_inputs();
     res
 }
 
