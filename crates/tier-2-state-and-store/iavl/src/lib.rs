@@ -2661,11 +2661,13 @@ mod tests {
     /// make a node of any retained version unreadable or change a hash.
     #[test]
     fn evictions_on_another_thread_race_commits_safely() {
+        // A few commits may queue ahead of the worker.
+        const QUEUED_EVICTIONS: usize = 8;
         for cache in [64, 100_000] {
             let ndb = NodeDb::in_memory(cache);
             let mut tree = Tree::open(Arc::clone(&ndb)).unwrap();
             let mut reference = Tree::new();
-            let (tx, rx) = std::sync::mpsc::channel::<super::CacheEviction>();
+            let (tx, rx) = std::sync::mpsc::sync_channel::<super::CacheEviction>(QUEUED_EVICTIONS);
             let worker = std::thread::spawn(move || {
                 for e in rx {
                     e.run();
