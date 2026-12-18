@@ -17,7 +17,7 @@ use crate::{Error, Result, par};
 pub type RowAndColumnRoots = (Vec<[u8; DAH_ROOT_SIZE]>, Vec<[u8; DAH_ROOT_SIZE]>);
 
 /// Rows / columns per worker thread below which a pass stays serial.
-const MIN_AXES_PER_THREAD: usize = 8;
+const AXES_PER_THREAD_MIN: usize = 8;
 
 /// Erasure codec used by extended data square construction.
 pub trait ErasureCodec: Send + Sync {
@@ -48,7 +48,7 @@ pub trait ErasureCodec: Send + Sync {
 /// Shard count (original + parity) up to which klauspost/reedsolomon
 /// (`reedsolomon.New(k, k, WithLeopardGF(true))`, rsmt2d's `LeoRSCodec`)
 /// uses leopard over GF(2^8); above it, leopard over GF(2^16).
-const MAX_GF8_SHARDS: usize = 256;
+const GF8_SHARDS_MAX: usize = 256;
 
 /// Leopard Reed-Solomon codec compatible with `rsmt2d`'s `LeoRSCodec`
 /// (klauspost/reedsolomon v1.14.2): GF(2^8) leopard (the in-repo `leopard`
@@ -113,7 +113,7 @@ impl ErasureCodec for LeoRsCodec {
         validate_codec_data(self.name(), data)?;
         self.validate_chunk_size(data[0].len())?;
         let data_shards = data.len();
-        if 2 * data_shards > MAX_GF8_SHARDS {
+        if 2 * data_shards > GF8_SHARDS_MAX {
             return reed_solomon_simd::encode(data_shards, data_shards, data).map_err(|error| {
                 Error::ErasureCodec {
                     codec: self.name(),
@@ -144,7 +144,7 @@ impl ErasureCodec for LeoRsCodec {
                 actual: parity.len(),
             });
         }
-        if 2 * data_shards > MAX_GF8_SHARDS {
+        if 2 * data_shards > GF8_SHARDS_MAX {
             // One encoder per thread, reused across rows and columns.
             thread_local! {
                 static GF16: RefCell<Option<reed_solomon_simd::ReedSolomonEncoder>> =
@@ -196,7 +196,7 @@ impl ErasureCodec for LeoRsCodec {
             return Err(Error::InvalidErasureShardCount { actual: data.len() });
         }
         let data_shards = data.len() / 2;
-        if data.len() > MAX_GF8_SHARDS {
+        if data.len() > GF8_SHARDS_MAX {
             return self.decode_gf16(data);
         }
         let mut shards: Vec<Vec<u8>> = data
@@ -372,7 +372,7 @@ impl ExtendedDataSquare {
         let width = self.width;
         let mut leaves = vec![[0u8; COMMITMENT_HASH_SIZE]; width * width];
         let mut rows: Vec<&mut [[u8; COMMITMENT_HASH_SIZE]]> = leaves.chunks_mut(width).collect();
-        par::for_each_mut(&mut rows, MIN_AXES_PER_THREAD, |row, digests| {
+        par::for_each_mut(&mut rows, AXES_PER_THREAD_MIN, |row, digests| {
             for (column, digest) in digests.iter_mut().enumerate() {
                 *digest =
                     nmt_leaf_digest(self.leaf_namespace(row, column), self.cell(row, column))?;
@@ -382,7 +382,7 @@ impl ExtendedDataSquare {
         drop(rows);
         let leaves: &[[u8; COMMITMENT_HASH_SIZE]] = &leaves;
         let mut roots = vec![[0u8; DAH_ROOT_SIZE]; 2 * width];
-        par::for_each_mut(&mut roots, MIN_AXES_PER_THREAD, |i, root| {
+        par::for_each_mut(&mut roots, AXES_PER_THREAD_MIN, |i, root| {
             *root = if i < width {
                 namespaced_merkle_root_of_digests(width, |column| {
                     (self.leaf_namespace(i, column), &leaves[i * width + column])
@@ -415,7 +415,7 @@ impl ExtendedDataSquare {
     /// The roots of every row or every column, computed in parallel.
     fn axis_roots(&self, axis: Axis) -> Result<Vec<[u8; DAH_ROOT_SIZE]>> {
         let mut roots = vec![[0u8; DAH_ROOT_SIZE]; self.width];
-        par::for_each_mut(&mut roots, MIN_AXES_PER_THREAD, |i, root| {
+        par::for_each_mut(&mut roots, AXES_PER_THREAD_MIN, |i, root| {
             *root = self.axis_root(i, axis)?;
             Ok(())
         })?;
@@ -492,7 +492,7 @@ pub fn compute_extended_data_square(
 
     // Q0 and Q1: copy each original row and extend it.
     let mut rows: Vec<&mut [u8]> = top.chunks_exact_mut(row_bytes).collect();
-    par::for_each_mut(&mut rows, MIN_AXES_PER_THREAD, |row, cells| {
+    par::for_each_mut(&mut rows, AXES_PER_THREAD_MIN, |row, cells| {
         let (q0, q1) = cells.split_at_mut(half_row);
         let originals = &shares[row * original_width..(row + 1) * original_width];
         for (dst, share) in q0.as_chunks_mut::<SHARE_SIZE>().0.iter_mut().zip(originals) {
@@ -506,7 +506,7 @@ pub fn compute_extended_data_square(
     // Q2: extend each column of Q0 (column-major scratch).
     let mut q2 = vec![0u8; original_width * half_row];
     let mut columns: Vec<&mut [u8]> = q2.chunks_exact_mut(half_row).collect();
-    par::for_each_mut(&mut columns, MIN_AXES_PER_THREAD, |column, parity| {
+    par::for_each_mut(&mut columns, AXES_PER_THREAD_MIN, |column, parity| {
         let originals: Vec<&[u8]> = (0..original_width)
             .map(|row| {
                 let start = row * row_bytes + column * SHARE_SIZE;
@@ -520,7 +520,7 @@ pub fn compute_extended_data_square(
 
     // Q2 into place, and Q3: extend each row of Q2.
     let mut rows: Vec<&mut [u8]> = bottom.chunks_exact_mut(row_bytes).collect();
-    par::for_each_mut(&mut rows, MIN_AXES_PER_THREAD, |row, cells| {
+    par::for_each_mut(&mut rows, AXES_PER_THREAD_MIN, |row, cells| {
         let (q2_row, q3) = cells.split_at_mut(half_row);
         for (column, dst) in q2_row
             .as_chunks_mut::<SHARE_SIZE>()

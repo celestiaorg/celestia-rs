@@ -55,7 +55,7 @@ impl std::fmt::Debug for ValueCache {
 type Clock = iavl::ClockCache<(u64, Vec<u8>), Option<Arc<[u8]>>>;
 
 /// Values larger than this are not cached.
-const MAX_CACHED_VALUE: usize = 16 << 10;
+const CACHED_VALUE_BYTES_MAX: usize = 16 << 10;
 
 /// Store generations; never reused.
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
@@ -93,7 +93,7 @@ impl ValueCache {
     fn put(&self, generation: u64, key: &[u8], value: Option<&[u8]>) {
         let key = (generation, key.to_vec());
         match value {
-            Some(v) if v.len() > MAX_CACHED_VALUE => self.lock().remove(&key),
+            Some(v) if v.len() > CACHED_VALUE_BYTES_MAX => self.lock().remove(&key),
             _ => self.lock().put(key, value.map(Arc::from)),
         }
     }

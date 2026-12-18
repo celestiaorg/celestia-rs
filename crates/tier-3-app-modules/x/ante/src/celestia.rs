@@ -32,7 +32,7 @@ pub const PFF_TX_GAS_FIXED_COST: u64 = 1_378;
 /// `appconsts.PFFibreGasPerValidatorSignature`.
 pub const PFF_GAS_PER_VALIDATOR_SIGNATURE: u64 = 1_000;
 
-const MAX_MODULE_QUERY_REQUESTS: usize = 1;
+const MODULE_QUERY_REQUESTS_MAX: usize = 1;
 pub(crate) const SHARE_SIZE: u64 = 512;
 const NAMESPACE_SIZE: u32 = 29;
 const FIRST_COMPACT_SHARE_CONTENT_SIZE: u32 = 512 - NAMESPACE_SIZE - 1 - 4 - 4;
@@ -481,10 +481,10 @@ pub fn validate_module_query_requests(msgs: &[Any]) -> sdk::Result<()> {
 
 fn check_module_query_requests(msg: &Any) -> sdk::Result<()> {
     if let Some(Ok(query)) = msg.unpack::<MsgModuleQuerySafe>()
-        && query.requests.len() > MAX_MODULE_QUERY_REQUESTS
+        && query.requests.len() > MODULE_QUERY_REQUESTS_MAX
     {
         return Err(errs::invalid_request(format!(
-            "MsgModuleQuerySafe has {} requests, limit is {MAX_MODULE_QUERY_REQUESTS}",
+            "MsgModuleQuerySafe has {} requests, limit is {MODULE_QUERY_REQUESTS_MAX}",
             query.requests.len()
         )));
     }

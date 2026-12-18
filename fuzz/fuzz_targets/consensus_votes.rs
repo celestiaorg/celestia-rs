@@ -33,7 +33,7 @@ const CHAIN_ID: &str = "fuzz-votes";
 const HEIGHT: i64 = 5;
 const ROUNDS: u8 = 4;
 const PEERS: [&str; 3] = ["peer-a", "peer-b", "peer-c"];
-const MAX_OPS: usize = 96;
+const OPS_MAX: usize = 96;
 /// Voting powers of the validator sets a case can pick.
 const POWERS: [&[i64]; 4] = [
     &[10, 10, 10, 10],
@@ -171,7 +171,7 @@ fn run(data: &[u8]) -> Option<()> {
     let mut votes = HeightVoteSet::new(CHAIN_ID, HEIGHT, keys.vals.clone(), false);
     let mut signed = Signed::new();
 
-    for _ in 0..MAX_OPS {
+    for _ in 0..OPS_MAX {
         let Some(()) = step(&mut script, keys, &mut votes, &mut signed) else {
             break;
         };

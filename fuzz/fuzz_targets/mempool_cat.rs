@@ -38,7 +38,7 @@ use prost::Message as _;
 
 const PEERS: [&str; 3] = ["peer-a", "peer-b", "peer-c"];
 const CHANNELS: [u8; 3] = [MEMPOOL_CHANNEL, MEMPOOL_DATA_CHANNEL, MEMPOOL_WANTS_CHANNEL];
-const MAX_OPS: usize = 64;
+const OPS_MAX: usize = 64;
 /// Shorter and longer than the reactor's request timeouts.
 const PAUSES: [Duration; 4] = [
     Duration::from_millis(200),
@@ -355,7 +355,7 @@ async fn run(data: &[u8]) {
         node.reactor.init_peer(node.peer(index));
     }
     let mut script = Script(data);
-    for _ in 0..MAX_OPS {
+    for _ in 0..OPS_MAX {
         let Some(pause) = node.step(&mut script) else {
             break;
         };
