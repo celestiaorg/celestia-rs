@@ -98,7 +98,10 @@ pub fn validate_basic(ctx: &Context<'_>, tx: &Tx) -> R<()> {
 pub fn timeout_height(ctx: &Context<'_>, tx: &Tx) -> R<()> {
     let t = tx.body.timeout_height;
     // uint64(ctx.BlockHeight()) > timeoutHeight
-    #[allow(clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_sign_loss,
+        reason = "mirrors Go's uint64(ctx.BlockHeight()); block heights are never negative"
+    )]
     let height = ctx.height() as u64;
     if t > 0 && height > t {
         return Err(errs::tx_timeout_height(format!(

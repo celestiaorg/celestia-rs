@@ -1,6 +1,10 @@
 //! Warp message handler tests against an in-memory bank.
 
-#![allow(clippy::unwrap_used, clippy::too_many_lines)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::too_many_lines,
+    reason = "test code: unwraps fail the test; each handler flow stays in one test"
+)]
 
 use celestia_proto::Any;
 use celestia_proto::hyperlane::warp::v1 as pb;

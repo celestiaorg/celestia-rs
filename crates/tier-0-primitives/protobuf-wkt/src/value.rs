@@ -10,7 +10,10 @@ macro_rules! from {
     ($($typ: ty [$id:ident] => {$($from_type:ty => $exp:expr),+ $(,)?})+) => {
         $($(
             impl From<$from_type> for $typ {
-                #[allow(unused_variables)]
+                #[allow(
+                    unused_variables,
+                    reason = "some macro arms, such as the () arm, do not use the converted value"
+                )]
                 fn from($id: $from_type) -> Self {
                     $exp
                 }

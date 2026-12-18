@@ -106,7 +106,8 @@ pub struct PeerCoverage {
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
-    clippy::similar_names
+    clippy::similar_names,
+    reason = "mirrors Go's interpolate: float64 math on small pool values, with Go's min/max names"
 )]
 pub fn interpolate(
     is_inverse: bool,
@@ -171,7 +172,10 @@ impl BpPeer {
     /// send at [`MIN_RECV_RATE`], so it is tried when the measured peers
     /// are full (and measured then).
     fn expected_cost(&self) -> f64 {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "MIN_RECV_RATE is a small constant that f64 holds exactly"
+        )]
         let rate = if self.throughput > 0.0 {
             self.throughput
         } else {
@@ -182,7 +186,10 @@ impl BpPeer {
 
     fn reset_monitor(&mut self, epoch: Instant, now: Instant) {
         let mut m = Monitor::new(Duration::from_secs(1), Duration::from_secs(40), epoch, now);
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "MIN_RECV_RATE is a small constant that f64 holds exactly"
+        )]
         m.set_rema(MIN_RECV_RATE as f64 * std::f64::consts::E);
         self.recv_monitor = Some(m);
     }
@@ -203,7 +210,10 @@ impl BpPeer {
                 .saturating_duration_since(since)
                 .max(Duration::from_millis(1))
                 .as_secs_f64();
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "block sizes are far below 2^52, so f64 holds them exactly"
+            )]
             let sample = recv_size as f64 / secs;
             self.throughput = if self.throughput > 0.0 {
                 self.throughput + (sample - self.throughput) / THROUGHPUT_SMOOTHING

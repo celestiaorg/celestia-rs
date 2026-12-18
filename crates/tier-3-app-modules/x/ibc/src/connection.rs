@@ -432,7 +432,10 @@ pub fn conn_open_init(
 }
 
 /// `ConnOpenTry`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors ibc-go's ConnOpenTry arguments"
+)]
 pub fn conn_open_try(
     ctx: &mut Context<'_>,
     counterparty: &Counterparty,
@@ -629,7 +632,8 @@ fn get_block_delay(ctx: &mut Context<'_>, conn: &ConnectionEnd) -> Result<u64> {
     #[allow(
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
+        clippy::cast_sign_loss,
+        reason = "mirrors the float64 math.Ceil in ibc-go's getBlockDelay"
     )]
     Ok((conn.delay_period as f64 / expected as f64).ceil() as u64)
 }
@@ -645,7 +649,10 @@ pub enum Kind {
 
 /// Verifies `value` (or absence with `None`) at `path` on the counterparty
 /// under the connection's client; `wrap` names the failure like Go.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "takes the proof inputs of ibc-go's connection Verify* helpers"
+)]
 pub fn verify(
     ctx: &mut Context<'_>,
     conn: &ConnectionEnd,
@@ -662,7 +669,10 @@ pub fn verify(
 }
 
 /// [`verify`] with a custom wrapping of the verification error.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "takes the proof inputs of ibc-go's connection Verify* helpers"
+)]
 pub fn verify_with(
     ctx: &mut Context<'_>,
     conn: &ConnectionEnd,

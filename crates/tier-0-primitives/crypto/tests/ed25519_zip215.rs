@@ -8,7 +8,12 @@
 //! [`ed25519::verify_all`]; and every key through
 //! [`ed25519::validate_authority_key`].
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::path::PathBuf;
 

@@ -1,7 +1,12 @@
 //! Every kernel against the scalar one and against leopard-codec 0.2.0 (the
 //! scalar implementation the square used before, itself checked against
 //! klauspost/reedsolomon).
-#![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    missing_docs,
+    reason = "test code: a failed unwrap is a test failure, and test helpers need no docs"
+)]
 
 use leopard::{Kernel, ORDER};
 use proptest::prelude::*;

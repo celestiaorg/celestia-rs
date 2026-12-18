@@ -14,7 +14,12 @@
 //! v1 messages, `MsgExecLegacyContent`, a second `MsgDeposit` that
 //! starts the voting period, and weighted votes.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::print_stdout)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    reason = "test code: a failed unwrap is a test failure; the printed lines report progress"
+)]
 
 mod common;
 

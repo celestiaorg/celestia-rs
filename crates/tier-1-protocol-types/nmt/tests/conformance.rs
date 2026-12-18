@@ -1,6 +1,10 @@
 //! Conformance tests for the nmt crate against committed fixture files.
 
-#![allow(clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed expect or panic is a test failure"
+)]
 
 use nmt::{
     Error, HASH_SIZE, NAMESPACE_SIZE, NamespacedHash, NamespacedMerkleTree, Proof, SubrootPath,

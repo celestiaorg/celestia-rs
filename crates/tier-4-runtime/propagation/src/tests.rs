@@ -1,7 +1,12 @@
 //! Go vectors (`conformance/consensusvectors/propagation`, celestia-core
 //! v0.42.3 + klauspost/reedsolomon v1.14.2) and unit tests.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use ctypes::{BLOCK_PART_SIZE_BYTES, BitArray, PartSet, Proof};
 use prost::Message as _;

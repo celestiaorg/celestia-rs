@@ -17,7 +17,12 @@
 //! cancelled unbonding, a redelegation and a vesting account's
 //! undelegation, maturing in blocks 30 and 31.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::print_stdout)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    reason = "test code: a failed unwrap is a test failure; the printed lines report progress"
+)]
 
 mod common;
 

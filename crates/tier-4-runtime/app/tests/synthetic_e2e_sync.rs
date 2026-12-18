@@ -32,7 +32,8 @@
     clippy::expect_used,
     clippy::unwrap_used,
     clippy::panic,
-    clippy::print_stdout
+    clippy::print_stdout,
+    reason = "test code: a panic is a test failure; the printed lines report progress"
 )]
 
 mod common;

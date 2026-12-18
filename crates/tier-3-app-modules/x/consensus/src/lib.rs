@@ -167,7 +167,10 @@ pub fn validate_update(cur: &ConsensusParams, upd_abci: Option<i64>, h: i64) -> 
 }
 
 /// `MsgUpdateParams` (x/consensus keeper `UpdateParams`).
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "mirrors the x/consensus keeper UpdateParams: one block per params field"
+)]
 pub fn handle_update_params(
     ctx: &mut Context<'_>,
     msg: &celestia_proto::cosmos::consensus::v1::MsgUpdateParams,

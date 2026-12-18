@@ -47,7 +47,12 @@
 //! other (block 165; B's error acknowledgement refunds it in block 169).
 //! The fixture keeps its `ibc-v2` name.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::print_stdout)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    reason = "test code: a failed unwrap is a test failure; the printed lines report progress"
+)]
 
 mod common;
 

@@ -4,7 +4,11 @@
 //! a few large PFBs (256x256 squares) made Rust proposers miss their round
 //! and Rust validators prevote late: the mixed devnet stalled for minutes.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use std::time::{Duration, Instant};
 

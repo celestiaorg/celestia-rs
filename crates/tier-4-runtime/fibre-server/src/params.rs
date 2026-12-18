@@ -98,7 +98,8 @@ impl ProtocolParams {
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        clippy::cast_precision_loss
+        clippy::cast_precision_loss,
+        reason = "Go computes int(float64(Rows) / EncodingRatio); the values are small"
     )]
     pub fn total_rows(&self) -> usize {
         (self.rows as f64 / self.encoding_ratio) as usize
@@ -119,7 +120,10 @@ impl ProtocolParams {
 
     /// `MaxRowsPerValidator`: ceil(Rows * (1 - safety) / liveness).
     #[must_use]
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the threshold fractions are small, so they fit in usize"
+    )]
     pub fn max_rows_per_validator(&self) -> usize {
         let s = self.safety_threshold;
         let l = self.liveness_threshold;
@@ -136,7 +140,8 @@ impl ProtocolParams {
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        clippy::cast_precision_loss
+        clippy::cast_precision_loss,
+        reason = "Go rounds a small positive float64 up to an int, as here"
     )]
     pub fn min_rows_per_validator(&self) -> usize {
         let unique_decode_samples = (self.unique_decoding_security_bits as f64
@@ -148,7 +153,10 @@ impl ProtocolParams {
 
     /// `ValidatorsForReconstruction`: at least 1.
     #[must_use]
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the threshold fractions are small, so they fit in usize"
+    )]
     pub fn validators_for_reconstruction(&self) -> usize {
         let num = self.liveness_threshold.numerator as usize;
         let den = self.liveness_threshold.denominator as usize;

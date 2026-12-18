@@ -2,7 +2,11 @@
 //! error in Rust carries the same ABCI code as Go's `ExecTxResult`, and a
 //! tx Rust decodes did not fail decoding in Go.
 
-#![allow(clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed expect or panic is a test failure"
+)]
 
 use celestia_proto::celestia_core_proto::abci::{request, response};
 

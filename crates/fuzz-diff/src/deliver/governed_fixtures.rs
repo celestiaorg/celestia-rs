@@ -99,7 +99,10 @@ pub(super) fn propose(
 
 pub(super) fn create_validator(acct: &super::Acct, key: u8, value: &str, min_self: &str) -> Any {
     use celestia_proto::cosmos::{crypto::ed25519, staking::v1beta1 as staking};
-    #[allow(deprecated)]
+    #[allow(
+        deprecated,
+        reason = "delegator_address is deprecated; Go still decodes it"
+    )]
     let msg = staking::MsgCreateValidator {
         description: Some(staking::Description {
             moniker: format!("governed{key}"),
@@ -122,7 +125,10 @@ pub(super) fn create_validator(acct: &super::Acct, key: u8, value: &str, min_sel
 /// Blocks of the fixture. `upgrades_disabled`: genesis trips the upgrade
 /// messages (the `gov` scenario at app version 10), so the upgrade proposal
 /// first resets them. `first_proposal`: the id of the first proposal.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the governed fixture blocks in order, as one table"
+)]
 fn blocks(upgrades_disabled: bool, first_proposal: u64) -> Vec<(&'static str, Vec<Tx>)> {
     use celestia_proto::celestia::blob::v1 as blob;
     use celestia_proto::celestia_core_proto::tendermint::types as cmt;
@@ -144,7 +150,10 @@ fn blocks(upgrades_disabled: bool, first_proposal: u64) -> Vec<(&'static str, Ve
         })
     };
     let spend_url = distribution::MsgCommunityPoolSpend::type_url();
-    #[allow(deprecated)]
+    #[allow(
+        deprecated,
+        reason = "base and bonus proposer rewards are deprecated, but Go still validates them"
+    )]
     let distribution_params = |base: &str, withdraw: bool| {
         Any::pack(&distribution::MsgUpdateParams {
             authority: GOV.into(),
@@ -605,7 +614,10 @@ fn blocks(upgrades_disabled: bool, first_proposal: u64) -> Vec<(&'static str, Ve
         ),
     ];
     // `Plan.ValidateBasic`: each field check, then a valid plan.
-    #[allow(deprecated)]
+    #[allow(
+        deprecated,
+        reason = "deprecated Plan fields are still checked by Go's ValidateBasic"
+    )]
     let plan = |name: &str, height, time, ucs| {
         legacy(
             Any::pack(&upgrade::SoftwareUpgradeProposal {

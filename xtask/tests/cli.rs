@@ -1,7 +1,10 @@
 //! Integration tests for the xtask CLI.
 
-// Tests legitimately panic on assertion failures and unwrap result values.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap or expect is a test failure"
+)]
 
 use std::path::PathBuf;
 use std::process::Command;

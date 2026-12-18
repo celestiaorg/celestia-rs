@@ -9,9 +9,10 @@
 //! server speaks gRPC over TLS 1.3 on its own port (`celestia.fibre.v1.Fibre`
 //! and `grpc.health.v1.Health`), with Go's wire behavior.
 
-// `tonic::Status` is the gRPC error type handlers return, as in tonic's
-// generated services.
-#![allow(clippy::result_large_err)]
+#![allow(
+    clippy::result_large_err,
+    reason = "tonic::Status is the gRPC error handlers return, as in tonic's generated services"
+)]
 
 pub mod assignment;
 pub mod codec;

@@ -7,8 +7,11 @@
 //! Beyond these rows, the two implementations were compared on about six
 //! million generated and mutated inputs with no difference.
 
-// Recorded values, kept as the recorder printed them.
-#![allow(clippy::unreadable_literal, clippy::type_complexity)]
+#![allow(
+    clippy::unreadable_literal,
+    clippy::type_complexity,
+    reason = "recorded values, kept as the recorder printed them"
+)]
 
 use protobuf_wkt::Timestamp;
 

@@ -34,7 +34,10 @@ fn val_str(a: &[u8]) -> Result<String> {
 }
 
 /// `ExportGenesis` (`keeper/genesis.go`).
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "mirrors ExportGenesis in keeper/genesis.go: one section per store"
+)]
 pub fn export_genesis(ctx: &mut Context<'_>) -> Result<pb::GenesisState> {
     let params = ctx
         .get(crate::STORE_KEY, store::PARAMS)?

@@ -1168,7 +1168,10 @@ fn wire_varint(b: &mut &[u8]) -> Option<u64> {
     None
 }
 
-#[allow(clippy::cast_possible_truncation)]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "varint encoding keeps the low 7 bits of each byte on purpose"
+)]
 fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push((v as u8) | 0x80);

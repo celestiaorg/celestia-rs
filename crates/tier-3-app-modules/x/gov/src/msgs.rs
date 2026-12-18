@@ -293,7 +293,10 @@ pub fn deposit(ctx: &mut Context<'_>, msg: &v1::MsgDeposit) -> Result<v1::MsgDep
 
 /// `Params.ValidateBasic` (plain errors, Go's texts: a passed proposal that
 /// fails stores the text as its `failed_reason`).
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "mirrors Params.ValidateBasic: one check per param, with Go's texts"
+)]
 pub fn validate_params(p: &v1::Params) -> Result<()> {
     use math::LegacyDec;
     use sdk::time::{duration_nanos, go_duration_string};
@@ -592,7 +595,10 @@ fn validate_param_changes(
 }
 
 /// x/upgrade v0.2.0 `Plan.ValidateBasic`.
-#[allow(deprecated)]
+#[allow(
+    deprecated,
+    reason = "Go rejects a set Plan.time or upgraded_client_state, both deprecated"
+)]
 pub fn validate_plan(plan: &celestia_proto::cosmos::upgrade::v1beta1::Plan) -> Result<()> {
     // gogoproto's non-nullable stdtime: absent is Go's zero time.
     if plan
@@ -691,7 +697,10 @@ pub fn legacy_deposit(
 /// Go's `time.Duration.Seconds()`: whole seconds and the nanosecond rest
 /// are converted to float64 apart, then added. This rounds differently
 /// from `nanos as f64 / 1e9` for durations above about 1e17 ns.
-#[allow(clippy::cast_precision_loss)]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "mirrors Go's Duration.Seconds, which converts to float64 the same way"
+)]
 fn go_seconds(nanos: i128) -> f64 {
     (nanos / 1_000_000_000) as f64 + (nanos % 1_000_000_000) as f64 / 1e9
 }

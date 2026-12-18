@@ -10,7 +10,11 @@
 //! executes blocks 57 to 61. These tests check that the fixtures continue
 //! one chain and pin what Go does at the upgrade.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 mod common;
 

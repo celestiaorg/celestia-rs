@@ -217,7 +217,10 @@ impl Drop for ActivityGuard {
 fn jittered(d: Duration) -> Duration {
     let mut b = [0u8; 8];
     let r = getrandom::fill(&mut b).map_or(0, |()| u64::from_le_bytes(b));
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "r >> 11 has 53 bits, which f64 holds exactly"
+    )]
     let f = 0.9 + 0.2 * ((r >> 11) as f64 / (1u64 << 53) as f64);
     d.mul_f64(f)
 }
@@ -692,7 +695,11 @@ mod tests {
 
     // Go TestRecoverUnaryInterceptor(+Passthrough).
     #[tokio::test]
-    #[allow(clippy::panic, clippy::manual_assert)]
+    #[allow(
+        clippy::panic,
+        clippy::manual_assert,
+        reason = "test code: the handler must panic to test the recovery"
+    )]
     async fn panics_become_internal() {
         let err = recovering("/test/Panic", async {
             if true {
@@ -722,7 +729,11 @@ mod tests {
     /// A recovered panic reaches the client as `Internal`; the handler's
     /// RPC timer must count it the same way, not as a client cancel.
     #[tokio::test]
-    #[allow(clippy::panic, clippy::manual_assert)]
+    #[allow(
+        clippy::panic,
+        clippy::manual_assert,
+        reason = "test code: the handler must panic to test the recovery"
+    )]
     async fn recovered_panics_count_as_internal() {
         use crate::metrics::{Rpc, ServerMetrics};
         let metrics = Arc::new(ServerMetrics::new(Arc::new(

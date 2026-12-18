@@ -22,8 +22,10 @@
 //! ticking every 2 ms).
 
 #![forbid(unsafe_code)]
-// Ported Go functions keep Go's structure (and length) for reviewability.
-#![allow(clippy::too_many_lines)]
+#![allow(
+    clippy::too_many_lines,
+    reason = "ported Go functions keep Go's structure and length for side-by-side review"
+)]
 
 pub mod block_stats;
 pub mod flowrate;

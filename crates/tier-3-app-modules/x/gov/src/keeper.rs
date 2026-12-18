@@ -97,7 +97,10 @@ pub fn msg_signers(msg: &Any) -> Result<Vec<Vec<u8>>> {
 pub const MSG_EXEC_LEGACY_CONTENT: &str = "/cosmos.gov.v1.MsgExecLegacyContent";
 
 /// `Keeper.SubmitProposal`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors Go's Keeper.SubmitProposal arguments"
+)]
 pub fn submit_proposal(
     ctx: &mut Context<'_>,
     router: &dyn MsgRouter,
@@ -561,9 +564,11 @@ pub fn weighted_option_string(o: &WeightedVoteOption) -> String {
     use std::fmt::Write as _;
     let mut s = String::new();
     if o.option != 0 {
-        // The text marshaler prints a value without a name through
-        // `VoteOption.Format`'s `%v`: `byte(vo)`.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the text marshaler prints an unnamed value as byte(vo), VoteOption.Format %v"
+        )]
         let byte = o.option as u8;
         let name = celestia_proto::cosmos::gov::v1::VoteOption::try_from(o.option)
             .map_or_else(|_| byte.to_string(), |v| v.as_str_name().to_owned());

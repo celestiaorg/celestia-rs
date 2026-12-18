@@ -5,7 +5,12 @@
 //!
 //! The tests build a chain of signed headers with three validators and
 //! serve it (or a forged version) through mock providers.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

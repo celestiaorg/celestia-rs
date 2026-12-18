@@ -10,7 +10,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "test code: a failed unwrap is a test failure, long tests keep one node run together"
 )]
 
 use std::path::Path;

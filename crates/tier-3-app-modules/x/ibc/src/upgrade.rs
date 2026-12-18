@@ -194,7 +194,11 @@ fn cp_conn_id(conn: &ConnectionEnd) -> String {
 
 fn self_height_time(ctx: &mut Context<'_>) -> Result<(Height, u64)> {
     let h = crate::client::get_self_height(ctx)?;
-    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_sign_loss,
+        clippy::cast_possible_truncation,
+        reason = "Go uses uint64(ctx.BlockTime().UnixNano()); block times fall in 1970 to 2262"
+    )]
     let t = crate::lightclients::tendermint::block_time(ctx) as u64;
     Ok((h, t))
 }
@@ -421,7 +425,11 @@ fn start_flushing(ctx: &mut Context<'_>, port: &str, chan: &str, up: &mut Upgrad
     let timeout = channel::get_params(ctx)?
         .upgrade_timeout
         .unwrap_or_default();
-    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_sign_loss,
+        clippy::cast_possible_truncation,
+        reason = "Go uses uint64(ctx.BlockTime().UnixNano()); block times fall in 1970 to 2262"
+    )]
     let now = crate::lightclients::tendermint::block_time(ctx) as u64;
     up.timeout = Some(Timeout {
         height: Some(Height::default()),
@@ -636,7 +644,10 @@ pub fn write_upgrade_init_channel(
 }
 
 /// `ChanUpgradeTry`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors ibc-go's ChanUpgradeTry arguments"
+)]
 pub fn chan_upgrade_try(
     ctx: &mut Context<'_>,
     port: &str,
@@ -742,7 +753,10 @@ pub fn write_upgrade_try_channel(
 }
 
 /// `ChanUpgradeAck`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors ibc-go's ChanUpgradeAck arguments"
+)]
 pub fn chan_upgrade_ack(
     ctx: &mut Context<'_>,
     port: &str,
@@ -838,7 +852,10 @@ pub fn write_upgrade_ack_channel(
 }
 
 /// `ChanUpgradeConfirm`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors ibc-go's ChanUpgradeConfirm arguments"
+)]
 pub fn chan_upgrade_confirm(
     ctx: &mut Context<'_>,
     port: &str,

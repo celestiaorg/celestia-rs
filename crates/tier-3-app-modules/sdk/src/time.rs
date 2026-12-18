@@ -24,7 +24,10 @@ pub fn to_nanos(ts: &Timestamp) -> i128 {
 
 /// Inverse of [`to_nanos`] (normalized: `0 <= nanos < 1e9`).
 #[must_use]
-#[allow(clippy::cast_possible_truncation)]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "callers pass nanos built from i64 seconds, so seconds fit i64; nanos is below 1e9"
+)]
 pub fn from_nanos(n: i128) -> Timestamp {
     Timestamp {
         seconds: n.div_euclid(NANOS_PER_SEC) as i64,
@@ -41,7 +44,10 @@ pub fn duration_nanos(d: &Duration) -> i128 {
 
 /// Go `Duration` from nanoseconds.
 #[must_use]
-#[allow(clippy::cast_possible_truncation)]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the input is i64 nanos, so seconds fit i64 and the remainder is below 1e9"
+)]
 pub fn duration_from_nanos(n: i64) -> Duration {
     let n = i128::from(n);
     // Go's Duration proto encoding keeps seconds and nanos with the same sign.
@@ -59,7 +65,10 @@ pub fn add(ts: &Timestamp, d_nanos: i128) -> Timestamp {
 
 /// Go `a.Sub(b)` in nanoseconds: saturates to the `time.Duration` range.
 #[must_use]
-#[allow(clippy::cast_possible_truncation)]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the value is clamped to the i64 range before the cast"
+)]
 pub fn sub(a: &Timestamp, b: &Timestamp) -> i64 {
     (to_nanos(a) - to_nanos(b)).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
 }
@@ -94,7 +103,11 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "Hinnant's civil_from_days: month and day are small and never negative"
+)]
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -110,7 +123,11 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 
 /// Broken-down UTC time: (year, month, day, hour, minute, second, nanos).
 #[must_use]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "rem_euclid values are non-negative and below 1e9 or 86400; seconds come from i64"
+)]
 pub fn to_civil(ts: &Timestamp) -> (i64, u32, u32, u32, u32, u32, u32) {
     let n = to_nanos(ts);
     let secs = n.div_euclid(NANOS_PER_SEC) as i64;
@@ -249,7 +266,10 @@ fn days_in_month(y: i64, m: u32) -> u32 {
 /// Go `sdk.ParseTimeBytes` (`time.Parse(SortableTimeFormat, …).UTC()`) for
 /// four-digit years.
 #[must_use]
-#[allow(clippy::many_single_char_names)]
+#[allow(
+    clippy::many_single_char_names,
+    reason = "one-letter names for the date and time fields, as in Go's time package"
+)]
 pub fn parse_time_bytes(b: &[u8]) -> Option<Timestamp> {
     if b.len() != SORTABLE_TIME_LEN
         || b[4] != b'-'
@@ -330,7 +350,10 @@ pub fn format_rfc3339(ts: &Timestamp) -> String {
 /// up to `24:60`. This is the layout parser for the chunks of
 /// `2006-01-02T15:04:05.999999999Z07:00`.
 #[must_use]
-#[allow(clippy::many_single_char_names)]
+#[allow(
+    clippy::many_single_char_names,
+    reason = "mirrors Go's time layout parser, which uses the same short names"
+)]
 pub fn parse_rfc3339_nano(s: &[u8]) -> Option<(i64, i32)> {
     fn digit(v: &[u8], i: usize) -> bool {
         v.get(i).is_some_and(u8::is_ascii_digit)
@@ -422,13 +445,20 @@ pub fn parse_rfc3339_nano(s: &[u8]) -> Option<(i64, i32)> {
     if !v.is_empty() {
         return None;
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "month and day have at most two digits; day < 1 is checked on the i64 value"
+    )]
     let (m, d) = (month as u32, day as u32);
     if day < 1 || d > days_in_month(year, m) {
         return None;
     }
     let secs = days_from_civil(year, m, d) * 86_400 + hour * 3600 + min * 60 + sec - offset;
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "nsec is truncated to nanoseconds, so it is below 1e9"
+    )]
     Some((secs, nsec as i32))
 }
 
@@ -453,7 +483,11 @@ fn time_quote(s: &str) -> String {
 }
 
 /// Go's `time.ParseDuration` (nanoseconds).
-#[allow(clippy::too_many_lines, clippy::many_single_char_names)]
+#[allow(
+    clippy::too_many_lines,
+    clippy::many_single_char_names,
+    reason = "mirrors Go's time.ParseDuration step by step, with its short names"
+)]
 pub fn parse_duration(orig: &str) -> Result<i64, String> {
     const LIMIT: u64 = 1 << 63;
     let invalid = || format!("time: invalid duration {}", time_quote(orig));
@@ -560,7 +594,8 @@ pub fn parse_duration(orig: &str) -> Result<i64, String> {
             #[allow(
                 clippy::cast_precision_loss,
                 clippy::cast_possible_truncation,
-                clippy::cast_sign_loss
+                clippy::cast_sign_loss,
+                reason = "Go adds the fraction with the same float64 math; checked below"
             )]
             let add = (f as f64 * (unit as f64 / scale)) as u64;
             v = v.wrapping_add(add);
@@ -574,13 +609,19 @@ pub fn parse_duration(orig: &str) -> Result<i64, String> {
         }
     }
     if neg {
-        #[allow(clippy::cast_possible_wrap)]
+        #[allow(
+            clippy::cast_possible_wrap,
+            reason = "d is at most 1 << 63; the wrapping negation gives i64::MIN like Go"
+        )]
         return Ok((d as i64).wrapping_neg());
     }
     if d > LIMIT - 1 {
         return Err(invalid());
     }
-    #[allow(clippy::cast_possible_wrap)]
+    #[allow(
+        clippy::cast_possible_wrap,
+        reason = "d is below 1 << 63 after the check above"
+    )]
     Ok(d as i64)
 }
 

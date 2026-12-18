@@ -5,7 +5,11 @@
 //! early. A peer chooses the chunk hashes it offers, so the hashes do not
 //! protect the end of the stream.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use multistore::{PruningOptions, Store, StoreKind};
 use proptest::prelude::*;

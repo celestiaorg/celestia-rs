@@ -20,7 +20,8 @@
     clippy::print_stdout,
     clippy::print_stderr,
     clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap
+    clippy::cast_possible_wrap,
+    reason = "benchmark output is the point of this example, and its counts are small"
 )]
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -290,7 +291,10 @@ fn status_height(hostport: &str) -> Option<i64> {
         .ok()
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "example code: main keeps argument parsing, load generation and the report together"
+)]
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |name: &str| {

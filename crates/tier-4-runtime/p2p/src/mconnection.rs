@@ -641,7 +641,11 @@ impl<W: ByteWrite> SendRoutine<W> {
                 _ = stats.tick() => {
                     for c in &self.shared.channels {
                         let v = c.recently_sent.load(Ordering::SeqCst);
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+                        #[allow(
+                            clippy::cast_possible_truncation,
+                            clippy::cast_precision_loss,
+                            reason = "mirrors Go's 0.8 decay of recentlySent, a small byte count"
+                        )]
                         c.recently_sent.store((v as f64 * 0.8) as i64, Ordering::SeqCst);
                     }
                     Ok(())
@@ -773,7 +777,10 @@ impl<W: ByteWrite> SendRoutine<W> {
                 continue;
             }
             let c = &self.shared.channels[i];
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "Go compares float32 ratios of byte counts and priorities"
+            )]
             let ratio = c.recently_sent.load(Ordering::SeqCst) as f32 / c.desc.priority as f32;
             if ratio < least {
                 least = ratio;

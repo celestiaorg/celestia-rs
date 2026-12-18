@@ -6,7 +6,8 @@
     clippy::panic,
     clippy::result_large_err,
     clippy::too_many_lines,
-    clippy::unwrap_used
+    clippy::unwrap_used,
+    reason = "test code: failed unwraps fail the test; long node runs; helpers return tonic::Status"
 )]
 
 #[path = "support/ports.rs"]

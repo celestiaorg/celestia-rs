@@ -14,7 +14,10 @@
 //! Only signatures matter to the light client, so a synthetic chain needs
 //! no store: its headers carry a hash of the height as app hash.
 
-#![allow(deprecated)]
+#![allow(
+    deprecated,
+    reason = "fills IBC fields ibc-go deprecates but reads, such as Plan.time"
+)]
 
 use celestia_proto::Any;
 use celestia_proto::celestia_core_proto::tendermint::crypto::{PublicKey, public_key};
@@ -949,7 +952,10 @@ pub const FROZEN: Expect = Expect::OkEvent("client_misbehaviour");
 
 /// The whole catalogue, in relay order.
 #[must_use]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the whole case catalogue in relay order, as one table"
+)]
 pub fn catalogue() -> Vec<Case> {
     use Edit as E;
     use Expect::{Any as A, Fail as F, Ok as O};
@@ -2429,7 +2435,10 @@ impl Clients {
 
     /// The messages of `case` in a block at `env.now`: `Ok(None)` while it
     /// waits, `Err` when a client it needs was not created.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one match arm per catalogue op builds its messages"
+    )]
     pub fn build(&mut self, case: &Case, env: &Env<'_>) -> Result<Option<Vec<Any>>, String> {
         let signer = env.signer.to_owned();
         let msg = match case.op {

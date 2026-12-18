@@ -77,7 +77,10 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a test failure"
+    )]
 
     use std::sync::atomic::{AtomicU64, Ordering};
 

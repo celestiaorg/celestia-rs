@@ -2,7 +2,12 @@
 //! the store's key limit. cosmos-sdk store v1.1.3-celestia.3 panics in
 //! `cachekv.Store.Get` (`AssertValidKey`, `MaxKeyLength = (1 << 17) - 1`)
 //! after `gaskv` charged `ReadCostFlat`; the tx runner recovers the panic.
-#![allow(missing_docs, clippy::unwrap_used, clippy::similar_names)]
+#![allow(
+    missing_docs,
+    clippy::unwrap_used,
+    clippy::similar_names,
+    reason = "test code: unwraps fail the test and granter / grantee are the Go names"
+)]
 
 use celestia_proto::cosmos::authz::v1beta1::MsgRevoke;
 use sdk::{Context, ExecMode, Header, Kind, MultiStore};

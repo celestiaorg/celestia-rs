@@ -776,7 +776,13 @@ impl Store {
     }
 
     /// Commits one write transaction with the given durability.
-    #[cfg_attr(not(test), allow(clippy::unused_self))]
+    #[cfg_attr(
+        not(test),
+        allow(
+            clippy::unused_self,
+            reason = "only the test build reads self, for the injected commit failure"
+        )
+    )]
     fn commit(
         &self,
         db: &redb::Database,

@@ -101,5 +101,8 @@ pub fn split_blobs(blobs: &[Blob]) -> Result<Vec<Share>> {
     Ok(splitter.export())
 }
 
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "keeps Go's DefaultShareVersion referenced in this file, as the Go file is"
+)]
 const _: u8 = DEFAULT_SHARE_VERSION;

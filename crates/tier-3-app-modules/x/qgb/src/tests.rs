@@ -1,4 +1,8 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test code: a failed unwrap or expect is a test failure"
+)]
 
 use celestia_proto::celestia_core_proto::tendermint::types::VersionParams;
 use protobuf_wkt::Timestamp;

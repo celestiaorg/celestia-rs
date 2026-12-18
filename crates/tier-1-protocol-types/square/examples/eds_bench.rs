@@ -4,7 +4,12 @@
 //! prints, per original width, the median time to extend the square, to
 //! compute the DAH from the EDS, and both together, plus the DAH hash (so
 //! two builds can be checked to agree).
-#![allow(clippy::print_stdout, clippy::expect_used, missing_docs)]
+#![allow(
+    clippy::print_stdout,
+    clippy::expect_used,
+    missing_docs,
+    reason = "bench output on stdout is the point of this example; a failed expect stops it"
+)]
 
 use std::time::{Duration, Instant};
 

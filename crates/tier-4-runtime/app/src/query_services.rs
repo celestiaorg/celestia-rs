@@ -114,7 +114,7 @@ pub fn simulate(app: &mut App, tx_bytes: &[u8]) -> (GasInfo, Result<SdkResult, S
             for a in events.iter_mut().flat_map(|e| e.attributes.iter_mut()) {
                 a.index = false;
             }
-            #[allow(deprecated)]
+            #[allow(deprecated, reason = "Go still fills the deprecated Result.data field")]
             SdkResult {
                 data: r.data,
                 log: String::new(),
@@ -147,7 +147,10 @@ fn simulate_grpc(
     _: &mut QueryState,
     req: SimulateRequest,
 ) -> QResult<SimulateResponse> {
-    #[allow(deprecated)]
+    #[allow(
+        deprecated,
+        reason = "Go still accepts the deprecated tx field when tx_bytes is empty"
+    )]
     let legacy_tx = req.tx;
     let tx_bytes = if req.tx_bytes.is_empty() {
         match &legacy_tx {
@@ -331,7 +334,10 @@ pub fn custom(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a test failure"
+    )]
 
     use celestia_proto::Any;
     use celestia_proto::cosmos::auth::v1beta1::{BaseAccount, Params as AuthParams};

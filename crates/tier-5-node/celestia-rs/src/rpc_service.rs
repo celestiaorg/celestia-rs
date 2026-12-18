@@ -132,7 +132,11 @@ fn parse_duration_ms(s: &str) -> Option<u64> {
             _ => return None,
         };
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the total is never negative (digits only) and the cast saturates at u64::MAX"
+    )]
     Some(total as u64)
 }
 
@@ -1153,7 +1157,10 @@ mod test_ports;
 
 #[cfg(test)]
 mod grpc_limit_tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a test failure"
+    )]
     use std::io::{Read as _, Write as _};
 
     use flate2::read::GzDecoder;
@@ -1305,7 +1312,10 @@ mod grpc_limit_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "test keeps the TLS certificate setup, the server start and the requests together"
+    )]
     async fn tls_public_rpc_keeps_app_get_latest_block_on_private_loopback() {
         const CERT: &str = concat!(
             env!("CARGO_MANIFEST_DIR"),

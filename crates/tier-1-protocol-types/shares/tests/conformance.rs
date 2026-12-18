@@ -5,7 +5,8 @@
     clippy::panic,
     clippy::struct_excessive_bools,
     clippy::struct_field_names,
-    dead_code
+    dead_code,
+    reason = "test code: failures panic; fixture structs copy JSON fields, some unread"
 )]
 
 use serde::Deserialize;

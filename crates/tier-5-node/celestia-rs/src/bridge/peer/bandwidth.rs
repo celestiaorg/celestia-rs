@@ -17,7 +17,10 @@ struct Meter {
 
 impl Meter {
     // Advance closed one-second buckets, accounting for idle time between calls.
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "byte counts only feed a decaying rate estimate, f64 precision is enough"
+    )]
     fn advance(&mut self, second: u64) {
         let elapsed = second - self.second;
         if elapsed == 0 {

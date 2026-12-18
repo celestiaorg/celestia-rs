@@ -45,7 +45,11 @@
 //! `--per-block-csv FILE` writes one row per block ([`BlockRow::HEADER`]):
 //! its size and tx count next to its time and node-cache work, to see
 //! which blocks (and so which workloads) are slow.
-#![allow(clippy::print_stdout, clippy::print_stderr)]
+#![allow(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "benchmark output on stdout and stderr is the point of this example"
+)]
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -74,8 +78,10 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
-// Independent command-line switches.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent command-line switches"
+)]
 struct Args {
     blocks: i64,
     base: PathBuf,
@@ -327,7 +333,10 @@ impl Probes {
         let (len, capacity) = (self.cache_len)();
         println!("node cache: {len} of {capacity} nodes");
         if let Some((hits, misses)) = (self.values)() {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "example code: cache hit rates are only printed"
+            )]
             let rate = 100.0 * hits as f64 / (hits + misses).max(1) as f64;
             println!("value cache: {hits} hits, {misses} misses ({rate:.1}% hits)");
         }
@@ -357,7 +366,10 @@ struct Sample {
 
 impl Sample {
     /// What happened between `earlier` and `self`, per block over `n`.
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "example code: counts and timings are only printed"
+    )]
     fn report(&self, earlier: &Self, n: usize) -> String {
         let n = n.max(1) as f64;
         let d = |i: usize| self.nodes[i].saturating_sub(earlier.nodes[i]) as f64;
@@ -479,7 +491,8 @@ fn percentile(sorted: &[Duration], p: f64) -> f64 {
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        clippy::cast_precision_loss
+        clippy::cast_precision_loss,
+        reason = "example code: the percentile index is within the sample count"
     )]
     let i = ((sorted.len() as f64 - 1.0) * p).round() as usize;
     sorted.get(i).map_or(0.0, |d| d.as_secs_f64() * 1e3)
@@ -509,7 +522,10 @@ fn base_copy(a: &Args) -> anyhow::Result<tempfile::TempDir> {
 fn summary(times: &[Duration], txs: usize, total: Duration, digest: &[u8]) {
     let mut sorted = times.to_vec();
     sorted.sort();
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "example code: timings are only printed"
+    )]
     let n = times.len() as f64;
     println!("blocks: {}", times.len());
     println!("txs: {txs}");
@@ -527,7 +543,10 @@ fn summary(times: &[Duration], txs: usize, total: Duration, digest: &[u8]) {
 
 /// Per-phase profile of FinalizeBlock over `blocks` blocks
 /// (`CELESTIA_PHASE_PROFILE=1`).
-#[allow(clippy::cast_precision_loss)]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "example code: timings are only printed"
+)]
 fn print_phases(blocks: usize) {
     let n = blocks.max(1) as f64;
     for (name, t) in sdk::profile::take() {
@@ -543,7 +562,10 @@ fn print_phases(blocks: usize) {
 
 /// Where the time of applying a block goes: every step of
 /// `apply_verified_block`, and the multi-store's part of Commit.
-#[allow(clippy::cast_precision_loss)]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "example code: timings are only printed"
+)]
 fn print_apply_steps(apply: &nodestore::ApplyTimings, commit: &multistore::CommitTimings) {
     let per = |d: Duration, n: u64| d.as_secs_f64() * 1e3 / n.max(1) as f64;
     println!(

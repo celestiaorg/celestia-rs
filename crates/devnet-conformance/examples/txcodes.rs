@@ -1,6 +1,9 @@
 //! Lists the recorded Go tx results of a scenario: `txcodes <scenario>`
 //! prints `height index code codespace gas_used log` per tx.
-#![allow(clippy::print_stdout)]
+#![allow(
+    clippy::print_stdout,
+    reason = "printing the tx results is the point of this example"
+)]
 use celestia_proto::celestia_core_proto::abci::{request, response};
 
 fn main() -> anyhow::Result<()> {

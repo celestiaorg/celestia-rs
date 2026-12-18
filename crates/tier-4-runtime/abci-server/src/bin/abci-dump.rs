@@ -2,7 +2,10 @@
 //!
 //! Usage: `abci-dump <recording>`
 
-#![allow(clippy::print_stdout)]
+#![allow(
+    clippy::print_stdout,
+    reason = "a command-line tool: the dump on stdout is its output"
+)]
 
 use abci_server::record::{exchanges, parse};
 use celestia_core_proto::abci::{request, response};

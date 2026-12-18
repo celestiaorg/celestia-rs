@@ -276,7 +276,10 @@ fn request_from_node(n: &Node<'_>) -> Result<RpcRequest, String> {
             Val::Str(s) => Some(Id::Str(s.clone())),
             Val::Num(t) => {
                 let f: f64 = t.parse().unwrap_or(0.0);
-                #[allow(clippy::cast_possible_truncation)]
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "Go decodes a numeric id as float64 and keeps its integer part"
+                )]
                 Some(Id::Int(f as i64))
             }
             _ => {
@@ -1617,7 +1620,11 @@ pub fn events_map(m: &crate::events::Message) -> BTreeMap<String, Vec<String>> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, missing_docs)]
+#[allow(
+    clippy::expect_used,
+    missing_docs,
+    reason = "test code: a failed expect is a test failure; shared test helpers need no docs"
+)]
 pub(crate) mod broadcast_tests {
     use super::*;
     use std::sync::Mutex;

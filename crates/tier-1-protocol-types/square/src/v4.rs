@@ -222,7 +222,10 @@ pub struct Builder {
 
 /// `worstCaseShareIndexes`.
 fn worst_case_share_indexes(n: usize) -> Vec<u32> {
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "512 * 512 = 262,144 fits in u32"
+    )]
     const WORST: u32 = (SQUARE_SIZE_UPPER_BOUND * SQUARE_SIZE_UPPER_BOUND) as u32;
     vec![WORST; n]
 }

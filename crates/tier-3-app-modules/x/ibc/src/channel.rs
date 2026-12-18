@@ -381,7 +381,10 @@ pub fn lookup_module_by_port(ctx: &mut Context<'_>, port: &str) -> Result<(Strin
     Ok((get_module_owner(&mods)?, cap))
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "takes the capability by reference like the other capability helpers"
+)]
 fn authenticate_channel(
     ctx: &mut Context<'_>,
     cap: &Capability,
@@ -663,7 +666,10 @@ fn client_active(ctx: &mut Context<'_>, client_id: &str) -> Result<()> {
 }
 
 /// `ChanOpenInit`: returns the channel ID and its new capability.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors ibc-go's ChanOpenInit arguments"
+)]
 pub fn chan_open_init(
     ctx: &mut Context<'_>,
     order: i32,
@@ -725,7 +731,10 @@ pub fn write_open_init_channel(
 }
 
 /// `ChanOpenTry`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors ibc-go's ChanOpenTry arguments"
+)]
 pub fn chan_open_try(
     ctx: &mut Context<'_>,
     order: i32,
@@ -822,7 +831,10 @@ fn channel_or_err(ctx: &mut Context<'_>, port: &str, chan: &str) -> Result<Chann
 }
 
 /// `ChanOpenAck`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors ibc-go's ChanOpenAck arguments"
+)]
 pub fn chan_open_ack(
     ctx: &mut Context<'_>,
     port: &str,
@@ -993,7 +1005,10 @@ pub fn chan_close_init(
 }
 
 /// `ChanCloseConfirmWithCounterpartyUpgradeSequence`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors ibc-go's ChanCloseConfirmWithCounterpartyUpgradeSequence arguments"
+)]
 pub fn chan_close_confirm(
     ctx: &mut Context<'_>,
     port: &str,
@@ -1059,7 +1074,10 @@ fn path(key: &[u8]) -> Vec<String> {
 }
 
 /// `VerifyChannelState`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors ibc-go's VerifyChannelState arguments"
+)]
 pub fn verify_channel_state(
     ctx: &mut Context<'_>,
     conn: &ConnectionEnd,
@@ -1091,7 +1109,10 @@ pub fn verify_channel_state(
 // ---------------------------------------------------------------------------
 
 /// `SendPacket`: returns the sequence.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors ibc-go's SendPacket arguments"
+)]
 pub fn send_packet(
     ctx: &mut Context<'_>,
     cap: &Capability,
@@ -1223,7 +1244,11 @@ pub fn recv_packet(
     let conn = get_connection(ctx, &hop(&ch))?;
     connection_open(&conn)?;
     let self_height = crate::client::get_self_height(ctx)?;
-    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_sign_loss,
+        clippy::cast_possible_truncation,
+        reason = "Go uses uint64(ctx.BlockTime().UnixNano()); block times fall in 1970 to 2262"
+    )]
     let self_ts = crate::lightclients::tendermint::block_time(ctx) as u64;
     let th = p.timeout_height.unwrap_or_default();
     if crate::height::timeout_elapsed(&th, p.timeout_timestamp, &self_height, self_ts) {
@@ -1607,7 +1632,10 @@ pub fn timeout_packet(
     Ok(Outcome::Done)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "takes the packet proof inputs the timeout handlers share"
+)]
 fn verify_unreceived(
     ctx: &mut Context<'_>,
     conn: &ConnectionEnd,
@@ -1706,7 +1734,10 @@ pub fn timeout_executed(ctx: &mut Context<'_>, cap: &Capability, p: &Packet) -> 
 }
 
 /// `TimeoutOnCloseWithCounterpartyUpgradeSequence`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors ibc-go's TimeoutOnCloseWithCounterpartyUpgradeSequence arguments"
+)]
 pub fn timeout_on_close(
     ctx: &mut Context<'_>,
     cap: &Capability,

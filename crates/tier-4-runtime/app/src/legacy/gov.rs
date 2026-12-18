@@ -71,7 +71,10 @@ fn proposal_key(id: u64) -> Vec<u8> {
 fn pair_key(prefix: u8, id: u64, addr: &[u8]) -> Vec<u8> {
     let mut k = vec![prefix];
     k.extend_from_slice(&id.to_be_bytes());
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "addresses are 20 or 32 bytes, so the length fits in one byte"
+    )]
     k.push(addr.len() as u8);
     k.extend_from_slice(addr);
     k
@@ -376,9 +379,10 @@ fn validate_content(content: &Any) -> Result<()> {
         // ibc-go v6 `UpgradeProposal.ValidateBasic`: the abstract, the
         // v0.46 `Plan.ValidateBasic`, a client state (`decode_v1` already
         // unpacked it as a registered `ClientState`).
-        // v0.46 still reads the plan's deprecated `time` and
-        // `upgraded_client_state`.
-        #[allow(deprecated)]
+        #[allow(
+            deprecated,
+            reason = "v0.46 still reads the plan's deprecated time and upgraded_client_state"
+        )]
         IBC_UPGRADE => {
             let c: celestia_proto::ibc::core::client::v1::UpgradeProposal = decode(content)?;
             abstract_(&c.title, &c.description)?;

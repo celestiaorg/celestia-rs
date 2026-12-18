@@ -407,7 +407,11 @@ impl ValidatorSet {
 
     /// `ProposerPriorityHash` (`None` for an empty set).
     #[must_use]
-    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_sign_loss,
+        clippy::cast_possible_truncation,
+        reason = "Go's zigzag varint: the sign bit folds in and each byte keeps 7 bits"
+    )]
     pub fn proposer_priority_hash(&self) -> Option<Vec<u8>> {
         if self.validators.is_empty() {
             return None;

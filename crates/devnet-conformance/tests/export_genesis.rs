@@ -9,7 +9,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::print_stderr
+    clippy::print_stderr,
+    reason = "test code: failures panic, and progress per scenario goes to stderr"
 )]
 
 use serde_json::{Map, Value};

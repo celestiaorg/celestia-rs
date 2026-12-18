@@ -13,7 +13,12 @@
 //! params and timeouts. IAVL roots are not compared: the seeded trees do
 //! not have the oracle's shape.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::print_stdout)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    reason = "test code: a failed unwrap is a test failure; the printed lines report progress"
+)]
 
 mod common;
 
@@ -195,7 +200,10 @@ fn replace(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 /// celestia-app v8.0.8: blocks 47 to 51 make the oracle's KV changes,
 /// transaction results and block responses.
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one test replays the blocks and compares every kind of output against the oracle"
+)]
 fn v8_blocks_match_the_oracle() {
     let diffs = common::diffs_in(&format!("{FIXTURE}/kv-diffs.jsonl.gz"));
     let results: BTreeMap<i64, serde_json::Value> =

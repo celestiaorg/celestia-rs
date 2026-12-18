@@ -5,8 +5,10 @@ use prost::Message;
 
 use super::HeaderWire;
 
-// libp2p's generated handler maps events from uninhabited handler variants.
-#[allow(unreachable_code)]
+#[allow(
+    unreachable_code,
+    reason = "the libp2p NetworkBehaviour derive maps events from uninhabited handler variants"
+)]
 mod composed {
     use super::{NetworkBehaviour, gossipsub, identify, kad};
     #[derive(NetworkBehaviour)]

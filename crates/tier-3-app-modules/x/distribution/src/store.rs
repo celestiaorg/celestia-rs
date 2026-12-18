@@ -143,7 +143,10 @@ pub struct Params {
     pub withdraw_addr_enabled: bool,
 }
 
-#[allow(deprecated)]
+#[allow(
+    deprecated,
+    reason = "base and bonus proposer reward are deprecated but stay in the Go params"
+)]
 impl Params {
     /// From a stored/wire proto.
     pub fn from_wire(p: &pb::Params) -> Result<Self> {
@@ -216,7 +219,10 @@ impl Params {
 }
 
 #[cfg(test)]
-#[allow(deprecated)]
+#[allow(
+    deprecated,
+    reason = "test code: sets the deprecated proposer reward params"
+)]
 mod params_tests {
     use super::*;
 

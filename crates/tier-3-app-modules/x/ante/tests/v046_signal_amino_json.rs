@@ -4,7 +4,10 @@
 //! `EmitDefaults`), not amino JSON. Mainnet's version 3 signalling (app
 //! version 2) included amino-signed transactions; Go accepted these.
 
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use x_ante::txview;
 

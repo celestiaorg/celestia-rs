@@ -24,12 +24,12 @@
 //! invalid `IndexWrapper` contents, and `undefined`/111222 (`ErrPanic`) where
 //! Go panics and `BaseApp` recovers.
 
-// Integer conversions mirror Go's (truncating / reinterpreting) casts.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap,
-    clippy::many_single_char_names
+    clippy::many_single_char_names,
+    reason = "casts mirror Go's truncating casts; short names follow the Go decoder"
 )]
 
 mod canonical;
@@ -575,7 +575,10 @@ fn decode_sdk_tx(tx_bytes: &[u8], strict: bool) -> sdk::Result<Tx> {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "takes each part default_tx_decode already decoded, without a one-use struct"
+)]
 fn build_tx(
     tx_bytes: &[u8],
     body_bytes: Vec<u8>,

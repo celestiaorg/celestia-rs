@@ -1,5 +1,8 @@
 //! Discover populated query inputs against a frozen, real Go application.
-#![allow(clippy::print_stderr)]
+#![allow(
+    clippy::print_stderr,
+    reason = "progress output of this discovery tool goes to stderr"
+)]
 use std::net::TcpStream;
 
 use abci_server::record::{Direction, parse};

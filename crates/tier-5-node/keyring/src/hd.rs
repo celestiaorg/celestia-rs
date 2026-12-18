@@ -40,7 +40,10 @@ pub fn seed(mnemonic: &str, passphrase: &str) -> Result<[u8; 64], Error> {
 }
 
 fn hmac512(key: &[u8], data: &[u8]) -> [u8; 64] {
-    #[allow(clippy::expect_used)]
+    #[allow(
+        clippy::expect_used,
+        reason = "HMAC accepts a key of any length, so new_from_slice cannot fail"
+    )]
     let mut mac = Hmac::<Sha512>::new_from_slice(key).expect("HMAC accepts any key length");
     mac.update(data);
     mac.finalize().into_bytes().into()

@@ -6,7 +6,11 @@
 //! cargo run -p multistore --example store_bench -- [blocks] [writes] [cache_nodes] [keep_recent]
 //! ```
 
-#![allow(clippy::print_stdout, clippy::cast_precision_loss)]
+#![allow(
+    clippy::print_stdout,
+    clippy::cast_precision_loss,
+    reason = "bench output on stdout is the point of this example; rates are shown as floats"
+)]
 
 use std::sync::Arc;
 use std::time::Instant;

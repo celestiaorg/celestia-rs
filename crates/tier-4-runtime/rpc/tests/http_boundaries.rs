@@ -1,5 +1,10 @@
 //! Tagged-Go HTTP/1 boundary replay for Comet RPC prechecks and CORS order.
-#![allow(clippy::panic, clippy::too_many_lines, clippy::unwrap_used)]
+#![allow(
+    clippy::panic,
+    clippy::too_many_lines,
+    clippy::unwrap_used,
+    reason = "test code: failures panic; each replay keeps its whole fixture flow together"
+)]
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
@@ -632,7 +637,10 @@ async fn target_go_tls_and_config_boundaries_match_or_are_bounded() {
     .await;
 }
 
-#[allow(clippy::expect_used)] // The shared body of two tests.
+#[allow(
+    clippy::expect_used,
+    reason = "test code: the shared body of two tests, where a failed expect is a test failure"
+)]
 async fn tls_and_config_boundaries_match(fixture: &str) {
     let fixture: Value = serde_json::from_str(fixture).unwrap();
     let case = |name: &str| {

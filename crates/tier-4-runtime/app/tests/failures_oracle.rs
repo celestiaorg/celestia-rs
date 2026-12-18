@@ -12,7 +12,11 @@
 //! entries). Each failure's code, codespace and gas_used go into
 //! `LastResultsHash`, so celestia-rs must fail at the same point as Go.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 mod common;
 

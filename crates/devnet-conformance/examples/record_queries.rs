@@ -12,7 +12,8 @@
     clippy::print_stderr,
     clippy::format_push_string,
     clippy::while_let_loop,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "a recording tool that prints progress; one main loop drives the recording"
 )]
 use std::collections::BTreeMap;
 use std::net::TcpStream;

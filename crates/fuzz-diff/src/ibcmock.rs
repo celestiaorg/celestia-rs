@@ -13,7 +13,10 @@
 //! counterparty closes (close confirm, timeout on close).
 //! Nothing the chain under test writes is verified by the counterparty.
 
-#![allow(deprecated)]
+#![allow(
+    deprecated,
+    reason = "fills IBC fields ibc-go deprecates but reads, such as previous_channel_id"
+)]
 
 use std::collections::BTreeMap;
 
@@ -418,7 +421,10 @@ impl Cp {
     }
 
     /// The counterparty's channel end `port`/`chan`.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one argument per field of the counterparty channel end"
+    )]
     pub fn put_channel(
         &mut self,
         port: &str,
@@ -549,7 +555,10 @@ pub struct StepCtx<'a> {
 
 /// Drives the chain under test through the IBC flows with [`Cp`].
 #[derive(Default)]
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent progress flags of the IBC flows the driver steps through"
+)]
 pub struct Driver {
     /// The counterparty.
     pub cp: Cp,
@@ -1972,7 +1981,10 @@ impl Driver {
             header_2: Some(h2),
         };
         Some(vec![if c.rng.one_in(2) {
-            #[allow(deprecated)]
+            #[allow(
+                deprecated,
+                reason = "MsgSubmitMisbehaviour is deprecated, but ibc-go still accepts it"
+            )]
             Any::pack(
                 &celestia_proto::ibc::core::client::v1::MsgSubmitMisbehaviour {
                     client_id: client,
@@ -2014,7 +2026,10 @@ impl Driver {
     }
 
     /// The txs (message lists) of this block.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one step function chooses among all IBC flows in a fixed order"
+    )]
     pub fn step(&mut self, c: &mut StepCtx<'_>) -> Vec<Vec<Any>> {
         use celestia_proto::ibc::core::client::v1 as cl;
         let signer = c.signer.clone();
@@ -2842,7 +2857,10 @@ impl Driver {
 
     /// One steady-state relay: packets both ways, acknowledgements,
     /// timeouts, ICA host txs, misbehaviour.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one relay step keeps packets, acks, timeouts and misbehaviour together"
+    )]
     fn steady(&mut self, c: &mut StepCtx<'_>) -> Option<Vec<Any>> {
         let signer = c.signer.clone();
         let a_chan = self.a_transfer.clone()?;
@@ -3409,7 +3427,10 @@ impl Driver {
     /// complete), `MsgChannelUpgradeOpen`, or `MsgChannelUpgradeCancel` on an
     /// error receipt, or `MsgChannelUpgradeTimeout` once the upgrade timed
     /// out.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the channel upgrade handshake stays in one function, step by step"
+    )]
     fn chan_upgrade(&mut self, c: &mut StepCtx<'_>) -> Option<Vec<Any>> {
         if !self.ica_open {
             return None;
@@ -4091,7 +4112,10 @@ impl Driver {
     /// its end and the transfer times out on close
     /// (`MsgTimeoutOnClose`) before the channel closes
     /// (`MsgChannelCloseConfirm`).
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the channel close flow stays in one function, step by step"
+    )]
     fn close_flow(&mut self, c: &mut StepCtx<'_>) -> Option<Vec<Any>> {
         if !self.conn_open {
             return None;
@@ -6027,7 +6051,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "test code: follows each flow step with ids earlier steps made, in order"
+    )]
     fn flows_relay_each_step_with_the_ids_earlier_steps_created() {
         use crate::ibcclient::{Flow, Op, catalogue};
         use celestia_proto::celestia_core_proto::abci::{Event, EventAttribute, ExecTxResult};

@@ -6,7 +6,12 @@
 //! Each node is a `p2p::Switch` on a loopback socket with the evidence
 //! reactor and a small reactor that sets the consensus height of each
 //! peer (the consensus reactor does this in a full node).
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

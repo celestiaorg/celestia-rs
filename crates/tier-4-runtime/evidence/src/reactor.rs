@@ -63,7 +63,10 @@ impl GossipPeer for Peer {
 }
 
 #[derive(Debug, Clone)]
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one Cursor per peer routine: boxing the evidence in At would gain little"
+)]
 enum Cursor {
     /// `next == nil`: wait for the front of the list.
     Front,

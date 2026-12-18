@@ -3,7 +3,12 @@
 //! signatures of 3,309 bytes need. Expected values marked "Go" come from
 //! CometBFT v0.40.0 (`crypto/mldsa65`, `types`).
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap or panic is a test failure"
+)]
 
 use ctypes::commit::{
     BLOCK_ID_FLAG_COMMIT, Commit, CommitSig, MAX_COMMIT_SIG_BYTES, MAX_SIGNATURE_SIZE,

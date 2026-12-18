@@ -450,7 +450,10 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 }
 
 /// Parses an RFC 3339 timestamp (`2006-01-02T15:04:05.999999999Z07:00`).
-#[allow(clippy::many_single_char_names)]
+#[allow(
+    clippy::many_single_char_names,
+    reason = "one-letter names for the date and time fields keep the RFC 3339 parser compact"
+)]
 pub fn parse_rfc3339(s: &str) -> RpcResult<Time> {
     let bad = || rpc_err(format!("invalid time {s:?}"));
     let b = s.as_bytes();

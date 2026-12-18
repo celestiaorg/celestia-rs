@@ -7,7 +7,12 @@
 //! with the BIP-39 test mnemonic `abandon … art`, and `keys export alice`
 //! (passphrase `exportpass`).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use std::path::Path;
 

@@ -4,7 +4,11 @@
 //! commits (with pruning), rollbacks, reopens, store additions and
 //! removals, and snapshot restores. Every read and commit ID must match.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use std::sync::Arc;
 
@@ -79,8 +83,10 @@ fn iterate(s: &Store, store: &str, reverse: bool) -> String {
     format!("{r:?}")
 }
 
-// One loop of random operations over both stores.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one loop of random operations over both stores, so each seed replays as one sequence"
+)]
 #[test]
 fn cached_multistore_reads_what_the_plain_multistore_reads() {
     for seed in 1..=12u64 {

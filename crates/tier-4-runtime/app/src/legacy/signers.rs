@@ -66,7 +66,10 @@ fn ibc_signer(m: &Any) -> Result<Option<String>> {
 }
 
 /// `msg.GetSigners()`; `None` for a type outside the v1 registry.
-#[allow(deprecated)] // `MsgCreateValidator.delegator_address` (v0.46 reads it).
+#[allow(
+    deprecated,
+    reason = "v0.46 GetSigners reads MsgCreateValidator.delegator_address"
+)]
 pub(super) fn signers(m: &Any) -> Result<Option<Vec<Vec<u8>>>> {
     use celestia_proto::celestia::signal::v1 as signal;
     use celestia_proto::cosmos::authz::v1beta1 as authz;

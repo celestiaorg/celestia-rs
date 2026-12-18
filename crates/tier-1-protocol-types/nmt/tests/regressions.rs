@@ -1,6 +1,10 @@
 //! Inputs that the `nmt` fuzz target found.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use nmt::{Error, MIN_NAMESPACE, NamespacedMerkleTree, Proof};
 

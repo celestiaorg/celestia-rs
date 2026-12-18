@@ -498,7 +498,10 @@ impl VoteSet {
     #[must_use]
     pub fn bit_array_string(&self) -> String {
         let total = self.val_set.total_voting_power();
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "display only: Go also prints this fraction as a float64"
+        )]
         let frac = self.sum as f64 / total as f64;
         format!("{} {}/{total} = {frac:.2}", self.votes_bit_array, self.sum)
     }

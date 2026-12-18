@@ -6,7 +6,8 @@
     clippy::unwrap_used,
     clippy::panic,
     clippy::struct_excessive_bools,
-    clippy::items_after_statements
+    clippy::items_after_statements,
+    reason = "test code: failed unwraps fail the test; the serde structs mirror the Go dump"
 )]
 
 use std::collections::{BTreeMap, BTreeSet};

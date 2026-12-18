@@ -6,7 +6,8 @@
     clippy::expect_used,
     clippy::panic,
     clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
+    clippy::cast_sign_loss,
+    reason = "test code: failures panic, and Go's int conversions stay casts"
 )]
 
 use std::collections::HashMap;

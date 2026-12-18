@@ -6,7 +6,11 @@
 //! of Go's) accept the same strings, and the checksum finds changed
 //! characters.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap or expect is a test failure"
+)]
 
 use ::bech32::{FromBase32, ToBase32 as _, Variant};
 use encoding::bech32::{self, Error as Bech32Error};
@@ -181,7 +185,10 @@ proptest! {
         value in prop_oneof![any::<i64>(), -300i64..300, Just(i64::MIN), Just(i64::MAX)],
         tail in proptest::collection::vec(any::<u8>(), 0..3),
     ) {
-        #[allow(clippy::cast_sign_loss)]
+        #[allow(
+            clippy::cast_sign_loss,
+            reason = "zigzag encoding reinterprets the i64 bits as u64 on purpose"
+        )]
         let zigzag = ((value << 1) ^ (value >> 63)) as u64;
         let encoded = varint::encode_varint(value);
         prop_assert_eq!(&encoded, &leb128(zigzag));

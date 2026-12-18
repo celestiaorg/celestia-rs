@@ -618,7 +618,10 @@ fn simulate_sync(
     }
     let t0 = h.now;
     let mut exec_until = h.now;
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "test code: simulated block sizes are small enough for f64"
+    )]
     let send_time = |p: &SimPeer| Duration::from_secs_f64(size as f64 / p.rate);
     while h.pool.height() < start + blocks {
         h.advance(REQUEST_INTERVAL);

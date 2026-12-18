@@ -8,7 +8,8 @@
     clippy::cast_possible_truncation,
     clippy::single_match_else,
     clippy::format_push_string,
-    clippy::match_same_arms
+    clippy::match_same_arms,
+    reason = "small protobuf tags; one match arm per query shape, as in the Go recorder"
 )]
 
 use std::path::PathBuf;
@@ -93,12 +94,18 @@ pub struct AbciResponse {
     pub height: i64,
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
 fn is_zero_u32(v: &u32) -> bool {
     *v == 0
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
 fn is_zero_i64(v: &i64) -> bool {
     *v == 0
 }

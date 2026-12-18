@@ -5,7 +5,11 @@
 //! here and with stand-alone IAVL trees. The store runs in memory and on a
 //! backend in lockstep, against a `BTreeMap` model.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

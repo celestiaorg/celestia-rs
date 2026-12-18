@@ -19,7 +19,8 @@
     clippy::print_stdout,
     clippy::print_stderr,
     clippy::too_many_lines,
-    clippy::similar_names
+    clippy::similar_names,
+    reason = "test code: failures panic and print diffs; the corpus replay is one long flow"
 )]
 
 use std::collections::BTreeMap;

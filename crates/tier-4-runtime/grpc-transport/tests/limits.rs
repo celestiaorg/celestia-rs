@@ -1,5 +1,9 @@
 //! Exercise framed requests and streaming statuses through actual HTTP/2 sockets.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test code: a failed unwrap or expect is a test failure"
+)]
 
 use axum::body::Body;
 use axum::extract::State;

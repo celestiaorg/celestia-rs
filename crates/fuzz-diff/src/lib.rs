@@ -16,7 +16,8 @@
 #![allow(
     clippy::cast_possible_truncation,
     clippy::many_single_char_names,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "oracle code: values cut to field widths, Go-style short names, whole ops"
 )]
 
 pub mod consensus;
@@ -116,7 +117,10 @@ pub struct Out {
     pub out: String,
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
 fn is_zero(v: &u32) -> bool {
     *v == 0
 }
@@ -454,7 +458,10 @@ fn rust_eds(app_version: u64, input: &[u8]) -> Out {
     };
     // The oracle converts with Go's `int(v)`; ConstructEDS treats a negative
     // max as the upper bound.
-    #[allow(clippy::cast_possible_wrap)]
+    #[allow(
+        clippy::cast_possible_wrap,
+        reason = "copies the Go oracle's int(v) conversion, where a large max becomes negative"
+    )]
     let max = usize::try_from(max as i64).unwrap_or(0);
     let r = if max == 0 {
         app::proposal::block_data_root(app_version, &txs)

@@ -93,7 +93,10 @@ impl Share {
     }
 
     /// Return the share byte length.
-    #[allow(clippy::len_without_is_empty)]
+    #[allow(
+        clippy::len_without_is_empty,
+        reason = "a share always has SHARE_SIZE bytes, so it is never empty"
+    )]
     #[must_use]
     pub const fn len(&self) -> usize {
         SHARE_SIZE

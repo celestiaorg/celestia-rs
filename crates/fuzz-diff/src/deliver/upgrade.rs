@@ -135,7 +135,10 @@ const V9_ROUTERS: &[(u32, &str)] = &[
 
 /// State of the upgrade driver.
 #[derive(Default)]
-#[allow(clippy::struct_field_names)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "upgrade driver fields share a prefix because they track the same upgrade"
+)]
 pub(super) struct Upgrade {
     pub on: bool,
     /// Driver block from which the held validator txs are sent.
@@ -239,7 +242,10 @@ impl Upgrade {
     }
 
     /// The driver's txs of generated block `b` at `height`.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the upgrade driver's txs for one block, in the order the scenario needs them"
+    )]
     pub fn txs(
         &mut self,
         gn: &mut Gen,
@@ -267,7 +273,10 @@ impl Upgrade {
                         max_change_rate: "10000000000000000".into(),
                     }),
                     min_self_delegation: "1".into(),
-                    #[allow(deprecated)]
+                    #[allow(
+                        deprecated,
+                        reason = "delegator_address is deprecated; Go still decodes it"
+                    )]
                     delegator_address: String::new(),
                     validator_address: gn.accts[i].val.clone(),
                     pubkey: Some(Any::pack(
@@ -426,7 +435,10 @@ impl Upgrade {
         // and one of a random gov message.
         if !v10 && self.upgrade_height.is_some() {
             let i = gn.m.rng.below(ACCOUNTS);
-            #[allow(deprecated)]
+            #[allow(
+                deprecated,
+                reason = "bank Params.send_enabled is deprecated, but Go still decodes it"
+            )]
             let msgs = if gn.m.rng.one_in(2) {
                 Vec::new()
             } else {
@@ -677,7 +689,10 @@ impl Upgrade {
 
     /// One boundary tx: a v10-only message, a v9-shaped one, or one using
     /// state made at v9 (grants, allowances, vesting accounts, routers).
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one random choice among all boundary tx variants"
+    )]
     fn boundary_tx(&mut self, gn: &mut Gen, out: &mut Vec<Vec<u8>>, hl_token: &str) {
         use celestia_proto::celestia::fibre::v1 as fibre;
         use celestia_proto::cosmos::authz::v1beta1 as authz;
@@ -899,7 +914,10 @@ impl Upgrade {
 
     /// After a finalized block: the held txs and vesting accounts it
     /// included, logged results of the driver's signal txs.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each argument is one result of the finalized block the driver observes"
+    )]
     pub fn observe(
         &mut self,
         gn: &mut Gen,

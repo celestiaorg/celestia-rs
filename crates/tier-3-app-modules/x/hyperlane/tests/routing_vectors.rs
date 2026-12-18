@@ -1,6 +1,9 @@
 //! Exact verification outcomes and gas from celestia-app v10.5.0's keeper,
 //! including cyclic routes, huge finite limits and infinite query meters.
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a test failure"
+)]
 
 use sdk::{Context, ExecMode, Header, Kind, MultiStore};
 use x_hyperlane::{Deps, HexAddress, HyperlaneMessage, STORE_KEY, core, testing::FakeBank};

@@ -13,7 +13,12 @@
 //! `fixtures/synthetic/v3-history-v4` (1,005 historical infos, more than
 //! staking's historical info key migration moves at once).
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap or a panic is a test failure"
+)]
 
 mod common;
 
