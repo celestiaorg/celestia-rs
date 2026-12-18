@@ -6,3 +6,14 @@ max-threads = 2
 # local sockets, or temporary databases. Unit tests use the remaining slots.
 filter = 'kind(test) & (package(celestia-rs) | package(devnet-conformance) | package(rpc))'
 test-group = 'node-integration'
+
+# CI retries a failed test once, so one flaky test does not turn main red.
+# A test that passes only on the retry is still reported: nextest marks it
+# FLAKY, the JUnit file records it, and .github/scripts/flaky_tests.py lists
+# it in the job summary and, on main, opens a `flaky-test` issue for it. A
+# test that fails both tries fails the job as before.
+[profile.ci]
+retries = 1
+
+[profile.ci.junit]
+path = "junit.xml"
