@@ -150,6 +150,10 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # flaky_tests.py opens `flaky-test` issues on pushes to main.
+      issues: write
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -161,6 +165,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Fuzz evidence accounting
         run: python3 -m unittest discover -s crates/fuzz-diff/tests -p '*_test.py' -v
+      - name: Flaky test report tool
+        run: python3 .github/scripts/test_flaky_tests.py
       - name: Quality evidence accounting
         run: python3 -m unittest discover -s scripts/quality -p 'test_*.py' -v
       - name: Operator website
@@ -191,18 +197,45 @@ jobs:
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.152
+      # Each nextest run overwrites target/nextest/ci/junit.xml, so each
+      # step keeps a copy for the flaky test report at the end of the job.
       - name: Linux unit and integration tests
-        run: cargo nextest run --locked --workspace --all-features --profile ci
+        run: |
+          cargo nextest run --locked --workspace --all-features --profile ci || status=$?
+          cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-workspace.xml" || true
+          exit "${status:-0}"
       # `--all-features` selects jemalloc; the shipped default build uses
       # mimalloc. Build that binary and check it reports mimalloc.
       - name: Default-feature binary uses mimalloc
-        run: cargo nextest run --locked -p celestia-rs --test allocator --profile ci
+        run: |
+          cargo nextest run --locked -p celestia-rs --test allocator --profile ci || status=$?
+          cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-allocator.xml" || true
+          exit "${status:-0}"
       # `--all-features` also turns on `ctypes/mldsa65-consensus`. The
       # default build follows celestia-core v0.42 (no ML-DSA-65 on the
       # wire, `MaxSignatureSize` 64): test it, with the v0.42.3 ctypes
       # vectors, without that feature.
       - name: Default-feature consensus types (ctypes-default)
-        run: cargo nextest run --locked -p ctypes -p celestia-core-proto -p nodestore -p light --profile ci
+        run: |
+          cargo nextest run --locked -p ctypes -p celestia-core-proto -p nodestore -p light --profile ci || status=$?
+          cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-ctypes-default.xml" || true
+          exit "${status:-0}"
+      # Tests that failed and then passed on retry: listed in the job summary
+      # as warnings, and on main each one gets a `flaky-test` issue.
+      - name: Report flaky tests
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ISSUES: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          shopt -s nullglob
+          files=("$RUNNER_TEMP"/junit-*.xml)
+          (( ${#files[@]} )) || { echo "no JUnit reports"; exit 0; }
+          args=(--summary "$GITHUB_STEP_SUMMARY" --run-url "$RUN_URL")
+          [[ "$ISSUES" == true ]] && args+=(--issues)
+          python3 .github/scripts/flaky_tests.py "${args[@]}" "${files[@]}"
 
   doctests:
     needs: changes
