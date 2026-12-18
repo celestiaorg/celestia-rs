@@ -214,6 +214,10 @@ pub struct RpcConfig {
     pub tls_key_file: String,
     /// `max_concurrent_heavy_requests` (0 = default 20, <0 = unlimited).
     pub max_concurrent_heavy_requests: i64,
+    /// Go `rpcserver.Config.ReadTimeout` (ms). Go sets it to 10 s and does
+    /// not read it from `config.toml`. It bounds the TLS handshake, the
+    /// request headers and the request body.
+    pub read_timeout_ms: u64,
 }
 
 impl Default for RpcConfig {
@@ -245,6 +249,7 @@ impl Default for RpcConfig {
             tls_cert_file: String::new(),
             tls_key_file: String::new(),
             max_concurrent_heavy_requests: 20,
+            read_timeout_ms: 10_000,
         }
     }
 }
