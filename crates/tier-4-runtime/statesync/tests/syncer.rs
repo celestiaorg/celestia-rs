@@ -117,7 +117,7 @@ impl StateProvider for MockState {
 /// A peer that forwards chunk requests to a responder.
 struct ReqPeer {
     id: String,
-    tx: Mutex<mpsc::Sender<(String, pbss::ChunkRequest)>>,
+    tx: Mutex<mpsc::SyncSender<(String, pbss::ChunkRequest)>>,
 }
 
 impl PeerHandle for ReqPeer {
@@ -175,7 +175,9 @@ fn harness_answering(
         Arc::clone(&conn) as Arc<dyn AppConn>,
         Arc::new(MockState { fail, min_height }),
     ));
-    let (tx, rx) = mpsc::channel::<(String, pbss::ChunkRequest)>();
+    // The answering thread drains the queue; a full queue holds back the
+    // syncer's next request.
+    let (tx, rx) = mpsc::sync_channel::<(String, pbss::ChunkRequest)>(64);
     let peers: Vec<PeerRef> = peer_ids
         .iter()
         .map(|id| {

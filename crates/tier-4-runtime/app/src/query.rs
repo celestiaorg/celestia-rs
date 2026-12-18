@@ -1124,10 +1124,10 @@ mod tests {
         app: &std::sync::Arc<AbciApp>,
         run: impl FnOnce(&AbciApp) -> R + Send + 'static,
     ) -> (bool, R) {
-        use std::sync::mpsc::channel;
+        use std::sync::mpsc::sync_channel;
         use std::time::Duration;
-        let (entered_tx, entered_rx) = channel::<()>();
-        let (release_tx, release_rx) = channel::<()>();
+        let (entered_tx, entered_rx) = sync_channel::<()>(1);
+        let (release_tx, release_rx) = sync_channel::<()>(1);
         let worker = {
             let app = std::sync::Arc::clone(app);
             std::thread::spawn(move || {

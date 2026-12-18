@@ -98,25 +98,29 @@ enum Event {
     Up(u64, Option<Vec<u8>>),
 }
 
+/// Frames read from either side and not yet proxied, per connection.
+const EVENT_QUEUE_MAX_COUNT: usize = 1024;
+
 fn spawn_reader(
     r: OwnedReadHalf,
-    tx: mpsc::UnboundedSender<Event>,
+    tx: mpsc::Sender<Event>,
     wrap: impl Fn(Option<Vec<u8>>) -> Event + Send + 'static,
 ) {
     tokio::spawn(async move {
         let mut r = BufReader::new(r);
         while let Ok(Some(f)) = read_frame(&mut r).await {
-            if tx.send(wrap(Some(f))).is_err() {
+            if tx.send(wrap(Some(f))).await.is_err() {
                 return;
             }
         }
-        let _ = tx.send(wrap(None));
+        // The proxy has stopped if this fails: nobody reads the end.
+        let _ = tx.send(wrap(None)).await;
     });
 }
 
 async fn connect_up(
     shared: &Shared,
-    tx: &mpsc::UnboundedSender<Event>,
+    tx: &mpsc::Sender<Event>,
     epoch: u64,
 ) -> anyhow::Result<OwnedWriteHalf> {
     let up = TcpStream::connect(shared.upstream.as_str()).await?;
@@ -161,7 +165,8 @@ async fn run_switch(shared: &Shared, cmd: &str) -> anyhow::Result<()> {
 async fn proxy(conn: u32, down: TcpStream, shared: Arc<Shared>) -> anyhow::Result<()> {
     down.set_nodelay(true)?;
     let (dr, mut dw) = down.into_split();
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    // A full queue holds back the readers, and so the sockets.
+    let (tx, mut rx) = mpsc::channel(EVENT_QUEUE_MAX_COUNT);
     spawn_reader(dr, tx.clone(), Event::Down);
     let mut epoch = shared.epoch.load(Ordering::SeqCst);
     let mut uw = connect_up(&shared, &tx, epoch).await?;

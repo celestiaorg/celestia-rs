@@ -1869,9 +1869,13 @@ mod tests {
     /// A hook that reports the snapshot start and blocks it until released.
     fn blocking_hook(
         manager: &mut Manager,
-    ) -> (std::sync::mpsc::Receiver<u64>, std::sync::mpsc::Sender<()>) {
-        let (started_tx, started_rx) = std::sync::mpsc::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    ) -> (
+        std::sync::mpsc::Receiver<u64>,
+        std::sync::mpsc::SyncSender<()>,
+    ) {
+        // The hook reports each snapshot start; snapshots run one at a time.
+        let (started_tx, started_rx) = std::sync::mpsc::sync_channel(4);
+        let (release_tx, release_rx) = std::sync::mpsc::sync_channel::<()>(1);
         let release_rx = std::sync::Mutex::new(release_rx);
         manager.set_snapshot_hook(move |height| {
             started_tx.send(height).unwrap();

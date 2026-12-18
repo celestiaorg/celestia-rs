@@ -11,7 +11,7 @@
 //! `requestsCh` / `errorsCh`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -45,6 +45,14 @@ pub const MIN_RECV_RATE: i64 = 128 * 1024;
 pub const PEER_CONN_WAIT: Duration = Duration::from_secs(3);
 /// `defaultMaxRequesters`.
 pub const DEFAULT_MAX_REQUESTERS: usize = 40;
+/// Block requests queued for the network at once: Go's
+/// `maxTotalRequesters`, the capacity of `requestsCh` (celestia-core
+/// `blocksync/pool.go`). A request that finds the queue full is dropped
+/// and sent again when its requester times out.
+pub const REQUEST_QUEUE_MAX_COUNT: usize = 600;
+/// Peer errors queued at once: Go's `maxPeerErrBuffer`, the capacity of
+/// `errorsCh` (celestia-core `blocksync/reactor.go`).
+pub const ERROR_QUEUE_MAX_COUNT: usize = 1000;
 /// `peerTimeout` (a variable in Go so tests can shorten it).
 pub const PEER_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long a banned peer stays banned.
@@ -355,8 +363,8 @@ pub struct SharedBlocks {
 #[derive(Debug)]
 pub struct BlockPool {
     inner: Mutex<Inner>,
-    requests: Sender<BlockRequest>,
-    errors: Sender<PeerError>,
+    requests: SyncSender<BlockRequest>,
+    errors: SyncSender<PeerError>,
 }
 
 impl Inner {
@@ -542,8 +550,8 @@ impl BlockPool {
     #[must_use]
     pub fn new(
         start: i64,
-        requests: Sender<BlockRequest>,
-        errors: Sender<PeerError>,
+        requests: SyncSender<BlockRequest>,
+        errors: SyncSender<PeerError>,
         now: Instant,
     ) -> Self {
         let mut inner = Inner {
@@ -599,17 +607,25 @@ impl BlockPool {
         if !self.is_running() {
             return;
         }
-        let _ = self.requests.send(BlockRequest { height, peer_id });
+        let request = BlockRequest { height, peer_id };
+        if let Err(TrySendError::Full(request)) = self.requests.try_send(request) {
+            // The requester sends it again when it times out.
+            tracing::debug!(peer = %request.peer_id, height = request.height, "Request queue is full, drop block request");
+        }
     }
 
     fn send_error(&self, err: &str, peer_id: PeerId) {
         if !self.is_running() {
             return;
         }
-        let _ = self.errors.send(PeerError {
+        let error = PeerError {
             err: err.to_owned(),
             peer_id,
-        });
+        };
+        if let Err(TrySendError::Full(error)) = self.errors.try_send(error) {
+            // A peer that keeps failing reports its next error.
+            tracing::warn!(peer = %error.peer_id, error = %error.err, "Peer error queue is full, drop peer error");
+        }
     }
 
     /// One iteration of `makeRequestersRoutine`, the requesters'

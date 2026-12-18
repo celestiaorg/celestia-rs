@@ -666,7 +666,8 @@ mod tests {
         use std::sync::mpsc;
         use std::time::Duration;
 
-        let (release, held) = mpsc::channel::<()>();
+        // Nothing is sent: lookups return when `release` is dropped.
+        let (release, held) = mpsc::sync_channel::<()>(0);
         let held = std::sync::Mutex::new(held);
         let running = Arc::new(AtomicUsize::new(0));
         let most = Arc::new(AtomicUsize::new(0));

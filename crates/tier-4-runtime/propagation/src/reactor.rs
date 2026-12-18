@@ -2124,7 +2124,7 @@ impl Reactor {
 
 #[cfg(test)]
 mod forwarding_tests {
-    use std::sync::mpsc::{channel, sync_channel};
+    use std::sync::mpsc::sync_channel;
     use std::time::{Duration, Instant};
 
     use kvdb::MemBackend;
@@ -2320,8 +2320,9 @@ mod forwarding_tests {
             &cb.proposal.block_id.part_set_header,
         );
 
-        let (proposal_send, proposal_receive) = channel();
-        let (part_started_send, part_started_receive) = channel();
+        // Each output may come once per delivery; the test makes two.
+        let (proposal_send, proposal_receive) = sync_channel(4);
+        let (part_started_send, part_started_receive) = sync_channel(4);
         let (part_send, part_receive) = sync_channel(0);
         reactor.set_output(Arc::new(move |output| match output {
             Output::Proposal { .. } => proposal_send.send(()).unwrap(),
