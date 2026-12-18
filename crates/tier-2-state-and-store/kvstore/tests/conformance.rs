@@ -1,6 +1,6 @@
 //! Go Cosmos SDK key/value store conformance fixture tests.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::panic,
     reason = "test code: a failed expect or panic is a test failure"
@@ -383,7 +383,7 @@ fn gas_fixtures_match_go_gaskv() {
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one match arm per fixture API keeps every malformed-input case in one table walk"
 )]

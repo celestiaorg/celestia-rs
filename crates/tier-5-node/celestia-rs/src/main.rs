@@ -332,7 +332,7 @@ enum HybridCmd {
 #[derive(Args, Debug)]
 #[allow(
     clippy::struct_excessive_bools,
-    reason = "each bool is an independent start command-line switch"
+    reason = "independent start switches; allow, not expect: the count depends on features"
 )]
 struct StartArgs {
     /// DA listener. Repeat for TCP sockets or libp2p TCP, WebSocket and QUIC v1 multiaddresses.
@@ -743,7 +743,7 @@ enum KeysCmd {
 }
 
 #[derive(Subcommand, Debug)]
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "clap parses the command once, so the size of the largest variant does not matter"
 )]
@@ -1122,7 +1122,7 @@ enum ConfigCmd {
 }
 
 #[derive(Subcommand, Debug)]
-#[allow(
+#[expect(
     clippy::enum_variant_names,
     reason = "variant names give the show-node-id style subcommand names that Go uses"
 )]
@@ -1180,7 +1180,7 @@ fn main() -> anyhow::Result<()> {
     res
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one match arm per top-level command, a flat dispatch table"
 )]
@@ -1402,7 +1402,7 @@ async fn dispatch(cli: Cli, home: PathBuf) -> anyhow::Result<()> {
     }
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one match arm per hybrid-sync subcommand, a flat dispatch table"
 )]
@@ -1736,7 +1736,7 @@ async fn follow(home: &Path, a: FollowArgs) -> anyhow::Result<()> {
     .await?
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "maps every start flag onto the node options in one place"
 )]
@@ -2231,7 +2231,7 @@ fn tx_flags(a: TxFlagArgs) -> anyhow::Result<client::TxFlags> {
     })
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one match arm per tx subcommand, a flat dispatch table"
 )]

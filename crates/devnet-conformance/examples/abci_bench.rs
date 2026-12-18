@@ -19,7 +19,7 @@
 //!
 //! Output: per-height timings and per-batch CheckTx timings as JSON, and a
 //! summary on stdout.
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -135,7 +135,7 @@ fn pct(v: &mut [f64], p: f64) -> f64 {
     v[i]
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one main function drives the bench: arguments, replay, timings and summary"
 )]

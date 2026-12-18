@@ -7,8 +7,7 @@
 //! with a k256 implementation of the same rules (the verifier libsecp256k1
 //! replaced).
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     clippy::panic,
     reason = "test code: a failed unwrap, expect or panic is a test failure"

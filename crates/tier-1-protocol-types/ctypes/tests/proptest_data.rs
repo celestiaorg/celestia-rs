@@ -5,8 +5,7 @@
 //! compared with roots over leaves made by hand, and the parameter rules
 //! are compared with predicates written from the rule, not from the code.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     reason = "test code: a failed unwrap is a test failure"
 )]

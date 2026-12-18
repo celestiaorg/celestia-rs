@@ -7,11 +7,8 @@
 //! `conformance/querycorpus/record.sh`), then issues the corpus requests
 //! (`devnet_conformance::querycorpus::requests`) over ABCI `Query` and the
 //! GET-bound ones over REST, and writes requests and Go's responses.
-#![allow(
-    clippy::print_stdout,
+#![expect(
     clippy::print_stderr,
-    clippy::format_push_string,
-    clippy::while_let_loop,
     clippy::too_many_lines,
     reason = "a recording tool that prints progress; one main loop drives the recording"
 )]

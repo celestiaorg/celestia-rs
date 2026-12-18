@@ -1,8 +1,7 @@
 //! Checks `support::ports`, the port picker for tests that start a node process.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::panic,
     reason = "test code: a failed unwrap or panic is a test failure"
 )]
 

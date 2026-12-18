@@ -5,8 +5,7 @@
 //! from the leaves, and with a root computed here. The sign bytes are
 //! compared with bytes encoded by hand.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     reason = "test code: a failed unwrap is a test failure"
 )]

@@ -140,7 +140,7 @@ pub fn send_tx(
     send_with_signer(home, f, &from, true, msgs)
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one linear flow: account lookup, gas estimate, sign, broadcast, wait"
 )]
@@ -199,7 +199,7 @@ pub(crate) fn send_with_signer(
             timeout_height: f.timeout_height,
             ..Default::default()
         };
-        #[allow(
+        #[expect(
             deprecated,
             reason = "AuthInfo.tip is deprecated, but a struct literal must set it (to None)"
         )]
@@ -446,7 +446,7 @@ pub fn staking_create_validator(home: &Path, f: &TxFlags, path: &Path) -> anyhow
                 }),
                 commission: Some(commission),
                 min_self_delegation: min_self,
-                #[allow(
+                #[expect(
                     deprecated,
                     reason = "delegator_address is deprecated; Go leaves it empty"
                 )]
@@ -660,7 +660,7 @@ pub fn query<Req: prost::Name>(
 }
 
 /// Query commands (`query <module> <cmd> [args]`).
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one match arm per query subcommand, a flat table is easier to read than a split one"
 )]

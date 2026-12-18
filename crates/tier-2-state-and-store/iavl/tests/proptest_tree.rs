@@ -6,10 +6,9 @@
 //! crate: the export stream is folded with the Go IAVL v1 hash rules and the
 //! AVL invariants written here.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::unwrap_used,
-    clippy::type_complexity,
     clippy::cast_possible_wrap,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,

@@ -181,7 +181,7 @@ impl RequestScheduler {
 
     /// `ClearAllRequestsFrom`: drops the peer's requests, returning their
     /// keys.
-    #[allow(
+    #[expect(
         clippy::must_use_candidate,
         reason = "a cleanup call: a caller that only clears may ignore the keys"
     )]
@@ -200,7 +200,7 @@ impl RequestScheduler {
     }
 
     /// `Remove`: drops the request if it still belongs to `peer`.
-    #[allow(
+    #[expect(
         clippy::must_use_candidate,
         reason = "a caller may remove a request without checking the result"
     )]
@@ -218,7 +218,7 @@ impl RequestScheduler {
     }
 
     /// `MarkReceived`: true if `peer` had a request slot for the tx.
-    #[allow(
+    #[expect(
         clippy::must_use_candidate,
         reason = "the reactor ignores the result, as Go's reactor does"
     )]
@@ -251,12 +251,8 @@ impl RequestScheduler {
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::type_complexity,
-    clippy::needless_range_loop,
     reason = "test code ported from Go: keeps Go's int casts, nested types and index loops"
 )]
 mod tests {

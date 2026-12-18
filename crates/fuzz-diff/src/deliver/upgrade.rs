@@ -135,7 +135,7 @@ const V9_ROUTERS: &[(u32, &str)] = &[
 
 /// State of the upgrade driver.
 #[derive(Default)]
-#[allow(
+#[expect(
     clippy::struct_field_names,
     reason = "upgrade driver fields share a prefix because they track the same upgrade"
 )]
@@ -242,7 +242,7 @@ impl Upgrade {
     }
 
     /// The driver's txs of generated block `b` at `height`.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the upgrade driver's txs for one block, in the order the scenario needs them"
     )]
@@ -273,7 +273,7 @@ impl Upgrade {
                         max_change_rate: "10000000000000000".into(),
                     }),
                     min_self_delegation: "1".into(),
-                    #[allow(
+                    #[expect(
                         deprecated,
                         reason = "delegator_address is deprecated; Go still decodes it"
                     )]
@@ -435,7 +435,7 @@ impl Upgrade {
         // and one of a random gov message.
         if !v10 && self.upgrade_height.is_some() {
             let i = gn.m.rng.below(ACCOUNTS);
-            #[allow(
+            #[expect(
                 deprecated,
                 reason = "bank Params.send_enabled is deprecated, but Go still decodes it"
             )]
@@ -689,7 +689,7 @@ impl Upgrade {
 
     /// One boundary tx: a v10-only message, a v9-shaped one, or one using
     /// state made at v9 (grants, allowances, vesting accounts, routers).
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one random choice among all boundary tx variants"
     )]
@@ -914,7 +914,7 @@ impl Upgrade {
 
     /// After a finalized block: the held txs and vesting accounts it
     /// included, logged results of the driver's signal txs.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "each argument is one result of the finalized block the driver observes"
     )]

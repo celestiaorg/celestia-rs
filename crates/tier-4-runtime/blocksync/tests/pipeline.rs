@@ -2,12 +2,10 @@
 //! thread) against the serial path (`ReactorOptions::pipeline == false`):
 //! both must store the same blocks and states, reject the same blocks with
 //! the same errors, and never save a block that failed a check.
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
-    clippy::panic,
     clippy::type_complexity,
-    clippy::items_after_statements,
     reason = "test code: failures panic; shared harness types and local helpers keep tests together"
 )]
 
@@ -726,7 +724,7 @@ fn to_tip(server: &Served) -> End {
 
 /// As [`sync_from`] for a node on `home`; the error when block sync
 /// failed.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "test helper: one argument per part of the node run it starts, as sync_from takes"
 )]

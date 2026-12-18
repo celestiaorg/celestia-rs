@@ -437,10 +437,6 @@ fn verified_state(
     Ok((app_hash, state, commit))
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "one linear restore: offer the snapshot, apply its chunks, then write the stores"
-)]
 /// Restores `snap` into the app (OfferSnapshot + ApplySnapshotChunk, the
 /// state-sync syncer's calls) and bootstraps the node stores with the
 /// light-client-verified state at the snapshot height.
@@ -681,10 +677,6 @@ fn network_store_hashes(
 
 /// Writes the divergence bundle for block `height` (whose execution
 /// produced the mismatching state) and returns its directory.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "each argument is a separate source the divergence bundle records"
-)]
 fn write_diagnostics(
     home: &Path,
     client: &RpcClient,
@@ -822,10 +814,6 @@ fn write_divergence_snapshot(app: &Arc<Mutex<app::App>>, dir: &Path, height: i64
 /// starts from the trusted header at `trust_height` and verifies every
 /// height up to `stop_height` (0: the tip at start) sequentially, then
 /// jumps to the current tip with skipping verification.
-#[allow(
-    clippy::too_many_lines,
-    reason = "one linear flow: set up the light client, verify sequentially, then skip to the tip"
-)]
 pub fn light_only(
     rpc: &[String],
     chain_id: Option<&str>,
@@ -901,7 +889,7 @@ pub fn light_only(
         totals.blocks += 1;
         last_hash = light::lightblock_hash(&lb);
         if totals.blocks.is_multiple_of(100) || h == end {
-            #[allow(
+            #[expect(
                 clippy::cast_precision_loss,
                 reason = "header count only feeds a logged rate, f64 precision is enough"
             )]
@@ -970,7 +958,7 @@ pub fn follow_with_receipts(
     follow_inner(opts, Some(receipts))
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the follow loop keeps fetch, execute, compare and receipt steps together"
 )]
@@ -1303,12 +1291,12 @@ fn follow_inner(
             tx_count_for_receipt = Some(ntx);
             if totals.blocks.is_multiple_of(100) {
                 let dt = window_start.0.elapsed().as_secs_f64().max(1e-9);
-                #[allow(
+                #[expect(
                     clippy::cast_precision_loss,
                     reason = "block count only feeds a logged rate, f64 precision is enough"
                 )]
                 let rate = (totals.blocks - window_start.1) as f64 / dt;
-                #[allow(
+                #[expect(
                     clippy::cast_precision_loss,
                     reason = "tx count only feeds a logged rate, f64 precision is enough"
                 )]

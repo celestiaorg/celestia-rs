@@ -2,10 +2,8 @@
 //! it: KV changes, validator updates, transaction results and the block
 //! response.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
-    dead_code,
     reason = "test helpers: a panic is a test failure; each test binary uses only some helpers"
 )]
 

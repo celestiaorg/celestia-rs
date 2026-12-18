@@ -1,14 +1,6 @@
 //! Reflection is registered on the production SDK router, outside the query
 //! interceptor; it does not parse heights or advertise the core-only version.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::too_many_lines,
-    reason = "test code: failures panic; each test keeps one reflection exchange together"
-)]
-
 use grpc_reflection::proto;
 use prost::Message;
 use std::sync::Arc;

@@ -5,7 +5,7 @@
 //! with the `ics23` verifier. The store itself runs in memory and on a
 //! backend in lockstep, against a `BTreeMap` model.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::unwrap_used,
     reason = "test code: a failed unwrap is a test failure"

@@ -1,11 +1,6 @@
 //! cosmos-sdk v0.46 `SIGN_MODE_LEGACY_AMINO_JSON` sign bytes (app
 //! version 1): legacy amino `GetSignBytes`, not x/tx's encoder, decides.
 
-#![allow(
-    clippy::unwrap_used,
-    reason = "test code: a failed unwrap is a test failure"
-)]
-
 use celestia_proto::cosmos::tx::v1beta1::{AuthInfo, TxRaw};
 use prost::Message as _;
 

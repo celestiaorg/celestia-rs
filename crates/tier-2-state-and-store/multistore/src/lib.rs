@@ -1676,11 +1676,6 @@ impl TryFrom<RawCommitId> for CommitId {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::expect_used,
-        clippy::panic,
-        reason = "test code: a failed expect or panic is a test failure"
-    )]
 
     use super::*;
 

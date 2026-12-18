@@ -16,10 +16,8 @@
 //! updates, consensus params and timeouts. IAVL roots are not compared:
 //! the seeded trees do not have the oracle's shape.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
-    clippy::print_stdout,
     reason = "test code: a failed unwrap is a test failure; the printed lines report progress"
 )]
 
@@ -221,7 +219,7 @@ fn probes_match_the_oracle(version: u64) {
 
 /// Runs `fixture`, whose blocks after the upgrade run at app version
 /// `version`, through [`app::App`] from the state after its upgrade block.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one test replays the blocks and compares every kind of output against the oracle"
 )]

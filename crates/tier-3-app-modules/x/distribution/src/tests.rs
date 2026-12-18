@@ -1,5 +1,5 @@
 //! Reward flow tests with the distribution staking hooks installed.
-#![allow(
+#![expect(
     deprecated,
     reason = "test code: sets the deprecated MsgCreateValidator.delegator_address"
 )]
@@ -35,7 +35,7 @@ fn dec(s: &str) -> String {
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "test code: keeps the allocate, withdraw and commission flow in one test"
 )]

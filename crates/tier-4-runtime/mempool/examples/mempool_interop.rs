@@ -28,11 +28,10 @@
 //!     --abci 127.0.0.1:A --listen 127.0.0.1:P --dial GOID@127.0.0.1:Q \
 //!     --rpc 127.0.0.1:R --go-rpc 127.0.0.1:S
 //! ```
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::print_stderr,
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
     clippy::too_many_lines,
     clippy::cast_possible_truncation,

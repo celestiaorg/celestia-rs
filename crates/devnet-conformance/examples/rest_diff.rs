@@ -1,6 +1,6 @@
 //! Replays a scenario's REST corpus against the Rust gateway and prints
 //! mismatches grouped by gRPC method: `rest_diff <scenario> [filter]`.
-#![allow(
+#![expect(
     clippy::print_stdout,
     reason = "printing the mismatches is the point of this example"
 )]

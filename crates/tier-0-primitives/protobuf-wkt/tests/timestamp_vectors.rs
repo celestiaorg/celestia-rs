@@ -7,7 +7,7 @@
 //! Beyond these rows, the two implementations were compared on about six
 //! million generated and mutated inputs with no difference.
 
-#![allow(
+#![expect(
     clippy::unreadable_literal,
     clippy::type_complexity,
     reason = "recorded values, kept as the recorder printed them"

@@ -1,6 +1,6 @@
 //! Authentic mixed Go/Rust devnet block validation through the persistent pool.
 //! Regeneration and source provenance: conformance/fixtures/evidence/full-block.
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::panic,
     clippy::too_many_lines,

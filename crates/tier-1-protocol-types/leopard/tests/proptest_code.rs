@@ -2,10 +2,8 @@
 //! code over GF(2^8) has, checked on every kernel without another
 //! implementation. (`differential.rs` compares the bytes with
 //! leopard-codec.)
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
-    missing_docs,
     reason = "test code: a failed unwrap is a test failure, and test helpers need no docs"
 )]
 

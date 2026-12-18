@@ -132,7 +132,7 @@ fn parse_duration_ms(s: &str) -> Option<u64> {
             _ => return None,
         };
     }
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "the total is never negative (digits only) and the cast saturates at u64::MAX"
@@ -1157,10 +1157,6 @@ mod test_ports;
 
 #[cfg(test)]
 mod grpc_limit_tests {
-    #![allow(
-        clippy::unwrap_used,
-        reason = "test code: a failed unwrap is a test failure"
-    )]
     use std::io::{Read as _, Write as _};
 
     use flate2::read::GzDecoder;
@@ -1312,7 +1308,7 @@ mod grpc_limit_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "test keeps the TLS certificate setup, the server start and the requests together"
     )]

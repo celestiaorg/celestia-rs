@@ -4,10 +4,8 @@
 //! state / block store / validator sets (Go `Pool.CheckEvidence` on a fresh
 //! pool), and the pure `VerifyDuplicateVote` / `VerifyLightClientAttack`
 //! (plus the derived byzantine validators) must give Go's exact result.
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
     clippy::too_many_lines,
     reason = "test code: failures panic; each vector check keeps its scenario together"
 )]

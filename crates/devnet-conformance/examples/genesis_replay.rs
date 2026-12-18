@@ -8,7 +8,7 @@
 //! not light-client verified: the fetched data is trusted.
 //!
 //! `genesis_replay <dir> [last-height]`
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::too_many_lines,
     clippy::many_single_char_names,

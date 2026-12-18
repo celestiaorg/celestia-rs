@@ -1516,11 +1516,6 @@ impl Drop for Manager {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        reason = "test code: a failed unwrap is a test failure"
-    )]
 
     use super::*;
     use std::sync::Arc;

@@ -21,11 +21,9 @@
 //! one bad signature, and a block whose txs no longer give its data root
 //! (its commit signed again for the new part set), must stop the sync
 //! before that block.
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
-    clippy::print_stderr,
     reason = "test code: a failed unwrap is a test failure, stderr shows progress of the long sync"
 )]
 

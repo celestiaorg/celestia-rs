@@ -17,9 +17,8 @@ pub const BLOCK_RESPONSE_MESSAGE_PREFIX_SIZE: usize = 4;
 pub const BLOCK_RESPONSE_MESSAGE_FIELD_KEY_SIZE: usize = 1;
 
 /// `MaxMsgSize`: the largest block plus the response envelope.
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
     reason = "MAX_BLOCK_SIZE_BYTES is a positive 128 MiB constant that fits in usize"
 )]
 pub const MAX_MSG_SIZE: usize = ctypes::part_set::MAX_BLOCK_SIZE_BYTES as usize

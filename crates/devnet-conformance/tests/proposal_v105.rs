@@ -1,9 +1,4 @@
 //! v10.5.0 proposal filtering and per-tx ante rollback, recorded from Go.
-#![allow(
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test code: a failed unwrap or panic is a test failure"
-)]
 
 use celestia_proto::celestia_core_proto::abci;
 use prost::Message;

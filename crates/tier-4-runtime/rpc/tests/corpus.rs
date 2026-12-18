@@ -12,12 +12,10 @@
 //! than the chain are normalized (`norm` entries: consensus round state,
 //! own node identity, the frozen node's key).
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
     clippy::print_stdout,
-    clippy::print_stderr,
     clippy::too_many_lines,
     clippy::similar_names,
     reason = "test code: failures panic and print diffs; the corpus replay is one long flow"

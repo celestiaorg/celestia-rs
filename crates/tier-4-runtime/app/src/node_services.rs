@@ -639,10 +639,6 @@ fn events(v: &Value) -> Vec<abcipb::Event> {
 }
 
 /// A Go error returned as is by a handler: unregistered errors are plain.
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "map_err hands over the error by value, as Go returns it"
-)]
 fn go_err(e: sdk::SdkError) -> QueryError {
     match (e.codespace, e.code) {
         ("undefined", 1) => QueryError::Plain(e.log),
@@ -735,7 +731,7 @@ fn get_tx(req: txpb::GetTxRequest) -> QResult<txpb::GetTxResponse> {
     })
 }
 
-#[allow(
+#[expect(
     deprecated,
     reason = "Go still reads the deprecated page and limit fields and sets pagination"
 )]
@@ -1057,7 +1053,7 @@ fn median(p: &[f64]) -> QResult<f64> {
     Ok(if n % 2 == 1 {
         p[n / 2]
     } else {
-        #[allow(
+        #[expect(
             clippy::manual_midpoint,
             reason = "Go computes (mid1 + mid2) / 2.0, not a midpoint that avoids overflow"
         )]
@@ -1066,7 +1062,7 @@ fn median(p: &[f64]) -> QResult<f64> {
     })
 }
 
-#[allow(
+#[expect(
     clippy::cast_precision_loss,
     reason = "Go divides by float64(len(p)); the length is far below 2^52"
 )]
@@ -1077,7 +1073,7 @@ fn mean(p: &[f64]) -> f64 {
     p.iter().sum::<f64>() / p.len() as f64
 }
 
-#[allow(
+#[expect(
     clippy::cast_precision_loss,
     reason = "Go divides by float64(len(p)); the length is far below 2^52"
 )]
@@ -1121,7 +1117,7 @@ fn inner_tx(raw: &[u8]) -> Vec<u8> {
 }
 
 /// `SortAndExtractGasPrices`.
-#[allow(
+#[expect(
     clippy::cast_precision_loss,
     reason = "Go divides the fee by the gas limit as float64 values"
 )]
@@ -1159,7 +1155,7 @@ fn sort_and_extract(txs: &[Vec<u8>], max_bytes: i64, app_version: u64) -> QResul
     Ok(prices)
 }
 
-#[allow(
+#[expect(
     clippy::cast_precision_loss,
     reason = "Go compares the mempool bytes as float64 values"
 )]
@@ -1221,7 +1217,7 @@ fn estimate_gas_price(
     })
 }
 
-#[allow(
+#[expect(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,

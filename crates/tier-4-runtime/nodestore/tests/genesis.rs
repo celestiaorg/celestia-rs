@@ -3,9 +3,8 @@
 //! ID, its first validators and its consensus params, so a document
 //! with a wrong or missing value must be refused at start, with Go's
 //! message, and the defaults must be the ones Go fills in.
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
     reason = "test code: a failed unwrap, expect or panic is a test failure"
 )]

@@ -80,7 +80,7 @@ pub fn validate_basic(msg: &Any) -> Option<Result<()>> {
         return Some(r);
     }
     Some(decode::<copb::MsgConnectionOpenTry>(msg).and_then(|m| {
-        #[allow(deprecated, reason = "v6 reads the deprecated proof fields")]
+        #[expect(deprecated, reason = "v6 reads the deprecated proof fields")]
         let (cs, proof_client, proof_consensus, consensus_height) = (
             m.client_state.as_ref(),
             &m.proof_client,
@@ -183,7 +183,7 @@ fn validate_basic_v6(msg: &Any) -> Option<Result<()>> {
             host::connection_identifier_validator(&m.counterparty_connection_id)
                 .map_err(|e| e.wrap("invalid counterparty connection ID"))?;
             connection::validate_version(m.version.as_ref())?;
-            #[allow(deprecated, reason = "v6 reads the deprecated proof fields")]
+            #[expect(deprecated, reason = "v6 reads the deprecated proof fields")]
             let (cs, proof_client, proof_consensus, consensus_height) = (
                 m.client_state.as_ref(),
                 &m.proof_client,
@@ -458,7 +458,7 @@ fn validate_submit_misbehaviour_v6(m: &clpb::MsgSubmitMisbehaviour) -> Result<()
         any => {
             let mb = unpack_misbehaviour_v6(any)?;
             tmc::validate_misbehaviour_basic(&mb)?;
-            #[allow(
+            #[expect(
                 deprecated,
                 reason = "v6 still checks the deprecated Misbehaviour.client_id"
             )]
@@ -506,7 +506,7 @@ fn submit_misbehaviour(ctx: &mut Context<'_>, m: &clpb::MsgSubmitMisbehaviour) -
 }
 
 fn check_misbehaviour_v6(ctx: &mut Context<'_>, mb: &tmpb::Misbehaviour) -> Result<()> {
-    #[allow(
+    #[expect(
         deprecated,
         reason = "v6 still reads the deprecated Misbehaviour.client_id"
     )]
@@ -706,7 +706,7 @@ fn verify_upgrade_v6(
             ))
         },
     )?;
-    #[allow(
+    #[expect(
         deprecated,
         reason = "v6 still copies the deprecated allow_update_after_* fields"
     )]
@@ -797,7 +797,7 @@ fn validate_self_client(ctx: &mut Context<'_>, cs: &tmpb::ClientState) -> Result
             latest.revision_number
         )));
     }
-    #[allow(clippy::cast_sign_loss, reason = "a block height is never negative")]
+    #[expect(clippy::cast_sign_loss, reason = "a block height is never negative")]
     let self_height = Height {
         revision_number: revision,
         revision_height: ctx.header.height as u64,
@@ -1143,7 +1143,7 @@ fn verify_path(
 }
 
 /// `MsgConnectionOpenTry` (03-connection keeper `ConnOpenTry`, v6).
-#[allow(deprecated, reason = "v6 reads the deprecated proof fields")]
+#[expect(deprecated, reason = "v6 reads the deprecated proof fields")]
 fn conn_open_try(ctx: &mut Context<'_>, m: &copb::MsgConnectionOpenTry) -> Result<Any> {
     let target = unpack_tm_client_state(m.client_state.as_ref())?;
     let counterparty =
@@ -1318,7 +1318,7 @@ fn state_name(s: i32) -> String {
 }
 
 /// `MsgConnectionOpenAck` (03-connection keeper `ConnOpenAck`, v6).
-#[allow(deprecated, reason = "v6 reads the deprecated proof fields")]
+#[expect(deprecated, reason = "v6 reads the deprecated proof fields")]
 fn conn_open_ack(ctx: &mut Context<'_>, m: &copb::MsgConnectionOpenAck) -> Result<Any> {
     // `UnpackClientState` in the msg server, before the keeper.
     let target = unpack_tm_client_state(m.client_state.as_ref())?;

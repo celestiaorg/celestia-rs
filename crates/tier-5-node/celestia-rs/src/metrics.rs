@@ -159,7 +159,7 @@ impl Metrics {
     }
 
     /// Records a committed block (`recordMetrics` in celestia-core).
-    #[allow(
+    #[expect(
         clippy::cast_precision_loss,
         reason = "heights and tx counts are Prometheus gauges, which are f64 like Go's"
     )]

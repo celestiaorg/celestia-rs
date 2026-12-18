@@ -15,8 +15,7 @@
 //! (`kv-height-0.jsonl.gz`, regenerated with the oracle) when
 //! `CELESTIA_V1_ORACLE_KV` names it.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     clippy::print_stdout,
     reason = "test code: a failed unwrap is a test failure; the printed lines report progress"

@@ -641,10 +641,6 @@ pub fn check_substitute_and_update_state(
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    reason = "test code: a failed unwrap is a test failure"
-)]
 mod tests {
     use super::*;
 

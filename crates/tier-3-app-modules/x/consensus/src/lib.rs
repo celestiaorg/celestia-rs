@@ -167,7 +167,7 @@ pub fn validate_update(cur: &ConsensusParams, upd_abci: Option<i64>, h: i64) -> 
 }
 
 /// `MsgUpdateParams` (x/consensus keeper `UpdateParams`).
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "mirrors the x/consensus keeper UpdateParams: one block per params field"
 )]

@@ -24,7 +24,7 @@ pub fn to_nanos(ts: &Timestamp) -> i128 {
 
 /// Inverse of [`to_nanos`] (normalized: `0 <= nanos < 1e9`).
 #[must_use]
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "callers pass nanos built from i64 seconds, so seconds fit i64; nanos is below 1e9"
 )]
@@ -44,7 +44,7 @@ pub fn duration_nanos(d: &Duration) -> i128 {
 
 /// Go `Duration` from nanoseconds.
 #[must_use]
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "the input is i64 nanos, so seconds fit i64 and the remainder is below 1e9"
 )]
@@ -65,7 +65,7 @@ pub fn add(ts: &Timestamp, d_nanos: i128) -> Timestamp {
 
 /// Go `a.Sub(b)` in nanoseconds: saturates to the `time.Duration` range.
 #[must_use]
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "the value is clamped to the i64 range before the cast"
 )]
@@ -103,7 +103,7 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "Hinnant's civil_from_days: month and day are small and never negative"
@@ -123,9 +123,8 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 
 /// Broken-down UTC time: (year, month, day, hour, minute, second, nanos).
 #[must_use]
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
     reason = "rem_euclid values are non-negative and below 1e9 or 86400; seconds come from i64"
 )]
 pub fn to_civil(ts: &Timestamp) -> (i64, u32, u32, u32, u32, u32, u32) {
@@ -266,7 +265,7 @@ fn days_in_month(y: i64, m: u32) -> u32 {
 /// Go `sdk.ParseTimeBytes` (`time.Parse(SortableTimeFormat, …).UTC()`) for
 /// four-digit years.
 #[must_use]
-#[allow(
+#[expect(
     clippy::many_single_char_names,
     reason = "one-letter names for the date and time fields, as in Go's time package"
 )]
@@ -350,10 +349,6 @@ pub fn format_rfc3339(ts: &Timestamp) -> String {
 /// up to `24:60`. This is the layout parser for the chunks of
 /// `2006-01-02T15:04:05.999999999Z07:00`.
 #[must_use]
-#[allow(
-    clippy::many_single_char_names,
-    reason = "mirrors Go's time layout parser, which uses the same short names"
-)]
 pub fn parse_rfc3339_nano(s: &[u8]) -> Option<(i64, i32)> {
     fn digit(v: &[u8], i: usize) -> bool {
         v.get(i).is_some_and(u8::is_ascii_digit)
@@ -445,7 +440,7 @@ pub fn parse_rfc3339_nano(s: &[u8]) -> Option<(i64, i32)> {
     if !v.is_empty() {
         return None;
     }
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "month and day have at most two digits; day < 1 is checked on the i64 value"
@@ -455,7 +450,7 @@ pub fn parse_rfc3339_nano(s: &[u8]) -> Option<(i64, i32)> {
         return None;
     }
     let secs = days_from_civil(year, m, d) * 86_400 + hour * 3600 + min * 60 + sec - offset;
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "nsec is truncated to nanoseconds, so it is below 1e9"
     )]
@@ -483,7 +478,7 @@ fn time_quote(s: &str) -> String {
 }
 
 /// Go's `time.ParseDuration` (nanoseconds).
-#[allow(
+#[expect(
     clippy::too_many_lines,
     clippy::many_single_char_names,
     reason = "mirrors Go's time.ParseDuration step by step, with its short names"
@@ -591,7 +586,7 @@ pub fn parse_duration(orig: &str) -> Result<i64, String> {
         }
         v *= unit;
         if f > 0 {
-            #[allow(
+            #[expect(
                 clippy::cast_precision_loss,
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
@@ -609,7 +604,7 @@ pub fn parse_duration(orig: &str) -> Result<i64, String> {
         }
     }
     if neg {
-        #[allow(
+        #[expect(
             clippy::cast_possible_wrap,
             reason = "d is at most 1 << 63; the wrapping negation gives i64::MIN like Go"
         )]
@@ -618,7 +613,7 @@ pub fn parse_duration(orig: &str) -> Result<i64, String> {
     if d > LIMIT - 1 {
         return Err(invalid());
     }
-    #[allow(
+    #[expect(
         clippy::cast_possible_wrap,
         reason = "d is below 1 << 63 after the check above"
     )]

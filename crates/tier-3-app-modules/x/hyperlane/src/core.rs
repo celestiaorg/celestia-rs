@@ -251,10 +251,6 @@ pub fn assert_post_dispatch_hook_exists(
 }
 
 /// `Keeper.PostDispatch`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "mirrors Go's Keeper.PostDispatch arguments"
-)]
 pub fn post_dispatch(
     ctx: &mut Context<'_>,
     deps: &Deps<'_>,
@@ -364,7 +360,7 @@ pub fn create_mailbox(
 }
 
 /// `msgServer.SetMailbox`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "takes each field msgServer.SetMailbox reads"
 )]
@@ -498,7 +494,7 @@ pub fn process_message(
 }
 
 /// `Keeper.DispatchMessage`. Returns the message id.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "mirrors Go's Keeper.DispatchMessage arguments"
 )]

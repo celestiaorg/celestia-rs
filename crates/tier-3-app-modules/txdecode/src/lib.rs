@@ -24,7 +24,7 @@
 //! invalid `IndexWrapper` contents, and `undefined`/111222 (`ErrPanic`) where
 //! Go panics and `BaseApp` recovers.
 
-#![allow(
+#![expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap,
@@ -575,10 +575,6 @@ fn decode_sdk_tx(tx_bytes: &[u8], strict: bool) -> sdk::Result<Tx> {
     )
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "takes each part default_tx_decode already decoded, without a one-use struct"
-)]
 fn build_tx(
     tx_bytes: &[u8],
     body_bytes: Vec<u8>,

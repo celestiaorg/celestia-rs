@@ -1,6 +1,6 @@
 //! Warp message handler tests against an in-memory bank.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::too_many_lines,
     reason = "test code: unwraps fail the test; each handler flow stays in one test"

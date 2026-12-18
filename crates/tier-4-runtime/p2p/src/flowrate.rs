@@ -69,7 +69,7 @@ impl Monitor {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    #[allow(
+    #[expect(
         clippy::cast_precision_loss,
         reason = "f64 precision is ample for byte counts and rates"
     )]
@@ -97,7 +97,7 @@ impl Monitor {
                     return;
                 }
                 // Negative tokens: wait for the debt to be repaid.
-                #[allow(
+                #[expect(
                     clippy::cast_precision_loss,
                     reason = "f64 precision is ample for byte counts and rates"
                 )]
@@ -110,7 +110,7 @@ impl Monitor {
     }
 
     /// Record `n` transferred bytes against `rate`.
-    #[allow(
+    #[expect(
         clippy::cast_precision_loss,
         reason = "f64 precision is ample for byte counts and rates"
     )]
@@ -128,7 +128,7 @@ impl Monitor {
     pub fn status(&self) -> MonitorStatus {
         let st = self.lock();
         let duration = self.start.elapsed();
-        #[allow(
+        #[expect(
             clippy::cast_precision_loss,
             reason = "f64 precision is ample for byte counts and rates"
         )]

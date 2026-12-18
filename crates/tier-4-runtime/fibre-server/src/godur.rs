@@ -1,7 +1,7 @@
 //! Go `time.ParseDuration` and `time.Duration.String`, for the `[health]`
 //! durations of the configuration and the texts of health messages.
 
-#![allow(
+#![expect(
     clippy::many_single_char_names,
     clippy::too_many_lines,
     reason = "a line-by-line port of Go's parser and formatter, with Go's names"
@@ -111,7 +111,7 @@ pub fn parse(s: &str) -> Result<i64, String> {
         }
         v *= unit_nanos;
         if f > 0 {
-            #[allow(
+            #[expect(
                 clippy::cast_precision_loss,
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
@@ -129,7 +129,7 @@ pub fn parse(s: &str) -> Result<i64, String> {
         }
     }
     if neg {
-        #[allow(
+        #[expect(
             clippy::cast_possible_wrap,
             reason = "d is at most 1 << 63, which wraps to i64::MIN and negates to itself as in Go"
         )]
@@ -138,7 +138,7 @@ pub fn parse(s: &str) -> Result<i64, String> {
     if d > (1u64 << 63) - 1 {
         return Err(invalid());
     }
-    #[allow(
+    #[expect(
         clippy::cast_possible_wrap,
         reason = "d is at most i64::MAX after the check above"
     )]
@@ -198,10 +198,6 @@ fn fmt_frac(v: u64, prec: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::unwrap_used,
-        reason = "test code: a failed unwrap is a test failure"
-    )]
     use super::*;
 
     #[test]

@@ -104,7 +104,7 @@ impl<'a> Reader<'a> {
     /// A length-delimited payload (after the tag).
     fn bytes(&mut self) -> Result<&'a [u8], &'static str> {
         let len = self.varint()?;
-        #[allow(
+        #[expect(
             clippy::cast_possible_wrap,
             reason = "Go checks int(length) < 0 to reject lengths above i64::MAX"
         )]
@@ -176,7 +176,7 @@ fn walk<'a>(
     while !r.done() {
         let pre = r.pos;
         let tag = r.varint()?;
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             reason = "gogoproto decodes the field number as int32(wire >> 3)"
         )]
@@ -430,10 +430,6 @@ impl<E: Outbound, D: Inbound> Codec for FibreCodec<E, D> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::unwrap_used,
-        reason = "test code: a failed unwrap is a test failure"
-    )]
     use super::*;
     use crate::params::DEFAULT_PROTOCOL_PARAMS;
     use celestia_proto::celestia::fibre::v1::{BlobRow, BlobShard};

@@ -5,8 +5,7 @@
 //! grouping and the `ignore` rules that keep pinned reference modules in
 //! place (docs/security.md, "Dependabot configuration").
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     reason = "test code: a failed unwrap or expect is a test failure"
 )]

@@ -143,7 +143,7 @@ pub struct Params {
     pub withdraw_addr_enabled: bool,
 }
 
-#[allow(
+#[expect(
     deprecated,
     reason = "base and bonus proposer reward are deprecated but stay in the Go params"
 )]
@@ -219,7 +219,7 @@ impl Params {
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     deprecated,
     reason = "test code: sets the deprecated proposer reward params"
 )]

@@ -206,10 +206,6 @@ fn add_one_be(value: &mut SecretKeyBytes) {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::expect_used,
-    reason = "test code: a failed expect is a test failure"
-)]
 mod tests {
     use super::*;
 

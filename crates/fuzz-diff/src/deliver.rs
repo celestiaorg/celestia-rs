@@ -22,10 +22,9 @@
 //! extension options, fee granter / payer, sign modes, sequences).
 //! `crates/fuzz-diff/deliver-diff.sh` starts the Go app.
 
-#![allow(
+#![expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
     clippy::similar_names,
     clippy::too_many_lines,
     reason = "generator code: random numbers are cut to field widths; flows stay whole"
@@ -3307,7 +3306,7 @@ impl Gen {
         };
         if secs != 0 {
             out.push(8);
-            #[allow(
+            #[expect(
                 clippy::cast_sign_loss,
                 reason = "negative times on purpose: protobuf varints are two's complement"
             )]
@@ -3315,7 +3314,7 @@ impl Gen {
         }
         if nanos != 0 {
             out.push(16);
-            #[allow(
+            #[expect(
                 clippy::cast_sign_loss,
                 reason = "negative times on purpose: protobuf varints are two's complement"
             )]
@@ -3648,7 +3647,7 @@ impl Gen {
     }
 
     /// A state-building message signed by `i`.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one generator keeps every message variant of this flow in one random choice"
     )]
@@ -3753,7 +3752,7 @@ impl Gen {
                         max_change_rate: "10000000000000000".into(),
                     }),
                     min_self_delegation: "1".into(),
-                    #[allow(
+                    #[expect(
                         deprecated,
                         reason = "delegator_address is deprecated; Go still decodes it"
                     )]
@@ -4155,7 +4154,7 @@ impl Gen {
     }
 
     /// Hyperlane flow `op` (see [`Self::flow_hyperlane`]) signed by `i`.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one generator keeps every message variant of this flow in one random choice"
     )]
@@ -4752,10 +4751,6 @@ impl Gen {
     }
 
     /// A generated tx (signed), or `None` when it could not be built.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one generator function keeps every blob tx variant in one random choice"
-    )]
     /// A blob tx (`MsgPayForBlobs` with its blobs) signed by account `i`,
     /// with blob sizes at share boundaries and, sometimes, a mismatched
     /// commitment, size, namespace or share version.
@@ -4962,7 +4957,7 @@ impl Gen {
         }
         let amino = self.force_amino || self.m.rng.one_in(10);
         let unsigned_tx = |body: &TxBody, signer_infos: Vec<SignerInfo>, fee: Fee, sigs: usize| {
-            #[allow(
+            #[expect(
                 deprecated,
                 reason = "AuthInfo.tip is deprecated, but Go still encodes and reads it"
             )]
@@ -5460,7 +5455,7 @@ fn replaces_go_prepare_abort(
 /// Re-drives `scenario` (patched genesis) into the Go app at `addr` and
 /// the Rust app, then finalizes `blocks` generated blocks of up to
 /// `per_block` txs on both.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one driver loop: re-drive the scenario, then run and compare each block"
 )]
@@ -7520,7 +7515,7 @@ pub fn run(
                                     },
                                 ),
                                 min_self_delegation: "1".into(),
-                                #[allow(
+                                #[expect(
                                     deprecated,
                                     reason = "delegator_address is deprecated; Go still decodes it"
                                 )]
@@ -9640,7 +9635,7 @@ fn query_raw_store_bytes_both(
     Ok((!go_response.value.is_empty()).then_some(go_response.value))
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "each argument is one piece of the recorded block that the check compares with Go"
 )]
@@ -12333,7 +12328,7 @@ impl UnbondedRedelegationRollbackFixture {
                         max_change_rate: "10000000000000000".into(),
                     }),
                     min_self_delegation: NEVER_BONDED_SELF_DELEGATION.to_string(),
-                    #[allow(
+                    #[expect(
                         deprecated,
                         reason = "delegator_address is deprecated; Go still decodes it"
                     )]
@@ -12754,7 +12749,7 @@ impl NeverBondedUnjailFixture {
                         max_change_rate: "10000000000000000".into(),
                     }),
                     min_self_delegation: NEVER_BONDED_SELF_DELEGATION.to_string(),
-                    #[allow(
+                    #[expect(
                         deprecated,
                         reason = "delegator_address is deprecated; Go still decodes it"
                     )]
@@ -12904,7 +12899,7 @@ struct ValidatorRemovalAccounting {
 }
 
 #[derive(Debug)]
-#[allow(
+#[expect(
     clippy::struct_excessive_bools,
     reason = "presence flags read back from both apps, one per store record the check compares"
 )]
@@ -13026,7 +13021,7 @@ impl ValidatorRemovalRewardsFixture {
                             },
                         ),
                         min_self_delegation: NEVER_BONDED_SELF_DELEGATION.to_string(),
-                        #[allow(
+                        #[expect(
                             deprecated,
                             reason = "delegator_address is deprecated; Go still decodes it"
                         )]
@@ -13690,7 +13685,7 @@ fn sign_malformed_multisig_send(gn: &Gen, shape: usize, signer: usize) -> anyhow
         },
         _ => anyhow::bail!("unknown malformed multisig shape {shape}"),
     };
-    #[allow(
+    #[expect(
         deprecated,
         reason = "AuthInfo.tip is deprecated, but Go still encodes and reads it"
     )]
@@ -13908,7 +13903,7 @@ fn zero_threshold_multisig_send(gn: &Gen, signer: &Acct, sequence: u64) -> Vec<u
         ..Default::default()
     }
     .encode_to_vec();
-    #[allow(
+    #[expect(
         deprecated,
         reason = "AuthInfo.tip is deprecated, but Go still encodes and reads it"
     )]
@@ -14279,7 +14274,7 @@ fn pubkey_rejection_send(
         ..Default::default()
     }
     .encode_to_vec();
-    #[allow(
+    #[expect(
         deprecated,
         reason = "AuthInfo.tip is deprecated, but Go still encodes and reads it"
     )]
@@ -14554,7 +14549,7 @@ fn p256_send(
         ..Default::default()
     }
     .encode_to_vec();
-    #[allow(
+    #[expect(
         deprecated,
         reason = "AuthInfo.tip is deprecated, but Go still encodes and reads it"
     )]
@@ -14765,7 +14760,7 @@ fn sign_direct_aux_send(gn: &Gen, payer: Option<usize>) -> anyhow::Result<Vec<u8
             sequence: gn.accts[i].seq,
         });
     }
-    #[allow(
+    #[expect(
         deprecated,
         reason = "AuthInfo.tip is deprecated, but Go still encodes and reads it"
     )]
@@ -14783,7 +14778,7 @@ fn sign_direct_aux_send(gn: &Gen, payer: Option<usize>) -> anyhow::Result<Vec<u8
         tip: None,
     }
     .encode_to_vec();
-    #[allow(
+    #[expect(
         deprecated,
         reason = "SignDocDirectAux.tip is deprecated, but Go still encodes and reads it"
     )]
@@ -14840,7 +14835,7 @@ fn sign_with(gn: &Gen, i: usize, msgs: Vec<Any>, gas: u64, granter: String) -> O
             },
         ),
     };
-    #[allow(
+    #[expect(
         deprecated,
         reason = "AuthInfo.tip is deprecated, but Go still encodes and reads it"
     )]
@@ -15002,7 +14997,7 @@ fn wire_accounts() -> &'static [Acct] {
 }
 
 fn wire_auth_info(a: &Acct) -> Vec<u8> {
-    #[allow(
+    #[expect(
         deprecated,
         reason = "AuthInfo.tip is deprecated, but Go still encodes and reads it"
     )]

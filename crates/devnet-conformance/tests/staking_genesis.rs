@@ -15,7 +15,7 @@ fn hexs(b: &[u8]) -> String {
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "test code: compares every module store with Go in one pass over height 1"
 )]

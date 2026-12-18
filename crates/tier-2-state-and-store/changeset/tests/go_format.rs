@@ -2,7 +2,7 @@
 //! (`celestiaorg/cosmos-sdk` `store/changeset/format.go`, see
 //! `tests/fixtures/go/README.md`).
 
-#![allow(
+#![expect(
     clippy::expect_used,
     reason = "test code: a failed expect is a test failure"
 )]

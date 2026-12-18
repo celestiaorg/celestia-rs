@@ -5,7 +5,7 @@
 //! output, case-folding orbits found by iterating `simple_fold`, and the
 //! space set of `unicode.IsSpace`.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::unwrap_used,
     reason = "test code: a failed unwrap or expect is a test failure"

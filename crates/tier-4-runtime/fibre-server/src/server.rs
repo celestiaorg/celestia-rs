@@ -354,7 +354,7 @@ impl Server {
     }
 
     /// Go `Server.Start`.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "mirrors Go's Server.Start step by step"
     )]

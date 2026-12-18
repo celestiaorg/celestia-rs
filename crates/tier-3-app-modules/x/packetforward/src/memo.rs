@@ -139,9 +139,8 @@ pub use sdk::time::parse_duration;
 
 /// Go's `int64(f)` on amd64 (out of range and NaN give `MinInt64`).
 #[must_use]
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
     reason = "the range check above keeps the cast exact, like Go int64(f) on amd64"
 )]
 pub fn go_f64_to_i64(f: f64) -> i64 {

@@ -3,12 +3,6 @@
 //! For any `Vec<u8>` up to 64 KB, feeding it to `Sha256Hasher` in arbitrary
 //! chunking patterns must produce the same digest as `sha256(whole_input)`.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "test code: a failed unwrap or expect is a test failure"
-)]
-
 use hash::{Sha256Hasher, sha256};
 use proptest::prelude::*;
 

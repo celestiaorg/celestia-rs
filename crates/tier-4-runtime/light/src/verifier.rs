@@ -48,7 +48,7 @@ pub(crate) fn commit(sh: &SignedHeader) -> Result<&ctypes::Commit> {
 }
 
 /// `VerifyNonAdjacent`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "mirrors Go's light.VerifyNonAdjacent, which takes the same eight arguments"
 )]
@@ -139,7 +139,7 @@ pub fn verify_adjacent(
 }
 
 /// `Verify`: adjacent or non-adjacent depending on the heights.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "mirrors Go's light.Verify, which takes the same eight arguments"
 )]

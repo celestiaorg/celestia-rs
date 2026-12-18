@@ -21,7 +21,7 @@
 //! proposals and original parts through the [`Output`] sink.
 
 #![forbid(unsafe_code)]
-#![allow(
+#![expect(
     clippy::too_many_lines,
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,

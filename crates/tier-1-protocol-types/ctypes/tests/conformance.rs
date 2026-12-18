@@ -9,7 +9,7 @@
 //! the `ctypes-default` step.
 
 #![cfg(not(feature = "mldsa65-consensus"))]
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::panic,
     clippy::unwrap_used,

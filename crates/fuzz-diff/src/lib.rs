@@ -13,7 +13,7 @@
 //! Differences found this way are fixed in the Rust crates and pinned by
 //! `tests/regressions.rs`, which replays recorded Go outcomes without Go.
 
-#![allow(
+#![expect(
     clippy::cast_possible_truncation,
     clippy::many_single_char_names,
     clippy::too_many_lines,
@@ -117,7 +117,7 @@ pub struct Out {
     pub out: String,
 }
 
-#[allow(
+#[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "serde's skip_serializing_if passes the field by reference"
 )]
@@ -458,7 +458,7 @@ fn rust_eds(app_version: u64, input: &[u8]) -> Out {
     };
     // The oracle converts with Go's `int(v)`; ConstructEDS treats a negative
     // max as the upper bound.
-    #[allow(
+    #[expect(
         clippy::cast_possible_wrap,
         reason = "copies the Go oracle's int(v) conversion, where a large max becomes negative"
     )]

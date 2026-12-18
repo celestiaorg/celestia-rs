@@ -327,7 +327,7 @@ impl LegacyDec {
             return Ok(self.clone());
         }
         let smallest = Self::smallest();
-        #[allow(
+        #[expect(
             clippy::cast_possible_wrap,
             reason = "Go converts with int64(root), wrapping above i64::MAX"
         )]
@@ -542,10 +542,6 @@ impl<'de> serde::Deserialize<'de> for LegacyDec {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::unwrap_used,
-        reason = "test code: a failed unwrap is a test failure"
-    )]
 
     use super::LegacyDec;
 

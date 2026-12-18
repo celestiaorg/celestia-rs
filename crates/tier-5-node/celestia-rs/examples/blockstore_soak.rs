@@ -9,9 +9,8 @@
 //! cargo run --release -p celestia-rs --example blockstore_soak -- \
 //!   --dir /data/soak --blocks 20000 --mib 3.8 --retain 3000 [--report-every 1000]
 //! ```
-#![allow(
+#![expect(
     clippy::print_stdout,
-    clippy::print_stderr,
     reason = "soak test output on stdout and stderr is the point of this example"
 )]
 
@@ -65,7 +64,7 @@ fn payload(height: i64, len: usize) -> Vec<u8> {
     out
 }
 
-#[allow(
+#[expect(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,

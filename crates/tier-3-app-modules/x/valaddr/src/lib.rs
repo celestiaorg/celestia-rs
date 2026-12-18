@@ -166,7 +166,7 @@ fn atoi_go(s: &str) -> core::result::Result<i64, String> {
     if n > limit {
         return Err(fail("value out of range"));
     }
-    #[allow(
+    #[expect(
         clippy::cast_possible_wrap,
         reason = "n is at most i64::MAX + 1 by the check above; that case wraps to i64::MIN"
     )]

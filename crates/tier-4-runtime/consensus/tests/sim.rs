@@ -14,9 +14,8 @@
 //!   broadcast (across restarts) is unique per (height, round, type);
 //! - with a byzantine double-signer: duplicate-vote evidence is committed.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
     clippy::too_many_lines,
     reason = "test code: failures panic; each simulation keeps its whole scenario together"

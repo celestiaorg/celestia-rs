@@ -369,7 +369,7 @@ impl App {
     pub fn new() -> Self {
         let mut ms = MultiStore::new();
         for (name, kind) in stores::all() {
-            #[allow(
+            #[expect(
                 clippy::expect_used,
                 reason = "the static store list has unique names, so mounting cannot fail"
             )]
@@ -1650,7 +1650,7 @@ fn execute_txs_sequential(ctx: &mut Context<'_>, txs: &[Vec<u8>]) -> Vec<abci::E
     results
 }
 
-#[allow(
+#[expect(
     clippy::cast_possible_wrap,
     reason = "Go reports gas as int64(uint64), which wraps the same way"
 )]

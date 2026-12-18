@@ -2,10 +2,8 @@
 //! state-syncing node trusts a header only after a witness has the same
 //! one, so the tests cover witnesses that lag, fail, lie or disagree, and
 //! a primary that fails.
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
     reason = "test code: a failed unwrap, expect or panic is a test failure"
 )]
 

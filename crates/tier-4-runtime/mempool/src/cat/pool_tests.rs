@@ -1,11 +1,8 @@
 //! Ports of `mempool/cat/pool_test.go` and `priority_ordering_test.go`.
 
-#![allow(
-    clippy::cast_possible_truncation,
+#![expect(
     clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
     clippy::type_complexity,
-    clippy::needless_range_loop,
     reason = "test code ported from Go: keeps Go's int casts, nested types and index loops"
 )]
 

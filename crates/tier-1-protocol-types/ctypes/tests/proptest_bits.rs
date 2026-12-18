@@ -13,8 +13,7 @@
 //! `tests/data/bitarray_go.jsonl` holds results recorded from the Go code
 //! of celestia-core v0.42.8.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     clippy::panic,
     reason = "test code: a failed unwrap or panic is a test failure"

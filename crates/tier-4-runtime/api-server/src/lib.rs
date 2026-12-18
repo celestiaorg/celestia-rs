@@ -172,7 +172,7 @@ pub fn grpc_error_status(path: &str, e: GrpcQueryError) -> (grpc_query::Code, St
     }
 }
 
-#[allow(
+#[expect(
     clippy::result_large_err,
     reason = "tonic requires Status as the transport error"
 )]
@@ -204,7 +204,7 @@ impl tonic::server::UnaryService<Vec<u8>> for Unary {
     type Response = Vec<u8>;
     type Future = BoxFut<Result<tonic::Response<Vec<u8>>, Status>>;
 
-    #[allow(
+    #[expect(
         clippy::result_large_err,
         reason = "the blocking task returns tonic's required Status"
     )]

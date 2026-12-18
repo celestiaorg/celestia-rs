@@ -65,7 +65,7 @@ pub fn get_params(ctx: &mut Context<'_>) -> Result<Params> {
     // cosmos-sdk v0.46 (app versions 1 to 3) keeps the params in the
     // x/params subspace `bank`, which only its InitGenesis writes.
     if ctx.is_sdk_v046() {
-        #[allow(
+        #[expect(
             deprecated,
             reason = "v0.46 params still carry the deprecated send_enabled list"
         )]
@@ -93,7 +93,7 @@ pub fn set_params(ctx: &mut Context<'_>, mut p: Params) -> Result<()> {
         // Subspace `bank` (written by the v0.46 InitGenesis).
         return Ok(());
     }
-    #[allow(
+    #[expect(
         deprecated,
         reason = "moves the deprecated send_enabled entries into their own store, as Go does"
     )]

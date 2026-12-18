@@ -100,7 +100,7 @@ fn non_empty_proof(p: &[u8], log: &str) -> Result<()> {
 
 /// `ValidateBasic` of IBC core messages (`None` for other messages).
 #[must_use]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one ValidateBasic check per IBC core message type"
 )]
@@ -137,10 +137,6 @@ pub fn validate_basic(msg: &Any) -> Option<Result<()>> {
         check_signer(&m.signer)?;
         host::client_identifier_validator(&m.client_id)
     });
-    #[allow(
-        deprecated,
-        reason = "MsgSubmitMisbehaviour is deprecated in ibc-go but still accepted"
-    )]
     {
         vb!(
             clpb::MsgSubmitMisbehaviour,
@@ -215,7 +211,7 @@ pub fn validate_basic(msg: &Any) -> Option<Result<()>> {
                     "localhost connection handshakes are disallowed",
                 ));
             }
-            #[allow(
+            #[expect(
                 deprecated,
                 reason = "Go rejects a set previous_connection_id, a deprecated field"
             )]
@@ -296,7 +292,7 @@ pub fn validate_basic(msg: &Any) -> Option<Result<()>> {
     });
     vb!(chpb::MsgChannelOpenTry, |m: &chpb::MsgChannelOpenTry| {
         host::port_identifier_validator(&m.port_id).map_err(|e| e.wrap("invalid port ID"))?;
-        #[allow(
+        #[expect(
             deprecated,
             reason = "Go rejects a set previous_channel_id, so the deprecated field must be read"
         )]
@@ -573,7 +569,7 @@ fn validate_upgrade(u: &chpb::Upgrade) -> Result<()> {
 /// `upgradetypes.Plan.ValidateBasic`.
 fn validate_plan(p: Option<&celestia_proto::cosmos::upgrade::v1beta1::Plan>) -> Result<()> {
     let p = p.cloned().unwrap_or_default();
-    #[allow(
+    #[expect(
         deprecated,
         reason = "Go rejects a set Plan.time, so the deprecated field must be read"
     )]
@@ -584,7 +580,7 @@ fn validate_plan(p: Option<&celestia_proto::cosmos::upgrade::v1beta1::Plan>) -> 
             "time-based upgrades have been deprecated in the SDK",
         ));
     }
-    #[allow(
+    #[expect(
         deprecated,
         reason = "Go rejects a set upgraded_client_state, so the deprecated field must be read"
     )]
@@ -636,10 +632,6 @@ pub fn handle(ctx: &mut Context<'_>, router: &dyn Router, msg: &Any) -> Option<R
     h!(clpb::MsgCreateClient, create_client);
     h!(clpb::MsgUpdateClient, update_client);
     h!(clpb::MsgUpgradeClient, upgrade_client);
-    #[allow(
-        deprecated,
-        reason = "MsgSubmitMisbehaviour is deprecated in ibc-go but still accepted"
-    )]
     {
         h!(clpb::MsgSubmitMisbehaviour, submit_misbehaviour);
     }
@@ -1064,10 +1056,6 @@ fn update_client(ctx: &mut Context<'_>, _: &dyn Router, m: &clpb::MsgUpdateClien
     Ok(Any::pack(&clpb::MsgUpdateClientResponse {}))
 }
 
-#[allow(
-    deprecated,
-    reason = "MsgSubmitMisbehaviour is deprecated in ibc-go but still accepted"
-)]
 fn submit_misbehaviour(
     ctx: &mut Context<'_>,
     _: &dyn Router,

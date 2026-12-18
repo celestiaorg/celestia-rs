@@ -8,10 +8,8 @@
 //! [`ed25519::verify_all`]; and every key through
 //! [`ed25519::validate_authority_key`].
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
-    clippy::panic,
     reason = "test code: a failed unwrap, expect or panic is a test failure"
 )]
 

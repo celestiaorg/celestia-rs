@@ -462,7 +462,7 @@ fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(bytes);
 }
 
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "each byte keeps the low 7 bits of the varint on purpose"
 )]
@@ -558,10 +558,6 @@ impl<'a> Cursor<'a> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::unwrap_used,
-        reason = "test code: a failed unwrap is a test failure"
-    )]
 
     use super::*;
 

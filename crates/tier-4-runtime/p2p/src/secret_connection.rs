@@ -106,14 +106,14 @@ struct BytesValue {
 /// Append a protobuf uvarint.
 pub fn put_uvarint(buf: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             reason = "truncation intended: low 7 bits plus continuation bit"
         )]
         buf.push((v as u8) | 0x80);
         v >>= 7;
     }
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "v is below 0x80 here, so it fits in a byte"
     )]
@@ -388,7 +388,7 @@ impl<W: AsyncWrite + Unpin + Send> SecretWriter<W> {
         let mut out = Vec::with_capacity(data.len().div_ceil(DATA_MAX_SIZE) * SEALED_FRAME_SIZE);
         for chunk in data.chunks(DATA_MAX_SIZE) {
             let mut frame = self.frame;
-            #[allow(
+            #[expect(
                 clippy::cast_possible_truncation,
                 reason = "chunk.len() is at most DATA_MAX_SIZE (1024), so it fits in u32"
             )]

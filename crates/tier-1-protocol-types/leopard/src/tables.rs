@@ -15,7 +15,7 @@ const CANTOR_BASIS: [u8; BITS] = [1, 214, 152, 146, 86, 200, 88, 230];
 
 /// `a + b (mod MODULUS)`, allowing `MODULUS` itself as a result.
 #[inline]
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "the sum is at most 510 and adding its high bit back folds it below 256"
 )]
@@ -26,7 +26,7 @@ pub const fn add_mod(a: u8, b: u8) -> u8 {
 
 /// `a - b (mod MODULUS)`.
 #[inline]
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "a + 256 - b is 1 to 511; the u8 cast is the mod-256 wrap the field math wants"
 )]
@@ -36,7 +36,7 @@ pub const fn sub_mod(a: u8, b: u8) -> u8 {
     (a - b) as u8
 }
 
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "loop counters stay below ORDER (256), so they fit in a u8"
 )]
@@ -88,7 +88,7 @@ pub static LOG: [u8; ORDER] = LOG_EXP.0;
 #[cfg(test)]
 pub static EXP: [u8; ORDER] = LOG_EXP.1;
 
-#[allow(
+#[expect(
     clippy::large_stack_arrays,
     reason = "evaluated at compile time only, so the 64 KiB table is never on a runtime stack"
 )]
@@ -100,7 +100,7 @@ const fn mul_table() -> [[u8; ORDER]; ORDER] {
         let log_x = log[x];
         let mut log_y = 0usize;
         while log_y < ORDER {
-            #[allow(
+            #[expect(
                 clippy::cast_possible_truncation,
                 reason = "log_y is below ORDER (256), so it fits in a u8"
             )]
@@ -115,7 +115,7 @@ const fn mul_table() -> [[u8; ORDER]; ORDER] {
 
 /// `MUL[log_m][x]`: `x` times the element whose logarithm is `log_m`.
 pub static MUL: [[u8; ORDER]; ORDER] = MUL_TABLE;
-#[allow(
+#[expect(
     clippy::large_const_arrays,
     reason = "a const so that nibble_tables can read the 64 KiB table at compile time"
 )]
@@ -130,10 +130,6 @@ const fn mul_log(a: u8, log_b: u8) -> u8 {
     }
 }
 
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "loop counters and table entries stay below ORDER (256), so they fit in a u8"
-)]
 const fn fft_skew() -> [u8; MODULUS as usize] {
     let log = LOG_EXP.0;
     let mut temp = [0u8; BITS - 1];

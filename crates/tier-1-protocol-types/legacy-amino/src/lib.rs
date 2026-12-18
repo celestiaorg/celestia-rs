@@ -17,7 +17,7 @@
 // go-amino's integer handling is a sequence of deliberate Go conversions
 // (`int64(u64)`, `uint64(int64)`, byte truncation), ported as casts; the
 // codec functions mirror Go's long functions one to one.
-#![allow(
+#![expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,

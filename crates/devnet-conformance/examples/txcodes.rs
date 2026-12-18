@@ -1,6 +1,6 @@
 //! Lists the recorded Go tx results of a scenario: `txcodes <scenario>`
 //! prints `height index code codespace gas_used log` per tx.
-#![allow(
+#![expect(
     clippy::print_stdout,
     reason = "printing the tx results is the point of this example"
 )]

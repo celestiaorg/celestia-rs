@@ -103,10 +103,9 @@ pub struct PeerCoverage {
 
 /// `interpolate`: linear interpolation clamped to `[min_out, max_out]`.
 #[must_use]
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
-    clippy::similar_names,
     reason = "mirrors Go's interpolate: float64 math on small pool values, with Go's min/max names"
 )]
 pub fn interpolate(
@@ -172,7 +171,7 @@ impl BpPeer {
     /// send at [`MIN_RECV_RATE`], so it is tried when the measured peers
     /// are full (and measured then).
     fn expected_cost(&self) -> f64 {
-        #[allow(
+        #[expect(
             clippy::cast_precision_loss,
             reason = "MIN_RECV_RATE is a small constant that f64 holds exactly"
         )]
@@ -186,7 +185,7 @@ impl BpPeer {
 
     fn reset_monitor(&mut self, epoch: Instant, now: Instant) {
         let mut m = Monitor::new(Duration::from_secs(1), Duration::from_secs(40), epoch, now);
-        #[allow(
+        #[expect(
             clippy::cast_precision_loss,
             reason = "MIN_RECV_RATE is a small constant that f64 holds exactly"
         )]
@@ -210,7 +209,7 @@ impl BpPeer {
                 .saturating_duration_since(since)
                 .max(Duration::from_millis(1))
                 .as_secs_f64();
-            #[allow(
+            #[expect(
                 clippy::cast_precision_loss,
                 reason = "block sizes are far below 2^52, so f64 holds them exactly"
             )]

@@ -13,7 +13,7 @@
 //! counterparty closes (close confirm, timeout on close).
 //! Nothing the chain under test writes is verified by the counterparty.
 
-#![allow(
+#![expect(
     deprecated,
     reason = "fills IBC fields ibc-go deprecates but reads, such as previous_channel_id"
 )]
@@ -421,7 +421,7 @@ impl Cp {
     }
 
     /// The counterparty's channel end `port`/`chan`.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "one argument per field of the counterparty channel end"
     )]
@@ -555,7 +555,7 @@ pub struct StepCtx<'a> {
 
 /// Drives the chain under test through the IBC flows with [`Cp`].
 #[derive(Default)]
-#[allow(
+#[expect(
     clippy::struct_excessive_bools,
     reason = "independent progress flags of the IBC flows the driver steps through"
 )]
@@ -1981,10 +1981,6 @@ impl Driver {
             header_2: Some(h2),
         };
         Some(vec![if c.rng.one_in(2) {
-            #[allow(
-                deprecated,
-                reason = "MsgSubmitMisbehaviour is deprecated, but ibc-go still accepts it"
-            )]
             Any::pack(
                 &celestia_proto::ibc::core::client::v1::MsgSubmitMisbehaviour {
                     client_id: client,
@@ -2026,7 +2022,7 @@ impl Driver {
     }
 
     /// The txs (message lists) of this block.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one step function chooses among all IBC flows in a fixed order"
     )]
@@ -2857,7 +2853,7 @@ impl Driver {
 
     /// One steady-state relay: packets both ways, acknowledgements,
     /// timeouts, ICA host txs, misbehaviour.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one relay step keeps packets, acks, timeouts and misbehaviour together"
     )]
@@ -3427,7 +3423,7 @@ impl Driver {
     /// complete), `MsgChannelUpgradeOpen`, or `MsgChannelUpgradeCancel` on an
     /// error receipt, or `MsgChannelUpgradeTimeout` once the upgrade timed
     /// out.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the channel upgrade handshake stays in one function, step by step"
     )]
@@ -4112,7 +4108,7 @@ impl Driver {
     /// its end and the transfer times out on close
     /// (`MsgTimeoutOnClose`) before the channel closes
     /// (`MsgChannelCloseConfirm`).
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the channel close flow stays in one function, step by step"
     )]
@@ -6051,7 +6047,7 @@ mod tests {
     }
 
     #[test]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "test code: follows each flow step with ids earlier steps made, in order"
     )]

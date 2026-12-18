@@ -1,9 +1,8 @@
 //! CAT gossip between Rust nodes over real P2P switches (loopback TCP):
 //! `TestReactorBroadcastTxsMessage` and the malformed-message bans
 //! (`TestTxsWithEmptyTxBansPeer`, `TestSeenTxWithOversizedSignerBansPeer`).
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,

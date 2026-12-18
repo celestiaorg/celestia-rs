@@ -5,9 +5,8 @@
 //! makes verifies) and soundness (a changed proof, leaf, namespace or root
 //! does not verify).
 
-#![allow(
+#![expect(
     clippy::expect_used,
-    clippy::unwrap_used,
     reason = "test code: a failed unwrap is a test failure"
 )]
 

@@ -1,7 +1,6 @@
 //! Go Cosmos SDK commit multi-store conformance fixture tests.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::panic,
     reason = "test code: a failed expect or panic is a test failure"
 )]

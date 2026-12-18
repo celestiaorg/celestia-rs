@@ -17,7 +17,7 @@ pub const MIN_RATE: i64 = 200 * 1_048_576;
 
 /// The `[p2p]` options of `celestia-rs start`.
 #[derive(Debug, Clone, Default)]
-#[allow(
+#[expect(
     clippy::struct_excessive_bools,
     reason = "each bool is an independent config.toml [p2p] switch"
 )]

@@ -498,7 +498,7 @@ impl ServerMetrics {
     /// Prometheus text exposition of every series. `labels` are added to
     /// each sample (e.g. `chain_id="mocha-4"`, empty for none).
     #[must_use]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one block per series keeps the exposition order in one place"
     )]

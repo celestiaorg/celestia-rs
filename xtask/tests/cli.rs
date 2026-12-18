@@ -1,7 +1,6 @@
 //! Integration tests for the xtask CLI.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     reason = "test code: a failed unwrap or expect is a test failure"
 )]

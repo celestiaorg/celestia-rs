@@ -16,12 +16,6 @@
 //! misbehaviour (freezing a client), refuse upgrades, acknowledge the
 //! transfer of block 8, and fail two timeouts, each with failing cases.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "test code: a failed unwrap is a test failure"
-)]
-
 mod common;
 
 use common::fixture::Fixture;

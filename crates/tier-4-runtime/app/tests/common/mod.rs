@@ -2,7 +2,7 @@
 //! the archived mainnet blocks and the oracle fixtures
 //! (`conformance/fixtures/mainnet/v1-oracle`).
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::unwrap_used,
     dead_code,

@@ -7,7 +7,7 @@
 //! non-validating observer run the real [`ConsensusState`]; the observer's
 //! propagator already holds the proposer's parts.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,

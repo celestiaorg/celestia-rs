@@ -3,7 +3,7 @@
 //! Roots and proof shapes are compared with a bottom-up reference written
 //! here from RFC 6962 (the crate recurses top-down on a split point).
 
-#![allow(
+#![expect(
     clippy::expect_used,
     reason = "test code: a failed expect is a test failure"
 )]

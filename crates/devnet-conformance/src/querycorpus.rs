@@ -4,7 +4,7 @@
 //! `conformance/querycorpus/<scenario>.json`. The Rust app replays the same
 //! scenario and must answer every request identically.
 
-#![allow(
+#![expect(
     clippy::cast_possible_truncation,
     clippy::single_match_else,
     clippy::format_push_string,
@@ -94,7 +94,7 @@ pub struct AbciResponse {
     pub height: i64,
 }
 
-#[allow(
+#[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "serde's skip_serializing_if passes the field by reference"
 )]
@@ -102,7 +102,7 @@ fn is_zero_u32(v: &u32) -> bool {
     *v == 0
 }
 
-#[allow(
+#[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "serde's skip_serializing_if passes the field by reference"
 )]

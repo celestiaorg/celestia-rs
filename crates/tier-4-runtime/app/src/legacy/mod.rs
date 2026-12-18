@@ -396,7 +396,7 @@ pub struct TxSuccess {
     pub log: String,
 }
 
-#[allow(
+#[expect(
     clippy::cast_possible_wrap,
     reason = "Go's int64(uint64) wraps the same way"
 )]

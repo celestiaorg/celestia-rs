@@ -8,7 +8,7 @@
 //! and 3). Built on the store helpers of `x-ibc`; proofs go
 //! through the v6 connection verification of [`super::ibc`].
 
-#![allow(
+#![expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "a capability is its 8-byte index, passed by reference as in x-ibc"
 )]
@@ -126,7 +126,7 @@ pub fn validate_basic(msg: &Any) -> Option<Result<()>> {
     if msg.type_url == chpb::MsgChannelOpenTry::type_url() {
         return Some(decode(msg).and_then(|m: chpb::MsgChannelOpenTry| {
             port_id(&m.port_id)?;
-            #[allow(
+            #[expect(
                 deprecated,
                 reason = "v6 still rejects a non-empty deprecated previous_channel_id"
             )]

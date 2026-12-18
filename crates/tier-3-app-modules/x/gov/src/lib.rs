@@ -280,7 +280,7 @@ pub fn init_genesis(ctx: &mut Context<'_>, gs: &GenesisState) -> Result<()> {
     set_proposal_id(ctx, gs.starting_proposal_id)?;
     if legacy {
         // v0.46 dereferences `*data.DepositParams` etc. (panics when nil).
-        #[allow(
+        #[expect(
             deprecated,
             reason = "v0.46 genesis keeps the deprecated deposit, voting and tally params"
         )]
@@ -853,7 +853,7 @@ mod tests {
         use celestia_proto::cosmos::crypto::ed25519;
         use celestia_proto::cosmos::staking::v1beta1 as staking_pb;
 
-        #[allow(
+        #[expect(
             deprecated,
             reason = "test code: sets the deprecated MsgCreateValidator.delegator_address"
         )]
