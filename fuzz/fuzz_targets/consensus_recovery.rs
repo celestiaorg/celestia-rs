@@ -41,8 +41,8 @@ const CHAIN_ID: &str = "fuzz-recovery";
 const START: i64 = 1_800_000_000;
 /// The node, then the scripted validators.
 const POWERS: [i64; 4] = [7, 1, 1, 1];
-const MAX_OPS: usize = 40;
-const MAX_CRASHES: usize = 3;
+const OPS_MAX: usize = 40;
+const CRASHES_MAX: usize = 3;
 /// Timeouts the node may need to commit one more block.
 const LIVENESS_TICKS: usize = 200;
 
@@ -420,7 +420,7 @@ fn run(data: &[u8]) -> Option<()> {
     let mut crashes = 0;
 
     let mut script = Script(data);
-    for _ in 0..MAX_OPS {
+    for _ in 0..OPS_MAX {
         let Some(op) = script.byte() else { break };
         match op % 8 {
             0..=3 => tick(&disks, &mut running),
@@ -471,7 +471,7 @@ fn run(data: &[u8]) -> Option<()> {
             }
             // A crash, with or without damage to the WAL, then a restart.
             _ => {
-                if crashes == MAX_CRASHES {
+                if crashes == CRASHES_MAX {
                     continue;
                 }
                 crashes += 1;

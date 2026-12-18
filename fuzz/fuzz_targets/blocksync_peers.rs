@@ -39,7 +39,7 @@ use prost::Message as _;
 const CHAIN: i64 = 6;
 const VALIDATORS: u8 = 4;
 const PEERS: [&str; 3] = ["peer-a", "peer-b", "peer-c"];
-const MAX_OPS: usize = 64;
+const OPS_MAX: usize = 64;
 
 /// The app of blocksync's own tests: the app hash chains the heights and
 /// the txs.
@@ -419,7 +419,7 @@ fn run(data: &[u8]) -> Option<()> {
     let mut synced = 0u64;
 
     let mut script = Script(data);
-    for _ in 0..MAX_OPS {
+    for _ in 0..OPS_MAX {
         let op = script.byte()?;
         match op % 8 {
             // A peer reports its range.

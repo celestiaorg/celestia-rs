@@ -37,7 +37,7 @@ use p2p::pex::reactor::{MAX_MSG_SIZE, cap_addresses};
 use p2p::{NetAddress, NodeId};
 use prost::Message as _;
 
-const MAX_OPS: usize = 96;
+const OPS_MAX: usize = 96;
 
 fn id(x: u8) -> NodeId {
     NodeId([x % 48; 20])
@@ -176,7 +176,7 @@ fn run(data: &[u8]) {
     // The peer whose `PexAddrs` messages the node reads.
     let peer = address(43, 1, 9);
 
-    for op in script.chunks_exact(4).take(MAX_OPS) {
+    for op in script.chunks_exact(4).take(OPS_MAX) {
         let [kind, a, b, c] = [op[0], op[1], op[2], op[3]];
         let addr = address(a, b, c);
         match kind % 11 {
