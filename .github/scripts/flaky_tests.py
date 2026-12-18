@@ -33,14 +33,22 @@ class Flaky:
 
 
 def find_flaky(paths: list[Path]) -> list[Flaky]:
-    """Tests with a `flakyFailure` and no final `failure`, in file order."""
+    """Tests that passed on a retry, in file order.
+
+    Nextest marks a failed attempt that a retry fixed as `flakyFailure`, or
+    `flakyError` when the attempt errored (for example a timeout). A test
+    that ends in `failure` or `error` failed every try and is not flaky.
+    """
     found: dict[str, Flaky] = {}
     for path in paths:
         if not path.is_file():
             continue
         for case in ET.parse(path).getroot().iter("testcase"):
             flaky = case.find("flakyFailure")
-            if flaky is None or case.find("failure") is not None:
+            if flaky is None:
+                flaky = case.find("flakyError")
+            failed = case.find("failure") is not None or case.find("error") is not None
+            if flaky is None or failed:
                 continue
             name = f"{case.get('classname', '')} {case.get('name', '')}".strip()
             found.setdefault(name, Flaky(name, flaky.get("message", "")))

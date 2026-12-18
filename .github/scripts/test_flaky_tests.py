@@ -32,6 +32,23 @@ class FindTests(unittest.TestCase):
     def test_duplicates_across_files_are_merged(self):
         self.assertEqual(len(ft.find_flaky([JUNIT, JUNIT])), 1)
 
+    # Nextest records a retried attempt that errored (for example a timeout)
+    # as flakyError: that test also passed on retry and is flaky. One that
+    # errored on every try ends in error and is not flaky.
+    def test_a_flaky_error_is_flaky_and_a_final_error_is_not(self):
+        xml = """<testsuites><testsuite name="demo">
+<testcase classname="demo" name="tests::timed_out_once">
+<flakyError message="test timed out" type="test timeout"/></testcase>
+<testcase classname="demo" name="tests::timed_out_always">
+<error message="test timed out" type="test timeout"/>
+<rerunError message="test timed out" type="test timeout"/></testcase>
+</testsuite></testsuites>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "junit.xml"
+            path.write_text(xml)
+            found = ft.find_flaky([path])
+        self.assertEqual([(f.name, f.message) for f in found], [("demo tests::timed_out_once", "test timed out")])
+
 
 class ReportTests(unittest.TestCase):
     # The job summary names every flaky test and says the job still passed.
