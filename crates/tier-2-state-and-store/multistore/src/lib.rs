@@ -257,7 +257,26 @@ impl PruningOptions {
     pub fn due(&self, version: Version) -> bool {
         self.interval > 0 && u64::try_from(version).is_ok_and(|v| v % self.interval == 0)
     }
+
+    /// Whether a commit evicts the nodes it replaced from the node cache
+    /// right away (#1082). It does when pruning keeps them for more than
+    /// [`EVICT_AT_COMMIT_AFTER`] versions, or never deletes some of them.
+    /// Otherwise pruning deletes them soon, and evicting them first only
+    /// adds cache work while the next block runs: with `keep_recent` 100
+    /// that cost 1 ms/block (5%) on mainnet blocks 2-50,001.
+    #[must_use]
+    pub const fn evicts_at_commit(&self) -> bool {
+        self.interval == 0
+            || self.keep_every > 0
+            || self.keep_recent.saturating_add(self.interval) > EVICT_AT_COMMIT_AFTER
+    }
 }
+
+/// Replaced nodes that pruning deletes within this many versions stay in
+/// the node cache until it does ([`PruningOptions::evicts_at_commit`]).
+/// At mainnet's rate of about 1,300 replaced nodes per version that is
+/// about 330,000 nodes, a small part of the default cache.
+pub const EVICT_AT_COMMIT_AFTER: u64 = 256;
 
 /// Default IAVL node cache size (decoded nodes, shared by all stores):
 /// at mainnet height ~560k, 4,000,000 nodes ran 6% faster than 781,250
@@ -821,10 +840,27 @@ impl Store {
         let written = std::time::Instant::now();
         self.version = next_version;
         self.last_commit_info = Some(commit_info);
-        if self.pruning.due(next_version) {
-            if self.background_pruning && self.db.is_some() {
-                self.prune_in_background()?;
-            } else {
+        // The nodes this commit replaced leave the node cache now that the
+        // batch holding their successors is written (#1082): retained
+        // versions still reach them, but only through storage. With short
+        // retention pruning removes them soon, so they stay until then.
+        let evict = self.pruning.evicts_at_commit();
+        let evictions: Vec<iavl::CacheEviction> = self
+            .stores
+            .values_mut()
+            .map(KvStore::take_cache_evictions)
+            .filter(|e| evict && !e.is_empty())
+            .collect();
+        let due = self.pruning.due(next_version);
+        if self.background_pruning && self.db.is_some() {
+            if due || !evictions.is_empty() {
+                self.prune_in_background(due, evictions)?;
+            }
+        } else {
+            for eviction in evictions {
+                eviction.run();
+            }
+            if due {
                 self.prune()?;
             }
         }
@@ -920,14 +956,25 @@ impl Store {
         (plans, deleted)
     }
 
-    /// [`Self::prune`] with the storage work on a worker thread: the
-    /// versions leave the trees now; their roots, orphan records, nodes and
-    /// commit infos are deleted by the worker in one batch. A previous
-    /// background prune is finished first (its error is returned here).
-    fn prune_in_background(&mut self) -> Result<()> {
+    /// [`Self::prune`] (when `due`) with the storage work on a worker
+    /// thread: the versions leave the trees now; their roots, orphan
+    /// records, nodes and commit infos are deleted by the worker in one
+    /// batch. The worker first drops `evictions` from the node cache. A
+    /// previous background prune is finished first (its error is returned
+    /// here), so every path that waits for pruning (rollback, the next
+    /// commit's prune) also waits for the evictions.
+    fn prune_in_background(
+        &mut self,
+        due: bool,
+        evictions: Vec<iavl::CacheEviction>,
+    ) -> Result<()> {
         self.wait_for_pruning()?;
-        let (plans, deleted) = self.plan_prune();
-        if deleted.is_empty() {
+        let (plans, deleted) = if due {
+            self.plan_prune()
+        } else {
+            (Vec::new(), BTreeSet::new())
+        };
+        if deleted.is_empty() && evictions.is_empty() {
             return Ok(());
         }
         for (name, plan) in &plans {
@@ -941,6 +988,9 @@ impl Store {
         let handle = std::thread::Builder::new()
             .name("iavl-prune".into())
             .spawn(move || {
+                for eviction in evictions {
+                    eviction.run();
+                }
                 let mut batch = WriteBatch::new();
                 for (_, plan) in &plans {
                     plan.write_to(&mut batch)?;
@@ -2445,5 +2495,162 @@ mod tests {
         };
         assert_eq!(run(true)?, run(false)?);
         Ok(())
+    }
+
+    /// #1082: with many retained versions the node cache holds about the
+    /// latest tree, not every version's replaced nodes; a rollback right
+    /// after a commit still leaves every value readable.
+    #[test]
+    fn retained_versions_do_not_fill_the_node_cache() -> Result<()> {
+        for background_pruning in [false, true] {
+            let db: Arc<dyn KvBackend> = Arc::new(kvdb::MemBackend::new());
+            let mut store = Store::open(
+                Arc::clone(&db),
+                StoreOptions {
+                    pruning: PruningOptions {
+                        keep_recent: 1_000_000,
+                        keep_every: 0,
+                        interval: 10,
+                    },
+                    node_cache_size: 100_000,
+                    background_pruning,
+                    ..StoreOptions::default()
+                },
+            );
+            store.mount_store("acc", StoreKind::Iavl)?;
+            store.load_latest_version()?;
+            for v in 0u32..50 {
+                for i in 0u32..100 {
+                    store
+                        .get_store_mut("acc")?
+                        .set(i.to_be_bytes().to_vec(), v.to_be_bytes().to_vec())?;
+                }
+                store.commit()?;
+            }
+            store.wait_for_pruning()?;
+            // 100 leaves and 99 inner nodes are live; without eviction
+            // every version's 199 replaced nodes stay cached (about 10,000).
+            let cached = store.node_cache().stats().len;
+            assert!(
+                cached < 400,
+                "background {background_pruning}: {cached} cached"
+            );
+
+            store.rollback_to_version(45)?;
+            for v in 100u32..103 {
+                for i in (0u32..100).step_by(2) {
+                    store
+                        .get_store_mut("acc")?
+                        .set(i.to_be_bytes().to_vec(), v.to_be_bytes().to_vec())?;
+                }
+                store.commit()?;
+            }
+            store.wait_for_pruning()?;
+            for i in 0u32..100 {
+                let want = if i % 2 == 0 { 102u32 } else { 44 };
+                assert_eq!(
+                    store.get_store_mut("acc")?.get(&i.to_be_bytes())?,
+                    Some(want.to_be_bytes().to_vec()),
+                    "background {background_pruning}, key {i}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Taking a commit's cache evictions keeps the latest-value cache:
+    /// a value read in one block is a hit in the next.
+    #[test]
+    fn commit_keeps_the_value_cache() -> Result<()> {
+        for background_pruning in [false, true] {
+            let db: Arc<dyn KvBackend> = Arc::new(kvdb::MemBackend::new());
+            let mut store = Store::open(
+                Arc::clone(&db),
+                StoreOptions {
+                    background_pruning,
+                    ..StoreOptions::default()
+                },
+            );
+            store.mount_store("acc", StoreKind::Iavl)?;
+            store.load_latest_version()?;
+            for i in 0u32..10 {
+                store
+                    .get_store_mut("acc")?
+                    .set(i.to_be_bytes().to_vec(), vec![1])?;
+            }
+            store.commit()?;
+            store.get_store_mut("acc")?.set(b"k".to_vec(), vec![2])?;
+            store.commit()?;
+            store.get_store("acc")?.get(&3u32.to_be_bytes())?;
+            store.get_store_mut("acc")?.set(b"k".to_vec(), vec![3])?;
+            store.commit()?;
+            let cache = Arc::clone(store.value_cache().expect("value cache on"));
+            let (hits, _) = cache.stats();
+            store.get_store("acc")?.get(&3u32.to_be_bytes())?;
+            assert_eq!(
+                cache.stats().0,
+                hits + 1,
+                "background {background_pruning}: a hit after the commit"
+            );
+        }
+        Ok(())
+    }
+
+    /// Orphans that pruning deletes within a few hundred versions are left
+    /// for pruning: evicting them at commit only adds cache work while the
+    /// next block runs (#1085, keep 100 was 1 ms/block slower).
+    #[test]
+    fn short_retention_leaves_orphans_to_pruning() -> Result<()> {
+        for background_pruning in [false, true] {
+            let db: Arc<dyn KvBackend> = Arc::new(kvdb::MemBackend::new());
+            let mut store = Store::open(
+                Arc::clone(&db),
+                StoreOptions {
+                    pruning: PruningOptions {
+                        keep_recent: 100,
+                        keep_every: 0,
+                        interval: 1,
+                    },
+                    node_cache_size: 100_000,
+                    background_pruning,
+                    ..StoreOptions::default()
+                },
+            );
+            store.mount_store("acc", StoreKind::Iavl)?;
+            store.load_latest_version()?;
+            for v in 0u32..50 {
+                for i in 0u32..100 {
+                    store
+                        .get_store_mut("acc")?
+                        .set(i.to_be_bytes().to_vec(), v.to_be_bytes().to_vec())?;
+                }
+                store.commit()?;
+            }
+            store.wait_for_pruning()?;
+            // No version is old enough to prune, so every version's
+            // replaced nodes are still cached (about 10,000).
+            let cached = store.node_cache().stats().len;
+            assert!(
+                cached > 5_000,
+                "background {background_pruning}: {cached} cached"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn evicts_at_commit_only_for_long_retention() {
+        let opts = |keep_recent, keep_every, interval| PruningOptions {
+            keep_recent,
+            keep_every,
+            interval,
+        };
+        assert!(PruningOptions::nothing().evicts_at_commit());
+        assert!(PruningOptions::sdk_default().evicts_at_commit());
+        assert!(opts(100, 1_000, 1).evicts_at_commit());
+        assert!(opts(1_000, 0, 1).evicts_at_commit());
+        assert!(!PruningOptions::latest_only().evicts_at_commit());
+        assert!(!opts(100, 0, 1).evicts_at_commit());
+        assert!(!opts(100, 0, 10).evicts_at_commit());
     }
 }

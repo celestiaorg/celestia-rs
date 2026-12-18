@@ -61,6 +61,9 @@ pub struct Tree {
     dirty: bool,
     /// Persisted nodes replaced in the working tree since the last commit.
     orphans: Vec<NodeKey>,
+    /// The nodes the last commit orphaned, still in the node cache until
+    /// [`Self::take_cache_evictions`] hands them to the caller.
+    evictable: Vec<NodeKey>,
     /// Committed versions still available, with their roots.
     versions: BTreeMap<Version, Option<Link>>,
     /// iavl v0.19 versioning of the first commit
@@ -77,6 +80,7 @@ impl Default for Tree {
             root: None,
             dirty: false,
             orphans: Vec::new(),
+            evictable: Vec::new(),
             versions: BTreeMap::new(),
             v019_first_nodes: false,
         }
@@ -181,6 +185,7 @@ impl Tree {
         }
         self.dirty = false;
         self.orphans.clear();
+        self.evictable.clear();
         Ok(())
     }
 
@@ -333,9 +338,12 @@ impl Tree {
             batch.put(ndb.root_key(next_version), encode_root(root_ref.as_ref()));
             self.orphans.sort_unstable();
             self.orphans.dedup();
-            for nk in self.orphans.drain(..) {
+            for &nk in &self.orphans {
                 batch.put(ndb.orphan_key(self.version, nk), Vec::new());
             }
+            // Only the last commit's: a caller that never takes them
+            // keeps at most one commit's worth.
+            self.evictable = std::mem::take(&mut self.orphans);
         }
         let root_hash = root
             .as_ref()
@@ -368,6 +376,21 @@ impl Tree {
         plan.write_to(batch)?;
         self.forget_versions(&plan);
         Ok(plan.versions())
+    }
+
+    /// The nodes the last commit orphaned, to drop from the node cache
+    /// once that commit's batch is written ([`CacheEviction::run`], on any
+    /// thread). The latest version no longer reaches them, so caching them
+    /// only pushes live nodes out; a read of an older retained version
+    /// loads them from storage again.
+    ///
+    /// Run it before any commit that could store the same node keys again,
+    /// that is before [`Self::rollback_to`] and the commits after it.
+    pub fn take_cache_evictions(&mut self) -> CacheEviction {
+        CacheEviction {
+            ndb: self.ndb.clone(),
+            keys: std::mem::take(&mut self.evictable),
+        }
     }
 
     /// The versions [`Self::prune`] would delete and what it needs to queue
@@ -451,6 +474,9 @@ impl Tree {
         self.root = self.versions.get(&target).cloned().flatten();
         self.dirty = false;
         self.orphans.clear();
+        // The last commit's orphans can carry versions above `target`,
+        // whose node keys the next commits store again.
+        self.evictable.clear();
         Ok(())
     }
 
@@ -484,6 +510,7 @@ impl Tree {
             root,
             dirty: false,
             orphans: Vec::new(),
+            evictable: Vec::new(),
             versions: self
                 .versions
                 .range(..=version)
@@ -507,6 +534,7 @@ impl Tree {
             root: root.clone(),
             dirty: false,
             orphans: Vec::new(),
+            evictable: Vec::new(),
             versions: BTreeMap::from([(version, root)]),
             v019_first_nodes: false,
         })
@@ -1025,6 +1053,35 @@ impl PrunePlan {
             }
         }
         Ok(())
+    }
+}
+
+/// Orphaned nodes to drop from the node cache
+/// ([`Tree::take_cache_evictions`]).
+#[derive(Debug, Default)]
+pub struct CacheEviction {
+    ndb: Option<Arc<NodeDb>>,
+    keys: Vec<NodeKey>,
+}
+
+impl CacheEviction {
+    /// Number of nodes.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// Whether there is nothing to drop.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// Drops the nodes from the node cache. They stay in storage.
+    pub fn run(self) {
+        if let Some(ndb) = &self.ndb {
+            ndb.uncache(&self.keys);
+        }
     }
 }
 
@@ -2495,5 +2552,158 @@ mod tests {
         ndb.backend().write(batch).unwrap();
         assert_eq!(imported.root_hash(), tree.root_hash());
         assert_eq!(Tree::open(ndb).unwrap().version(), 1);
+    }
+
+    /// Every leaf of `version`, plus its export, read through `tree`.
+    fn read_version(tree: &Tree, version: Version) -> (Vec<(Vec<u8>, Vec<u8>)>, Vec<Vec<u8>>) {
+        let view = tree.get_immutable(version).unwrap();
+        let leaves = entries(view.iter(None, None));
+        let export = tree
+            .export(version)
+            .unwrap()
+            .map(|n| {
+                let n = n.unwrap();
+                [n.key, n.value, n.version.to_be_bytes().to_vec()].concat()
+            })
+            .collect();
+        (leaves, export)
+    }
+
+    fn write_v1_and_v2(ndb: &Arc<NodeDb>) -> Tree {
+        let mut tree = Tree::open(Arc::clone(ndb)).unwrap();
+        for i in 0u32..300 {
+            tree.set(i.to_be_bytes().to_vec(), vec![1; 8]).unwrap();
+        }
+        tree.save_version().unwrap();
+        for i in (0u32..300).step_by(3) {
+            tree.set(i.to_be_bytes().to_vec(), vec![2; 8]).unwrap();
+        }
+        tree.remove(&7u32.to_be_bytes()).unwrap();
+        tree.save_version().unwrap();
+        tree
+    }
+
+    /// #1082: a commit's orphans leave the node cache, so retained old
+    /// versions do not fill it; those versions still read and export the
+    /// same data, from storage.
+    #[test]
+    fn evicted_orphans_leave_the_cache_and_old_versions_still_read_them() {
+        for remember in [true, false] {
+            let ndb = NodeDb::in_memory(100_000);
+            ndb.set_remember_children(remember);
+            let mut tree = write_v1_and_v2(&ndb);
+            let (v1_leaves, v1_export) = read_version(&tree, 1);
+            let v2_leaves = entries(tree.get_immutable(2).unwrap().iter(None, None));
+            assert_eq!(v1_leaves.len(), 300);
+            assert_eq!(v2_leaves.len(), 299);
+
+            let eviction = tree.take_cache_evictions();
+            let v1_nodes = ndb.node_keys_at(1).unwrap();
+            assert!(!eviction.is_empty());
+            assert!(eviction.len() < v1_nodes.len(), "only replaced nodes");
+            let evicted: Vec<_> = eviction.keys.clone();
+            for nk in &evicted {
+                assert_eq!(nk.version, 1, "{nk:?}");
+                assert!(ndb.is_cached(*nk), "cached before: {nk:?}");
+            }
+            assert!(tree.take_cache_evictions().is_empty(), "taken once");
+            eviction.run();
+            for nk in &evicted {
+                assert!(!ndb.is_cached(*nk), "still cached: {nk:?}");
+            }
+
+            // A historical query and a snapshot export of v1 (a retained
+            // version) read the evicted nodes back from storage.
+            let reads = ndb.cache().stats().disk_reads;
+            assert_eq!(
+                read_version(&tree, 1),
+                (v1_leaves.clone(), v1_export.clone())
+            );
+            if !remember {
+                assert!(ndb.cache().stats().disk_reads > reads, "re-read from disk");
+            }
+            let reopened = Tree::open(NodeDb::new(
+                Arc::clone(ndb.backend()),
+                Vec::new(),
+                super::NodeCache::new(100_000),
+            ))
+            .unwrap();
+            assert_eq!(read_version(&reopened, 1), (v1_leaves, v1_export));
+            assert_eq!(
+                entries(tree.get_immutable(2).unwrap().iter(None, None)),
+                v2_leaves
+            );
+            assert_eq!(reopened.root_hash(), tree.root_hash());
+        }
+    }
+
+    /// An eviction taken before a rollback is dropped by it: the commits
+    /// after the rollback store the rolled-back versions' node keys again,
+    /// and those must stay readable.
+    #[test]
+    fn rollback_drops_pending_evictions() {
+        let ndb = NodeDb::in_memory(100_000);
+        let mut tree = write_v1_and_v2(&ndb);
+        tree.set(b"x".to_vec(), b"3".to_vec()).unwrap();
+        tree.save_version().unwrap();
+        assert!(!tree.take_cache_evictions().is_empty());
+        tree.set(b"y".to_vec(), b"4".to_vec()).unwrap();
+        tree.save_version().unwrap();
+        let mut batch = WriteBatch::new();
+        tree.rollback_to(1, &mut batch).unwrap();
+        ndb.backend().write(batch).unwrap();
+        assert!(tree.take_cache_evictions().is_empty());
+        tree.load_version(1).unwrap();
+        assert!(tree.take_cache_evictions().is_empty());
+    }
+
+    /// Evictions running on another thread while commits continue never
+    /// make a node of any retained version unreadable or change a hash.
+    #[test]
+    fn evictions_on_another_thread_race_commits_safely() {
+        // A few commits may queue ahead of the worker.
+        const QUEUED_EVICTIONS: usize = 8;
+        for cache in [64, 100_000] {
+            let ndb = NodeDb::in_memory(cache);
+            let mut tree = Tree::open(Arc::clone(&ndb)).unwrap();
+            let mut reference = Tree::new();
+            let (tx, rx) = std::sync::mpsc::sync_channel::<super::CacheEviction>(QUEUED_EVICTIONS);
+            let worker = std::thread::spawn(move || {
+                for e in rx {
+                    e.run();
+                }
+            });
+            let mut hashes = Vec::new();
+            for v in 0u32..60 {
+                for i in 0u32..40 {
+                    let k = ((v * 7 + i * 13) % 200).to_be_bytes().to_vec();
+                    tree.set(k.clone(), v.to_be_bytes().to_vec()).unwrap();
+                    reference.set(k, v.to_be_bytes().to_vec()).unwrap();
+                }
+                let info = tree.save_version().unwrap();
+                assert_eq!(info.root_hash, reference.save_version().unwrap().root_hash);
+                hashes.push(info.root_hash);
+                tx.send(tree.take_cache_evictions()).unwrap();
+                for old in [1, i64::from(v / 2) + 1, i64::from(v) + 1] {
+                    assert_eq!(
+                        entries(tree.get_immutable(old).unwrap().iter(None, None)),
+                        entries(reference.get_immutable(old).unwrap().iter(None, None)),
+                        "cache {cache}, version {old} at {v}"
+                    );
+                }
+            }
+            drop(tx);
+            worker.join().unwrap();
+            let reopened = Tree::open(NodeDb::new(
+                Arc::clone(ndb.backend()),
+                Vec::new(),
+                super::NodeCache::new(cache),
+            ))
+            .unwrap();
+            for (i, hash) in hashes.iter().enumerate() {
+                let v = i64::try_from(i).unwrap() + 1;
+                assert_eq!(&reopened.get_immutable(v).unwrap().root_hash(), hash);
+            }
+        }
     }
 }
