@@ -107,6 +107,10 @@ fn is_scalar(f: &FieldInfo) -> bool {
     !matches!(f.ty, ty::STRING | ty::BYTES | ty::MESSAGE | ty::GROUP)
 }
 
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "m and n are not negative after their guards, and o.max(0) is not negative"
+)]
 fn walk(
     mut bz: &[u8],
     msg: &'static MessageInfo,

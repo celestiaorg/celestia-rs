@@ -39,7 +39,7 @@ fn erasure_matches_klauspost() {
     let doc = fixture();
     for c in doc["erasure"].as_array().unwrap() {
         let seed = s(&c["seed"]);
-        let n = c["len"].as_u64().unwrap() as usize;
+        let n = usize::try_from(c["len"].as_u64().unwrap()).unwrap();
         let ops = PartSet::from_data(&data(seed, n), BLOCK_PART_SIZE_BYTES).unwrap();
         assert_eq!(
             u64::from(ops.total()),
@@ -195,7 +195,7 @@ fn compact_block_proofs_check_roots() {
     }
     let mut cb = CompactBlock {
         bp_hash: eps.hash().to_vec(),
-        last_len: last_len as u32,
+        last_len: u32::try_from(last_len).unwrap(),
         parts_hashes: hashes,
         ..CompactBlock::default()
     };

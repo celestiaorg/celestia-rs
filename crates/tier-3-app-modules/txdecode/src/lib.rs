@@ -25,11 +25,8 @@
 //! Go panics and `BaseApp` recovers.
 
 #![expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_possible_wrap,
     clippy::many_single_char_names,
-    reason = "casts mirror Go's truncating casts; short names follow the Go decoder"
+    reason = "short names follow the Go decoder"
 )]
 
 mod canonical;
@@ -242,7 +239,12 @@ pub fn has_duplicate_tx_raw_field(mut tx: &[u8]) -> bool {
         if num != 3 && !seen.insert(num) {
             return true;
         }
-        tx = &tx[n as usize..];
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "the guard above makes n not negative"
+        )]
+        let rest = &tx[n as usize..];
+        tx = rest;
     }
     false
 }
@@ -612,6 +614,10 @@ fn build_tx(
 
 /// `rejectNonADR027TxRaw`: ascending field numbers (repeats allowed), only
 /// wire type 2, minimal length-prefix varints.
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "m and n are not negative after their guards"
+)]
 fn reject_non_adr027_tx_raw(mut tx: &[u8]) -> Result<(), GoError> {
     let mut prev: i64 = 0;
     while !tx.is_empty() {
