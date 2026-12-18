@@ -310,3 +310,6 @@ gov 12 0 17393 DELIVER_GOVPASS=1 DELIVER_SCRIPT_AT=4 DELIVER_TIME_JUMP_AT=5 DELI
 # (hyperlane_fixtures.rs).
 gov 12 0 17393 DELIVER_GOVPASS=1 DELIVER_SCRIPT_AT=1 DELIVER_TIME_JUMP_AT=2 DELIVER_TIME_JUMP_SECONDS=90000 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/power-boundaries.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/power-boundaries.expected.json
 gov 12 0 17393 DELIVER_SCRIPT_AT=1 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/hyperlane-boundaries.script DELIVER_SCRIPT_REQUIRE=crates/fuzz-diff/fixtures/hyperlane-boundaries.expected.json
+# #1105: a gov-set signed_blocks_window near i64::MAX overflowed the
+# slashing liveness check in BeginBlock (Go int64 wraps).
+consensus 300 8 112003 DELIVER_IBC=1 FUZZ_RUST_STORE=backend DELIVER_GOVPASS=1 DELIVER_GOV_REQUIRE=/ibc.applications.interchain_accounts.host.v1.MsgUpdateParams
