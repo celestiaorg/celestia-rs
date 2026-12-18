@@ -1,6 +1,11 @@
 //! The consensus cluster under deterministic simulation.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed unwrap, expect or panic is a test failure"
+)]
 
 use dst::cluster::{ClusterPlan, ClusterSim, Crash, Sabotage};
 use dst::net::Partition;
