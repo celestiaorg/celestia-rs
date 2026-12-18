@@ -1,0 +1,123 @@
+name: nightly-report
+
+# Reports each scheduled nightly run once it has finished. A failure opens a
+# `nightly-failure` issue with the failed jobs and their log tails (or
+# comments on the open one, so a red streak stays one thread); the next
+# green nightly closes it. #protocol-ci hears about a streak twice: when it
+# starts (with the issue link) and when it ends.
+#
+# This is a separate workflow, not a last job of nightly.yml, because job
+# logs can only be downloaded once their whole workflow run has completed:
+# a report job inside the run got no logs and wrote "(log unavailable)".
+on:
+  workflow_run:
+    workflows: [nightly]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  report:
+    # Manual runs report to whoever started them.
+    if: github.event.workflow_run.event == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      FAILED: ${{ contains(fromJSON('["failure", "cancelled", "timed_out"]'), github.event.workflow_run.conclusion) }}
+    steps:
+      - name: Open, update or close the nightly-failure issue
+        id: issue
+        run: |
+          set -euo pipefail
+          label=nightly-failure
+          open=$(gh issue list --label "$label" --state open --json number --jq '.[0].number // empty')
+          if [ "$FAILED" != true ]; then
+            if [ -n "$open" ]; then
+              gh issue close "$open" --comment "Nightly [#${RUN_NUMBER}]($RUN_URL) passed on \`${HEAD_SHA::7}\`."
+              echo "recovered=$(gh issue view "$open" --json url --jq .url)" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          body=$(mktemp)
+          {
+            echo "Nightly [#${RUN_NUMBER}]($RUN_URL) failed on \`$HEAD_SHA\` ($(date -u +%F))."
+            echo
+            echo "| Job | Result | Failed step |"
+            echo "| --- | --- | --- |"
+            gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate \
+              --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")
+                    | "| [\(.name)](\(.html_url)) | \(.conclusion) | \([.steps[]? | select(.conclusion == "failure") | .name] | join(", ")) |"'
+            echo
+            # Log excerpt of each failed job (ANSI colours, timestamps and
+            # runner cleanup stripped): 60 lines from the first failure marker
+            # (coded rustc / cargo-deny diagnostic, panic, failed test,
+            # libFuzzer crash), or the last 40 lines when there is none.
+            gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate \
+              --jq '.jobs[] | select(.conclusion == "failure") | "\(.id)\t\(.name)"' |
+            while IFS=$'\t' read -r id name; do
+              log=$(mktemp)
+              err=$(mktemp)
+              gh api "repos/$GH_REPO/actions/jobs/$id/logs" 2>"$err" |
+                sed -E 's/\x1b\[[0-9;]*m//g; s/^[0-9T:.-]+Z //' |
+                grep -vE '^(\[command\]|Post job cleanup|Cleaning up orphan|Removing |Temporarily overriding|Adding repository directory|includeif\.|git version|/home/runner|/github/)' |
+                cut -c1-300 > "$log" || true
+              first=$(grep -nm1 -E '^error\[|^error:|panicked at|\.\.\. FAILED|==[0-9]+== ?ERROR|^ERROR: libFuzzer|^##\[error\]' "$log" | cut -d: -f1 || true)
+              echo "<details><summary>${name}: log excerpt</summary>"
+              echo
+              echo '```'
+              if [ ! -s "$log" ]; then echo "(log unavailable: $(head -c 200 "$err"))"
+              elif [ -n "$first" ]; then tail -n "+$first" "$log" | head -n 60
+              else tail -n 40 "$log"; fi
+              echo '```'
+              echo
+              echo '</details>'
+              echo
+            done
+          } > "$body"
+          # GitHub caps issue and comment bodies at 65536 characters.
+          if [ "$(wc -c < "$body")" -gt 60000 ]; then
+            head -c 60000 "$body" > "$body.cut"
+            printf '\n```\n\n(truncated; full logs in the run)\n' >> "$body.cut"
+            mv "$body.cut" "$body"
+          fi
+
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body-file "$body"
+          else
+            gh label create "$label" --color B60205 --description "Scheduled nightly workflow failed" --force
+            url=$(gh issue create --title "Nightly failed ($(date -u +%F))" --label "$label" --body-file "$body")
+            echo "failed=$url" >> "$GITHUB_OUTPUT"
+          fi
+      # Only the start and the end of a red streak reach Slack; the nights
+      # in between are comments on the issue.
+      - name: Notify #protocol-ci (streak started)
+        if: steps.issue.outputs.failed != ''
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
+        with:
+          webhook: ${{ secrets.PROTOCOL_CI_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            {
+              "text": ${{ toJSON(format(':red_circle: {0} | nightly failed on main: {1} (issue: {2}; later failures go to the issue until a nightly passes)', github.repository, env.RUN_URL, steps.issue.outputs.failed)) }}
+            }
+      - name: Notify #protocol-ci (streak ended)
+        if: steps.issue.outputs.recovered != ''
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
+        with:
+          webhook: ${{ secrets.PROTOCOL_CI_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            {
+              "text": ${{ toJSON(format(':large_green_circle: {0} | nightly passes again on main: {1} (closed {2})', github.repository, env.RUN_URL, steps.issue.outputs.recovered)) }}
+            }
