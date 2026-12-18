@@ -46,6 +46,10 @@ pub enum PgoField<'a> {
     clippy::result_unit_err,
     reason = "callers only need to know that proto.Unmarshal fails, not why"
 )]
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "each n is not negative after its guard"
+)]
 pub fn pgo_fields<'a>(
     mut b: &'a [u8],
     bytes_fields: &[u32],
@@ -58,11 +62,12 @@ pub fn pgo_fields<'a>(
             return Err(());
         }
         b = &b[n as usize..];
-        let num = tag >> 3;
+        let Ok(num) = u32::try_from(tag >> 3) else {
+            return Err(());
+        };
         if !(1..=(1 << 29) - 1).contains(&num) {
             return Err(());
         }
-        let num = num as u32;
         let wt = (tag & 7) as u8;
         if wt == protowire::END_GROUP {
             return Err(());
@@ -93,6 +98,10 @@ pub fn pgo_fields<'a>(
     Ok(())
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "gogoproto decodes a uint32 varint field as uint32(v), which truncates"
+)]
 fn parse_blob_proto(b: &[u8]) -> Result<BlobProto, ()> {
     let mut p = BlobProto::default();
     pgo_fields(b, &[1, 2, 5], &[3, 4], |f| {
@@ -242,15 +251,14 @@ fn new_blob_from_proto(p: BlobProto) -> Result<Blob, String> {
     const NAMESPACE_ID_SIZE: usize = 28;
     const VERSION_ZERO_PREFIX: usize = 18;
     const SIGNER_SIZE: usize = 20;
-    if p.namespace_version > 255 {
+    let Ok(ns_version) = u8::try_from(p.namespace_version) else {
         return Err("namespace version can not be greater than MaxNamespaceVersion".into());
-    }
+    };
     if p.share_version > 127 {
         return Err("share version can not be greater than MaxShareVersion 127".into());
     }
     // NewNamespace: version 0 or 255, 28-byte id, version 0 ids start with
     // 18 zero bytes.
-    let ns_version = p.namespace_version as u8;
     if ns_version != 0 && ns_version != 255 {
         return Err(format!(
             "invalid namespace: unsupported namespace version {ns_version}"
@@ -357,6 +365,10 @@ pub fn unmarshal_index_wrapper(tx: &[u8]) -> Option<(Vec<u8>, Vec<u32>)> {
     if d.bytes(3) != INDEX_WRAPPER_TYPE_ID {
         return None;
     }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "gogoproto decodes a repeated uint32 field as uint32(v), which truncates"
+    )]
     let indexes = d.num_list(2).into_iter().map(|v| v as u32).collect();
     Some((d.bytes(1).to_vec(), indexes))
 }

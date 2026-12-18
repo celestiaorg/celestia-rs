@@ -387,6 +387,7 @@ pub fn signatures_v2(tx: &Tx) -> R<Vec<SignatureV2>> {
 
 /// `CompactBitArray.Count` (nil → 0; may be negative for malformed input).
 #[must_use]
+#[expect(clippy::cast_possible_wrap, reason = "a slice length fits in i64")]
 pub fn bit_count(ba: Option<&CompactBitArray>) -> i64 {
     match ba {
         None => 0,
@@ -417,6 +418,7 @@ pub fn bit_num_true_before(ba: Option<&CompactBitArray>, index: i64) -> R<i64> {
     let index = index.min(max);
     let mut ones = 0i64;
     for (elem, byte) in b.elems.iter().enumerate() {
+        #[expect(clippy::cast_possible_wrap, reason = "a slice index fits in i64")]
         let elem = elem as i64;
         if elem * 8 + 7 >= index {
             // Go: shift by (7 - index%8 + 1); a shift >= 8 yields 0. A

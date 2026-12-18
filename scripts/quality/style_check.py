@@ -191,7 +191,8 @@ def long_comments(path, source):
 
 def ignored_results(path, source, text):
     """Find `let _ =` and `_ =` statements without a comment saying why."""
-    lines = source.splitlines()
+    # Strings blanked, comments kept: a `//` here starts a real comment.
+    lines = blank(source, comments=False).splitlines()
     found = []
     for match in IGNORED_RESULT.finditer(text):
         index = text.count("\n", 0, match.start())

@@ -23,11 +23,7 @@
 #![forbid(unsafe_code)]
 #![expect(
     clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss,
-    reason = "ported Go functions keep Go's structure, length and int/uint32/int64 index casts"
+    reason = "ported Go functions keep Go's structure and length"
 )]
 
 use std::sync::Arc;
@@ -207,6 +203,11 @@ impl Mempool for mempool::TxPool {
 
 /// `ConcurrentRequestLimit`.
 #[must_use]
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    reason = "copies Go's float64(n) and int(math.Ceil(...)) conversions in ConcurrentRequestLimit"
+)]
 pub fn concurrent_request_limit(peers_count: usize, parts_count: usize) -> i64 {
     if peers_count == 0 || parts_count == 0 {
         return 1;
@@ -218,6 +219,13 @@ pub fn concurrent_request_limit(peers_count: usize, parts_count: usize) -> i64 {
 
 /// `ReqLimit`.
 #[must_use]
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "copies Go's float64(n) and int(math.Ceil(...)) conversions in ReqLimit; the \
+              result is at least 1"
+)]
 pub fn req_limit(parts_count: usize) -> usize {
     if parts_count == 0 {
         return 1;
@@ -227,6 +235,11 @@ pub fn req_limit(parts_count: usize) -> usize {
 
 /// `countRemainingParts`.
 #[must_use]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "copies Go's int32(...) conversion in countRemainingParts"
+)]
 pub fn count_remaining_parts(total_parts: usize, existing_parts: usize) -> i32 {
     (total_parts / 2).saturating_sub(existing_parts) as i32
 }

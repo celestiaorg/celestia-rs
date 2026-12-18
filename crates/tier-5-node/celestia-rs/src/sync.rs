@@ -365,7 +365,7 @@ mod tests {
         let shutdown = crate::ops::Shutdown::new();
         stop_state_sync_on_shutdown(&reactor, &shutdown);
         let r = Arc::clone(&reactor);
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
         std::thread::spawn(move || {
             let _ = tx.send(r.sync(Arc::new(NoLight), Duration::from_secs(60)));
         });

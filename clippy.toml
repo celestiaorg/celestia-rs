@@ -2,3 +2,14 @@ msrv = "1.88.0"
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
+
+# docs/style.md, "Bound every loop and queue": channels between tasks and
+# threads have a capacity, so a slow consumer pushes back on its producer
+# instead of growing memory without limit.
+disallowed-methods = [
+    { path = "std::sync::mpsc::channel", reason = "use `std::sync::mpsc::sync_channel` with a named capacity (docs/style.md)" },
+    { path = "tokio::sync::mpsc::unbounded_channel", reason = "use `tokio::sync::mpsc::channel` with a named capacity (docs/style.md)" },
+    { path = "crossbeam_channel::unbounded", reason = "use `crossbeam_channel::bounded` with a named capacity (docs/style.md)" },
+    { path = "async_channel::unbounded", reason = "use `async_channel::bounded` with a named capacity (docs/style.md)" },
+    { path = "futures_channel::mpsc::unbounded", reason = "use `futures_channel::mpsc::channel` with a named capacity (docs/style.md)" },
+]

@@ -64,7 +64,7 @@ fn highest_pending_sequence_tracks_each_signer_during_pool_updates() {
     for tx in ["alice=t=7", "alice=t=5", "bob=t=0"] {
         must_check_tx(&pool, tx);
     }
-    let (send, receive) = std::sync::mpsc::channel();
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
     std::thread::scope(|scope| {
         let guard = pool.lock();
         let pool = &pool;

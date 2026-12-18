@@ -25,7 +25,7 @@ use crate::crawl::{Observed, Source};
 const DEFAULT_RPC_PORT: u16 = 26657;
 
 /// Maximum JSON body to buffer before parsing an RPC response.
-const MAX_RPC_BODY_BYTES: u64 = 4 * 1024 * 1024;
+const RPC_BODY_BYTES_MAX: u64 = 4 * 1024 * 1024;
 
 /// A peer listed by an RPC node.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,13 +211,13 @@ fn fetch_json(base: &str, path: &str, timeout: Duration) -> anyhow::Result<Value
         .stdout
         .take()
         .context("curl stdout")?
-        .take(MAX_RPC_BODY_BYTES + 1)
+        .take(RPC_BODY_BYTES_MAX + 1)
         .read_to_end(&mut body);
-    if read.is_err() || body.len() as u64 > MAX_RPC_BODY_BYTES {
+    if read.is_err() || body.len() as u64 > RPC_BODY_BYTES_MAX {
         let _ = child.kill();
         let _ = child.wait();
         read.with_context(|| format!("read {url}"))?;
-        anyhow::bail!("RPC response from {url} exceeds {MAX_RPC_BODY_BYTES} bytes");
+        anyhow::bail!("RPC response from {url} exceeds {RPC_BODY_BYTES_MAX} bytes");
     }
     let out = child.wait_with_output().context("wait for curl")?;
     ensure!(

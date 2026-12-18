@@ -851,3 +851,104 @@ async fn tls_and_config_boundaries_match(fixture: &str) {
         assert_eq!(error.to_string(), expected);
     }
 }
+
+fn read_timeout_config(read_timeout_ms: u64) -> RpcConfig {
+    RpcConfig {
+        read_timeout_ms,
+        ..Default::default()
+    }
+}
+
+/// Reads until the server closes the stream, and returns what it sent.
+async fn read_until_closed(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> Vec<u8> {
+    let mut received = Vec::new();
+    let mut buffer = [0_u8; 4096];
+    loop {
+        match stream.read(&mut buffer).await {
+            Ok(0) | Err(_) => return received,
+            Ok(count) => received.extend_from_slice(&buffer[..count]),
+        }
+    }
+}
+
+// Go `rpcserver.Serve` sets `ReadHeaderTimeout = ReadTimeout = 10s`: a client
+// that stops in the middle of its headers loses the connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_header_client_is_closed_after_the_read_timeout() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(rpc::server::serve(
+        listener,
+        environment_with_config(read_timeout_config(200)),
+    ));
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    stream
+        .write_all(b"GET /health HTTP/1.1\r\nHost: x\r\n")
+        .await
+        .unwrap();
+    let closed = tokio::time::timeout(Duration::from_secs(3), read_until_closed(&mut stream)).await;
+    assert!(closed.is_ok(), "server kept a stalled header read open");
+    server.abort();
+}
+
+// Go `ReadTimeout` also bounds the request body.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_body_client_is_closed_after_the_read_timeout() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(rpc::server::serve(
+        listener,
+        environment_with_config(read_timeout_config(200)),
+    ));
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    stream
+        .write_all(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{")
+        .await
+        .unwrap();
+    let received =
+        tokio::time::timeout(Duration::from_secs(3), read_until_closed(&mut stream)).await;
+    let received = received.expect("server kept a stalled body read open");
+    let response = parse_raw_response(&received);
+    assert_eq!(response.status, 400);
+    server.abort();
+}
+
+// A TLS client that never finishes its handshake is also bounded.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stalled_tls_handshake_is_closed_after_the_read_timeout() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let config = RpcConfig {
+        read_timeout_ms: 200,
+        ..tls_config(TLS_CERT, TLS_KEY)
+    };
+    let server = tokio::spawn(rpc::server::serve(
+        listener,
+        environment_with_config(config),
+    ));
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    // The first bytes of a TLS record header, then nothing.
+    stream.write_all(&[0x16, 0x03, 0x01]).await.unwrap();
+    let closed = tokio::time::timeout(Duration::from_secs(3), read_until_closed(&mut stream)).await;
+    assert!(closed.is_ok(), "server kept a stalled TLS handshake open");
+    server.abort();
+}
+
+// A normal request is not affected by the timeout.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_request_is_served_with_a_read_timeout() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(rpc::server::serve(
+        listener,
+        environment_with_config(read_timeout_config(2_000)),
+    ));
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    stream
+        .write_all(b"GET /health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let received = read_until_closed(&mut stream).await;
+    assert_eq!(parse_raw_response(&received).status, 200);
+    server.abort();
+}

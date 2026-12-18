@@ -294,6 +294,11 @@ fn read_varint(data: &[u8], i: &mut i64, l: i64) -> GoResult<u64> {
         if *i >= l {
             return Err(eof());
         }
+        #[expect(
+            clippy::cast_sign_loss,
+            clippy::cast_possible_truncation,
+            reason = "the guard above keeps *i in 0..l, and l is a slice length"
+        )]
         let b = data[*i as usize];
         *i += 1;
         v |= u64::from(b & 0x7f) << shift;
@@ -307,6 +312,10 @@ fn read_varint(data: &[u8], i: &mut i64, l: i64) -> GoResult<u64> {
 /// Reads a length prefix and returns `(start, end)` of the value, applying
 /// gogoproto's `ErrInvalidLength` / `io.ErrUnexpectedEOF` checks.
 fn read_len(data: &[u8], i: &mut i64, l: i64) -> GoResult<(i64, i64)> {
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "gogoproto's int(len) wraps the same way; the len < 0 check follows"
+    )]
     let len = read_varint(data, i, l)? as i64;
     if len < 0 {
         return Err(invalid_length());
@@ -324,6 +333,11 @@ fn read_len(data: &[u8], i: &mut i64, l: i64) -> GoResult<(i64, i64)> {
 /// Number of field-one entries in a protobuf ICA `CosmosTx`, following the
 /// v12 Go wire counter without unpacking the embedded `Any` messages.
 #[must_use]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "Go's int32(wire >> 3) truncates the same way; start is a position in 0..end"
+)]
 pub fn count_cosmos_tx_entries(data: &[u8]) -> Option<usize> {
     let end = i64::try_from(data.len()).ok()?;
     let mut pos = 0;
@@ -352,6 +366,12 @@ pub fn count_cosmos_tx_entries(data: &[u8]) -> Option<usize> {
 }
 
 /// `skipXxx`: the length of the unknown field starting at `data[0]`.
+#[expect(
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_truncation,
+    reason = "a slice length fits in i64, Go's int(len) wraps the same way, and i - 1 is in 0..l by the guard above"
+)]
 pub(crate) fn skip(data: &[u8]) -> GoResult<i64> {
     let l = data.len() as i64;
     let mut i: i64 = 0;
@@ -426,6 +446,12 @@ fn is_fixed64_type(t: u8) -> bool {
 }
 
 /// Converts an accumulated varint to the Go field value (as `uint64`).
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    reason = "copies gogoproto's int32(v), uint32(v) and uint64(int64(x)) conversions, which wrap"
+)]
 fn varint_value(t: u8, v: u64) -> u64 {
     match t {
         ty::INT32 | ty::ENUM => i64::from(v as u32 as i32) as u64,
@@ -447,7 +473,13 @@ fn read_fixed(data: &[u8], i: &mut i64, l: i64, n: i64) -> GoResult<u64> {
     }
     let mut v = 0u64;
     for k in 0..n {
-        v |= u64::from(data[(*i + k) as usize]) << (8 * k);
+        #[expect(
+            clippy::cast_sign_loss,
+            clippy::cast_possible_truncation,
+            reason = "*i + k is in 0..l after the guard above, and l is a slice length"
+        )]
+        let byte = data[(*i + k) as usize];
+        v |= u64::from(byte) << (8 * k);
     }
     *i += n;
     Ok(v)
@@ -468,6 +500,12 @@ fn go_struct_name(full_name: &str) -> String {
 }
 
 /// The generated `Unmarshal` method (merging into `d`).
+#[expect(
+    clippy::cast_possible_wrap,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a slice length fits in i64, Go's int32(wire >> 3) truncates the same way, and field_num, pre and pre + n are not negative after their guards"
+)]
 pub(crate) fn unmarshal_into(d: &mut Dyn, data: &[u8]) -> GoResult<()> {
     let l = data.len() as i64;
     let mut i: i64 = 0;
@@ -576,6 +614,11 @@ fn decode_field(
         return Err(wrong_wire(f, wt));
     }
     let (start, post) = read_len(data, i, l)?;
+    #[expect(
+        clippy::cast_sign_loss,
+        clippy::cast_possible_truncation,
+        reason = "read_len returns 0 <= start <= post <= l, and l is a slice length"
+    )]
     let value = &data[start as usize..post as usize];
     *i = post;
     match t {
@@ -604,10 +647,19 @@ fn decode_field(
         ty::MESSAGE => {
             if f.std_time || f.std_duration {
                 let ts = unmarshal(f.type_name, value)?;
+                #[expect(
+                    clippy::cast_possible_wrap,
+                    reason = "gogoproto's int64(v) wraps the same way"
+                )]
                 let secs = match ts.fields.get(&1) {
                     Some(Val::Num(n)) => *n as i64,
                     _ => 0,
                 };
+                #[expect(
+                    clippy::cast_possible_wrap,
+                    clippy::cast_possible_truncation,
+                    reason = "gogoproto decodes an int32 field as int32(v), which truncates"
+                )]
                 let nanos = match ts.fields.get(&2) {
                     Some(Val::Num(n)) => *n as i64 as i32,
                     _ => 0,
@@ -845,7 +897,9 @@ fn strip_prost_incompatible(b: &[u8]) -> Vec<u8> {
     fn varint(b: &[u8]) -> Option<(u64, usize, bool)> {
         let mut v = 0u64;
         for (i, &x) in b.iter().enumerate().take(10) {
-            v |= u64::from(x & 0x7f).checked_shl(7 * i as u32).unwrap_or(0);
+            #[expect(clippy::cast_possible_truncation, reason = "take(10) keeps i below 10")]
+            let shift = 7 * i as u32;
+            v |= u64::from(x & 0x7f).checked_shl(shift).unwrap_or(0);
             if x < 0x80 {
                 return Some((v, i + 1, i == 9 && x > 1));
             }
@@ -928,6 +982,10 @@ fn marshal_absent(f: &FieldInfo, mode: Mode, out: &mut Vec<u8>) {
     }
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a float field holds its 32-bit pattern in the low half, as Go's uint32(v)"
+)]
 fn float_is_zero(f: &FieldInfo, v: u64) -> bool {
     match f.ty {
         ty::FLOAT => f32::from_bits(v as u32) == 0.0,
@@ -936,6 +994,12 @@ fn float_is_zero(f: &FieldInfo, v: u64) -> bool {
     }
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "copies gogoproto's int32(v), int64(v) and uint32/uint64 zigzag conversions, which wrap"
+)]
 fn encode_num(f: &FieldInfo, v: u64, out: &mut Vec<u8>) {
     match f.ty {
         ty::SINT32 => {
@@ -962,6 +1026,10 @@ fn num_wire_type(f: &FieldInfo) -> u8 {
     }
 }
 
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "gogoproto encodes int64 and int32 fields as uint64(v), sign extended"
+)]
 fn encode_timestamp(secs: i64, nanos: i32) -> Vec<u8> {
     let mut b = Vec::new();
     if secs != 0 {

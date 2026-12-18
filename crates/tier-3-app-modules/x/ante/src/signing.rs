@@ -271,12 +271,15 @@ pub fn verify_multisig_with(
     };
     let ba = bitarray.as_ref();
     let size = txview::bit_count(ba);
-    if keys.len() as i64 != size {
+    #[expect(clippy::cast_possible_wrap, reason = "a slice length fits in i64")]
+    let key_count = keys.len() as i64;
+    if key_count != size {
         return Ok(Err(format!(
             "bit array size is incorrect, expecting: {}",
             keys.len()
         )));
     }
+    #[expect(clippy::cast_possible_wrap, reason = "a slice length fits in i64")]
     let n = signatures.len() as i64;
     if n < i64::from(*threshold) || n > size {
         return Ok(Err(format!("signature size is incorrect {n}")));
