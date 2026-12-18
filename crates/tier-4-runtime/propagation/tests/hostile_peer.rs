@@ -2928,6 +2928,13 @@ async fn sim_proposal(
 /// Runs `cfg.heights` heights with one seed. About one height in four
 /// first gets a round 0 proposal that is left half served, then a round 1
 /// proposal: the peers asked in round 0 still have open requests then.
+/// For each of `heights` heights, whether it has a round 1 (about one in
+/// four). It uses its own `Rng`, so the poll loop's draws cannot change it.
+fn round_one_heights(seed: u64, heights: usize) -> Vec<bool> {
+    let mut rng = Rng(seed ^ 0x524F_554E_4431);
+    (0..heights).map(|_| rng.below(4) == 0).collect()
+}
+
 async fn simulate(seed: u64, cfg: SimConfig) -> SimResult {
     let mut rng = Rng(seed);
     let height_now = Arc::new(std::sync::atomic::AtomicI64::new(0));
@@ -2967,12 +2974,12 @@ async fn simulate(seed: u64, cfg: SimConfig) -> SimResult {
     }
 
     let mut out = SimResult::default();
-    for step in 0..cfg.heights {
+    for (step, has_round_one) in round_one_heights(seed, cfg.heights).into_iter().enumerate() {
         let height = 10 + i64::try_from(step).unwrap();
         height_now.store(height, Ordering::SeqCst);
         let start = std::time::Instant::now();
         let mut retried = false;
-        if rng.below(4) == 0 {
+        if has_round_one {
             reactor.set_consensus_state(height, 0, &pub_key(&proposer()));
             let (r0, starved) =
                 sim_proposal(&reactor, &peers, &mut rng, cfg, (height, 0), true).await;
@@ -3005,6 +3012,18 @@ async fn simulate(seed: u64, cfg: SimConfig) -> SimResult {
     }
     node.stop();
     out
+}
+
+/// The heights with a round 1 depend only on the seed: the poll loop's
+/// shuffles take a timing-dependent number of draws, so a shared `Rng` made
+/// seed 3 run without a round 1 height now and then (main run 50350391649).
+#[test]
+fn round_one_heights_are_fixed_by_the_seed() {
+    for seed in [1, 2, 3] {
+        let plan = round_one_heights(seed, 20);
+        assert_eq!(plan, round_one_heights(seed, 20));
+        assert!(plan.contains(&true), "seed {seed}: no round 1 height");
+    }
 }
 
 /// #1027 item 14, multi-proposal simulation (coordinator review of
