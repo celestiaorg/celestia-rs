@@ -218,11 +218,6 @@ fn slash_event_handler_runs_before_the_events_iteration_gas() {
     assert_eq!(ctx.gas.consumed() - start, 630);
 }
 
-/// `WithdrawDelegationRewards` for a delegator with no delegation:
-/// cosmos-sdk v1.29.4-sdk-v0.50.14 and v1.31.0-sdk-v0.50.14 (celestia-app
-/// v4.1.0, v5.0.12) return `stakingKeeper.Delegation`'s `ErrNoDelegation`;
-/// v0.51.8 on look for outstanding rewards (`ErrEmptyDelegationDistInfo`
-/// when there are none).
 /// A store with one bonded validator whose operator is `[1; 20]`.
 fn store_with_validator() -> MultiStore {
     let mut m = MultiStore::new();
@@ -285,6 +280,11 @@ fn store_with_validator() -> MultiStore {
     m
 }
 
+/// `WithdrawDelegationRewards` for a delegator with no delegation:
+/// cosmos-sdk v1.29.4-sdk-v0.50.14 and v1.31.0-sdk-v0.50.14 (celestia-app
+/// v4.1.0, v5.0.12) return `stakingKeeper.Delegation`'s `ErrNoDelegation`;
+/// v0.51.8 on look for outstanding rewards (`ErrEmptyDelegationDistInfo`
+/// when there are none).
 #[test]
 fn withdraw_without_delegation_follows_the_release() {
     x_staking::set_hooks(Arc::new(crate::Hooks));
