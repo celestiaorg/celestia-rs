@@ -15,11 +15,11 @@ use std::io;
 use celestia_core_proto::tendermint::{crypto as pbcrypto, p2p as pb};
 use chacha20poly1305::aead::{AeadInPlace, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, Tag};
-use hkdf::Hkdf;
 use crypto::merlin::Transcript;
+use crypto::x25519::SecretKey as XSecretKey;
+use hkdf::Hkdf;
 use sha2::Sha256;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
-use crypto::x25519::SecretKey as XSecretKey;
 
 use crate::key::{NodeId, NodeKey};
 
