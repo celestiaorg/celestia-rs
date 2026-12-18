@@ -39,6 +39,8 @@ pub const OPS: &[&str] = &[
     "c_ed25519_batch",
     "c_ed25519_std",
     "c_secp256k1",
+    "c_x25519",
+    "c_merlin",
     "c_prop",
     "c_secp256r1",
     "c_ics23",
@@ -913,6 +915,49 @@ fn run(op: &str, m: &BTreeMap<u64, Vec<Vec<u8>>>, c: &mut Res) {
             c.put("ok", &ok.to_string());
             c.put("valid", &valid.join(","));
         }
+        "c_x25519" => {
+            // Go: `curve25519.X25519(scalar, point)`, the secret
+            // connection's DH secret: refused for an input that is not 32
+            // bytes and for an all-zero result (compared by class: the
+            // text depends on the Go release).
+            let scalar = <[u8; 32]>::try_from(first(m, 1).unwrap_or_default());
+            let point = <[u8; 32]>::try_from(first(m, 2).unwrap_or_default());
+            match (scalar, point) {
+                (Ok(scalar), Ok(point)) => match crypto::x25519::x25519_checked(&scalar, &point) {
+                    Ok(shared) => c.put("shared", &hex::encode(shared.as_bytes())),
+                    Err(e) => c.put("shared", &format!("err:{e}")),
+                },
+                _ => c.put("shared", "err:bad input length"),
+            }
+        }
+        "c_merlin" => {
+            // Go: one curve25519-voi merlin transcript (the secret
+            // connection's), driven by the records of field 2.
+            let app_len = first(m, 1).and_then(|b| b.first()).copied().unwrap_or(0);
+            let mut t =
+                crypto::merlin::Transcript::new(&merlin_label(usize::from(app_len) % 255, 0));
+            let mut challenges = 0usize;
+            for rec in m.get(&2).into_iter().flatten() {
+                let [kind, label_len, rest @ ..] = rec.as_slice() else {
+                    continue;
+                };
+                let label = merlin_label(usize::from(*label_len), usize::from(kind >> 2) % 64);
+                if kind & 1 == 0 {
+                    t.append_message(&label, rest);
+                    continue;
+                }
+                let n = match rest {
+                    [a, b, ..] => {
+                        usize::from(u16::from_le_bytes([*a, *b])) % (MERLIN_CHALLENGE_BYTES_MAX + 1)
+                    }
+                    _ => 0,
+                };
+                let mut out = vec![0u8; n];
+                t.challenge_bytes(&label, &mut out);
+                c.put(&format!("c{challenges}"), &hex::encode(&out));
+                challenges += 1;
+            }
+        }
         "c_secp256k1" => {
             let (pk, msg, sig) = (
                 first(m, 1).unwrap_or_default(),
@@ -1142,6 +1187,7 @@ fn canon(op: &str, out: &str) -> Vec<(String, String)> {
             op,
             "c_ed25519"
                 | "c_secp256k1"
+                | "c_x25519"
                 | "c_secp256r1"
                 | "c_valupd"
                 | "c_ics23"
@@ -1211,6 +1257,17 @@ fn evidence_fixture() -> serde_json::Value {
         .unwrap_or(serde_json::Value::Null)
 }
 
+/// A file of `conformance/fixtures/crypto`, or null when it is missing.
+fn crypto_fixture(name: &str) -> serde_json::Value {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/fixtures/crypto")
+        .join(name);
+    std::fs::read(&p)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or(serde_json::Value::Null)
+}
+
 /// `conformance/fixtures/crypto/ed25519-zip215.json` (celestia-core's
 /// answers for ZIP-215 edge cases), or null when it is missing.
 fn ed25519_vectors() -> serde_json::Value {
@@ -1220,6 +1277,19 @@ fn ed25519_vectors() -> serde_json::Value {
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or(serde_json::Value::Null)
+}
+
+/// The longest `c_merlin` challenge (Go: `% 2049`).
+const MERLIN_CHALLENGE_BYTES_MAX: usize = 2048;
+
+/// Bytes `start..start + n` of `0, 1, ..., 254` (cut at 255): the
+/// `c_merlin` labels, as Go's `merlinLabel` and the cargo-fuzz target cut
+/// them.
+fn merlin_label(n: usize, start: usize) -> Vec<u8> {
+    let end = (start + n).min(255);
+    (start..end)
+        .map(|i| u8::try_from(i).unwrap_or(u8::MAX))
+        .collect()
 }
 
 fn hx(v: &serde_json::Value) -> Vec<u8> {
@@ -1248,6 +1318,46 @@ pub fn seeds(op: &str) -> Vec<Vec<u8>> {
                     (2, &hx(&c["message"])),
                     (3, &hx(&c["signature"])),
                 ]));
+            }
+        }
+        "c_x25519" => {
+            for c in crypto_fixture("x25519.json")["cases"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                out.push(input(&[(1, &hx(&c["scalar"])), (2, &hx(&c["u"]))]));
+            }
+            let w = crypto_fixture("wycheproof-x25519.json");
+            for g in w["testGroups"].as_array().into_iter().flatten() {
+                for t in g["tests"].as_array().into_iter().flatten() {
+                    out.push(input(&[(1, &hx(&t["private"])), (2, &hx(&t["public"]))]));
+                }
+            }
+        }
+        "c_merlin" => {
+            // The Go transcripts' shapes: label lengths, message bytes and
+            // challenge lengths (labels become slices of the shared table).
+            let v = crypto_fixture("merlin.json");
+            for t in v["transcripts"].as_array().into_iter().flatten() {
+                let app_len = [u8::try_from(s(&t["app_label"]).len() % 255).unwrap_or(0)];
+                let mut recs: Vec<Vec<u8>> = Vec::new();
+                for o in t["ops"].as_array().into_iter().flatten() {
+                    let label_len = u8::try_from(s(&o["label"]).len()).unwrap_or(u8::MAX);
+                    if s(&o["op"]) == "challenge" {
+                        let n = u16::try_from(o["len"].as_u64().unwrap_or(0)).unwrap_or(0);
+                        let mut r = vec![1, label_len];
+                        r.extend_from_slice(&n.to_le_bytes());
+                        recs.push(r);
+                    } else {
+                        let mut r = vec![0, label_len];
+                        r.extend_from_slice(&hx(&o["data"]));
+                        recs.push(r);
+                    }
+                }
+                let mut fields: Vec<(u64, &[u8])> = vec![(1, &app_len)];
+                fields.extend(recs.iter().map(|r| (2, r.as_slice())));
+                out.push(input(&fields));
             }
         }
         "c_vote" | "c_ed25519" | "c_secp256k1" => {

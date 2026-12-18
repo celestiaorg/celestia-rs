@@ -1,0 +1,1468 @@
+{
+ "source": "golang.org/x/crypto v0.57.0 curve25519.X25519 (celestia-core v0.42.8 p2p/conn)",
+ "cases": [
+  {
+   "label": "rfc7748 5.2 #1",
+   "scalar": "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4",
+   "u": "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c",
+   "shared": "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552",
+   "err": ""
+  },
+  {
+   "label": "rfc7748 5.2 #2",
+   "scalar": "4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d",
+   "u": "e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493",
+   "shared": "95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957",
+   "err": ""
+  },
+  {
+   "label": "rfc7748 6.1 alice public",
+   "scalar": "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a",
+   "u": "0900000000000000000000000000000000000000000000000000000000000000",
+   "shared": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+   "err": ""
+  },
+  {
+   "label": "rfc7748 6.1 bob public",
+   "scalar": "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb",
+   "u": "0900000000000000000000000000000000000000000000000000000000000000",
+   "shared": "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f",
+   "err": ""
+  },
+  {
+   "label": "rfc7748 6.1 alice shared",
+   "scalar": "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a",
+   "u": "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f",
+   "shared": "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
+   "err": ""
+  },
+  {
+   "label": "rfc7748 6.1 bob shared",
+   "scalar": "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb",
+   "u": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+   "shared": "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
+   "err": ""
+  },
+  {
+   "label": "low-order u",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "0000000000000000000000000000000000000000000000000000000000000000",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "0000000000000000000000000000000000000000000000000000000000000080",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u",
+   "scalar": "70af583d9918c5d2dc22d9e7edde659d56d46910fa47013bf7d257a4537e0fab",
+   "u": "0000000000000000000000000000000000000000000000000000000000000000",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u, bit 255 set",
+   "scalar": "70af583d9918c5d2dc22d9e7edde659d56d46910fa47013bf7d257a4537e0fab",
+   "u": "0000000000000000000000000000000000000000000000000000000000000080",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "0100000000000000000000000000000000000000000000000000000000000000",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "0100000000000000000000000000000000000000000000000000000000000080",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u",
+   "scalar": "70af583d9918c5d2dc22d9e7edde659d56d46910fa47013bf7d257a4537e0fab",
+   "u": "0100000000000000000000000000000000000000000000000000000000000000",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u, bit 255 set",
+   "scalar": "70af583d9918c5d2dc22d9e7edde659d56d46910fa47013bf7d257a4537e0fab",
+   "u": "0100000000000000000000000000000000000000000000000000000000000080",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b880",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u",
+   "scalar": "70af583d9918c5d2dc22d9e7edde659d56d46910fa47013bf7d257a4537e0fab",
+   "u": "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u, bit 255 set",
+   "scalar": "70af583d9918c5d2dc22d9e7edde659d56d46910fa47013bf7d257a4537e0fab",
+   "u": "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b880",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f11d7",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u",
+   "scalar": "70af583d9918c5d2dc22d9e7edde659d56d46910fa47013bf7d257a4537e0fab",
+   "u": "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u, bit 255 set",
+   "scalar": "70af583d9918c5d2dc22d9e7edde659d56d46910fa47013bf7d257a4537e0fab",
+   "u": "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f11d7",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u",
+   "scalar": "70af583d9918c5d2dc22d9e7edde659d56d46910fa47013bf7d257a4537e0fab",
+   "u": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u, bit 255 set",
+   "scalar": "70af583d9918c5d2dc22d9e7edde659d56d46910fa47013bf7d257a4537e0fab",
+   "u": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u",
+   "scalar": "70af583d9918c5d2dc22d9e7edde659d56d46910fa47013bf7d257a4537e0fab",
+   "u": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u, bit 255 set",
+   "scalar": "70af583d9918c5d2dc22d9e7edde659d56d46910fa47013bf7d257a4537e0fab",
+   "u": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u",
+   "scalar": "70af583d9918c5d2dc22d9e7edde659d56d46910fa47013bf7d257a4537e0fab",
+   "u": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "low-order u, bit 255 set",
+   "scalar": "70af583d9918c5d2dc22d9e7edde659d56d46910fa47013bf7d257a4537e0fab",
+   "u": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "",
+   "err": "crypto/ecdh: bad X25519 remote ECDH input: low order point"
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "efffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "340cde3e2d8cee301530c77b0c5604113d492722990d8c1147dc246f18e65333",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "efffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "340cde3e2d8cee301530c77b0c5604113d492722990d8c1147dc246f18e65333",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "41e39e41f544f94d87971e37f53d2fd7705bfa139f258a7c481f275a17a1c75d",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "41e39e41f544f94d87971e37f53d2fd7705bfa139f258a7c481f275a17a1c75d",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "0351c74a692ec2811acf2aa9e4838fa9ab0f8d5eedb70c83bbd9a567eddb1108",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "0351c74a692ec2811acf2aa9e4838fa9ab0f8d5eedb70c83bbd9a567eddb1108",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f2ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "653718893b5e06c7010754e72af2eb370ac74b427b2b3964c0d71bb5a3a04819",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f2ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "653718893b5e06c7010754e72af2eb370ac74b427b2b3964c0d71bb5a3a04819",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f3ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "ddff44df471254ce6545f5f01cdf4a7b79910774e663c4faae193f9a0c368476",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f3ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "ddff44df471254ce6545f5f01cdf4a7b79910774e663c4faae193f9a0c368476",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f4ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "fd86b48cd12820b43e0889f88eeff24a25b86a6c3d92fbfad761336d105e915f",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f4ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "fd86b48cd12820b43e0889f88eeff24a25b86a6c3d92fbfad761336d105e915f",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f5ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "4383235ae327c19a90fa75418cd40b913aab45904e8d513af308fbca4915d765",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f5ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "4383235ae327c19a90fa75418cd40b913aab45904e8d513af308fbca4915d765",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "380ef5c1f940939f1d88458c2a31bbc74644c014149e1991a0816d6db4939403",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "380ef5c1f940939f1d88458c2a31bbc74644c014149e1991a0816d6db4939403",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "a5934ad91974ac055d59358917360d36eadea85bee170b8d20d8a5ca59f9cd13",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "a5934ad91974ac055d59358917360d36eadea85bee170b8d20d8a5ca59f9cd13",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f8ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "975349ad3907b57927230a24d27cde89363ea705fcf45cc306b3b9f83295fe7e",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f8ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "975349ad3907b57927230a24d27cde89363ea705fcf45cc306b3b9f83295fe7e",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f9ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "b724152a3003a94f34fc9c5eec74e4acddb2dbda2ce1f9a1cea65b8fb5d30d6e",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "f9ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "b724152a3003a94f34fc9c5eec74e4acddb2dbda2ce1f9a1cea65b8fb5d30d6e",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "faffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "abb66d43be78612b576655bf94258ce1cd4081ffef977a4c19ba33cbd99c8024",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "faffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "abb66d43be78612b576655bf94258ce1cd4081ffef977a4c19ba33cbd99c8024",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "fbffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "2c5d8e4a379e108fe8df07450f559f847c7a6e5e8838c28d8d2abc7c1e8c7737",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "fbffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "2c5d8e4a379e108fe8df07450f559f847c7a6e5e8838c28d8d2abc7c1e8c7737",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "fcffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "194a4f143d735ecd5b45f7954d05b0e3904349e071338dd45e4c365d7756a169",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "fcffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "194a4f143d735ecd5b45f7954d05b0e3904349e071338dd45e4c365d7756a169",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "fdffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "1bb4ce8b161ef96dd0c085432af492702e538dfc28e4459f17ba3e6e03779525",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "fdffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "1bb4ce8b161ef96dd0c085432af492702e538dfc28e4459f17ba3e6e03779525",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "feffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "82ce32a5f63161fa04de868f04d8f74f468bf4367400b5c14ca13e3d99779f2e",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "feffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "82ce32a5f63161fa04de868f04d8f74f468bf4367400b5c14ca13e3d99779f2e",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "shared": "58d108fab13245f821960966d64c998a1c66d2f7e7502e9a4f78146c338f9173",
+   "err": ""
+  },
+  {
+   "label": "u \u003e= p, bit 255 set",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "58d108fab13245f821960966d64c998a1c66d2f7e7502e9a4f78146c338f9173",
+   "err": ""
+  },
+  {
+   "label": "u = 2^256 - 1",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "shared": "58d108fab13245f821960966d64c998a1c66d2f7e7502e9a4f78146c338f9173",
+   "err": ""
+  },
+  {
+   "label": "clamped scalar, base point",
+   "scalar": "0000000000000000000000000000000000000000000000000000000000000000",
+   "u": "0900000000000000000000000000000000000000000000000000000000000000",
+   "shared": "2fe57da347cd62431528daac5fbb290730fff684afc4cfc2ed90995f58cb3b74",
+   "err": ""
+  },
+  {
+   "label": "clamped scalar, random u",
+   "scalar": "0000000000000000000000000000000000000000000000000000000000000000",
+   "u": "884962678928092d0ca81014dcae94183c5cdc1e0ed287d24afe661848d16af2",
+   "shared": "a8cfc1e73af96d8b2e19f04726a63b1a4cff3d27b2c7886d59ac3e11e1286139",
+   "err": ""
+  },
+  {
+   "label": "clamped scalar, base point",
+   "scalar": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "u": "0900000000000000000000000000000000000000000000000000000000000000",
+   "shared": "847c0d2c375234f365e660955187a3735a0f7613d1609d3a6a4d8c53aeaa5a22",
+   "err": ""
+  },
+  {
+   "label": "clamped scalar, random u",
+   "scalar": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "u": "1c4f14847c93565459447f6220aa574a2b4f556bf053dadef639786e5d00b943",
+   "shared": "004a11042e1fd81871c7a9822b5d5eae0cdbab0d2b89d31de6892d4fdec2ff20",
+   "err": ""
+  },
+  {
+   "label": "clamped scalar, base point",
+   "scalar": "0700000000000000000000000000000000000000000000000000000000000000",
+   "u": "0900000000000000000000000000000000000000000000000000000000000000",
+   "shared": "2fe57da347cd62431528daac5fbb290730fff684afc4cfc2ed90995f58cb3b74",
+   "err": ""
+  },
+  {
+   "label": "clamped scalar, random u",
+   "scalar": "0700000000000000000000000000000000000000000000000000000000000000",
+   "u": "440031bed7c5a8c55540e5c2148e68766dbb3a0d3c665123cf1f5dc61c622dbe",
+   "shared": "68b05b4632ae18357416a8d972a3728de3ce512c0678f6859cc2ffaca425cd30",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "c5cb46a11748dcc8ad29bc2a5b8bbc7c4f7be7929f8fbb744750e8620217c919",
+   "u": "6564e530ba8a007399bb0bcced35a7e452674132a9c33d8bf2b73a52f620caca",
+   "shared": "de3d890d927416172ab228dccd1971e42450599ba6b557fa4bf821bbe019fa0c",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "c5cb46a11748dcc8ad29bc2a5b8bbc7c4f7be7929f8fbb744750e8620217c919",
+   "u": "c7ef1574929cf9aad53921e18c7930c317c8dbbdd6d72bd83a6b0feca256810a",
+   "shared": "c6185a52f58dc0547f14f513489f54116858be19d637eb04d180771c53eee92c",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "49f44de90f3bc53ec41be967da5b7590eb8b4d6c65cb547e1b89561b7cd2bd8a",
+   "u": "52bfca071d89f9b8a90ade2c1724eea97a593d5b575ffa272d10ef69c2d434e2",
+   "shared": "e3b2b4d46bc4905760a932e46bf6a832db0efc057e793abfb0480d377d79a059",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "49f44de90f3bc53ec41be967da5b7590eb8b4d6c65cb547e1b89561b7cd2bd8a",
+   "u": "e8ebce27e23d7356ca5e244cdaa43ac9a79b9a2cd13865019977ee298353c885",
+   "shared": "896ab81018264f1685b8e9743b8a16c7006bc1d3c7594572b04729521ccdd551",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "6e6628e93a17d6b974ae3833aaf9297a93e869623e9d921425d59f6731903be6",
+   "u": "25dd2fa2546d10e18d35869d6934841039cdff9918af68cc83c5e2c19e8a27b6",
+   "shared": "351c6540fe4177616404ac742b0b96de87d39f480074d2f6fe6068a104acbb46",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "6e6628e93a17d6b974ae3833aaf9297a93e869623e9d921425d59f6731903be6",
+   "u": "40a4583a89e3557e575bd1b990fdabb1e814051a60d81d036ee44073910a971d",
+   "shared": "e7b391f1a979a8a00b38afef5370ff1361fc800c7dd3c5754c747efe23768776",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "1114aba4cef83f0ac74549616e5a0a9baa1f73c70854ad4f8e26fdacc9a0b5ed",
+   "u": "a88c64fb436e08851c0bf188d42960af6088db8ebaef554ededb969fcdc092be",
+   "shared": "6f04cc0cb2469bee7ff208d2c4f4fd8dcef2ab6423b3c709754a9e2f36e3533e",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "1114aba4cef83f0ac74549616e5a0a9baa1f73c70854ad4f8e26fdacc9a0b5ed",
+   "u": "e646117377d73d199995bb63386cd49974fe8960e12c610b139ae68e1aeac4d0",
+   "shared": "b0be2b628a0bed7dcd22bc68ce5fbb114a4e3a334f092e16d65f3e8c2f2b8f34",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "bc9ec0325eb5132dc46def2a56b0fde0d84123033bc2a452a97a8f572b256d21",
+   "u": "a086c69e3fe3ef5c71975ef0fc36763983b04d9b5b09fe7c6fb13e61eed92fde",
+   "shared": "29ddd78e80a02adb1c39a5bf3676c2c8419e1a09ca6a8bdbed51caacbda16b11",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "bc9ec0325eb5132dc46def2a56b0fde0d84123033bc2a452a97a8f572b256d21",
+   "u": "cebdc91f42b79984c63f1e8bae85252722b981a3adbb27af06fda95a0f2e904e",
+   "shared": "c18e9c11a36a58b427d9c9f356d380e9a63bfaad8223a2e7cd5250dcb1e8aa52",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "738de8c8a1aade44be88718728c0cf0d1f088c45ab18cda41b0278fdb724e8d3",
+   "u": "e8f3272999d2fd1ef6744e4e89dfbb026284ce5a89c14573ed332eb8e2945cab",
+   "shared": "8624c9f5787f8ff12eeb2dfcb639b1c54cb3350c5ae3b39052e74f1040556b68",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "738de8c8a1aade44be88718728c0cf0d1f088c45ab18cda41b0278fdb724e8d3",
+   "u": "552d02586310491fdcae55e629a7f3ecbe241389c8f3e8afbb3b3360b3d0f68d",
+   "shared": "1805438a2c942daddf09b617a9ed615b375fa2f194244932613a1e7cc5853219",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "90c35c67d9d80c4ee1e90f3520583c75f616c8fb3558f590dba311eb5da4b18f",
+   "u": "f4ade0c686b69ca9636dce1b01f38dd23be62182881dd4f7ee195440a804a9d4",
+   "shared": "bf8b55fe2e8c367a5cddd119fe2048eb8dfae9ad495b5c1746dba67059c43c3c",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "90c35c67d9d80c4ee1e90f3520583c75f616c8fb3558f590dba311eb5da4b18f",
+   "u": "f766b2809dee6cbf3a060395f37592e26f6e36d320d7429e5f3cfeed1e681b30",
+   "shared": "7568b0c1d56fbbe47493a421b3747d1d1080e8fc52e57c46df23b8d16d7ca269",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "3143ea38d6d3a1a433f986e4a153db73de248b11234cb80960293923a5e4e19e",
+   "u": "f31aa3f9e0cfab66affe0b0a685ede8d52eed96814097d7e492644ea50778bd7",
+   "shared": "0179bb70447a89c53438f527bcde726145c9175edb8fbe37e14fd055733b695a",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "3143ea38d6d3a1a433f986e4a153db73de248b11234cb80960293923a5e4e19e",
+   "u": "a4a57e5d44ff55ff61a807efac7a7aa0fec844c43183d6d3ef9f6758226beac0",
+   "shared": "473659321aa8ea3d1a07e78007700a65d1d3589e2d64ee1ec5529bdf8933d67c",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "0eed27c92f4f454ffe9ffc2f4b694b03c356bfeecd2114900a2f53d68277ef4e",
+   "u": "16246673611916875f0148a4f438f30f36151bb4194c2ec45857d864c154d8c8",
+   "shared": "a22b696f106406c418b4763f6e5cc5398db3f0605dd4f69402c0ffd92ef0c91f",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "0eed27c92f4f454ffe9ffc2f4b694b03c356bfeecd2114900a2f53d68277ef4e",
+   "u": "1fb3e724f4787896ff9f0851f0555c4f572dc97964878ea573fac34de212356c",
+   "shared": "f48c00b0e79e318166dddc05c7595f30ed36499256f792a2647c42d469804b61",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "5a0279e479f6841144dae9273a228f0a860da58143aa2d485f2fa96924072562",
+   "u": "01935b1af2eb91eb4a34c2c1649def75534f678c5a28f20a41b012f559944ba1",
+   "shared": "3846025b6f4b8bec506abf0471521bd663377f0291e21d7ecb85c26f9963b40d",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "5a0279e479f6841144dae9273a228f0a860da58143aa2d485f2fa96924072562",
+   "u": "4725244f0589b558bb6930cfd417b6fdffbf8b784a8e71f8b828d4e6d21653e1",
+   "shared": "dbad72338ab45f4c784b2ddc168a91c1fc52068154a9ba0424d77c59e49e9d04",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "26bb08fbf114dea8b72cd042c14d55c2e5174bb5f39657630cfe4963ae1031ec",
+   "u": "04e15dada9532a63fe23b188431694dc47b19c48a04a0a6e8de0540b11d1f28a",
+   "shared": "26e3cb835294cf12800237699c7c9f91f3a703dad2d7cbfc023c2958280d5e7d",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "26bb08fbf114dea8b72cd042c14d55c2e5174bb5f39657630cfe4963ae1031ec",
+   "u": "c55bd8c2104cee149fece227bd18c1e39185ac91dae4a821efd7f5a2b619eb1c",
+   "shared": "7aa9b44c40462af8b097b615cf6e15f6358bf28c320992e8dc8fd8be651a4e4c",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "c759bc9eecff4a9f2f94e599f935ac3938bdc5d1806d10e215a78ce4154b48d9",
+   "u": "54e193114cd7174ebd56421a5add318776e1d4f822952525d7a06f1819476ffa",
+   "shared": "502b79c485e8dc368ae4b298e6ed33a6209acd06dd9647bd292dc7b0954ee608",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "c759bc9eecff4a9f2f94e599f935ac3938bdc5d1806d10e215a78ce4154b48d9",
+   "u": "dfd87edf6d5e1ba86fe5766b16e03d1dd06ac5d804acef5ca8fddfad705e8fdf",
+   "shared": "67295d052306794b79676e2d08e6a680400b247530c7952ebaaa1bba3cf9434b",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "f30e1e8cafa971b81619f91be3c1793629b0b944c591a59c153b76a3ee9a7a04",
+   "u": "52d10450a90c152b0515c8c74e28d74c33c77b698374df244321547772acc36a",
+   "shared": "72567fe40ddaa0e1e067aac53f5586a251ca4da043382187d74d074024353364",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "f30e1e8cafa971b81619f91be3c1793629b0b944c591a59c153b76a3ee9a7a04",
+   "u": "8b8866189bc8ae73721312e539fd37f735e4af35b62b0e15dc86e6d6a8fa0f69",
+   "shared": "6e6c2281329b1dc4cd2bb374151f70f72d7e8d4c4f583124d29ec9337eddfc77",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "b1e81569e79b10018b8971a0e18f48d605c419bf703d549b633f20f221f45f92",
+   "u": "6079d6ef39d55e12f57fb63ed4aac3913f8918775c0b51a811f14187bb1bd49e",
+   "shared": "7541bbbc77bcb0b20bf1811f52c81452293da2cb4b85b5c8c9f56caa7fd5196f",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "b1e81569e79b10018b8971a0e18f48d605c419bf703d549b633f20f221f45f92",
+   "u": "7db18ab4421c0f57de68251a8bcc4451028cf6aea8b9788519f0870d68112ce3",
+   "shared": "6ce00149d108d78253f731588ca73d9e88b4acae23d6eef92e1c16e25be9d460",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "4018cca67ca09c4e05f55f2c4248b9ac1d162373909c012a7c45fb2db86749c0",
+   "u": "8e400dda8eb554d6e0f8cf029c94ad0b7ccad0b8597cd9c030fa6c49a9cf0011",
+   "shared": "4f033d271a460f598cc6d6bb2c9788f26762105c920b407d7035ba16ef18a81c",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "4018cca67ca09c4e05f55f2c4248b9ac1d162373909c012a7c45fb2db86749c0",
+   "u": "9ccc2d406c0784f702c9152a59e41e628812dfa73ad20a53a22f816426a1467f",
+   "shared": "ad386829eaf2252dba5a73a2e240bbba0cf63bc8e3e8dfaba811118bb93d205f",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "392229debaf3f04b7409e4f9de2ee8ea4d4e6615c0997c2986adb5ca08e2df6f",
+   "u": "88bd1482d6398c1b8ddf147f3b3c22276f3cb6cd34223493bf12bf3901f970c8",
+   "shared": "a0480dc0f979360ffe878f0cc1a2c0a0a38c790c17f24321fec6f9db7c563774",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "392229debaf3f04b7409e4f9de2ee8ea4d4e6615c0997c2986adb5ca08e2df6f",
+   "u": "47c614798a82e2e3608fc05f4ac2ecf05437b32842390347d80c69a2e23ebab3",
+   "shared": "59f3a90cd607e5e665098040ccd3328dc5c6f85a3e5866cac71b4fd16716e42b",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "befaad2f004b42738c58b70e6d26591f8aa98a4f5b9d5a6aefa3638257242e63",
+   "u": "1c7f26f360aa21994455e516200ec24c4f9133e2f86ed7dd4d3fc47f7ce91e79",
+   "shared": "b16439fcc09cffa691965f2d7cc45f0a42fe967967ce7a755ae89a1ee7a1cf40",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "befaad2f004b42738c58b70e6d26591f8aa98a4f5b9d5a6aefa3638257242e63",
+   "u": "1a5e339b57a82a11d5fa88388ed34c0bc777498ec5e6d6867ecf84d62f20d253",
+   "shared": "feb60b0eb25a952e3a09168b0b883e421b975295ff5d90c128a7fcefc97faa21",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "9de06985654ba9d6f86310429c065150ef937eeda5136a58154aea046ff19be6",
+   "u": "80b712f61568b466ba161160eec31bb54b7f399fca542bc7ba72434ab836cfc2",
+   "shared": "02c5b22bef8e52e3abaff24fff90a0e5dd0226d250068792855ebc4f5438af17",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "9de06985654ba9d6f86310429c065150ef937eeda5136a58154aea046ff19be6",
+   "u": "3b67b062f8c41c91716762d5fdba1a5304f6dcb4764a6570efad6e51a899a592",
+   "shared": "59d661c5fe6a24349e9614c906ae9307ea35f3b9981a3498a9297704ac601d5d",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "2d28125edfd6e3e3d036cea9fc135a5b9c197cd4c3c162727abf30768e789653",
+   "u": "62a9254d551f3b6523887cef0a5af014b3d7181793222836659accc2c4d9ec7b",
+   "shared": "dbcb47472af36f0b24e2f2dadee6002efc89adaede2401125fbda80cfe059650",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "2d28125edfd6e3e3d036cea9fc135a5b9c197cd4c3c162727abf30768e789653",
+   "u": "7fb952b8a8fed39ae5cef20a62d04903ba5f70d19ae756f152b07849535c9a11",
+   "shared": "b69afb22e764eb5f8c1eee3f66ea4c457c42e627ccf5b0052b77d97c38739653",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "d60f5ef71393d8870e762443cdc1adec6d44202c2b33d93b138216f6b987e48c",
+   "u": "a42d27418673028becb15fa2df0c880bc267c255be77a833b82604abb77445c1",
+   "shared": "97d5ba3e88ecec62fc169b6729e2569f2b36fae79b7155883bcd0f268d56844c",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "d60f5ef71393d8870e762443cdc1adec6d44202c2b33d93b138216f6b987e48c",
+   "u": "a0a03af7204102c8d047e3e11b1ae8d8d21d6e682bd25fe1587bbcecbcb1adb3",
+   "shared": "dcc2a24cc6172182af89c13dcab9e3cb05363de6833d4a0cf901cb10b2547a6c",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "dcad98e8e9e02cac3de9cf277b30d4988c610b8a867e75d77d2594a785652f7f",
+   "u": "3d527ca2a827cbd2db7736b9e52304e6af039d9e8c3d4dab9d73b6c602464742",
+   "shared": "d02b5458b624c768e36e08663ca2e942521daa14aba032bac1eb81c7e5755405",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "dcad98e8e9e02cac3de9cf277b30d4988c610b8a867e75d77d2594a785652f7f",
+   "u": "50449f2569eeb58b11cbc9463ab2a3aa84dbc0bb96bb74931d65aeca8f1dac53",
+   "shared": "21f97b61b2470f6017955d02423ae3fd90fd753b4b7a5db74a520045c0cc7d7b",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "e9450df23cef7a31d002d970ad38c1317b4e7f66912bdad3ece60f2701e98d4f",
+   "u": "5a0564c9d1a477d80ac82e2ed66f5bfdf158f7af7b4e10622826f5aeaefcaaa6",
+   "shared": "3ae8af70a1cf495bf1d48ce04a403e08bfb81475b65adf392e6cf16da8cb4736",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "e9450df23cef7a31d002d970ad38c1317b4e7f66912bdad3ece60f2701e98d4f",
+   "u": "6e5f783c9951cf2d10af7d5c16fd75e81a1bb87208d3bac57747b4eed7b6cee0",
+   "shared": "ca445e8984e57d6e875dee02c4a2b62c964be99642d33b0202e3e8115e118e75",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "42e53e312c883687e70fb750dea77fdb2870d24000121e57d3cb998ccfd3cbee",
+   "u": "45334aac88aee4cbde8ab18589a8e2731cd8dbb1f5f27b1c16dd5d99646cdb7a",
+   "shared": "d4e6a4272fc9f0aad0156fcd3903562d9b55d411575ecb5344e3dcb9eea9b40c",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "42e53e312c883687e70fb750dea77fdb2870d24000121e57d3cb998ccfd3cbee",
+   "u": "761bff1b2bee55f94771195610bb0580d655e7b84d2a7f5d70b0be5329bb1129",
+   "shared": "c06b61d820f8d40968cea62eafa8495d0c7144fa265f12bd39dc06d067ac152a",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "df6520ecd3aca15794c98f9cc8f7959e7f843f5e3284ffc11b1673393953bb86",
+   "u": "c8847ccecd4036819bdc2378a0df61bd5fbf0774329bde576f57b33186f1cca3",
+   "shared": "e7d8f0c0b31f8fee65ef43f77744fdeb31f34fcf9a1d6ee92ccae2cf52917c1b",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "df6520ecd3aca15794c98f9cc8f7959e7f843f5e3284ffc11b1673393953bb86",
+   "u": "2b8f6f40a0b56730fcf5413459ac81bc1c1558b830f62380364a88c10bf08af1",
+   "shared": "167d28d7861972d79267dd6fe66fae85db09ec6c16a63e4a176936673bff7f7d",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "877ae111889fb9a26e4f31612c5a0d731743342b2652b6289d26e3f6c3066fca",
+   "u": "a96c0f6fb602d5779efa89195426ab5e149559dfd3056d88ad4a2e8a325b9daf",
+   "shared": "afbb974827ed05ba5bfac9fdaa544861d703f60418c51e44dfb2c7f2c6cc7216",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "877ae111889fb9a26e4f31612c5a0d731743342b2652b6289d26e3f6c3066fca",
+   "u": "6b7d0f2a7164ec24cc7f0c84833e7ddb3573068038a00914e0b136cd5c30a612",
+   "shared": "346e711ec220c3505bf77fadea5cb9e150f21da66b4f74681dfe721207f12837",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "3de05706c86a49f97a84535223ff0d5c5540c375ef8fd90a043f5fe7878b69a1",
+   "u": "b533e97a029ef1987a6c4b63329214019f4467c2d6c6f5978312d541f1a6dda3",
+   "shared": "57d5166d11c952c0cb14405ab29c586fe9ab99ac8874a101f66ac078bb33021d",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "3de05706c86a49f97a84535223ff0d5c5540c375ef8fd90a043f5fe7878b69a1",
+   "u": "2f05b334d9b103a27f40104acada10cf07b7a7f5d2d41e392a968cf60d1952b2",
+   "shared": "4cf7f491e125b026dd99111e78918c6f74410555350ff9fcecd6ff419e452c5a",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "2a651a1bf0545ceb47f9331c94501b43b956b4c517e111a3cb55aa0736da5372",
+   "u": "3fd9aec7a61d8731eea0c05c2d40ce4d439ad5125205fa96b7e95c08bba257aa",
+   "shared": "99f73c1353d59a6f855f3caddbeb7070959ab8497cf3694310929cca8416201b",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "2a651a1bf0545ceb47f9331c94501b43b956b4c517e111a3cb55aa0736da5372",
+   "u": "53b458c1174a75dc9ad54ed1d1f4b0169511281d26a53bbb8e278ee9b7bc0525",
+   "shared": "b44366ad462d9efa9c1f334eece700e67f518e880945c66d8b5341f41167bc4b",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "dc5cf0b742e65b7a8366562d9c336e84cea99d56c62e0ed0d0b207bd0ad6e2cc",
+   "u": "9c8f896dc45685ed76764ff94c531f55616e962d5e8beee3199b9c429ee0d3c1",
+   "shared": "81b68df5166c6fb16d979ba4f88ee4dffb934034d84318db484b9e03b0260574",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "dc5cf0b742e65b7a8366562d9c336e84cea99d56c62e0ed0d0b207bd0ad6e2cc",
+   "u": "0297ed8869e14df7720cab8de567c46d9ed76fa843fa362e7ecf2d90e7d027e3",
+   "shared": "550e59907dddf99d6e92a758ec49da2552ec7a54519421ef57a4380a6ce5c861",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "e47b5cb087cc79d21285f8b022417b4a2c077361c39a47a9281e115591bda45f",
+   "u": "b8bc22a4ae1ac805a6b364a4a6907f7488075b9d8efabfd3cb1e6426caa4816a",
+   "shared": "ca307c40db95218caf41322dc0298ff7ee84e3f6258b1de4032c679a77f61f14",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "e47b5cb087cc79d21285f8b022417b4a2c077361c39a47a9281e115591bda45f",
+   "u": "634e272f7355cc68676d53c1317312a75945e35cb238f8d832ef6f84c0d11b27",
+   "shared": "a3daa4b8263ff72128c03a552635a9ba43cb85f057b648e0b864d83528fb6313",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "fa3d846fbf20f89fbd049c9954ecf53811c2f63c3642114ec961dbe4b4047577",
+   "u": "806701765e4583b8b2bcbcb52b185f411aef300bc2cff4ede6cbcd030f31cc93",
+   "shared": "18747063b83dc524d632ebad792525b11bdbc9c2304b0dae499e2aa986506164",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "fa3d846fbf20f89fbd049c9954ecf53811c2f63c3642114ec961dbe4b4047577",
+   "u": "7a3eb760a465ebc6d6350fdcbc72da0c174fac741a784593306f9a789d1f2baf",
+   "shared": "569e5c9da692cd1700c40c3c778c2315c065b7674432d82f8bf12689db0c522f",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "aeb095c98f56318714c73e009da1bb3668f24b1b9910acb477a06f2841200c7e",
+   "u": "1754c50fca31794706bbedb862e220dc5583cac5e62cc14f4b4fb5d7df28602b",
+   "shared": "2bb25cb10b0fda6c81e5350b9e37023346bc84a80820703e3c8f0c20171c3153",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "aeb095c98f56318714c73e009da1bb3668f24b1b9910acb477a06f2841200c7e",
+   "u": "16078a2cf8a9dce3d5e0abf73bd04693b59c985f1ac2c7771943a19f8929f270",
+   "shared": "2c68c8fac7b39e79b286001d05b3ee9204f1f626f856b3dae977c8527c34f405",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "b72712b4938baf18801e3cba1119df095fcd0de25cb04c52b71b265744d731e7",
+   "u": "d40e2b9e80c1c9e8fe17952b38ad9089c5129c0b41f87e9659b2b0fe4e215efe",
+   "shared": "25f3f225f015885267337a2ac5aff3c0602af41d8c7d7c0178bb534447925b7d",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "b72712b4938baf18801e3cba1119df095fcd0de25cb04c52b71b265744d731e7",
+   "u": "68563de3d3232acbeb8a567f1a5bb031c62073e2f7bbc8ceb751912ee00ae3a0",
+   "shared": "4f44d98ff329791d0d1b6aa7f3532e0a31f1f96051ef8c940a93ec16023c1b04",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "48db196dd83c2278ec07fc2a9e90b6dd2bb09f802544666b6505a8d46785e7c6",
+   "u": "193f38f1b4e6c4c64b6122fd0d53c6763db69ae7fd0dc4a7e18efd2e51f8abd0",
+   "shared": "887d371ae319926a49acc7992f3801e0758b09d03a9f22eb15cc73df6631eb5d",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "48db196dd83c2278ec07fc2a9e90b6dd2bb09f802544666b6505a8d46785e7c6",
+   "u": "a356c84f352b203af56e2272910da5b8ae0e161b3a390b43e5445209c0f7d371",
+   "shared": "5e587935001392fa9963a5d543369a03d0dd8df0aa121a2a79fda0cfacc38a02",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "1568a3a4baf6ba64ec828f71e5e62bda7b04f844461b5cc508554d5146dbd3ff",
+   "u": "fb475e23f43cf5c14bf506aa30939acabb25ec778e20c8de9fe5c259138c24ac",
+   "shared": "b56b18d05f1d231aa62d638f3b59f7e30d33691c296e80e699996157f85fb00e",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "1568a3a4baf6ba64ec828f71e5e62bda7b04f844461b5cc508554d5146dbd3ff",
+   "u": "3127101a2532eb440e0d423dc45206f9b813b2639165e01f06f02892c3b878c6",
+   "shared": "163dfcebad88aaeb49e51d11b0ebc7f7b79e682f9b67995c0dbd3e5e483ad639",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "86dd514e8840f5541fe4598af2b0bfa1ca353bc88c802f260fa36275c142485a",
+   "u": "83cbaf06d2ab6bd4ed4ad6115ceb497e75dcb846ed9015a62ec017aac3fba35f",
+   "shared": "b9d4dd6cf774510a839ac79e2975ff5763fa4378280bff9838775ffa6f165621",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "86dd514e8840f5541fe4598af2b0bfa1ca353bc88c802f260fa36275c142485a",
+   "u": "ab10a782fddc50b7c85e3f1af3316d0f65c3242c3324a789cfa6f4447182211b",
+   "shared": "8f4b0ff822105b6eeee9e9ec8ad115ba20d8442a9a1d6ad9e91ff8fafb1c110d",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "dd7d099aa948a1dfc7d1067deae830c12ec32cca177b7117962a8c9bb70c6d43",
+   "u": "ffd3c60bfb9a1d0c5ce23f77367b1cdb20f3174376a81d5c1c74a37dc62307bf",
+   "shared": "656ddce514359d53bc4a334f24f6929401d310f1958760dbd490b46d4d71983d",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "dd7d099aa948a1dfc7d1067deae830c12ec32cca177b7117962a8c9bb70c6d43",
+   "u": "7fed3a510e01c6720364cafa819109c73c977d5242bf13f111cea933f5162187",
+   "shared": "cdce73cc2526db424e69908c069b3be5f9cc716a045948396db7e61a60345c0c",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "26400ffd5c83298c7c943867d203bafbaf051ceb408c33ae47ba7b3c95e4ae34",
+   "u": "98b20cec79a7c69c9daf6a0cf839c1be9f76569e8bc16e53c64ace1f491605c5",
+   "shared": "31d1458568dc2b3361622b5313efdca69baa6a582870bdb55ed209d219138c40",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "26400ffd5c83298c7c943867d203bafbaf051ceb408c33ae47ba7b3c95e4ae34",
+   "u": "b93360204543eff06d1dc5cfe27b25bf2a076ad8ac06c89bd91a753496be9477",
+   "shared": "e1da1fc926a0629bd4feaf30d5a8bcfb1e6657b9519d8c7092b9bf5904603a10",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "e7072db8a35bf8db87cb6b34c2d54f9cc8b850fb91017a47ff38de55d86aac0f",
+   "u": "1b7682ce0dd307982ed346b996f565bc9e0325f17a484846266b68f18f91b292",
+   "shared": "3b3e4692907c0acd2595e20f96f4d4890d990f5cf53846eccf80485535daf433",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "e7072db8a35bf8db87cb6b34c2d54f9cc8b850fb91017a47ff38de55d86aac0f",
+   "u": "82dd201744747343ada523edaf55ea6b2506514fdd7a1996d9be41745374cc9f",
+   "shared": "27098ef7192fff8214fbe49ed81b2f73a8c88a457c5c7aa3c63d9b272c6eec0a",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "676c42f944d747381d4bb8e6dd989eebcb537aa659dfeb374122b353bb9f1355",
+   "u": "be813f159a9a2dedbb262f101e9645e12bbb12eaf19414c5826f2eff5bf04c05",
+   "shared": "374a7428091c714dc47b57bc4c7ec5ad57623a422df7e29e0beea2eeddea0a3c",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "676c42f944d747381d4bb8e6dd989eebcb537aa659dfeb374122b353bb9f1355",
+   "u": "e4d20514b734a138dbe9829b72c02c39702984f61b6044b2dc73bf15babed679",
+   "shared": "454308de3fbb355ba93e1fc4772217fef18756fc0969a00c362ccc12d46b1904",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "4ff699952e0f844447ad0ee12c03c37c6a7c4ae69e8d0b66e98144cc7840ae8c",
+   "u": "09988e6be19faf6ddcea2b1c5f86116fe3aa6d76067c7a72e63966a0046119e5",
+   "shared": "df3dc8eece3dd455789c1fe2831178af3a2548de7160447c9445acc2ddb55013",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "4ff699952e0f844447ad0ee12c03c37c6a7c4ae69e8d0b66e98144cc7840ae8c",
+   "u": "5aa87dc5dc71d11f87c43585e702d9d337e0d03800e3f06a1464206c285918b0",
+   "shared": "027a52fbf575f1a550651a75f212b54d427fecc5df99c2cb217bb8da34bbf229",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "d24c4f1f4e2f775f343b78c4e17f882caadcdc572aaefc2d9a8968ca544c410a",
+   "u": "48cbbfd82ce1f0053c1c455a85a4a05a706966f2f7d7cfd6165c95a2de80a533",
+   "shared": "4328d3df669075dcf8c0931a0a90292fa2c3c1f690c86caed18a2feb76e99f3e",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "d24c4f1f4e2f775f343b78c4e17f882caadcdc572aaefc2d9a8968ca544c410a",
+   "u": "6e677fedd2ccd1babbbe376de72216d0865a1e94096b099deedbf5c1f1b9dc10",
+   "shared": "7c9a8417c078f1d9f1d6c10b5faa72b5468e0416ebe77ce050022e99d5da366f",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "ef2e077eec1f41667096a31b41d84a4df629f61339ac43ff5c13a80bfc6686ca",
+   "u": "4cdfb6c8d26a75c90dc7da849e4d9d413cbe827723a31bcf6effdf3e196bb0fc",
+   "shared": "2f72f13fddd7710150e443f08e4b6549d1ebd8e395fe42e7d1ab768e677a802e",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "ef2e077eec1f41667096a31b41d84a4df629f61339ac43ff5c13a80bfc6686ca",
+   "u": "ef97e26dd43c28a219bc62953ae66fbe22e2567b161c50dffb5a6c4b5a5117ce",
+   "shared": "a3f8682019a8606799faff7f0aa67f9e6d4f06f0c180a3ebda3ff44f54e6c300",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "414e519685a4b596e527a9c1c18e3ab141db9e616db1bf85354a114170463158",
+   "u": "954645e33eda2eaba0666192e3f1769d93683810d5b5eafb3cac5b6ddc5326c2",
+   "shared": "b6f349ba26a96b85cc7b46448d0535f4217d9cabf835d1d01438503b2338b437",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "414e519685a4b596e527a9c1c18e3ab141db9e616db1bf85354a114170463158",
+   "u": "042fa388e25940505fc3f6929c3efdd210cc69eb4963a55df4c9599d3ad3f07b",
+   "shared": "bcb0aa90fabb9f3179aaaa7f0e95a9ef80750e78355e318c9ea4bc905bb15f3e",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "e99f310b259f37ac2d3e44c9346bb6f35a2fa09e0245049ee75126eb3e09f334",
+   "u": "694e50dbc56f07648ecca8179dc28d1a5280651fb6bc07434bc2e95ee38d78b7",
+   "shared": "611fd6e28ba1c9b1c8e44578c4240cc8476481c6abf321cdfdc93d08048c4021",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "e99f310b259f37ac2d3e44c9346bb6f35a2fa09e0245049ee75126eb3e09f334",
+   "u": "b17294d0165521438aa243514976bd213246eee90ba0124ca9a02a7a329960a3",
+   "shared": "0704579ac5766c82d0438bd32ad5024b28f19fb65650eafce76e65bb51ee7c3d",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "d5e1f94a2bd1c53feecdb05bd311f1a740f52c071d27691f5a87c3bd68880edd",
+   "u": "ba2a66b57afa58b80abb999d14f422c722e5635df76e3e0d513e74833ce3e2c8",
+   "shared": "981d92e2d42c1cd078cfb0b4cf290fb4bf8eeba29cababa35713a817f91ff371",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "d5e1f94a2bd1c53feecdb05bd311f1a740f52c071d27691f5a87c3bd68880edd",
+   "u": "40d0dbe08c7ec1db07cd8485ae5cc38d1d35fc9eb7185778456bd0f0594f310a",
+   "shared": "dca248b618da481a484a0135c5822371999077789ed397b662405a803071237b",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "118314c4ed3daf1515b0d4fd09a5c1f3c1b4d8f643e0d49fec940214c16e10a2",
+   "u": "478f9ca85fbb96450ec07ab065c37fbc128c3746ad7c8c9ee5da3aa2e6d8eede",
+   "shared": "da5b7edc6328081f4341e9c70e1c2ec6f2ac2fd2d5cb6fdd4147f1521dd0d66b",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "118314c4ed3daf1515b0d4fd09a5c1f3c1b4d8f643e0d49fec940214c16e10a2",
+   "u": "20c412ddfbbe4a8bb61ed8620ecf969dcbddf3d4fe1ec4866d39851856dff0b2",
+   "shared": "da07ab63cd75c1f570ef357b573c3f11a8deb11c2282182370cdcc5d0158421f",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "bfb449f33dade8ddab9cc411b8f25b5629c059ac46181574773da25a6e0e971b",
+   "u": "9a1bb4cb1bcc223e949a42b2c3111678c2f5be7581771e16d1015c2a859f370f",
+   "shared": "9a5e1ab1fd3752bff25d14aa20e4649a7babc2057d13dc93ea4f8e9e30acd379",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "bfb449f33dade8ddab9cc411b8f25b5629c059ac46181574773da25a6e0e971b",
+   "u": "92b56097829c31b6da8da3fe74eb5cf80ca2a734c9eba1b3a2ef0e780348ec3c",
+   "shared": "00816c6060d56a81d7e2c90fe76785e4326ae03854d288c3afa1551045446443",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "6bbfabb743e5abd82e8c5ef17c4d0b1c78a6cf47cc96fe8ee1729b1bc0915c52",
+   "u": "aa090994cf13813bbd5188d4144608ad826f2dca585a0fa6aec9bb69243e3997",
+   "shared": "07af55d2e36780018b82fb0eda6eacee7f1d1c0c2bc556ea89a3e84a9b26023b",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "6bbfabb743e5abd82e8c5ef17c4d0b1c78a6cf47cc96fe8ee1729b1bc0915c52",
+   "u": "15da012fb07326eb05bf7d2c96d84fcee082bbbdc1eebaacb659a4d5835b2b88",
+   "shared": "f79c4f14f7713d7114ed67b78bc52552069c476f4b87c86641a8cbb5109df016",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "8ca69a4426bb334b4b6c5c5c6f91ccfb8ea39f7441692c9e725e92407c72f758",
+   "u": "62ff1cd35db86bf25cc0ed225e964216cfdde5e97623861e82203c54bed08571",
+   "shared": "51e71cec0b13e03c01756fe6378235bab0a70e311ca1f1c6072d4c36884a7d69",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "8ca69a4426bb334b4b6c5c5c6f91ccfb8ea39f7441692c9e725e92407c72f758",
+   "u": "8a64f8f7185e55afd4a978c6be7b643cb8fcc4b9b42b7cbcb454e37541966c69",
+   "shared": "291a0ecb75b94f1a98f5f9fd4a687ba0ff53037c07c7503e83b7704d9d85ae43",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "27b5ac40b05826a04f4a997c330d43707537d4e80ebec658710a0d125d52ec6e",
+   "u": "67ac6c76c0d4388d737da47aa6ff0fe82474899948f5e7ab1acaa4a34cd558e4",
+   "shared": "accfa969ef8eb2c29eac4414eb4263c5230553e8da8b6d6984717f8b3ccb505e",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "27b5ac40b05826a04f4a997c330d43707537d4e80ebec658710a0d125d52ec6e",
+   "u": "be39ab693abf55eba7887664ea577855bdb315b5c47813835c35c7d1a3d7c8d9",
+   "shared": "69b9e106becefb50ab0c75e07839c8616ffb5267eeadf12c99ef318638b33348",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "82cc70daca1cce077e43965ef9a3ab53349419e4059803b656179fdc8f77a4e1",
+   "u": "2b13c1a84c8ea7e65c9ea4b988e92c1aac0cbe4fe0167320fe82e228ae1d3c55",
+   "shared": "892c7783abbead52af3bb0a7f59f6b94175e874ce93bd4a0f32ec2c6a55e3f13",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "82cc70daca1cce077e43965ef9a3ab53349419e4059803b656179fdc8f77a4e1",
+   "u": "4f6350eb6e9b83686eabe2cefbc24315402a9f048ce39ec646692d7478f4f97f",
+   "shared": "b5e36a8aa0de3a185d2e82c94aae28590bac5fdd8cf00720358870fa2087110c",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "12c2af95be42b31369bd6da0595beede713908edf88c8804b65eb45b664294d1",
+   "u": "df0006569735d7d0bd2a177920a2114e81be4a4e1d5bbfffaafee6f9f32cf691",
+   "shared": "230548232d8b2df3a347306d3423188ea4d4bab52b68abe16131d92268e54f4a",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "12c2af95be42b31369bd6da0595beede713908edf88c8804b65eb45b664294d1",
+   "u": "dbca2a8e404b4b34714ba516284a599fc81743110e535acc496da81fd6f17a90",
+   "shared": "a1d09d7ae17e8e31eb90b594a1d9a870a63f59957f6dee059744bab36179ca18",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "9d2c2c23239b33e16c6d85f31a1bfdf3dea6b431fcadb24172531c4a209bf755",
+   "u": "b39375c374c5c57b8fb78319ba3617b0f90b254c342e0c8b5841b89b3557d5b2",
+   "shared": "50b02b81f7e730d263f371fa0d59a4412d998205bf8119e0bcc41376ccf67405",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "9d2c2c23239b33e16c6d85f31a1bfdf3dea6b431fcadb24172531c4a209bf755",
+   "u": "f84c99a60289db8dabf739e888274a006e4fa736bb0aca5c5db18387d053007a",
+   "shared": "58cf8582863073b934f386d258f1c6777eef65b9131c3b7744c3b366f4a19e21",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "bdebfbcce0e24564a9d35c397283ba4387ea86778a3afa25a631b00c88ec70ff",
+   "u": "b3f2aa48770aaac10aa99d7fa7bab9c0fb986d921b7d26478b1cfe0af3e349d8",
+   "shared": "cf3e2be0c0b75d7aefdea2899cbcd60a17e1ee995b0262fb7c341438e5453e4d",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "bdebfbcce0e24564a9d35c397283ba4387ea86778a3afa25a631b00c88ec70ff",
+   "u": "ca57fe00b07342ef6dea0e36eb9b72a3828d83c68285e95f9e69be281ae65087",
+   "shared": "a52cc34d738c2544ffd6bb5d02f67779624e89afa37d9ace386111b530d30809",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "954d56ff67502ff0871f78ad85cc6b62f929fd72366725e8eaa0a048ff9eeb32",
+   "u": "00379bd6b11610ca9159d821b2df03d4b3b64e43c4a1b72a90ac4c5d474c7718",
+   "shared": "d9a69e8aa13db3b3ee462472f84934bf86ffe25f860bca0d83328611af420f3e",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "954d56ff67502ff0871f78ad85cc6b62f929fd72366725e8eaa0a048ff9eeb32",
+   "u": "be732d07d6f08e60b444eda0aff3b1fb8e2892d06c047a7ae720431ae0b44b39",
+   "shared": "c036eb0186aa1ae8f95e958b37ce23e9fb5b8a8ce68d6ea505256e2e380a032d",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "a5d7395872e806686a1e953414625bc0562c8e19615bddf53329c4a4235991e0",
+   "u": "8663fd2ed196057b912b92f258d0edc2d6bf5a5b3c77dd1d5764ffa1d917a3de",
+   "shared": "50619f5314b76d3d6c017b2bf45140cf49eee112eba09e1ea83a268361d42371",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "a5d7395872e806686a1e953414625bc0562c8e19615bddf53329c4a4235991e0",
+   "u": "f71dbb69c1bfb95ab7f496ad4946ddc7c74808725ad900bcb902eadafa1f51a4",
+   "shared": "ce72d487130c5c672ca3917a6454c2a034578960f1b83755a5066ead9da1b351",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "f43d4225bf9d1a58ad4df7e7cd667ce74b8f73ae9158d029d48c903b27a0ba8d",
+   "u": "26595c2f168b1bc649341cee9e2fedb8dd3c7fbc5c0a6221bb272703e377d24c",
+   "shared": "54c001ce34b440ee946e83af350f0659e0b43d764f97da9835e485edcc14317e",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "f43d4225bf9d1a58ad4df7e7cd667ce74b8f73ae9158d029d48c903b27a0ba8d",
+   "u": "04bf840ab2fa5fa7070b477cc498d0ab75beb732141b7dba656444d5eb57de77",
+   "shared": "19ea1edaf49abff4385d5f56eb21b20c5c637919b62657b268401478fc420323",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "6a44c0e9977a9b242861de6b9ce3f153d496c222824d34b35cf6b43f3fea4f0a",
+   "u": "012e0bbec443f959c04af16b11ae0d4be6312d4ac3d57fc55379776d462d7e85",
+   "shared": "3c5b4959975893b63f85142bcffe6968594ee54051bd57c6d09b51796f4b917f",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "6a44c0e9977a9b242861de6b9ce3f153d496c222824d34b35cf6b43f3fea4f0a",
+   "u": "34acb01530f5767f3910f0564c98cb1b68a19f90c5ae9405a6e61fe2d24b3df9",
+   "shared": "9b8c3eb9b8edc9e97c6c59a4b0d898dc3e0bb9763aa55427663257a0fe550054",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "4189ce5938533b0383b78f18232841d822d889faff01ee92732f9bbd451eeef1",
+   "u": "e9a5d7d602ed3573e2eabed273390afde9dc2831e99d0392a2216819160f1bb0",
+   "shared": "060ec6131899cc49bd9042fa7a91fd0d518ecde4c90aa16e02eaec620acb9e32",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "4189ce5938533b0383b78f18232841d822d889faff01ee92732f9bbd451eeef1",
+   "u": "3956e053e579df9957560861849d15bd0fb0a18732af2a52c2abd9608dd7785a",
+   "shared": "61808d3771a7e447e14719a95da761a84ac089e7431cbd96627cd561700aa828",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "e9202d339f235512b52d6347efbc55e3e7f1208037aa3958f611219e5b4cbe1f",
+   "u": "821695e31b2755c5806e70d8031315de21dfd558a76f783d8ad913000119e8b3",
+   "shared": "c24e7acc9771ecd2d9e728063db7b4210a73a5fefe124e7f7ee4124b57964f0b",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "e9202d339f235512b52d6347efbc55e3e7f1208037aa3958f611219e5b4cbe1f",
+   "u": "5f0ddd595013ece2b8e64dcf5143a11c84bd7494231aeee88dfd35d011f863d9",
+   "shared": "0de999d4f9f3e80b845d0848994326274ac13c62ac4aeb448c164086931c0250",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "b7582f98d651f515bbb51d4b5a69645433cb9610b49380e684772c0117dc44cd",
+   "u": "b56a8f62987fe6548bb89878bd9c07be82d0e8e77f38bad1f3f5d3b1af368647",
+   "shared": "ed0a97150ce486b94800a2172bac6f2f912b20f614a5cf887faef614d0058932",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "b7582f98d651f515bbb51d4b5a69645433cb9610b49380e684772c0117dc44cd",
+   "u": "76b6b60d85c8297451eca4fee4b72478397739d0fcf98bd728e857eb3181090a",
+   "shared": "b804e74bbc732e184aeb66e161456f025b45c55928bbadc989194240c417820e",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "343086de68cd835c0e706088c747ae16f3e3a0abbc28f900d05489f5be31aee0",
+   "u": "4bc0775b70fc78cb5b7b7330d95080c9fd8a26f9ab55d6a9c8cf66da227fcedb",
+   "shared": "54424d8adce2a516b944cf52c5c1e22da654b50cb2f1dcfcf284522763858f45",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "343086de68cd835c0e706088c747ae16f3e3a0abbc28f900d05489f5be31aee0",
+   "u": "ee354343633850f8b06d611169f389f7b43d83b3e4a4968af2be0dba8fcce7aa",
+   "shared": "22ac68b8f108b8ffa6d3821d83274b16f87a07ec99fc402c313dd4be5ebff107",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "ddc83fe0f1367d114e90aac98e6c796bcfd17502b1d1aed5b9647d74cb4d4b37",
+   "u": "271172d8827c57f08afe976f59b590ab047c209b051ff428d46e88903167b403",
+   "shared": "3fac5e780a26d389f0018b7d048b5a519bec9f384d42d997635bfc42dd1e8004",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "ddc83fe0f1367d114e90aac98e6c796bcfd17502b1d1aed5b9647d74cb4d4b37",
+   "u": "6c66cc4aab8c9f76f70e64b09bbe2aebac16da7110e53f759e865eb293bc3250",
+   "shared": "5913ba3d864a25043b48d1a3cebad01b1662d14d3c1747069e110a7fb7478f73",
+   "err": ""
+  },
+  {
+   "label": "random u",
+   "scalar": "2c912c38beeda01524fcb17f7da6dc7286db67730dff33f61fd24a883f3e63c5",
+   "u": "b7d6a30fa1190fadbcd00ec68906827f54316837eedc09ebbdfc6068b4b0bac5",
+   "shared": "6feae4bec4287cece4ba2d7ff6c59d5d7ebd0b038aa5c7c6528417873f043d4a",
+   "err": ""
+  },
+  {
+   "label": "random public key",
+   "scalar": "2c912c38beeda01524fcb17f7da6dc7286db67730dff33f61fd24a883f3e63c5",
+   "u": "578fe77e11f8cb32e35dae3bf354a3c3f656f27142319f6f33f69017e2fd40a1",
+   "shared": "57f4faf2424dd73f6ac5d2d05a096a93c517d811eecd252e978832badf71f45c",
+   "err": ""
+  },
+  {
+   "label": "short scalar",
+   "scalar": "00000000000000000000000000000000000000000000000000000000000000",
+   "u": "0900000000000000000000000000000000000000000000000000000000000000",
+   "shared": "",
+   "err": "crypto/ecdh: invalid private key size"
+  },
+  {
+   "label": "long point",
+   "scalar": "a91b3ebeafe0f1f037242ae6bf328ba1d27343a5e680de3f868ceb2c580ed212",
+   "u": "090000000000000000000000000000000000000000000000000000000000000000",
+   "shared": "",
+   "err": "crypto/ecdh: invalid public key"
+  }
+ ]
+}

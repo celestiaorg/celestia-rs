@@ -72,6 +72,11 @@ prost = "0.13"
 # The version and backend the snapshots crate pins.
 flate2 = { version = "=1.1.2", default-features = false, features = ["rust_backend"], optional = true }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", "macros", "time", "sync", "test-util"], optional = true }
+# Differential references for the secret connection primitives
+# (`x25519`, `merlin`): the crates `crypto::x25519` and `crypto::merlin`
+# replaced.
+x25519-dalek = { version = "2", features = ["static_secrets"], optional = true }
+merlin = { version = "3", optional = true }
 
 [features]
 # Targets are grouped so one build does not compile every crate (rpc pulls
@@ -116,6 +121,9 @@ fibre = ["dep:fibre-server", "dep:x-fibre"]
 rest = ["dep:api-server", "dep:grpc-query", "dep:sdk", "dep:serde_json"]
 # The peer address book and PEX addresses.
 pex = ["dep:p2p", "dep:celestia-core-proto"]
+# The secret connection's X25519 and Merlin against the crates they
+# replaced.
+handshake = ["dep:crypto", "dep:x25519-dalek", "dep:merlin"]
 # Proof trees: the namespaced Merkle tree, and IAVL proofs with ICS-23.
 trees = ["dep:nmt", "dep:iavl", "dep:ics23-proofs"]
 # Blob transaction validation (MsgPayForBlobs against its blobs).
@@ -434,6 +442,22 @@ bench = false
 name = "ibc_msgs"
 path = "fuzz_targets/ibc_msgs.rs"
 required-features = ["ibc"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "x25519"
+path = "fuzz_targets/x25519.rs"
+required-features = ["handshake"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "merlin"
+path = "fuzz_targets/merlin.rs"
+required-features = ["handshake"]
 test = false
 doc = false
 bench = false

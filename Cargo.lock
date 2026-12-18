@@ -1758,6 +1758,8 @@ dependencies = [
  "hash",
  "hex",
  "k256",
+ "keccak 0.1.6",
+ "merlin",
  "ml-dsa",
  "proptest",
  "rand 0.8.8",
@@ -1767,6 +1769,8 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "x25519-dalek 2.0.1",
+ "zeroize",
 ]
 
 [[package]]
@@ -5205,7 +5209,6 @@ dependencies = [
  "crypto",
  "hex",
  "hkdf 0.12.4",
- "merlin",
  "prost 0.13.5",
  "rand 0.9.5",
  "serde",
@@ -5215,7 +5218,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "x25519-dalek 2.0.1",
 ]
 
 [[package]]
