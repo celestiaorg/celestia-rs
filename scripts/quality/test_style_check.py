@@ -162,11 +162,16 @@ class BaselineTest(unittest.TestCase):
             self.assertEqual(MODULE.updated_baseline(root, old),
                              {"ignored-result": {"crates/a/src/lib.rs": 1}})
 
-    def test_the_checked_in_baseline_is_tight(self):
-        """A fix must lower the baseline, so the count cannot creep back."""
-        root = Path(__file__).resolve().parents[2]
-        baseline = MODULE.load_baseline(root)
-        self.assertEqual(MODULE.updated_baseline(root, baseline), baseline)
+    def test_a_loose_baseline_passes(self):
+        """Two pull requests that each pass must not fail together: one
+        that removes a finding and one that lowers the baseline leave the
+        baseline loose after both merge, so loose is a note, not a failure."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = self.tree(folder, "fn t() {\n    let _ = f();\n}\n")
+            (root / "scripts/quality").mkdir(parents=True)
+            (root / MODULE.BASELINE).write_text(
+                '{"ignored-result": {"crates/a/src/lib.rs": 3}}\n')
+            self.assertEqual(MODULE.main(["style_check.py", str(root)]), 0)
 
 
 class TreeTest(unittest.TestCase):
