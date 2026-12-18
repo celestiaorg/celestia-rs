@@ -1,0 +1,9 @@
+{
+  "scenario": "crypto-x25519-wycheproof",
+  "source": "https://github.com/C2SP/wycheproof/blob/main/testvectors_v1/x25519_test.json",
+  "source_sha256": "35c3f5231cf25cc640b524d403461deee9e49441d5d915a3a25b2c8ff5adbe7d",
+  "fetched": "2026-12-18",
+  "selection": "the whole file, unchanged",
+  "license": "Apache-2.0 (Project Wycheproof)",
+  "regen_command": "manual: download the source file"
+}

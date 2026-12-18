@@ -10,6 +10,8 @@ Blobstream-related verification:
 - `CometBFT` Ed25519 consensus signatures with ZIP-215 verification
 - Cosmos SDK secp256k1 account signatures and addresses
 - BLS12-381 minimal-public-key-size signatures and aggregation
+- X25519 Diffie-Hellman and Merlin transcripts for the `CometBFT` secret
+  connection handshake (`x25519`, `merlin`)
 
 ## Depends on
 
@@ -18,7 +20,10 @@ Blobstream-related verification:
 Provider crates (`curve25519-dalek`, `secp256k1`, `blst` and `ml-dsa`) stay
 behind this crate so downstream crates use one workspace API. Ed25519
 signing and ZIP-215 verification are implemented here on `curve25519-dalek`'s
-point and scalar arithmetic.
+point and scalar arithmetic. X25519 is `curve25519-dalek`'s Montgomery
+ladder with Go's low-order refusal; Merlin is STROBE-128 on the `keccak`
+permutation. Each is tested against Go's vectors and the crate it
+replaced (`tests/*_reference.rs`).
 
 ## Consumed by
 
