@@ -81,7 +81,7 @@ fn is_v12(ctx: &Context<'_>) -> bool {
 }
 
 /// `EndBlocker`.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "mirrors the gov EndBlocker: one loop per proposal queue"
 )]

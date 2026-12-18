@@ -1,5 +1,5 @@
 //! Fresh populated module comparisons over real ABCI, Comet, gRPC and REST listeners.
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::panic,
     clippy::unwrap_used,
@@ -74,7 +74,7 @@ fn expected_bytes(case: &Value, transport: &str) -> Vec<u8> {
         hex_bytes(&case["transports"][transport]["response_hex"])
     }
 }
-#[allow(
+#[expect(
     clippy::collapsible_if,
     reason = "preserve the explicit fallback when descriptor decoding fails"
 )]
@@ -447,7 +447,7 @@ fn verify_proofs(app: &mut app::App, capture: &Value, scenario: &str) {
     assert_eq!(checked, official.len());
     assert!(verified > 0, "no independently verified proofs");
 }
-#[allow(
+#[expect(
     clippy::too_many_lines,
     clippy::result_large_err,
     reason = "one ordered owner for listener lifetimes; tonic requires Status as the error type"

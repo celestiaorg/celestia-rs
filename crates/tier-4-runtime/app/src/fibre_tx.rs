@@ -86,7 +86,7 @@ pub fn contains_fibre_state_msg(tx: &Tx) -> bool {
 /// `MsgPayForFibre` first message that the v9 decoder never sees.
 /// `Ok(None)`: not a fibre tx; `Err`: a malformed `MsgPayForFibre` (rc4's
 /// `Construct` fails).
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "protobuf-go truncates a uint32 varint like Go's uint32(v)"
 )]

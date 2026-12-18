@@ -39,7 +39,7 @@ impl GoChaCha8Rand {
         }
         let mul = |a: u64| {
             let full = u128::from(a) * u128::from(n);
-            #[allow(
+            #[expect(
                 clippy::cast_possible_truncation,
                 reason = "splits the 128-bit product into high and low halves, as bits.Mul64"
             )]
@@ -58,7 +58,7 @@ impl GoChaCha8Rand {
     /// `Rand.Shuffle`: Fisher-Yates from the end.
     pub fn shuffle(&mut self, n: usize, mut swap: impl FnMut(usize, usize)) {
         for i in (1..n).rev() {
-            #[allow(clippy::cast_possible_truncation, reason = "j is at most i, a usize")]
+            #[expect(clippy::cast_possible_truncation, reason = "j is at most i, a usize")]
             let j = self.uint64n(i as u64 + 1) as usize;
             swap(i, j);
         }
@@ -80,7 +80,7 @@ impl GoChaCha8Rand {
 /// overflowing voting power yields Go's result. Where Go would divide by
 /// zero (zero total power or numerator) the unclamped count is taken as 0.
 #[must_use]
-#[allow(
+#[expect(
     clippy::cast_possible_wrap,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -206,7 +206,7 @@ pub fn assign(
     let total_voting_power = voting_powers.iter().fold(0i64, |a, &p| a.wrapping_add(p));
 
     let mut rng = GoChaCha8Rand::new(commitment);
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "total_rows is a few thousand rows, far below u32::MAX"
     )]

@@ -412,7 +412,7 @@ pub fn sign(
     } else {
         SignMode::Direct
     };
-    #[allow(
+    #[expect(
         deprecated,
         reason = "AuthInfo.tip is deprecated, but Go still encodes and reads it"
     )]

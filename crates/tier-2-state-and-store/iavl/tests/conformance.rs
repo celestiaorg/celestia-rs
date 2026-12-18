@@ -1,6 +1,6 @@
 //! Go IAVL conformance fixture tests.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::panic,
     reason = "test code: a failed expect or panic is a test failure"

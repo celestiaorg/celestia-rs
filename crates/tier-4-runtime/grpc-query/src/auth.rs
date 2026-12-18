@@ -52,7 +52,7 @@ fn stored_account(ctx: &mut Context<'_>, addr: &[u8]) -> QResult<Option<Any>> {
     ctx.get(STORE, &key)?.map(|b| decode(&b)).transpose()
 }
 
-#[allow(
+#[expect(
     deprecated,
     reason = "reads the deprecated id field of the request to refuse it, as Go does"
 )]

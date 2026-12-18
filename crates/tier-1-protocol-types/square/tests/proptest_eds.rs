@@ -5,9 +5,8 @@
 //! in this file. Erasure coding is checked through its defining property:
 //! any half of an extended row or column gives back the whole.
 
-#![allow(
+#![expect(
     clippy::expect_used,
-    clippy::unwrap_used,
     reason = "test code: a failed unwrap is a test failure"
 )]
 

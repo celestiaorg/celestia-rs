@@ -93,7 +93,7 @@ impl Share {
     }
 
     /// Return the share byte length.
-    #[allow(
+    #[expect(
         clippy::len_without_is_empty,
         reason = "a share always has SHARE_SIZE bytes, so it is never empty"
     )]

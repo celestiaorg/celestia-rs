@@ -1,11 +1,5 @@
 //! Inputs that the `nmt` fuzz target found.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "test code: a failed unwrap is a test failure"
-)]
-
 use nmt::{Error, MIN_NAMESPACE, NamespacedMerkleTree, Proof};
 
 /// An empty proof (`start == end`) with no leaf hashes: Go's

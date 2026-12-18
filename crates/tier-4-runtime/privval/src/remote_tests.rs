@@ -1,6 +1,6 @@
 //! Tests of the socket signer client against fake signers.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,

@@ -167,7 +167,7 @@ impl Default for ServerConfig {
 impl ServerConfig {
     /// Go `NewServerConfigFromParams`.
     #[must_use]
-    #[allow(
+    #[expect(
         clippy::cast_possible_wrap,
         reason = "rows times min_row_size is far below i64::MAX"
     )]
@@ -211,7 +211,7 @@ impl ServerConfig {
                 }
             ))
         })?;
-        #[allow(
+        #[expect(
             clippy::cast_possible_wrap,
             reason = "max_blob_size is 128 MiB, far below i64::MAX"
         )]
@@ -265,10 +265,6 @@ pub struct ConfigError(pub String);
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::unwrap_used,
-        reason = "test code: a failed unwrap is a test failure"
-    )]
     use super::*;
 
     fn valid() -> ServerConfig {

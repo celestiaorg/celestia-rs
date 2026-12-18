@@ -2,9 +2,8 @@
 //! report. It holds the build, host, config, sign state, node RPC and log
 //! data that maintainers need, and never the home's private keys.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
     reason = "test code: a failed unwrap, expect or panic is a test failure"
 )]

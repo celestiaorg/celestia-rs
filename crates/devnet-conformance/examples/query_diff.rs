@@ -1,6 +1,6 @@
 //! Replays a scenario's query corpus against the Rust app and prints the
 //! mismatching cases grouped by path: `query_diff <scenario> [path-filter]`.
-#![allow(
+#![expect(
     clippy::print_stdout,
     reason = "printing the mismatches is the point of this example"
 )]

@@ -11,7 +11,7 @@
 //! connection to the new app, and only then forwards the `Commit` response,
 //! exactly like the multiplexer, which switches apps inside `Commit`.
 
-#![allow(
+#![expect(
     clippy::print_stderr,
     reason = "a command-line tool: progress and errors go to stderr"
 )]

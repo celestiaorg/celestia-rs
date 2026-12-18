@@ -5,8 +5,7 @@
 //! over leaves encoded by hand, sign bytes are decoded again with `prost`,
 //! and the time string is parsed back with a calendar written here.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     reason = "test code: a failed unwrap is a test failure"
 )]
@@ -98,7 +97,7 @@ fn message_field(tag: u8, value: &[u8]) -> Vec<u8> {
 }
 
 /// A signed 64-bit value as protobuf writes it: two's complement.
-#[allow(
+#[expect(
     clippy::cast_sign_loss,
     reason = "protobuf writes a negative int64 as its two's-complement u64 bit pattern"
 )]

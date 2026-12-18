@@ -17,7 +17,7 @@
 //! `type_url` / `value` fields (no expansion) plus unknown fields.
 //! Every value is followed by a space (the compact writer's newline).
 
-#![allow(
+#![expect(
     clippy::many_single_char_names,
     reason = "short names (w writer, f field, b bytes, o occurrence) mirror gogoproto's text.go"
 )]
@@ -170,7 +170,7 @@ const BYTE_FORMATTED_ENUMS: [&str; 4] = [
 /// Renders the scalar `o` of field kind `k` (`fmt.Fprint` of the Go value).
 fn scalar(w: &mut String, k: &Kind, o: &Occd<'_>) -> Option<()> {
     use std::fmt::Write as _;
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
         reason = "mirrors Go's byte(v) and int32 casts of the raw varint, which truncate and wrap"
@@ -253,7 +253,7 @@ fn enum_of(k: &Kind, o: &Occd<'_>) -> Option<String> {
     let (Kind::Enum(e), Occd::Varint(v)) = (k, o) else {
         return None;
     };
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "gogoproto reads enum values as int32(varint), which truncates the same way"
     )]
@@ -301,7 +301,7 @@ fn seconds_nanos(w: &mut String, secs: i64, nanos: i32) {
 }
 
 /// Seconds and nanos of a merged `Timestamp` / `Duration` encoding.
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     reason = "mirrors gogoproto's int64 and int32 casts of the raw varints"

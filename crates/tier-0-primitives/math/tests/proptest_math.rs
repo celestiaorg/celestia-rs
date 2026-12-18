@@ -7,7 +7,7 @@
 //! `conformance.rs`; these tests cover the whole value range, the bounds
 //! and the rounding edges.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::unwrap_used,
     reason = "test code: a failed unwrap or expect is a test failure"

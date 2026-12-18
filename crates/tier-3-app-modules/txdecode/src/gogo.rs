@@ -521,7 +521,7 @@ fn wrong_wire(f: &FieldInfo, wt: u8) -> GoError {
     ))
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "mirrors gogoproto's generated Unmarshal: one branch per field type"
 )]

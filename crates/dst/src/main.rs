@@ -8,7 +8,7 @@
 //! dst plan cluster --seed 4711
 //! ```
 
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::print_stderr,
     reason = "a command-line tool: results go to stdout, progress and errors to stderr"

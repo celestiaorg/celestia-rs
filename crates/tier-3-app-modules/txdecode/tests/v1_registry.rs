@@ -1,7 +1,7 @@
 //! The app version 1 decoder (celestia-app v3.13.0, cosmos-sdk v0.46)
 //! resolves only its own registry and decodes with v0.46 schemas.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     reason = "test code: a failed unwrap is a test failure"
 )]

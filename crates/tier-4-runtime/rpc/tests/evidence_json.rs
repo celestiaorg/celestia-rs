@@ -2,12 +2,6 @@
 //! and light client attack evidence matches celestia-core v0.42.3
 //! (`conformance/evidencevectors`, field `evidence_json`).
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test code: a failed unwrap or panic is a test failure"
-)]
-
 use prost::Message as _;
 
 #[test]

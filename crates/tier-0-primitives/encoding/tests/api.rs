@@ -1,11 +1,5 @@
 //! API contract tests for the encoding crate.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "test code: a failed unwrap or expect is a test failure"
-)]
-
 use encoding::{base64, bech32, hex, protobuf, varint};
 use prost::Message;
 

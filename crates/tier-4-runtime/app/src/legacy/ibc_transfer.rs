@@ -252,7 +252,7 @@ fn unix_nanos_string(n: u64) -> String {
 }
 
 /// 04-channel `SendPacket` (v6).
-#[allow(
+#[expect(
     clippy::trivially_copy_pass_by_ref,
     clippy::too_many_lines,
     reason = "mirrors v6 04-channel SendPacket; a capability is passed by reference as in x-ibc"
@@ -437,7 +437,7 @@ impl From<sdk::SdkError> for AckFailure {
 }
 
 /// 04-channel `AcknowledgePacket` (v6).
-#[allow(
+#[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "a capability is its 8-byte index, passed by reference as in x-ibc"
 )]
@@ -701,7 +701,7 @@ fn emit_packet_data_event(
 }
 
 /// 04-channel `RecvPacket` (v6).
-#[allow(
+#[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "a capability is its 8-byte index, passed by reference as in x-ibc"
 )]
@@ -1028,7 +1028,7 @@ fn recv_packet_msg(ctx: &mut Context<'_>, m: &chpb::MsgRecvPacket) -> Result<Any
 }
 
 /// 04-channel `WriteAcknowledgement` (v6).
-#[allow(
+#[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "a capability is its 8-byte index, passed by reference as in x-ibc"
 )]

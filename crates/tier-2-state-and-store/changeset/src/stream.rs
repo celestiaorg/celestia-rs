@@ -74,7 +74,7 @@ pub fn list_files(dir: &Path) -> Result<Vec<PathBuf>, ReadError> {
         let Some((h, seq)) = parse_name(name) else {
             continue;
         };
-        #[allow(
+        #[expect(
             clippy::case_sensitive_file_extension_comparisons,
             reason = "Go's suffix rule compares the .zst extension case-sensitively"
         )]

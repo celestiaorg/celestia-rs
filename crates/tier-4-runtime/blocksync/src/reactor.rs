@@ -259,7 +259,7 @@ impl SyncTimings {
     }
 
     fn per_block_ms(&self, d: Duration) -> f64 {
-        #[allow(
+        #[expect(
             clippy::cast_precision_loss,
             reason = "block counts are far below 2^52, so f64 holds them exactly"
         )]

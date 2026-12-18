@@ -1,5 +1,5 @@
 //! Debug-print selected recorded exchanges: `peek <scenario> <index>...`.
-#![allow(
+#![expect(
     clippy::print_stdout,
     reason = "printing the exchanges is the point of this example"
 )]

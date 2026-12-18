@@ -4,7 +4,7 @@
 //! `conformance/fixturegen/`. Every scenario known to celestia-rs is declared
 //! in [`SCENARIOS`]; subcommand filters apply against this list.
 
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::expect_used,
     reason = "internal CLI: stdout is its output; CARGO_MANIFEST_DIR paths always exist"

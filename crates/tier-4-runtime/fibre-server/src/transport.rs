@@ -217,7 +217,7 @@ impl Drop for ActivityGuard {
 fn jittered(d: Duration) -> Duration {
     let mut b = [0u8; 8];
     let r = getrandom::fill(&mut b).map_or(0, |()| u64::from_le_bytes(b));
-    #[allow(
+    #[expect(
         clippy::cast_precision_loss,
         reason = "r >> 11 has 53 bits, which f64 holds exactly"
     )]
@@ -695,8 +695,7 @@ mod tests {
 
     // Go TestRecoverUnaryInterceptor(+Passthrough).
     #[tokio::test]
-    #[allow(
-        clippy::panic,
+    #[expect(
         clippy::manual_assert,
         reason = "test code: the handler must panic to test the recovery"
     )]
@@ -729,8 +728,7 @@ mod tests {
     /// A recovered panic reaches the client as `Internal`; the handler's
     /// RPC timer must count it the same way, not as a client cancel.
     #[tokio::test]
-    #[allow(
-        clippy::panic,
+    #[expect(
         clippy::manual_assert,
         reason = "test code: the handler must panic to test the recovery"
     )]

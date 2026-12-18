@@ -14,7 +14,7 @@
 //! Only signatures matter to the light client, so a synthetic chain needs
 //! no store: its headers carry a hash of the height as app hash.
 
-#![allow(
+#![expect(
     deprecated,
     reason = "fills IBC fields ibc-go deprecates but reads, such as Plan.time"
 )]
@@ -952,7 +952,7 @@ pub const FROZEN: Expect = Expect::OkEvent("client_misbehaviour");
 
 /// The whole catalogue, in relay order.
 #[must_use]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the whole case catalogue in relay order, as one table"
 )]
@@ -2435,7 +2435,7 @@ impl Clients {
 
     /// The messages of `case` in a block at `env.now`: `Ok(None)` while it
     /// waits, `Err` when a client it needs was not created.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one match arm per catalogue op builds its messages"
     )]

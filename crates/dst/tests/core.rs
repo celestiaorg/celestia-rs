@@ -1,9 +1,7 @@
 //! The simulation core: RNG, scheduler, network, trace and runner.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
     reason = "test code: a failed unwrap, expect or panic is a test failure"
 )]
 

@@ -4,7 +4,7 @@
 //! version. They are compared with a `BTreeMap` model of each version and
 //! with the commit results, for a tree in memory and one on a backend.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::unwrap_used,
     reason = "test code: a failed unwrap is a test failure"

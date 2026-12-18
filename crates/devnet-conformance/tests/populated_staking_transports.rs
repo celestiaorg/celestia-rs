@@ -5,7 +5,7 @@
 //! height and app hashes, then sends each recorded protobuf request through
 //! direct ABCI, Comet JSON-RPC, Cosmos gRPC and REST.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::panic,
     clippy::print_stderr,

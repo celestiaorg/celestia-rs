@@ -222,7 +222,7 @@ pub struct Builder {
 
 /// `worstCaseShareIndexes`.
 fn worst_case_share_indexes(n: usize) -> Vec<u32> {
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "512 * 512 = 262,144 fits in u32"
     )]

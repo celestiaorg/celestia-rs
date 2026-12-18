@@ -1,9 +1,3 @@
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "test code: a failed unwrap is a test failure"
-)]
-
 use std::collections::BTreeMap;
 use std::io::Read as _;
 
@@ -1760,7 +1754,7 @@ fn v046_auth_and_bank_store_access() {
 /// parameter twice (the check and the error message) and nothing else;
 /// staking's single-parameter getters read one subspace key.
 #[test]
-#[allow(
+#[expect(
     deprecated,
     reason = "v0.46 MsgCreateValidator still has the deprecated delegator_address"
 )]
@@ -2838,7 +2832,7 @@ fn v046_gov_vote_on_unknown_proposal() {
 /// the minimum is dropped (deleted, deposit refunded) after its deposit
 /// period.
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "keeps one proposal lifecycle, from submit to tally and drop, in one test"
 )]

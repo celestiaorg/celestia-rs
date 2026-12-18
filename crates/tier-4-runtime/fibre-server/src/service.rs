@@ -214,7 +214,7 @@ impl Inner {
         res
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "mirrors Go's Server.UploadShard check by check"
     )]
@@ -454,7 +454,7 @@ impl Inner {
                 promise.chain_id
             ));
         }
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             reason = "Go converts with uint8(promise.BlobVersion), which truncates the same way"
         )]
@@ -463,7 +463,7 @@ impl Inner {
         x_fibre::promise::validate(&promise)
             .map_err(|e| format!("payment promise validation failed: {e}"))?;
         let min = self.min_upload_size();
-        #[allow(
+        #[expect(
             clippy::cast_sign_loss,
             reason = "config validation keeps min_upload_size at 1 or more"
         )]
@@ -497,7 +497,7 @@ impl Inner {
 
     /// Go `verifyAssignment`.
     async fn verify_assignment(&self, v: &Verified, shard: &BlobShard) -> Result<(), String> {
-        #[allow(
+        #[expect(
             clippy::cast_sign_loss,
             reason = "the promise was validated, so its height is positive"
         )]
@@ -634,10 +634,6 @@ impl Inner {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::unwrap_used,
-        reason = "test code: a failed unwrap is a test failure"
-    )]
     use super::*;
 
     // Go TestShardPruneAt.

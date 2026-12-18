@@ -45,7 +45,7 @@
 //! three: after it returns, `ctx.gas` is the meter Go would report and
 //! [`AnteOutcome::gas_wanted`] / [`AnteError::gas_wanted`] the gas wanted.
 
-#![allow(
+#![expect(
     clippy::format_push_string,
     clippy::cast_possible_wrap,
     clippy::too_many_lines,

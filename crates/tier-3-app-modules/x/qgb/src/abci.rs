@@ -24,7 +24,7 @@ fn significant_power_difference_threshold() -> Result<LegacyDec> {
 }
 
 /// Go's `uint64(ctx.BlockHeight())`.
-#[allow(
+#[expect(
     clippy::cast_sign_loss,
     reason = "mirrors Go's uint64(ctx.BlockHeight()); block heights are never negative"
 )]
@@ -39,7 +39,7 @@ fn normalize_validator_power(raw: u64, total: u128) -> Result<u64> {
     let q = scaled
         .checked_div(total)
         .ok_or_else(|| sdk::error::sdk::logic("division by zero"))?;
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "Go's big.Int.Uint64 keeps the low 64 bits"
     )]
@@ -240,7 +240,7 @@ pub(crate) fn handle_data_commitment_request(ctx: &mut Context<'_>) -> Result<()
         // Go would loop forever; the param's validation rules it out.
         return Err(sdk::error::sdk::logic("data commitment window is zero"));
     }
-    #[allow(
+    #[expect(
         clippy::cast_possible_wrap,
         reason = "mirrors Go's int64(window) cast of the u64 param"
     )]
@@ -249,7 +249,7 @@ pub(crate) fn handle_data_commitment_request(ctx: &mut Context<'_>) -> Result<()
     loop {
         let due = if has_data_commitment(ctx)? {
             let latest = get_latest_data_commitment(ctx)?;
-            #[allow(
+            #[expect(
                 clippy::cast_possible_wrap,
                 reason = "mirrors Go's int64(EndBlock) cast"
             )]

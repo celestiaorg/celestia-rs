@@ -319,7 +319,7 @@ pub fn quote_gas_payment(
 
 /// `PayForGasWithoutQuote`. `gas_limit` is `None` for a nil `math.Int`
 /// (only reported: `String()` of nil is `<nil>`).
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "mirrors Go's PayForGasWithoutQuote arguments"
 )]
@@ -362,7 +362,7 @@ pub fn pay_for_gas_without_quote(
 }
 
 /// `PayForGas`: quotes, checks `max_fee`, pays. Returns the charged coins.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "mirrors Go's PayForGas arguments"
 )]
@@ -659,7 +659,7 @@ pub fn set_destination_gas_config_msg(
 
 /// `msgServer.PayForGas`. `gas_limit` is `None` and `amount_nil` true
 /// for nil `math.Int`s (fields the tx left empty).
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "takes each field msgServer.PayForGas reads"
 )]

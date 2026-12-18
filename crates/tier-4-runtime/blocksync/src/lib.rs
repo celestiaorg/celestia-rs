@@ -22,7 +22,7 @@
 //! ticking every 2 ms).
 
 #![forbid(unsafe_code)]
-#![allow(
+#![expect(
     clippy::too_many_lines,
     reason = "ported Go functions keep Go's structure and length for side-by-side review"
 )]

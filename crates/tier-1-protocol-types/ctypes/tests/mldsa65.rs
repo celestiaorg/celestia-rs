@@ -3,10 +3,8 @@
 //! signatures of 3,309 bytes need. Expected values marked "Go" come from
 //! CometBFT v0.40.0 (`crypto/mldsa65`, `types`).
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
-    clippy::panic,
     reason = "test code: a failed unwrap or panic is a test failure"
 )]
 

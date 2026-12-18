@@ -28,7 +28,7 @@
 //! commit, 1), `compact_every` (redb: reopen with `compact()` every N blocks,
 //! 0 = never), `dir` (database directory; deleted at the end).
 
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,

@@ -353,7 +353,7 @@ pub fn validate_header(h: &tm::Header) -> LResult<()> {
 /// low 8 bits (`258` and `-254` are `Commit`); the flag is not part of the
 /// signed vote.
 fn flag(cs: &tm::CommitSig) -> u8 {
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "Go's BlockIDFlag is a byte, so the int32 keeps only its low 8 bits"
@@ -860,7 +860,7 @@ pub fn verify_commit_light_trusting(
     if denominator == 0 {
         return Err("trustLevel has zero Denominator".into());
     }
-    #[allow(
+    #[expect(
         clippy::cast_possible_wrap,
         reason = "Go converts with int64(uint64), which wraps"
     )]
@@ -964,7 +964,7 @@ fn verify_new_header_and_vals(
 }
 
 /// `light.Verify`.
-#[allow(
+#[expect(
     clippy::if_not_else,
     reason = "keeps the branch order of Go's light.Verify: non-adjacent first"
 )]

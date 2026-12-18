@@ -63,7 +63,7 @@ pub const OID_KP_CLIENT_AUTH: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03
 
 fn der_len(out: &mut Vec<u8>, len: usize) {
     if len < 0x80 {
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             reason = "the length is below 0x80 in this branch"
         )]
@@ -71,7 +71,7 @@ fn der_len(out: &mut Vec<u8>, len: usize) {
     } else {
         let bytes = len.to_be_bytes();
         let skip = bytes.iter().take_while(|&&b| b == 0).count();
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             reason = "a usize has at most 8 bytes"
         )]
@@ -128,13 +128,13 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "the day of the month is 1 to 31"
     )]
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "the month is 1 to 12"
@@ -256,14 +256,14 @@ pub fn signed_bytes(payload_der: &[u8]) -> Vec<u8> {
 
 fn put_uvarint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             reason = "a varint byte keeps only the low 7 bits"
         )]
         out.push((v as u8) | 0x80);
         v >>= 7;
     }
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "the value is below 0x80 after the loop"
     )]
@@ -1067,7 +1067,7 @@ mod tests {
     /// extension and (for every case) the certificate are reproduced
     /// byte-for-byte.
     #[test]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one loop checks every field of the 21 Go vectors"
     )]

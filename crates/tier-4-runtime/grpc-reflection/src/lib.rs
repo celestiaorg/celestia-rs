@@ -41,7 +41,7 @@ pub const V1ALPHA: &str = "/grpc.reflection.v1alpha.ServerReflection/ServerRefle
 impl Profile {
     /// Original listener-specific Go descriptors and advertised service list.
     #[must_use]
-    #[allow(
+    #[expect(
         clippy::expect_used,
         reason = "embedded release data is checked by socket and integrity tests"
     )]

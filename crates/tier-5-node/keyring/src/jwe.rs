@@ -23,7 +23,7 @@ const MAX_P2C: u64 = 1_000_000;
 const KW_IV: [u8; 8] = [0xA6; 8];
 
 /// RFC 3394 AES key wrap with a 128-bit KEK (variable names follow the RFC).
-#[allow(
+#[expect(
     clippy::many_single_char_names,
     reason = "variable names a, r, n, t follow RFC 3394 so the code reads against the RFC"
 )]
@@ -58,7 +58,7 @@ fn aes_kw_wrap(kek: &[u8; 16], cek: &[u8]) -> Vec<u8> {
 }
 
 /// RFC 3394 AES key unwrap with a 128-bit KEK.
-#[allow(
+#[expect(
     clippy::many_single_char_names,
     reason = "variable names a, r, n, t follow RFC 3394 so the code reads against the RFC"
 )]
@@ -163,7 +163,7 @@ pub fn decrypt(token: &str, password: &str) -> Result<Vec<u8>, Error> {
     let p2c = header["p2c"]
         .as_f64()
         .ok_or_else(|| Error::Decrypt("missing p2c".into()))?;
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "the cast saturates and the MIN_P2C..=MAX_P2C check below rejects bad values"

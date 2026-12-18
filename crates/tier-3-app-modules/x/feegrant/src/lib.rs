@@ -8,7 +8,7 @@
 //! with granter and grantee swapped, so a revoked grant's queue entry stays
 //! until it is pruned.
 
-#![allow(clippy::similar_names, reason = "granter and grantee are the Go names")]
+#![expect(clippy::similar_names, reason = "granter and grantee are the Go names")]
 
 pub mod allowance;
 

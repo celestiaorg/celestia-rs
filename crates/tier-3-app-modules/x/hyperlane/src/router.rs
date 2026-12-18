@@ -83,7 +83,7 @@ pub trait PostDispatchModule {
     /// `Exists`.
     fn exists(&self, ctx: &mut Context<'_>, deps: &Deps<'_>, hook_id: &HexAddress) -> Result<bool>;
     /// `PostDispatch`: returns the charged coins.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "mirrors Go's util.PostDispatchModule.PostDispatch arguments"
     )]

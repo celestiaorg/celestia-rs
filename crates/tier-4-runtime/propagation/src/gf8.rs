@@ -252,10 +252,6 @@ impl Code {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    reason = "test code: a failed unwrap is a test failure"
-)]
 mod tests {
     use super::*;
 

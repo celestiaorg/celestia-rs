@@ -6,8 +6,7 @@
 //! of Go's) accept the same strings, and the checksum finds changed
 //! characters.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     reason = "test code: a failed unwrap or expect is a test failure"
 )]
@@ -185,7 +184,7 @@ proptest! {
         value in prop_oneof![any::<i64>(), -300i64..300, Just(i64::MIN), Just(i64::MAX)],
         tail in proptest::collection::vec(any::<u8>(), 0..3),
     ) {
-        #[allow(
+        #[expect(
             clippy::cast_sign_loss,
             reason = "zigzag encoding reinterprets the i64 bits as u64 on purpose"
         )]

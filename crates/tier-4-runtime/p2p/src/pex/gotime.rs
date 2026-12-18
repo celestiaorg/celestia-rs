@@ -15,7 +15,7 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 }
 
 /// Inverse of [`days_from_civil`].
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "the inverse of days_from_civil: month and day are in 1..=12 and 1..=31"
@@ -80,7 +80,7 @@ fn num(s: &str) -> Result<i64, String> {
 }
 
 /// Parse an RFC 3339 timestamp (any offset).
-#[allow(
+#[expect(
     clippy::many_single_char_names,
     reason = "one-letter names for the date and time fields keep the RFC 3339 parser compact"
 )]
@@ -147,7 +147,7 @@ pub mod serde_go {
     use serde::{Deserialize, Deserializer, Serializer};
 
     /// Serialize.
-    #[allow(
+    #[expect(
         clippy::ref_option,
         reason = "serde's with attribute requires the &Option signature"
     )]

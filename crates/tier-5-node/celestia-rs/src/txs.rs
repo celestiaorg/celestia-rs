@@ -146,7 +146,7 @@ impl FeeOptions {
 
     /// `CalculateGas`: `uint64(gasAdjustment * float64(gasUsed))`.
     #[must_use]
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         clippy::cast_precision_loss,
@@ -176,7 +176,7 @@ pub fn sim_tx_bytes(
         extension_options: Vec::new(),
         non_critical_extension_options: Vec::new(),
     };
-    #[allow(
+    #[expect(
         deprecated,
         reason = "AuthInfo.tip is deprecated, but a struct literal must set it (to None)"
     )]
@@ -244,7 +244,7 @@ pub fn sign(utx: &UnsignedTx, key: &keyring::KeyRecord) -> anyhow::Result<Signed
         extension_options: Vec::new(),
         non_critical_extension_options: Vec::new(),
     };
-    #[allow(
+    #[expect(
         deprecated,
         reason = "AuthInfo.tip is deprecated, but a struct literal must set it (to None)"
     )]
@@ -527,7 +527,7 @@ impl Node {
     /// `Service.Simulate` over ABCI: the simulated gas used.
     pub fn simulate(&self, tx_bytes: &[u8]) -> anyhow::Result<u64> {
         use celestia_proto::cosmos::tx::v1beta1::{SimulateRequest, SimulateResponse};
-        #[allow(
+        #[expect(
             deprecated,
             reason = "SimulateRequest.tx is deprecated, but a struct literal must set it"
         )]

@@ -465,7 +465,7 @@ pub fn start(opts: &StartOptions) -> anyhow::Result<()> {
     res
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "node startup is one ordered sequence like Go's NewNode and OnStart"
 )]
@@ -498,7 +498,7 @@ fn run_node(opts: &StartOptions) -> anyhow::Result<()> {
     }
     {
         let nc = app.multistore().root().node_cache().clone();
-        #[allow(
+        #[expect(
             clippy::cast_precision_loss,
             reason = "node cache size is a metrics gauge, f64 precision is enough"
         )]
@@ -755,7 +755,7 @@ fn run_node(opts: &StartOptions) -> anyhow::Result<()> {
         let _ = rpc.shared.switch.set(sw.clone());
         if let Some(m) = &metrics {
             let sw = sw.clone();
-            #[allow(
+            #[expect(
                 clippy::cast_precision_loss,
                 reason = "peer count is a metrics gauge, f64 precision is enough"
             )]
@@ -908,13 +908,13 @@ fn start_metrics(
     crate::memstats::register_probes(&metrics);
     {
         let pool1 = pool.clone();
-        #[allow(
+        #[expect(
             clippy::cast_precision_loss,
             reason = "mempool size is a metrics gauge, f64 precision is enough"
         )]
         metrics.probe("mempool_size", move || pool1.size() as f64);
         let pool2 = pool.clone();
-        #[allow(
+        #[expect(
             clippy::cast_precision_loss,
             reason = "mempool byte size is a metrics gauge, f64 precision is enough"
         )]
@@ -1039,7 +1039,7 @@ fn consensus_reactors(
 
 /// Creates and starts the P2P switch with the mempool, block sync,
 /// evidence and state sync reactors (`createSwitch` + reactor setup).
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "mirrors Go's createSwitch: one argument per store or option the reactors need"
 )]
@@ -1097,7 +1097,7 @@ fn start_network(
 /// The node loop: the consensus thread (`consensus::service::run`) with
 /// the reactors, the local tx inbox fed from a helper thread; stops at the
 /// halt height or on a consensus failure.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the node loop needs the consensus state, reactors, stores and stop conditions"
 )]

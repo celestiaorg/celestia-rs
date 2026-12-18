@@ -1,9 +1,8 @@
 //! Go-generated conformance vectors (`conformance/lightvectors`):
 //! celestia-core v0.42.3 `light` verifier outcomes and full light client
 //! scenarios must match exactly.
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
     clippy::print_stdout,
     clippy::too_many_lines,

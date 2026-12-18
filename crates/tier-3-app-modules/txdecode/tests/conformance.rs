@@ -1,7 +1,7 @@
 //! Replays Go-generated vectors (`conformance/txdecode`): every tx must decode
 //! to the same outcome as celestia-app v10.4.0's `TxDecoder`.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::panic,
     clippy::print_stderr,

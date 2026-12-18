@@ -209,7 +209,7 @@ fn create_interchain_account(
 
 /// `IBCModule.OnChanOpenTry` and the keeper's: the version with the
 /// interchain account address.
-#[allow(
+#[expect(
     clippy::trivially_copy_pass_by_ref,
     clippy::too_many_arguments,
     reason = "mirrors Go's OnChanOpenTry; a capability is passed by reference as in x-ibc"
@@ -438,7 +438,7 @@ fn execute_tx(
         }
     }
     ctx.write(cp);
-    #[allow(
+    #[expect(
         deprecated,
         reason = "v0.46 still sets the deprecated TxMsgData.data field"
     )]
@@ -511,7 +511,7 @@ mod tests {
     /// The v0.46 `GetSigners` of the messages beyond authz's dispatch
     /// list: an address that does not parse is an empty signer.
     #[test]
-    #[allow(
+    #[expect(
         deprecated,
         reason = "test code: v0.46 MsgCreateValidator still has delegator_address"
     )]

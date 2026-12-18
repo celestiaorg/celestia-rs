@@ -217,7 +217,7 @@ impl Applier {
     ///
     /// After an error the applier must be discarded: the working trees may
     /// hold the failed block's writes (the database does not).
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "mirrors Go's block apply: initial version, upgrades, writes, commit, checks"
     )]

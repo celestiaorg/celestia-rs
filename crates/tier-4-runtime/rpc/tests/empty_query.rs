@@ -1,9 +1,8 @@
 //! Current-release real-transport regression for Go's missing ABCI Query value.
 //! The P2P-filter routes are stateless; a real Rust App handles every request.
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::panic,
-    clippy::too_many_lines,
     reason = "test code: failures panic; each replay keeps its whole fixture flow together"
 )]
 
@@ -160,7 +159,7 @@ async fn p2p_empty_query_matches_target_go_over_reusable_http_and_websocket() {
     .await;
 }
 
-#[allow(
+#[expect(
     clippy::if_not_else,
     reason = "the blocking HTTP arm stays outside the async WebSocket arm"
 )]

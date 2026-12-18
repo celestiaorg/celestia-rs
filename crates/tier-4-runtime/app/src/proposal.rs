@@ -75,7 +75,7 @@ pub fn is_go_prepare_abort(req: &RequestPrepareProposal, resp: &ResponsePrepareP
 
 /// A Go panic (or handler error) that aborts the whole handler.
 #[derive(Debug)]
-struct Abort(#[allow(dead_code, reason = "the message is kept for the Debug output only")] String);
+struct Abort(String);
 
 impl From<SdkError> for Abort {
     fn from(e: SdkError) -> Self {

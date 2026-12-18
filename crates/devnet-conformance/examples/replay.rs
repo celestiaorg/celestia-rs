@@ -1,5 +1,5 @@
 //! Prints a replay report: `replay <scenario>`.
-#![allow(
+#![expect(
     clippy::print_stdout,
     reason = "printing the replay report is the point of this example"
 )]

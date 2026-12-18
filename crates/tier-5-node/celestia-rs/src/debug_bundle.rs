@@ -857,10 +857,6 @@ fn tar_gz(root: &str, entries: &[Entry]) -> anyhow::Result<Vec<u8>> {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    reason = "test code: a failed unwrap is a test failure"
-)]
 mod tests {
     use super::*;
 

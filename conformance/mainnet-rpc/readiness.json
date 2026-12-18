@@ -26,7 +26,7 @@
     "websocket-lifecycle"
   ],
   "bindings": {
-    "conformance/mainnet-rpc/module-closure/evidence/manifest.json": "7c219cc4203e48920a21ade259d0378c858c060c0e008b3f0657c87af8646f08",
+    "conformance/mainnet-rpc/module-closure/evidence/manifest.json": "5bedf0e4c020f075f38efcc1176a447eacf1a2cf073fcca9805766e4a34a8c89",
     "conformance/mainnet-rpc/persistence/closure-evidence/manifest.json": "e8ce2ef7043048eff4a66a920ac65c8b3ed3cd213f2cdb510dd22264e9a3932b",
     "conformance/mainnet-rpc/provider-soak/v10.5.0/2026-11-02-f51ce12/manifest.json": "d13b92ee1861a7a566b31f9e128850c1db4f79eb48ff183b20ed10c2112ee7bc",
     "conformance/mainnet-rpc/validation/api-tests.log": "eaebce54d80d3417b9f9e749c173276baa775ee964bd6266d34274d8f1e6e794",

@@ -1,8 +1,7 @@
 //! End-to-end smoke test: a DIRECT-signed MsgSend through the full chain.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     reason = "test code: a failed unwrap or expect is a test failure"
 )]
 
@@ -409,7 +408,7 @@ fn v12_ante_limits_module_query_requests() {
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "test code: keeps the signed callback and rollback assertions together"
 )]

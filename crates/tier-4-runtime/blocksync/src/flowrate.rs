@@ -15,7 +15,7 @@ fn clock_round(d: Duration) -> Duration {
 }
 
 /// Go's `round` (non-negative values).
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "Go's round on non-negative rates and byte counts that fit in i64"
 )]
@@ -88,7 +88,7 @@ impl Monitor {
         let s_time = now.saturating_sub(self.s_last);
         if s_time >= self.s_rate {
             let t = s_time.as_secs_f64();
-            #[allow(
+            #[expect(
                 clippy::cast_precision_loss,
                 reason = "byte counts are far below 2^52, so f64 holds them exactly"
             )]

@@ -82,7 +82,7 @@ fn mode_info(d: &Dyn) -> ModeInfo {
 
 /// `AuthInfo`.
 pub(crate) fn auth_info(d: &Dyn) -> AuthInfo {
-    #[allow(
+    #[expect(
         deprecated,
         reason = "AuthInfo.tip is deprecated but Go still decodes it"
     )]

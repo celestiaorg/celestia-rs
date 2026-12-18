@@ -1,7 +1,7 @@
 //! Diffs the events of one block: `events <scenario> <height>` replays up
 //! to `height - 1`, executes `height`, and prints Go's and Rust's tx and
 //! block events where they differ.
-#![allow(
+#![expect(
     clippy::print_stdout,
     reason = "printing the event diff is the point of this example"
 )]

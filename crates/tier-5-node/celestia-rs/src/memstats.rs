@@ -64,7 +64,7 @@ fn db_stats() -> Vec<(String, kvdb::StorageStats)> {
 }
 
 /// Registers the memory probes on `m`.
-#[allow(
+#[expect(
     clippy::cast_precision_loss,
     reason = "byte and entry counts are metrics gauges, f64 precision is enough"
 )]
@@ -127,7 +127,7 @@ mod heap {
         ($m:expr, $name:literal, $mib:path) => {
             $m.probe($name, || {
                 let _ = epoch::advance();
-                #[allow(
+                #[expect(
                     clippy::cast_precision_loss,
                     reason = "allocator byte counts are metrics gauges, f64 precision is enough"
                 )]

@@ -18,7 +18,7 @@ use rocksdb::{
 use crate::{Error, KvBackend, KvIter, KvPair, Op, Result, StorageStats, WriteBatch, empty_range};
 
 /// Options for [`RocksBackend`].
-#[allow(
+#[expect(
     clippy::struct_excessive_bools,
     reason = "independent switches of RocksDB features"
 )]

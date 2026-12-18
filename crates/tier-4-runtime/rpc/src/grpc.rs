@@ -607,10 +607,6 @@ pub fn strip_proof(mut p: ptypes::Part) -> ptypes::Part {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    reason = "test code: a failed unwrap is a test failure"
-)]
 mod tests {
     use super::*;
 
@@ -711,10 +707,6 @@ mod tests {
 
 #[cfg(test)]
 mod subscription_tests {
-    #![allow(
-        clippy::unwrap_used,
-        reason = "test code: a failed unwrap is a test failure"
-    )]
     use super::*;
 
     #[test]

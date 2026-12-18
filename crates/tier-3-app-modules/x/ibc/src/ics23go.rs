@@ -38,7 +38,7 @@ fn ilen<T>(x: &[T]) -> i64 {
 }
 
 /// `int32(x)` (Go truncates).
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "mirrors Go's int32(x), which truncates"
 )]
@@ -83,7 +83,7 @@ fn do_length_op(op: i32, data: Vec<u8>) -> core::result::Result<Vec<u8>, String>
         p.extend_from_slice(&data);
         p
     };
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "mirrors ics23's uint32 and uint64 length prefixes of len(data)"
     )]

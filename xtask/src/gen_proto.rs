@@ -142,7 +142,7 @@ fn app_schema_fields(m: &prost_reflect::MessageDescriptor) -> Vec<prost_reflect:
     fields
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one pass per target: collect protos, compile, run prost-build and pbjson-build"
 )]
@@ -537,7 +537,7 @@ fn write_wire_table(out: &Path, pool: &prost_reflect::DescriptorPool) -> Result<
 /// packages (Msg services and streaming methods excluded) with its
 /// `google.api.http` bindings, and a field-name schema of every message
 /// (for the REST gateway's request parsing and JSON rendering).
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "renders services.rs in one pass so the output layout reads top to bottom"
 )]

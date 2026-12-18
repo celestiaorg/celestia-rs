@@ -4,10 +4,8 @@
 //! genesis checks this evidence with the evidence params of the synced
 //! state (they changed at v6) and the validator set stored for the
 //! evidence height. Fixtures: `conformance/fixtures/mainnet/evidence`.
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
     reason = "test code: a failed unwrap, expect or panic is a test failure"
 )]
 

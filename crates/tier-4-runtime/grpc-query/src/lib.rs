@@ -8,7 +8,7 @@
 //! bytes or a [`QueryError`] that keeps the Go error's shape, so both the
 //! ABCI query path and the gRPC server can render it exactly like Go.
 
-#![allow(
+#![expect(
     clippy::similar_names,
     reason = "Go's field names are kept, such as granter and grantee"
 )]

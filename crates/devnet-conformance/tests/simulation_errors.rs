@@ -2,7 +2,7 @@
 //! target oracle) through actual gRPC sockets.
 //! Go diagnostic source frames are the one documented message deviation.
 
-#![allow(
+#![expect(
     clippy::too_many_lines,
     reason = "test code: each test walks a full recorded scenario in order"
 )]

@@ -4,9 +4,8 @@
 //! commits (with pruning), rollbacks, reopens, store additions and
 //! removals, and snapshot restores. Every read and commit ID must match.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     reason = "test code: a failed unwrap is a test failure"
 )]
 
@@ -83,7 +82,7 @@ fn iterate(s: &Store, store: &str, reverse: bool) -> String {
     format!("{r:?}")
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one loop of random operations over both stores, so each seed replays as one sequence"
 )]

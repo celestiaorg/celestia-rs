@@ -41,7 +41,7 @@ use crate::registry;
 /// A Go struct field (or oneof member) as `jsonpb` sees it (the table keeps
 /// all of it; the decode reads what reachable types need).
 #[derive(Debug)]
-#[allow(
+#[expect(
     dead_code,
     reason = "the table keeps every jsonpb property; decoding reads only what it needs"
 )]
@@ -210,7 +210,7 @@ impl<'a> Dec<'a> {
     }
 
     /// `unmarshalValue(target, raw, prop)` for a target of Go type `sh`.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "mirrors jsonpb's unmarshalValue: one branch per Go target type"
     )]
@@ -234,10 +234,6 @@ impl<'a> Dec<'a> {
             "D" => {
                 let s = json_string(v)?.unwrap_or_default();
                 let ns = sdk::time::parse_duration(s).map_err(Fail::Err)?;
-                #[allow(
-                    clippy::cast_possible_truncation,
-                    reason = "ns % 1e9 is below 1e9 in magnitude, so it fits i32"
-                )]
                 let (secs, nanos) = (ns / 1_000_000_000, (ns % 1_000_000_000) as i32);
                 custom::validate_duration(secs, nanos).map_err(|e| Fail::Err(e.0))?;
                 return Ok(Out::Set(Val::Dur(secs, nanos)));

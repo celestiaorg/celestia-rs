@@ -1,6 +1,6 @@
 //! Lists the IBC acknowledgements Go wrote in a scenario:
 //! `acks <scenario>` prints `height tx packet_dst_port packet_ack`.
-#![allow(
+#![expect(
     clippy::print_stdout,
     reason = "printing the acknowledgements is the point of this example"
 )]

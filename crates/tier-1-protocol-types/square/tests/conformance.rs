@@ -1,6 +1,6 @@
 //! Conformance tests for the square crate against committed fixture files.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::panic,
     clippy::struct_field_names,

@@ -777,7 +777,7 @@ async fn wait(stop: &CancellationToken, d: Duration) -> bool {
     }
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the supervisor loop keeps server build, restart and shutdown rules in one place"
 )]

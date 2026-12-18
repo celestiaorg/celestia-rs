@@ -95,7 +95,7 @@ fn bits_len(n: usize) -> usize {
 impl ProtocolParams {
     /// `TotalRows`: K + N.
     #[must_use]
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         clippy::cast_precision_loss,
@@ -120,7 +120,7 @@ impl ProtocolParams {
 
     /// `MaxRowsPerValidator`: ceil(Rows * (1 - safety) / liveness).
     #[must_use]
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "the threshold fractions are small, so they fit in usize"
     )]
@@ -137,7 +137,7 @@ impl ProtocolParams {
     /// `MinRowsPerValidator`: the larger of the unique-decoding sample count
     /// and the reconstruction sample count.
     #[must_use]
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         clippy::cast_precision_loss,
@@ -153,7 +153,7 @@ impl ProtocolParams {
 
     /// `ValidatorsForReconstruction`: at least 1.
     #[must_use]
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "the threshold fractions are small, so they fit in usize"
     )]

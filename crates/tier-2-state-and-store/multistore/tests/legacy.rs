@@ -2,9 +2,8 @@
 //! are listed with an empty commit ID. Checked against the Go v1 oracle
 //! and the pinned mainnet app hashes (`conformance/fixtures/mainnet`).
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     reason = "test code: a failed unwrap is a test failure"
 )]
 

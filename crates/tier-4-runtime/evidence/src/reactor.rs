@@ -63,7 +63,7 @@ impl GossipPeer for Peer {
 }
 
 #[derive(Debug, Clone)]
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "one Cursor per peer routine: boxing the evidence in At would gain little"
 )]

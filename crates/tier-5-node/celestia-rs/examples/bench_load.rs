@@ -16,7 +16,7 @@
 //!
 //! usage: `bench_load --print-addresses [--accounts N]`
 //!        `bench_load --node URL --chain-id ID --heights H [--bank N] [--pfbs N] [--big-every N] [--accounts N]`
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::print_stderr,
     clippy::cast_possible_truncation,
@@ -291,7 +291,7 @@ fn status_height(hostport: &str) -> Option<i64> {
         .ok()
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "example code: main keeps argument parsing, load generation and the report together"
 )]

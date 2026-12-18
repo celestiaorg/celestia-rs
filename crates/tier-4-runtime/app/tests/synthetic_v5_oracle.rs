@@ -13,8 +13,7 @@
 //! chain, and pin what Go does at the upgrade, so the Rust hand-off has a
 //! fixed target.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     reason = "test code: a failed unwrap is a test failure"
 )]

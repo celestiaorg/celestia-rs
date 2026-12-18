@@ -73,7 +73,7 @@ fn is_zeroed(first: u8, rest: &[u8]) -> bool {
 }
 
 /// gnark `Decoder.Decode(*G1Affine)` with subgroup checks.
-#[allow(
+#[expect(
     clippy::many_single_char_names,
     reason = "short names (m, b, x, y, p) follow gnark's decoder"
 )]
@@ -127,10 +127,6 @@ fn g2_checked(p: G2Affine) -> Result<G2Affine, Error> {
 }
 
 /// gnark `Decoder.Decode(*G2Affine)` with subgroup checks (`x = A1 || A0`).
-#[allow(
-    clippy::many_single_char_names,
-    reason = "short names (m, b, x, y, p) follow gnark's decoder"
-)]
 pub fn decode_g2(buf: &mut &[u8]) -> Result<G2Affine, Error> {
     let head = *buf.first().ok_or("unexpected EOF")?;
     let m = head & M_MASK;

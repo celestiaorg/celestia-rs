@@ -1,8 +1,7 @@
 //! Conformance tests for the crypto crate against committed fixture files.
 
-#![allow(
+#![expect(
     clippy::expect_used,
-    clippy::unwrap_used,
     clippy::panic,
     reason = "test code: a failed unwrap, expect or panic is a test failure"
 )]

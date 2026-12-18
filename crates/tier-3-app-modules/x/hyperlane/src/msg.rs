@@ -69,7 +69,7 @@ pub const MSG_TYPE_URLS: &[&str] = &[
 
 /// Executes a hyperlane core message. Returns `None` if `any` is not a
 /// message of this module, otherwise the packed response.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one dispatch branch per hyperlane core message type"
 )]

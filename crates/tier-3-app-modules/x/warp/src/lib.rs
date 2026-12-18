@@ -892,7 +892,7 @@ fn unpack<M: Message + Default>(any: &Any) -> Result<M> {
 impl Warp {
     /// Executes a warp message. Returns `None` if `any` is not a warp
     /// message, otherwise the packed response.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one dispatch branch per warp message type"
     )]

@@ -55,7 +55,7 @@ pub fn proofs_from_leaf_hashes(leaf_hashes: &[Vec<u8>]) -> (Vec<u8>, Vec<Proof>)
             0 => merkle::empty_hash().to_vec(),
             1 => leaves[0].clone(),
             n => {
-                #[allow(
+                #[expect(
                     clippy::cast_possible_wrap,
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss,

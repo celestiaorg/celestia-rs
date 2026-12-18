@@ -5,7 +5,7 @@
 //! header; every tx must decode with the app version's decoder.
 //!
 //! `real_dah <app_version> <block.json>...`
-#![allow(
+#![expect(
     clippy::print_stdout,
     reason = "printing the data roots is the point of this example"
 )]

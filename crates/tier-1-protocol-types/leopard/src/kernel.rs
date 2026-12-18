@@ -13,7 +13,7 @@
 
 // `inline(always)`: the vector helpers must be inlined into the
 // `target_feature` functions to compile to single instructions.
-#![allow(
+#![expect(
     clippy::inline_always,
     clippy::many_single_char_names,
     reason = "vector helpers must inline into target_feature functions; names follow the math"
@@ -51,10 +51,6 @@ impl Kernel {
             Self::Avx2 => std::arch::is_x86_feature_detected!("avx2"),
             #[cfg(target_arch = "aarch64")]
             Self::Neon => std::arch::is_aarch64_feature_detected!("neon"),
-            #[allow(
-                unreachable_patterns,
-                reason = "on some targets every kernel has a cfg arm, so this arm is unreachable"
-            )]
             _ => false,
         }
     }
@@ -471,7 +467,7 @@ macro_rules! vector_kernels {
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[allow(
+#[expect(
     unsafe_code,
     clippy::cast_ptr_alignment,
     reason = "SIMD intrinsics need unsafe; unaligned loads and stores take any pointer alignment"
@@ -539,7 +535,7 @@ mod avx2 {
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[allow(
+#[expect(
     unsafe_code,
     clippy::cast_ptr_alignment,
     reason = "SIMD intrinsics need unsafe; unaligned loads and stores take any pointer alignment"
@@ -603,7 +599,7 @@ mod ssse3 {
 }
 
 #[cfg(target_arch = "aarch64")]
-#[allow(unsafe_code, reason = "NEON intrinsics need unsafe")]
+#[expect(unsafe_code, reason = "NEON intrinsics need unsafe")]
 mod neon {
     use std::arch::aarch64::{
         uint8x16_t, vandq_u8, vdupq_n_u8, veorq_u8, vld1q_u8, vqtbl1q_u8, vshrq_n_u8, vst1q_u8,

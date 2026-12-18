@@ -1,7 +1,7 @@
 //! Live historical parity check for the current `celestia-rs` executable.
 //! Inputs and replaying individual windows are documented in conformance/README.md.
 
-#![allow(
+#![expect(
     clippy::print_stdout,
     reason = "the parity check prints its report on stdout"
 )]

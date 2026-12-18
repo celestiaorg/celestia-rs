@@ -1,6 +1,6 @@
 //! Conformance tests for the shares crate against committed fixture files.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::panic,
     clippy::struct_excessive_bools,

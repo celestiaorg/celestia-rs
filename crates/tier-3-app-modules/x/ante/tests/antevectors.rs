@@ -2,7 +2,7 @@
 //! requires an exact match of result code/codespace, gas wanted/used,
 //! priority, events and state writes.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::print_stderr,

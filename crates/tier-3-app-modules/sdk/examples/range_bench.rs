@@ -7,7 +7,7 @@
 //! ```sh
 //! cargo run --release -p sdk --example range_bench
 //! ```
-#![allow(
+#![expect(
     clippy::print_stdout,
     reason = "printing the timings to stdout is the point of this example"
 )]

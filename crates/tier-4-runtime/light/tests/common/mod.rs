@@ -1,10 +1,7 @@
 //! Helpers shared by the light client tests: a set of three validators
 //! and light blocks that they sign.
-#![allow(
-    dead_code,
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
     reason = "test helpers: not every test file uses every helper, and failures panic"
 )]
 

@@ -1,7 +1,6 @@
 //! Switch-level tests between Rust nodes over loopback TCP.
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
     reason = "test code: a failed unwrap, expect or panic is a test failure"
 )]
@@ -764,7 +763,7 @@ async fn a_connection_carries_block_sized_messages_at_the_configured_rate() {
             (from.status().send_monitor, "send"),
             (to.status().recv_monitor, "receive"),
         ];
-        #[allow(
+        #[expect(
             clippy::cast_precision_loss,
             reason = "test code: byte counts are small enough for f64"
         )]

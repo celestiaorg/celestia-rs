@@ -287,7 +287,7 @@ impl Mutator {
         (0..n).map(|_| self.rng.next_u64() as u8).collect()
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one match arm per field mutation, chosen by one random number"
     )]

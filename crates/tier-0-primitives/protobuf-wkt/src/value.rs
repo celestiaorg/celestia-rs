@@ -12,7 +12,7 @@ macro_rules! from {
             impl From<$from_type> for $typ {
                 #[allow(
                     unused_variables,
-                    reason = "some macro arms, such as the () arm, do not use the converted value"
+                    reason = "allow, not expect: only some expansions skip the value"
                 )]
                 fn from($id: $from_type) -> Self {
                     $exp

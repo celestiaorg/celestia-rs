@@ -5,9 +5,8 @@
 //!
 //! A small HTTP server on a loopback socket serves a generated chain of
 //! signed headers. Each test replaces some of its answers.
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
     reason = "test code: a failed unwrap, expect or panic is a test failure"
 )]

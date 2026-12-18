@@ -54,7 +54,7 @@ pub fn dur_nanos(d: Option<&Duration>) -> i128 {
 
 fn norm_duration(d: Option<Duration>) -> Duration {
     let n = dur_nanos(d.as_ref());
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "n is built from i64 seconds and i32 nanos, so the parts fit again"
     )]
@@ -67,7 +67,7 @@ fn norm_duration(d: Option<Duration>) -> Duration {
 /// A Go `time.Time` (nanoseconds) back to a normalized protobuf timestamp.
 #[must_use]
 pub fn nanos_ts(n: Nanos) -> Timestamp {
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "Go time.Time seconds fit i64; the remainder is below 1e9"
     )]
@@ -319,7 +319,7 @@ fn set_consensus_metadata_with_values(
 /// `setConsensusMetadata`: self height and block time.
 pub fn set_consensus_metadata(ctx: &mut Context<'_>, client_id: &str, h: &Height) -> Result<()> {
     let self_height = client::get_self_height(ctx)?;
-    #[allow(
+    #[expect(
         clippy::cast_sign_loss,
         clippy::cast_possible_truncation,
         reason = "Go uses uint64(ctx.BlockTime().UnixNano()); block times fall in 1970 to 2262"
@@ -499,7 +499,7 @@ pub fn get_timestamp_at_height(ctx: &mut Context<'_>, client_id: &str, h: &Heigh
     let cons = get_consensus_state(ctx, client_id, h)?.ok_or_else(|| {
         cerr::consensus_state_not_found(format!("height ({})", height::to_string(h)))
     })?;
-    #[allow(
+    #[expect(
         clippy::cast_sign_loss,
         clippy::cast_possible_truncation,
         reason = "mirrors Go's uint64(UnixNano()) of the consensus state timestamp"
@@ -538,7 +538,7 @@ fn tm_header(h: &Header) -> tm::Header {
 /// `Header.GetHeight`.
 pub fn header_height(h: &Header) -> Result<Height> {
     let th = tm_header(h);
-    #[allow(clippy::cast_sign_loss, reason = "mirrors Go's uint64(header.Height)")]
+    #[expect(clippy::cast_sign_loss, reason = "mirrors Go's uint64(header.Height)")]
     Ok(Height {
         revision_number: client::parse_chain_id(&th.chain_id)?,
         revision_height: th.height as u64,
@@ -639,7 +639,7 @@ pub fn validate_misbehaviour_basic(m: &Misbehaviour) -> Result<()> {
             "headers must have identical chainIDs",
         ));
     }
-    #[allow(
+    #[expect(
         deprecated,
         reason = "ibc-go still validates the deprecated Misbehaviour.client_id"
     )]
@@ -808,7 +808,7 @@ pub fn verify_header(
             height::to_string(&trusted_height)
         )));
     }
-    #[allow(
+    #[expect(
         clippy::cast_possible_wrap,
         reason = "mirrors Go's int64(revision_height) cast"
     )]
@@ -1052,7 +1052,7 @@ fn verify_delay_period_passed(
                 height::to_string(proof_height)
             ))
         })?;
-        #[allow(
+        #[expect(
             clippy::cast_sign_loss,
             clippy::cast_possible_truncation,
             reason = "Go uses uint64(ctx.BlockTime().UnixNano()); block times fall in 1970 to 2262"
@@ -1090,7 +1090,7 @@ fn verify_delay_period_passed(
 }
 
 /// `ClientState.VerifyMembership` (`value = None` for `VerifyNonMembership`).
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "mirrors ibc-go's tendermint ClientState.VerifyMembership arguments"
 )]
@@ -1260,7 +1260,7 @@ fn is_matching(subject: &ClientState, substitute: &ClientState) -> bool {
         c.frozen_height = Some(Height::default());
         c.trusting_period = Some(Duration::default());
         c.chain_id = String::new();
-        #[allow(
+        #[expect(
             deprecated,
             reason = "Go's IsMatchingClientState also resets the deprecated allow_update_* fields"
         )]
@@ -1354,10 +1354,6 @@ pub fn latest_height(cs: &ClientState) -> Height {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::expect_used,
-    reason = "test code: a failed expect is a test failure"
-)]
 mod delay_tests {
     use super::*;
 
@@ -1400,10 +1396,6 @@ mod delay_tests {
     }
 
     #[test]
-    #[allow(
-        clippy::unwrap_used,
-        reason = "test code: a failed unwrap is a test failure"
-    )]
     fn block_delay_error_includes_both_heights_like_go() {
         let mut ms = sdk::MultiStore::new();
         ms.mount(crate::STORE_KEY, sdk::Kind::Iavl).unwrap();

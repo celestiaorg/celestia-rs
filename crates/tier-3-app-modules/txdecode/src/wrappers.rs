@@ -42,7 +42,7 @@ pub enum PgoField<'a> {
 /// length-delimited (wire type 2) and which are varints; a known field with
 /// another wire type is an unknown field. `Err` where `proto.Unmarshal`
 /// fails (malformed wire data, field number 0, a stray end group).
-#[allow(
+#[expect(
     clippy::result_unit_err,
     reason = "callers only need to know that proto.Unmarshal fails, not why"
 )]

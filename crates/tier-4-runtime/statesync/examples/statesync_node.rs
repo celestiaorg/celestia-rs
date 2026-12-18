@@ -21,7 +21,7 @@
 //!     --listen 127.0.0.1:P --peer ID@127.0.0.1:Q --rpc 127.0.0.1:R --rpc 127.0.0.1:R \
 //!     --trust-height H --trust-hash HEX [--serve-secs 120]
 //! ```
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::print_stderr,
     clippy::unwrap_used,

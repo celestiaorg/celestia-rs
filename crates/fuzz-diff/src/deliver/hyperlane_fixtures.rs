@@ -94,7 +94,7 @@ fn amount(n: u8) -> [u8; 32] {
     a
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the hyperlane fixture blocks in order, as one table"
 )]
