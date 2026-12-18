@@ -105,7 +105,8 @@ pub fn increment_validator_period(ctx: &mut Context<'_>, v: &Validator) -> Resul
         &val,
         &CurrentRewards {
             rewards: DecCoins::new(),
-            period: rewards.period + 1,
+            // Go adds in `uint64`, which wraps.
+            period: rewards.period.wrapping_add(1),
         },
     )?;
     Ok(rewards.period)
