@@ -11,7 +11,7 @@ use ctypes::{Part, PartSet, PartSetHeader};
 use crate::gf8;
 
 /// Shard count up to which klauspost uses the GF(2^8) code.
-const MAX_GF8_SHARDS: usize = gf8::MAX_SHARDS;
+const MAX_GF8_SHARDS: usize = gf8::SHARDS_MAX;
 
 /// Parity shards of `data` (shards of one length).
 fn encode_shards(data: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, String> {

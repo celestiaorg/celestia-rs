@@ -23,7 +23,7 @@ use crate::{Error, PrivValidator, Result};
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const PING_INTERVAL: Duration = Duration::from_secs(2);
-const MAX_RESPONSE_BYTES: usize = 10 * 1024; // celestia-core signer endpoint limit
+const RESPONSE_BYTES_MAX: usize = 10 * 1024; // celestia-core signer endpoint limit
 
 /// How consensus requests ride out a signer that is away for a moment (a
 /// tmkms restart, a Horcrux leader change), as celestia-core does: its node
@@ -680,7 +680,7 @@ async fn exchange(
 ) -> io::Result<Sum> {
     writer.write_all_bytes(data).await?;
     writer.flush_bytes().await?;
-    let (body, _) = read_delimited(reader, MAX_RESPONSE_BYTES).await?;
+    let (body, _) = read_delimited(reader, RESPONSE_BYTES_MAX).await?;
     wire::Message::decode(body.as_slice())?
         .sum
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "empty signer response"))

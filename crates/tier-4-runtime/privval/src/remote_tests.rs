@@ -987,7 +987,7 @@ fn a_signer_without_a_usable_public_key_fails_the_start() {
     let pub_key_response =
         |pub_key, error| frame(Sum::PubKeyResponse(wire::PubKeyResponse { pub_key, error }));
     let mut oversized = Vec::new();
-    prost::encoding::encode_varint(MAX_RESPONSE_BYTES as u64 + 1, &mut oversized);
+    prost::encoding::encode_varint(RESPONSE_BYTES_MAX as u64 + 1, &mut oversized);
     let short_key = ctypes::proto::crypto::PublicKey {
         sum: Some(ctypes::proto::crypto::public_key::Sum::Ed25519(vec![1; 31])),
     };

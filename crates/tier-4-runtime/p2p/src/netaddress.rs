@@ -194,7 +194,7 @@ pub type LookupFn = dyn Fn(&str) -> std::io::Result<Vec<IpAddr>> + Send + Sync;
 /// Looks up host names that peers supply.
 ///
 /// A lookup never runs on a runtime worker: it runs on the blocking thread
-/// pool. At most [`Resolver::MAX_CONCURRENT_LOOKUPS`] lookups run at one
+/// pool. At most [`Resolver::LOOKUPS_CONCURRENT_MAX`] lookups run at one
 /// time for each direction (inbound and outbound connections are counted
 /// apart, so that strangers who connect to us cannot use up the lookups of
 /// the connections we dial). A lookup that the caller stops waiting for
@@ -221,7 +221,7 @@ impl Default for Resolver {
 
 impl Resolver {
     /// Lookups that may run at one time for each direction.
-    pub const MAX_CONCURRENT_LOOKUPS: usize = 8;
+    pub const LOOKUPS_CONCURRENT_MAX: usize = 8;
 
     /// A resolver that uses `lookup` in place of the system resolver.
     /// `lookup` may block.
@@ -230,8 +230,8 @@ impl Resolver {
     ) -> Self {
         Self {
             lookup: Arc::new(lookup),
-            inbound: Arc::new(Semaphore::new(Self::MAX_CONCURRENT_LOOKUPS)),
-            outbound: Arc::new(Semaphore::new(Self::MAX_CONCURRENT_LOOKUPS)),
+            inbound: Arc::new(Semaphore::new(Self::LOOKUPS_CONCURRENT_MAX)),
+            outbound: Arc::new(Semaphore::new(Self::LOOKUPS_CONCURRENT_MAX)),
         }
     }
 
@@ -691,7 +691,7 @@ mod tests {
         };
         let slow = addr("slow.invalid");
         let limit = Duration::from_millis(200);
-        let waits = (0..3 * Resolver::MAX_CONCURRENT_LOOKUPS).map(|_| {
+        let waits = (0..3 * Resolver::LOOKUPS_CONCURRENT_MAX).map(|_| {
             let (resolver, slow) = (resolver.clone(), slow.clone());
             async move { tokio::time::timeout(limit, resolver.resolve(&slow, false)).await }
         });
@@ -700,7 +700,7 @@ mod tests {
         }
         assert_eq!(
             most.load(Ordering::SeqCst),
-            Resolver::MAX_CONCURRENT_LOOKUPS
+            Resolver::LOOKUPS_CONCURRENT_MAX
         );
         // Every inbound slot is still held: an inbound lookup waits, an
         // outbound lookup runs.

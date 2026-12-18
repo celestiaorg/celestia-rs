@@ -58,7 +58,7 @@ pub const FIBRE_SERVICE: &str = "celestia.fibre.v1.Fibre";
 pub const HEALTH_SERVICE: &str = "grpc.health.v1.Health";
 
 /// Health requests contain at most a service name.
-const MAX_HEALTH_REQUEST_SIZE: usize = 1024;
+const HEALTH_REQUEST_BYTES_MAX: usize = 1024;
 
 /// Transport settings derived from the configuration.
 #[derive(Debug, Clone, Copy)]
@@ -627,9 +627,12 @@ impl Router {
                         Box::pin(async move { res })
                     }),
                 };
-                self.grpc::<HealthCheckRequest, HealthCheckResponse>(false, MAX_HEALTH_REQUEST_SIZE)
-                    .unary(method, req)
-                    .await
+                self.grpc::<HealthCheckRequest, HealthCheckResponse>(
+                    false,
+                    HEALTH_REQUEST_BYTES_MAX,
+                )
+                .unary(method, req)
+                .await
             }
             "/grpc.health.v1.Health/List" => {
                 let inner = Arc::clone(&self.inner);
@@ -644,7 +647,7 @@ impl Router {
                         Box::pin(async move { Ok(HealthListResponse { statuses }) })
                     }),
                 };
-                self.grpc::<HealthListRequest, HealthListResponse>(false, MAX_HEALTH_REQUEST_SIZE)
+                self.grpc::<HealthListRequest, HealthListResponse>(false, HEALTH_REQUEST_BYTES_MAX)
                     .unary(method, req)
                     .await
             }

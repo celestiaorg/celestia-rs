@@ -220,12 +220,12 @@ fn run_loop(
     on_event: &Mutex<OnEvent>,
     stop: &AtomicBool,
 ) -> Result<(), String> {
-    const MAX_WAIT_NS: i64 = 100_000_000;
+    const WAIT_NS_MAX: i64 = 100_000_000;
     reactor.set_snapshot(snapshot_of(cs));
     loop {
         let now = crate::ticker::system_now();
-        let wait = cs.next_timeout().map_or(MAX_WAIT_NS, |d| {
-            nodestore::state::sub_times(d, now).clamp(0, MAX_WAIT_NS)
+        let wait = cs.next_timeout().map_or(WAIT_NS_MAX, |d| {
+            nodestore::state::sub_times(d, now).clamp(0, WAIT_NS_MAX)
         });
         let mut dirty = false;
         match inputs.recv_timeout(Duration::from_nanos(u64::try_from(wait).unwrap_or(0))) {
