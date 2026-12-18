@@ -405,33 +405,117 @@ pub fn validate_client_message(m: &ClientMessage) -> Result<()> {
     }
 }
 
-/// `signing.SignatureDataFromProto` (a nil `Sum` panics in Go).
-fn signature_data_from_proto(d: &Data) -> Result<SigData> {
-    match &d.sum {
-        Some(data::Sum::Single(s)) => Ok(SigData::Single {
-            mode: s.mode,
-            signature: s.signature.clone(),
-        }),
-        Some(data::Sum::Multi(m)) => Ok(SigData::Multi {
-            bitarray: m.bitarray.clone(),
-            signatures: m
-                .signatures
-                .iter()
-                .map(|s| signature_data_from_proto(s).map(Some))
-                .collect::<Result<_>>()?,
-        }),
-        None => Err(sdk::error::go_panic("unexpected case <nil>")),
+/// Inputs up to this size decode on the caller's thread: a few hundred
+/// nested levels at most.
+const SIGNATURE_DATA_INLINE_BYTES_MAX: usize = 1024;
+
+/// Stack for the decoder thread, per input byte. Each nested `Multi` level
+/// takes at least 4 input bytes and runs both recursive walkers (gogoproto
+/// and [`signature_data_from_canonical`]). Measured on 100 000 levels: a
+/// release build needs 128 to 256 bytes per input byte, a debug build 1 to
+/// 2 KiB. Both values leave a margin of 2 or more. The stack is reserved,
+/// not touched: only the depth that the input reaches is used.
+const SIGNATURE_DATA_STACK_BYTES_PER_INPUT_BYTE: usize =
+    if cfg!(debug_assertions) { 4096 } else { 512 };
+
+/// The smallest decoder thread stack.
+const SIGNATURE_DATA_STACK_BYTES_MIN: usize = 64 << 20;
+
+/// Calls `f` with each field of the message `buf`: its number and, for a
+/// length-delimited field, its bytes. Other wire types are skipped.
+fn for_each_field(
+    mut buf: &[u8],
+    mut f: impl FnMut(u32, &[u8]) -> Result<()>,
+) -> core::result::Result<Result<()>, prost::DecodeError> {
+    use prost::encoding::{DecodeContext, WireType, decode_key, decode_varint, skip_field};
+    while !buf.is_empty() {
+        let (number, wire_type) = decode_key(&mut buf)?;
+        if wire_type != WireType::LengthDelimited {
+            skip_field(wire_type, number, &mut buf, DecodeContext::default())?;
+            continue;
+        }
+        let len = usize::try_from(decode_varint(&mut buf)?)
+            .map_err(|_| prost::DecodeError::new("buffer underflow"))?;
+        if len > buf.len() {
+            return Err(prost::DecodeError::new("buffer underflow"));
+        }
+        let (value, rest) = buf.split_at(len);
+        buf = rest;
+        if let Err(e) = f(number, value) {
+            return Ok(Err(e));
+        }
     }
+    Ok(Ok(()))
 }
 
-/// `UnmarshalSignatureData`.
+fn unmarshal_error(e: impl std::fmt::Display) -> SdkError {
+    crate::errors::unregistered(format!(
+        "failed to unmarshal proof into type *signing.SignatureDescriptor_Data: {e}"
+    ))
+}
+
+/// prost decoding of `SignatureDescriptor.Data` in [`txdecode::gogo_unmarshal`]'s
+/// form, then `signing.SignatureDataFromProto` (a nil `Sum` panics in Go).
+/// Unlike `Data::decode` it has no recursion limit, like gogoproto: run it
+/// on a stack sized for the input.
+fn signature_data_from_canonical(bz: &[u8]) -> Result<SigData> {
+    // `Data.sum` (oneof): 1 `Single`, 2 `Multi`; the last one is kept.
+    let mut sum: Option<SigData> = None;
+    for_each_field(bz, |number, value| {
+        match number {
+            1 => {
+                let single = data::Single::decode(value).map_err(unmarshal_error)?;
+                sum = Some(SigData::Single {
+                    mode: single.mode,
+                    signature: single.signature,
+                });
+            }
+            2 => {
+                let mut bitarray = None;
+                let mut signatures = Vec::new();
+                // `Multi`: 1 `bitarray`, 2 repeated `signatures`.
+                for_each_field(value, |number, value| {
+                    match number {
+                        1 => {
+                            let decoded =
+                                celestia_proto::cosmos::crypto::multisig::v1beta1::CompactBitArray::decode(value)
+                                    .map_err(unmarshal_error)?;
+                            bitarray = Some(decoded);
+                        }
+                        2 => signatures.push(Some(signature_data_from_canonical(value)?)),
+                        _ => {}
+                    }
+                    Ok(())
+                })
+                .map_err(unmarshal_error)??;
+                sum = Some(SigData::Multi {
+                    bitarray,
+                    signatures,
+                });
+            }
+            _ => {}
+        }
+        Ok(())
+    })
+    .map_err(unmarshal_error)??;
+    sum.ok_or_else(|| sdk::error::go_panic("unexpected case <nil>"))
+}
+
+/// `UnmarshalSignatureData`. gogoproto decodes any nesting depth, so a
+/// large input decodes on a thread whose stack grows with the input.
 pub fn unmarshal_signature_data(bz: &[u8]) -> Result<SigData> {
-    let d = crate::gogo_decode::<Data>(bz).map_err(|e| {
-        crate::errors::unregistered(format!(
-            "failed to unmarshal proof into type *signing.SignatureDescriptor_Data: {e}"
-        ))
-    })?;
-    signature_data_from_proto(&d)
+    let decode = || {
+        let canon = txdecode::gogo_unmarshal(&Data::full_name(), bz).map_err(unmarshal_error)?;
+        signature_data_from_canonical(&canon)
+    };
+    if bz.len() <= SIGNATURE_DATA_INLINE_BYTES_MAX {
+        return decode();
+    }
+    let stack_bytes = bz
+        .len()
+        .saturating_mul(SIGNATURE_DATA_STACK_BYTES_PER_INPUT_BYTE)
+        .max(SIGNATURE_DATA_STACK_BYTES_MIN);
+    txdecode::on_stack(stack_bytes, decode)
 }
 
 /// gogoproto `Unmarshal` of a `TimestampedSignatureData` proof (`Err` is
