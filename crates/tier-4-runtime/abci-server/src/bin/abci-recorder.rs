@@ -98,29 +98,26 @@ enum Event {
     Up(u64, Option<Vec<u8>>),
 }
 
-/// Frames read from either side and not yet proxied, per connection.
-const QUEUED_EVENTS_MAX: usize = 1024;
-
 fn spawn_reader(
     r: OwnedReadHalf,
-    tx: mpsc::Sender<Event>,
+    tx: mpsc::UnboundedSender<Event>,
     wrap: impl Fn(Option<Vec<u8>>) -> Event + Send + 'static,
 ) {
     tokio::spawn(async move {
         let mut r = BufReader::new(r);
         while let Ok(Some(f)) = read_frame(&mut r).await {
-            if tx.send(wrap(Some(f))).await.is_err() {
+            if tx.send(wrap(Some(f))).is_err() {
                 return;
             }
         }
         // The proxy has stopped if this fails: nobody reads the end.
-        let _ = tx.send(wrap(None)).await;
+        let _ = tx.send(wrap(None));
     });
 }
 
 async fn connect_up(
     shared: &Shared,
-    tx: &mpsc::Sender<Event>,
+    tx: &mpsc::UnboundedSender<Event>,
     epoch: u64,
 ) -> anyhow::Result<OwnedWriteHalf> {
     let up = TcpStream::connect(shared.upstream.as_str()).await?;
@@ -165,8 +162,16 @@ async fn run_switch(shared: &Shared, cmd: &str) -> anyhow::Result<()> {
 async fn proxy(conn: u32, down: TcpStream, shared: Arc<Shared>) -> anyhow::Result<()> {
     down.set_nodelay(true)?;
     let (dr, mut dw) = down.into_split();
-    // A full queue holds back the readers, and so the sockets.
-    let (tx, mut rx) = mpsc::channel(QUEUED_EVENTS_MAX);
+    // Both sockets feed one queue that the loop below drains. While the
+    // loop waits to write a request upstream, the response reader must
+    // keep reading: an app writes each response before it reads the next
+    // request (`server.rs` `serve_conn`), so a full bounded queue would
+    // stop the app, the upstream write and the loop in a circle.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a bounded queue deadlocks with an app that answers before it reads; a test tool                   between a node and an app it does not control"
+    )]
+    let (tx, mut rx) = mpsc::unbounded_channel();
     spawn_reader(dr, tx.clone(), Event::Down);
     let mut epoch = shared.epoch.load(Ordering::SeqCst);
     let mut uw = connect_up(&shared, &tx, epoch).await?;
