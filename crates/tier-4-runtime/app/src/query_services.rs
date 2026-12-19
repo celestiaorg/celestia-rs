@@ -74,9 +74,32 @@ pub fn route(path: &str) -> Option<AppRoute> {
     })
 }
 
+/// `checkSimulateTxSize` (celestia-app PROTOCO-4182 patch): simulation
+/// rejects a tx larger than MaxTxSize, the limit CheckTx applies, before it
+/// decodes it. Simulate has no size limit of its own, and some messages hold
+/// data whose decoding cost grows faster than its size.
+pub fn check_simulate_tx_size(tx_bytes: &[u8]) -> Result<(), SdkError> {
+    let max = crate::proposal::MAX_TX_SIZE;
+    if tx_bytes.len() <= max {
+        return Ok(());
+    }
+    Err(SdkError::new(
+        "app",
+        11_142,
+        format!(
+            "tx size {} bytes is larger than the application's configured MaxTxSize of {max} bytes: transaction size exceeds maximum allowed limit",
+            tx_bytes.len()
+        ),
+    ))
+}
+
 /// `BaseApp.Simulate`: `runTx(execModeSimulate)` on a branch of the check
 /// state that is discarded afterwards.
 pub fn simulate(app: &mut App, tx_bytes: &[u8]) -> (GasInfo, Result<SdkResult, SdkError>) {
+    // `simulateWithMaxTxSize`: no gas is used.
+    if let Err(e) = check_simulate_tx_size(tx_bytes) {
+        return (GasInfo::default(), Err(e));
+    }
     sdk::version::set_app_version(app.execution_version());
     let next = app.pending_next_sequence_reader();
     let header = app.check_header.clone();
