@@ -38,18 +38,65 @@ fn account_pub_key(acc: &Account) -> R<Option<PubKey>> {
     }
 }
 
-/// `signatureDataToBz`.
+/// The deepest multisig nesting for which `SetPubKeyDecorator` emits
+/// signature events (a multisig of single signers has depth 1). It equals
+/// cosmos-sdk `MaxMultisigDepth`, which bounds decoding from app version 12.
+const MAX_SIGNATURE_EVENT_DEPTH: usize = 4;
+
+/// `signatureDataToBz` (celestiaorg/cosmos-sdk PROTOCO-4179 patch). A single
+/// signature gives its raw bytes. A multisig gives the output of each
+/// signature it holds, then the aggregate of the signature of each direct
+/// child. A multisig nested deeper than [`MAX_SIGNATURE_EVENT_DEPTH`] gives
+/// nothing, so the output stays linear in the size of the tx. Errors do not
+/// depend on the depth.
 fn signature_data_to_bz(data: Option<&SigData>) -> R<Vec<Vec<u8>>> {
+    let depth = signature_data_depth(data)?;
+    if depth > MAX_SIGNATURE_EVENT_DEPTH {
+        return Ok(Vec::new());
+    }
+    signature_data_to_bz_checked(data)
+}
+
+/// `signatureDataDepth`: the multisig nesting depth of `data`, or the error
+/// that [`signature_data_to_bz`] gives for it. It walks the tree with a heap
+/// stack, because a decoded tx can nest thousands of multisigs.
+fn signature_data_depth(data: Option<&SigData>) -> R<usize> {
+    let empty = || Fail::from(internal("got empty SignatureData"));
+    let mut depth_max = 0;
+    let mut pending = vec![(data, 0usize)];
+    while let Some((node, outer_multisig_count)) = pending.pop() {
+        match node.ok_or_else(empty)? {
+            SigData::Single { .. } => {}
+            SigData::Multi { signatures, .. } => {
+                let depth = outer_multisig_count + 1;
+                depth_max = depth_max.max(depth);
+                pending.extend(signatures.iter().map(|d| (d.as_ref(), depth)));
+            }
+        }
+    }
+    Ok(depth_max)
+}
+
+/// `signatureDataToBzChecked`: [`signature_data_to_bz`] for data at most
+/// [`MAX_SIGNATURE_EVENT_DEPTH`] deep, so the recursion is bounded.
+fn signature_data_to_bz_checked(data: Option<&SigData>) -> R<Vec<Vec<u8>>> {
     match data {
         None => Err(internal("got empty SignatureData").into()),
         Some(SigData::Single { signature, .. }) => Ok(vec![signature.clone()]),
         Some(SigData::Multi { signatures, .. }) => {
-            let mut sigs = Vec::new();
+            let mut sigs = Vec::with_capacity(signatures.len() + 1);
+            let mut children = Vec::with_capacity(signatures.len());
             for d in signatures {
-                sigs.extend(signature_data_to_bz(d.as_ref())?);
+                let nested = signature_data_to_bz_checked(d.as_ref())?;
+                // Every output ends with the signature of its data.
+                let Some(child) = nested.last() else {
+                    return Err(internal("signature data gave no signature").into());
+                };
+                children.push(child.clone());
+                sigs.extend(nested);
             }
             let agg = celestia_proto::cosmos::crypto::multisig::v1beta1::MultiSignature {
-                signatures: sigs.clone(),
+                signatures: children,
             }
             .encode_to_vec();
             sigs.push(agg);
@@ -314,4 +361,106 @@ pub fn increment_sequence(ctx: &mut Context<'_>, tx: &Tx) -> R<()> {
         x_auth::set_account(ctx, &acc)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use celestia_proto::cosmos::crypto::multisig::v1beta1::MultiSignature;
+    use prost::Message;
+
+    use super::*;
+
+    fn single(signature: &[u8]) -> Option<SigData> {
+        Some(SigData::Single {
+            mode: 1,
+            signature: signature.to_vec(),
+        })
+    }
+
+    fn multi(signatures: Vec<Option<SigData>>) -> Option<SigData> {
+        Some(SigData::Multi {
+            bitarray: None,
+            signatures,
+        })
+    }
+
+    fn aggregate(signatures: &[&[u8]]) -> Vec<u8> {
+        MultiSignature {
+            signatures: signatures.iter().map(|s| s.to_vec()).collect(),
+        }
+        .encode_to_vec()
+    }
+
+    /// A multisig of single signers, `depth` multisigs deep.
+    fn nested(depth: usize) -> Option<SigData> {
+        let mut data = multi(vec![single(b"a"), single(b"b")]);
+        for _ in 1..depth {
+            data = multi(vec![data, single(b"c")]);
+        }
+        data
+    }
+
+    /// A single signature gives only its raw bytes.
+    #[test]
+    fn single_signature_gives_its_bytes() {
+        let out = signature_data_to_bz(single(b"a").as_ref()).unwrap();
+        assert_eq!(out, vec![b"a".to_vec()]);
+    }
+
+    /// A multisig of single signers keeps the pre-patch output.
+    #[test]
+    fn flat_multisig_aggregates_its_signatures() {
+        let out = signature_data_to_bz(nested(1).as_ref()).unwrap();
+        let agg = aggregate(&[b"a", b"b"]);
+        assert_eq!(out, vec![b"a".to_vec(), b"b".to_vec(), agg]);
+    }
+
+    /// A nested aggregate holds the signature of each direct child, not every signature below it.
+    #[test]
+    fn nested_multisig_aggregates_only_direct_children() {
+        let out = signature_data_to_bz(nested(2).as_ref()).unwrap();
+        let inner = aggregate(&[b"a", b"b"]);
+        let outer = aggregate(&[&inner, b"c"]);
+        let expected = vec![b"a".to_vec(), b"b".to_vec(), inner, b"c".to_vec(), outer];
+        assert_eq!(out, expected);
+    }
+
+    /// A multisig at the event depth limit still gives its signatures.
+    #[test]
+    fn multisig_at_event_depth_limit_gives_signatures() {
+        let out = signature_data_to_bz(nested(MAX_SIGNATURE_EVENT_DEPTH).as_ref()).unwrap();
+        // Two leaves, then one signature and one aggregate per level.
+        assert_eq!(out.len(), 1 + 2 * MAX_SIGNATURE_EVENT_DEPTH);
+    }
+
+    /// A multisig past the event depth limit gives no signatures.
+    #[test]
+    fn multisig_past_event_depth_limit_gives_no_signatures() {
+        let out = signature_data_to_bz(nested(MAX_SIGNATURE_EVENT_DEPTH + 1).as_ref()).unwrap();
+        assert!(out.is_empty());
+    }
+
+    /// A deep multisig gives bounded output.
+    #[test]
+    fn deep_multisig_output_does_not_grow_exponentially() {
+        // The aggregate of every signature below doubled the output per
+        // level: 64 levels would need more than 2^64 bytes.
+        let out = signature_data_to_bz(nested(64).as_ref()).unwrap();
+        assert!(out.is_empty());
+    }
+
+    /// Missing signature data fails, also past the event depth limit.
+    #[test]
+    fn empty_signature_data_fails_at_any_depth() {
+        let mut data = multi(vec![single(b"a"), None]);
+        for _ in 0..MAX_SIGNATURE_EVENT_DEPTH + 2 {
+            data = multi(vec![data, single(b"c")]);
+        }
+        let err = signature_data_to_bz(data.as_ref()).unwrap_err();
+        assert!(
+            format!("{err:?}").contains("got empty SignatureData"),
+            "{err:?}"
+        );
+        assert!(signature_data_to_bz(None).is_err());
+    }
 }
