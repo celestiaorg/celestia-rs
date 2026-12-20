@@ -156,6 +156,7 @@ parses CVSS 4.0 advisories, which crashed older versions).
 | RUSTSEC-2024-0384 (unmaintained) | instant 0.1.13 via parking_lot 0.11 via reed-solomon-erasure | **removed** (2026-11-25) with reed-solomon-erasure |
 | RUSTSEC-2024-0436 (unmaintained) | paste 1.0.15 (proc macro) via ark-ff (x/zkism) and tendermint-proto | **accepted**: build-time only |
 | RUSTSEC-2026-0543 (unmaintained) | chrono 0.4.45 via pbjson-types 0.7.0 (protobuf `Timestamp` JSON) | **removed** (2026-12-11): the well-known types are now the in-house `protobuf-wkt` crate, so pbjson-types and chrono left the lockfile |
+| RUSTSEC-2026-0441 (unmaintained, archived 2026-10-01) | pin-utils 0.1.1 via nix 0.26 via webrtc-util 0.17.3 (webrtc, `da-webtransport` / `bridge-p2p`) | **removed** (2026-12-20): webrtc-util 0.17.4 uses nix 0.31, which does not depend on pin-utils |
 
 The accepted ones are the `ignore` list of `deny.toml`, each with its
 reason; re-check them at every triage (next: 2027-01-15, or when
