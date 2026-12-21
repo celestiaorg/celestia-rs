@@ -1068,6 +1068,51 @@
           "11.0.1-mocha": 69
         }
       }
+    },
+    {
+      "network": "mainnet",
+      "crawled_at": 1797867555,
+      "summary": {
+        "reachable": 228,
+        "direct": 67,
+        "rust": 1,
+        "go": 223,
+        "unknown": 4,
+        "unreachable": 4777,
+        "versions": {
+          "0.0.1": 3,
+          "0.38.0": 1,
+          "0.38.17": 220,
+          "0.38.17-celestia-rs.0.1.0": 1,
+          "0.38.25": 2,
+          "node-census/0.0.1": 1
+        },
+        "app_releases": {
+          "11.0.0": 4
+        }
+      }
+    },
+    {
+      "network": "mocha",
+      "crawled_at": 1797867687,
+      "summary": {
+        "reachable": 79,
+        "direct": 34,
+        "rust": 0,
+        "go": 79,
+        "unknown": 0,
+        "unreachable": 3809,
+        "versions": {
+          "0.38.17": 18,
+          "0.38.17-celestia-app.11.0.1-corto": 5,
+          "0.38.17-celestia-app.11.0.1-mocha": 56
+        },
+        "app_releases": {
+          "11.0.0-mocha": 2,
+          "11.0.1-corto": 5,
+          "11.0.1-mocha": 56
+        }
+      }
     }
   ]
 }
