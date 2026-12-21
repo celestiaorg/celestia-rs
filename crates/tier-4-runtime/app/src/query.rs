@@ -1274,6 +1274,80 @@ mod tests {
         );
     }
 
+    /// TxDecodeAmino rejects a tx that nests amino values too deeply or is
+    /// larger than MaxTxSize before it decodes it, with the errors Go gives
+    /// (celestia-app PROTOCO-4131 patch). A tx with nested MsgExec that the
+    /// chain accepts still decodes.
+    #[test]
+    fn tx_decode_amino_rejects_deep_and_large_txs() {
+        use prost::Message as _;
+        // The amino bytes of a MsgSend, with its type prefix, from Go.
+        const MSG_SEND_HEX: &str = "a8a3619a0a2f63656c65737469613171717171717171717171717171717171717171717171717171717171717171717a6633306173122f63656c65737469613171717171717171717171717171717171717171717171717171717171717171717a6633306173";
+        const MSG_EXEC_PREFIX: [u8; 4] = [0x3e, 0xc4, 0xb7, 0x4a];
+        const STD_TX_PREFIX: [u8; 4] = [0x28, 0x28, 0x16, 0xa9];
+        fn length_delimited(field_tag: u8, value: &[u8]) -> Vec<u8> {
+            let mut out = vec![field_tag];
+            prost::encoding::encode_varint(value.len() as u64, &mut out);
+            out.extend_from_slice(value);
+            out
+        }
+        let std_tx = |execs: usize| -> Vec<u8> {
+            let mut msg = hex::decode(MSG_SEND_HEX).unwrap();
+            for _ in 0..execs {
+                let mut exec = MSG_EXEC_PREFIX.to_vec();
+                exec.extend(length_delimited(0x12, &msg));
+                msg = exec;
+            }
+            let mut tx = STD_TX_PREFIX.to_vec();
+            tx.extend(length_delimited(0x0a, &msg));
+            tx
+        };
+        let mut app = App::new();
+        app.execution_version = Some(11);
+        commit_key(&mut app, b"prefix1");
+        let mut query = |amino_binary: Vec<u8>| {
+            let req = celestia_proto::cosmos::tx::v1beta1::TxDecodeAminoRequest { amino_binary };
+            app.query(&RequestQuery {
+                path: "/cosmos.tx.v1beta1.Service/TxDecodeAmino".into(),
+                data: req.encode_to_vec(),
+                ..Default::default()
+            })
+        };
+
+        let resp = query(std_tx(2000));
+        // Go's query router turns a handler error without a gRPC code into
+        // ErrUnknownRequest.
+        assert_eq!(resp.code, 6, "{}", resp.log);
+        assert_eq!(resp.codespace, "sdk");
+        assert_eq!(
+            resp.log,
+            "amino nesting depth exceeds 16: invalid request: unknown request"
+        );
+
+        let max = crate::proposal::MAX_TX_SIZE;
+        let resp = query(vec![0u8; max + 1]);
+        assert_eq!(resp.code, 6, "{}", resp.log);
+        assert_eq!(resp.codespace, "sdk");
+        assert_eq!(
+            resp.log,
+            format!(
+                "tx size {} bytes is larger than the application's configured MaxTxSize of {max} bytes: transaction size exceeds maximum allowed limit: unknown request",
+                max + 1
+            )
+        );
+
+        // The protobuf decoder rejects Any values nested deeper than 10, so 9
+        // MsgExec is the deepest nesting a valid tx can have.
+        for execs in [0, 1, 9] {
+            let resp = query(std_tx(execs));
+            assert_eq!(resp.code, 0, "{}", resp.log);
+            let out =
+                celestia_proto::cosmos::tx::v1beta1::TxDecodeAminoResponse::decode(&resp.value[..])
+                    .unwrap();
+            assert_eq!(out.amino_json.matches("cosmos-sdk/MsgExec").count(), execs);
+        }
+    }
+
     /// Simulate reads and branches the check state, which only exists on
     /// the app: it keeps the lock.
     #[test]

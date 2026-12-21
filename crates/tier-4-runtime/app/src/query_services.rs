@@ -256,9 +256,124 @@ fn has_field_1(mut data: &[u8]) -> bool {
     false
 }
 
+/// The deepest `TxDecodeAmino` accepts amino values that carry a type prefix,
+/// the `StdTx` itself included (celestia-app `maxAminoNestingDepth`). A
+/// `StdTx` whose message sits in n nested `MsgExec` and that has a nested
+/// multisig public key measures n+3. The protobuf decoder already rejects
+/// `Any` values nested deeper than 10, so no tx that the chain accepts comes
+/// near this limit.
+const MAX_AMINO_NESTING_DEPTH: usize = 16;
+
+/// The length of the type prefix that amino writes before a registered
+/// concrete value. A prefix never starts with 0x00.
+const AMINO_PREFIX_LEN: usize = 4;
+
+/// The length of a type prefix that amino writes after 0x00 and three
+/// disambiguation bytes.
+const AMINO_DISAMB_PREFIX_LEN: usize = 1 + 3 + AMINO_PREFIX_LEN;
+
+/// Returns an error if `amino_binary` is larger than MaxTxSize or nests amino
+/// values deeper than [`MAX_AMINO_NESTING_DEPTH`] (celestia-app
+/// `checkTxDecodeAminoLimits`). Amino copies the remaining bytes at each
+/// nesting level, so the memory it uses grows with depth times size.
+fn check_tx_decode_amino_limits(amino_binary: &[u8]) -> Result<(), SdkError> {
+    check_simulate_tx_size(amino_binary)?;
+    check_amino_nesting_depth(amino_prefixed_body(amino_binary).unwrap_or(&[]), 1)
+}
+
+/// The fields of `value` after its amino type prefix, or `None` if `value`
+/// is too short to hold a prefix (celestia-app `aminoPrefixedBody`).
+fn amino_prefixed_body(value: &[u8]) -> Option<&[u8]> {
+    let prefix_len = if value.first() == Some(&0x00) {
+        AMINO_DISAMB_PREFIX_LEN
+    } else {
+        AMINO_PREFIX_LEN
+    };
+    value.get(prefix_len..)
+}
+
+/// Reads a varint as Go's `protowire.ConsumeVarint` does: at most 10 bytes,
+/// and the 10th byte at most 1. Returns the value and its length.
+fn consume_varint(bytes: &[u8]) -> Option<(u64, usize)> {
+    const MAX_VARINT_LEN: usize = 10;
+    let mut value: u64 = 0;
+    for (index, &byte) in bytes.iter().take(MAX_VARINT_LEN).enumerate() {
+        if index == MAX_VARINT_LEN - 1 && byte > 1 {
+            return None;
+        }
+        value |= u64::from(byte & 0x7f) << (7 * index);
+        if byte < 0x80 {
+            return Some((value, index + 1));
+        }
+    }
+    None
+}
+
+/// Walks the protobuf wire fields of `body`, which sits at `depth`, and
+/// descends into every length-delimited field as if it held a prefixed amino
+/// value (celestia-app `checkAminoNestingDepth`). It returns an error when a
+/// value sits deeper than [`MAX_AMINO_NESTING_DEPTH`]. It stops at bytes that
+/// are not valid wire fields and leaves the error for them to amino. A field
+/// holds its value's length, so each walk skips over nested values and each
+/// byte is read once. The recursion is at most [`MAX_AMINO_NESTING_DEPTH`]
+/// deep.
+fn check_amino_nesting_depth(mut body: &[u8], depth: usize) -> Result<(), SdkError> {
+    if depth > MAX_AMINO_NESTING_DEPTH {
+        return Err(SdkError::new(
+            "sdk",
+            18,
+            format!("amino nesting depth exceeds {MAX_AMINO_NESTING_DEPTH}: invalid request"),
+        ));
+    }
+    while !body.is_empty() {
+        let Some((tag, tag_len)) = consume_varint(body) else {
+            return Ok(());
+        };
+        // protowire.ConsumeTag accepts field numbers 1..=MaxInt32.
+        let field_number = tag >> 3;
+        if field_number < 1 || field_number > i32::MAX as u64 {
+            return Ok(());
+        }
+        body = &body[tag_len..];
+        let value_len = match tag & 0x7 {
+            0 => match consume_varint(body) {
+                Some((_, len)) => len,
+                None => return Ok(()),
+            },
+            1 => 8,
+            5 => 4,
+            2 => {
+                let Some((len, len_len)) = consume_varint(body) else {
+                    return Ok(());
+                };
+                let Some(value) = usize::try_from(len)
+                    .ok()
+                    .and_then(|len| body.get(len_len..len_len.checked_add(len)?))
+                else {
+                    return Ok(());
+                };
+                body = &body[len_len + value.len()..];
+                if let Some(inner) = amino_prefixed_body(value) {
+                    check_amino_nesting_depth(inner, depth + 1)?;
+                }
+                continue;
+            }
+            // Go reads a group with field number 0, which never ends, and
+            // rejects wire types 4, 6 and 7.
+            _ => return Ok(()),
+        };
+        if body.len() < value_len {
+            return Ok(());
+        }
+        body = &body[value_len..];
+    }
+    Ok(())
+}
+
 /// `TxDecodeAmino`: the legacy amino codec of `StdTx` (`legacy-amino`).
 fn tx_decode_amino(_: &mut QueryState, data: &[u8]) -> QResult<Vec<u8>> {
     let req = TxDecodeAminoRequest::decode(data).map_err(|e| grpc_query::decode_error(&e))?;
+    check_tx_decode_amino_limits(&req.amino_binary).map_err(QueryError::Sdk)?;
     if req.amino_binary.is_empty() && !has_field_1(data) {
         return Err(QueryError::Status(
             Code::InvalidArgument,
