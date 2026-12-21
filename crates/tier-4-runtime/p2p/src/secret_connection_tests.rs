@@ -174,8 +174,8 @@ struct ManualPeer {
 /// The key exchange of the handshake, without the authentication message.
 async fn manual_peer(stream: Duplex, eph_secret: [u8; 32]) -> ManualPeer {
     let (mut rd, mut wr) = tokio::io::split(stream);
-    let secret = StaticSecret::from(eph_secret);
-    let local = XPublicKey::from(&secret).to_bytes();
+    let secret = XSecretKey::from_bytes(eph_secret);
+    let local = secret.public_key();
     wr.write_all(&encode_delimited(&BytesValue {
         value: local.to_vec(),
     }))
@@ -197,7 +197,7 @@ async fn manual_peer(stream: Duplex, eph_secret: [u8; 32]) -> ManualPeer {
     let mut transcript = Transcript::new(b"TENDERMINT_SECRET_CONNECTION_TRANSCRIPT_HASH");
     transcript.append_message(b"EPHEMERAL_LOWER_PUBLIC_KEY", &lo);
     transcript.append_message(b"EPHEMERAL_UPPER_PUBLIC_KEY", &hi);
-    let dh = secret.diffie_hellman(&XPublicKey::from(remote)).to_bytes();
+    let dh = *secret.diffie_hellman(&remote).unwrap().as_bytes();
     transcript.append_message(b"DH_SECRET", &dh);
     let (recv_key, send_key) = derive_secrets(&dh, local == lo).unwrap();
     let mut challenge = [0u8; 32];
@@ -769,4 +769,18 @@ async fn no_frame_is_accepted_after_a_failed_frame() {
     }
     // The receive nonce did not move: one handshake frame was read.
     assert_eq!(format!("{br:?}"), "SecretReader { nonce: 1, .. }");
+}
+
+/// The handshake future over a TCP stream is `Send`, so the switch can
+/// spawn the dials and accepts that run it. The `cargo-fuzz` nightly job
+/// checks this on new rustc releases: nightly rustc 2026-12-17 could not
+/// prove `Send` while the key exchange read through `Plain(&mut rd)`.
+#[test]
+fn handshake_future_is_send() {
+    fn assert_send<T: Send>(_: &T) {}
+    fn check(stream: tokio::net::TcpStream, node_key: &NodeKey) {
+        assert_send(&SecretConnection::handshake(stream, node_key));
+    }
+    // The check is at compile time: `check` is never called.
+    let _ = check;
 }

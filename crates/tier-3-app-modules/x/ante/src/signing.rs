@@ -279,6 +279,15 @@ pub fn verify_multisig_with(
             keys.len()
         )));
     }
+    // cosmos-sdk #335 (app version 12): the threshold is 1 to the key count.
+    if sdk::version::is_v12(sdk::version::app_version())
+        && (*threshold == 0 || i64::from(*threshold) > key_count)
+    {
+        return Ok(Err(format!(
+            "threshold {threshold} is invalid for {} public keys",
+            keys.len()
+        )));
+    }
     #[expect(clippy::cast_possible_wrap, reason = "a slice length fits in i64")]
     let n = signatures.len() as i64;
     if n < i64::from(*threshold) || n > size {
@@ -453,4 +462,57 @@ pub fn verify_secp256r1(key: &[u8], msg: &[u8], sig: &[u8]) -> bool {
 #[must_use]
 pub fn unauthorized(msg: String) -> SdkError {
     sdk::error::sdk::unauthorized(msg)
+}
+
+#[cfg(test)]
+mod multisig_threshold_tests {
+    use celestia_proto::cosmos::crypto::multisig::v1beta1::CompactBitArray;
+
+    use super::*;
+
+    /// A multisig of one key that no signature selects.
+    fn unsigned_one_of(threshold: u32) -> (PubKey, SigData) {
+        let pk = PubKey::new_multisig(threshold, vec![PubKey::sim()]);
+        let data = SigData::Multi {
+            bitarray: Some(CompactBitArray {
+                extra_bits_stored: 1,
+                elems: vec![0],
+            }),
+            signatures: Vec::new(),
+        };
+        (pk, data)
+    }
+
+    fn verify_at(app_version: u64, threshold: u32) -> Result<(), String> {
+        let (pk, data) = unsigned_one_of(threshold);
+        let previous = sdk::version::app_version();
+        sdk::version::set_app_version(app_version);
+        let result = verify_multisig_with(&pk, &data, &mut |_| Ok(Ok(Vec::new())));
+        sdk::version::set_app_version(previous);
+        result.unwrap()
+    }
+
+    /// Before app version 12, a threshold of 0 verifies with no signatures.
+    #[test]
+    fn zero_threshold_multisig_verifies_without_signatures_before_version_12() {
+        assert_eq!(verify_at(11, 0), Ok(()));
+    }
+
+    /// From app version 12, a threshold of 0 fails.
+    #[test]
+    fn zero_threshold_multisig_fails_from_version_12() {
+        let err = verify_at(12, 0).unwrap_err();
+        assert_eq!(err, "threshold 0 is invalid for 1 public keys");
+    }
+
+    /// From app version 12, a threshold above the key count fails with its own error.
+    #[test]
+    fn threshold_above_key_count_fails_from_version_12() {
+        assert_eq!(
+            verify_at(11, 2).unwrap_err(),
+            "signature size is incorrect 0"
+        );
+        let err = verify_at(12, 2).unwrap_err();
+        assert_eq!(err, "threshold 2 is invalid for 1 public keys");
+    }
 }

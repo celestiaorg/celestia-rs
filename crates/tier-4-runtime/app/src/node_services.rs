@@ -1227,6 +1227,8 @@ fn estimate_gas_price_and_usage(
     env: &Env<'_>,
     req: gepb::EstimateGasPriceAndUsageRequest,
 ) -> QResult<gepb::EstimateGasPriceAndUsageResponse> {
+    // The whole request, before a blob tx is unwrapped to its inner tx.
+    crate::query_services::check_simulate_tx_size(&req.tx_bytes).map_err(go_err)?;
     let price = estimate_gas_price_inner(env, req.tx_priority)?;
     let tx = match txdecode::unmarshal_blob_tx(&req.tx_bytes) {
         Some(Ok(b)) => b.tx,
@@ -1244,6 +1246,38 @@ fn estimate_gas_price_and_usage(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Gas estimation checks the whole request against MaxTxSize before it
+    /// unwraps a blob tx (celestia-app PROTOCO-4182 patch).
+    #[test]
+    fn gas_estimation_rejects_txs_larger_than_max_tx_size() {
+        let max = crate::proposal::MAX_TX_SIZE;
+        let mut app = App::new();
+        app.execution_version = Some(11);
+        let app = AbciApp::new(app);
+        let env = Env {
+            app: &app,
+            height: 0,
+            latest: true,
+        };
+        let req = gepb::EstimateGasPriceAndUsageRequest {
+            tx_bytes: vec![0u8; max + 1],
+            ..Default::default()
+        };
+        let path = "/celestia.core.v1.gas_estimation.GasEstimator/EstimateGasPriceAndUsage";
+        let err = dispatch(&env, path, &req.encode_to_vec()).unwrap_err();
+        let QueryError::Sdk(err) = err else {
+            panic!("unexpected error {err:?}");
+        };
+        assert_eq!((err.codespace, err.code), ("app", 11_142));
+        assert_eq!(
+            err.log,
+            format!(
+                "tx size {} bytes is larger than the application's configured MaxTxSize of {max} bytes: transaction size exceeds maximum allowed limit",
+                max + 1
+            )
+        );
+    }
 
     #[test]
     fn v11_tx_status_batch_bounds_the_request_while_decoding() {

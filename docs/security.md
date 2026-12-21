@@ -156,6 +156,7 @@ parses CVSS 4.0 advisories, which crashed older versions).
 | RUSTSEC-2024-0384 (unmaintained) | instant 0.1.13 via parking_lot 0.11 via reed-solomon-erasure | **removed** (2026-11-25) with reed-solomon-erasure |
 | RUSTSEC-2024-0436 (unmaintained) | paste 1.0.15 (proc macro) via ark-ff (x/zkism) and tendermint-proto | **accepted**: build-time only |
 | RUSTSEC-2026-0543 (unmaintained) | chrono 0.4.45 via pbjson-types 0.7.0 (protobuf `Timestamp` JSON) | **removed** (2026-12-11): the well-known types are now the in-house `protobuf-wkt` crate, so pbjson-types and chrono left the lockfile |
+| RUSTSEC-2026-0441 (unmaintained, archived 2026-10-01) | pin-utils 0.1.1 via nix 0.26 via webrtc-util 0.17.3 (webrtc, `da-webtransport` / `bridge-p2p`) | **removed** (2026-12-20): webrtc-util 0.17.4 uses nix 0.31, which does not depend on pin-utils |
 
 The accepted ones are the `ignore` list of `deny.toml`, each with its
 reason; re-check them at every triage (next: 2027-01-15, or when
@@ -176,6 +177,44 @@ unaffected by the bug in scalar multiplication on attacker-chosen Edwards
 or Ristretto points. The exception covers only Snow 0.10.0 and
 `x25519-dalek` 2.0.1. Revisit it when either dependency upgrades or by
 2027-01-15. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0620.html)
+
+Since 2026-12-18 the node's default build has no 4.x copy: the secret
+connection uses `crypto::x25519` on 5.1 (below). `x25519-dalek` 2.0.1 and
+curve25519-dalek 4.1.3 remain only through `dtls` (webrtc, behind the
+`da-webtransport` and `bridge-p2p` features) and as a test oracle
+(`crypto` dev-dependency, `fuzz/` targets).
+
+### X25519 and Merlin in-house (2026-12-18)
+
+The secret connection used `x25519-dalek` 2 (the only path to
+curve25519-dalek 4.1.3 in the default build) and `merlin` 3 (last
+released 2021). Both are now in `crypto`: `crypto::x25519` is
+curve25519-dalek 5's constant-time Montgomery ladder with Go's refusal of
+an all-zero secret, and `crypto::merlin` is the STROBE-128 subset Merlin
+uses, over RustCrypto's `keccak` permutation. Secrets and transcript state
+are wiped on drop, as in the old crates.
+
+Evidence that the new code answers like the old crates and like
+celestia-core (`golang.org/x/crypto/curve25519.X25519` and
+curve25519-voi's `primitives/merlin`):
+
+- RFC 7748 vectors, including the iterated test to 1 000 000 rounds, and
+  all 518 Project Wycheproof X25519 vectors
+  (`conformance/fixtures/crypto/wycheproof-x25519.json`);
+- Go-generated vectors (`conformance/fixtures/crypto/x25519.json`,
+  `merlin.json`, from `conformance/fuzzoracle/v10`): every low-order and
+  non-canonical `u`, bit 255 set and clear, and transcripts whose
+  lengths fall on both sides of each STROBE block boundary;
+- property tests against `x25519-dalek` 2 and `merlin` 3
+  (`crates/tier-0-primitives/crypto/tests/{x25519,merlin}_reference.rs`),
+  one million cases per property;
+- libFuzzer targets `x25519` and `merlin` (`fuzz/`, feature `handshake`)
+  against the same crates;
+- fuzz-diff ops `c_x25519` and `c_merlin` against the v11, v10 and v9
+  oracles: 15 million inputs, no mismatch. A deliberately broken
+  build was caught within seconds, which shows the comparison is live;
+- the p2p secret connection vectors recorded from Go
+  (`crates/tier-4-runtime/p2p/tests/go_vectors.rs`).
 
 ### Ed25519 on curve25519-dalek 5 (2026-12-12)
 
@@ -223,7 +262,7 @@ RUSTSEC-2026-0543 exception is removed from `deny.toml`.
 | Crates | Latest | Why not now |
 |---|---|---|
 | prost / prost-types / prost-build 0.13, prost-reflect 0.14, protox 0.7, pbjson / pbjson-build 0.7, tonic 0.12 | 0.14 / 0.16 / 0.10 / 0.9 / 0.14 | Protobuf encoding of every tx, block and query (consensus-critical); one coordinated migration with regenerated code, gated on the full parity suite. |
-| sha2, sha3, ripemd, digest, hmac, hkdf, pbkdf2 0.10 – 0.12; k256, p256 0.13; x25519-dalek 2; aes, aes-gcm, chacha20poly1305, argon2, bcrypt | digest-0.11 generation | One RustCrypto migration (the traits changed together): hashing, signatures, secret connection, keyring file encryption. No advisory against the current versions. |
+| sha2, sha3, ripemd, digest, hmac, hkdf, pbkdf2 0.10 – 0.12; k256, p256 0.13; aes, aes-gcm, chacha20poly1305, argon2, bcrypt | digest-0.11 generation | One RustCrypto migration (the traits changed together): hashing, signatures, secret connection, keyring file encryption. No advisory against the current versions. |
 | rocksdb 0.24, redb 2 | 0.25, 4 | Storage engine of the node (on-disk format, compaction behavior); redb 4 needs rustc 1.90. |
 | bech32 0.9 | 0.12 | Address encoding; the API was rewritten (and Go's btcutil rules are ported in `encoding::bech32`). |
 | num-bigint 0.4, ark-* 0.5 | 0.5, 0.6 | `math` (cosmossdk.io/math port), `legacy-amino`, `x/warp`, `x/zkism` (Groth16 verification). |
@@ -1045,7 +1084,9 @@ generates verifies (membership or non-membership) and does not verify for
 another value, key, root or the opposite claim, and that no relayer-made
 proof verifies two values or both presence and absence. `ibc_msgs` requires
 that `sort_json` output sorts to itself. Its seeds include recorded devnet
-client updates that pass the full signature verification.
+client updates that pass the full signature verification. `x25519` and
+`merlin` require `crypto::x25519` and `crypto::merlin` to give the bytes,
+refusals and challenges of `x25519-dalek` 2 and `merlin` 3.
 
 ### Runs (2026-10-15)
 

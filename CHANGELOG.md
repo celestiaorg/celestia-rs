@@ -17,6 +17,13 @@
 
 ### Changed
 
+- The p2p secret connection computes its X25519 secret and Merlin
+  transcript with `crypto::x25519` and `crypto::merlin` instead of
+  `x25519-dalek` 2 and `merlin` 3. The default node build no longer
+  contains curve25519-dalek 4.1.3 (RUSTSEC-2026-0620). The handshake bytes
+  are unchanged: the new code matches Go and the old crates on RFC 7748,
+  Wycheproof and Go vectors, property tests and differential fuzzing.
+
 - While a block arrives, a node asks each peer for at most a share of the
   parts it still needs, and asks for at most the missing parts plus two
   shares in total (#1027 item 14), as celestia-core v0.43.2 does

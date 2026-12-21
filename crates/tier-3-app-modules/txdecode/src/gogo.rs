@@ -940,10 +940,47 @@ fn keeps_raw_anys(name: &str) -> bool {
     )
 }
 
+/// How many `Any` values deep [`normalize_anys`] follows nested messages.
+/// Go's `UnpackInterfaces` rejects nesting deeper than
+/// `MaxUnpackAnyRecursionDepth` (10), so every message Go accepts stays well
+/// under this limit and normalizes as before. Past the limit the `Any` keeps
+/// its bytes as received, the same as for an unknown type, so input from a
+/// peer cannot grow the recursion past the thread's stack.
+const ANY_DEPTH_MAX: u32 = 32;
+
+std::thread_local! {
+    /// How many [`normalize_anys`] calls are decoding an `Any` on this
+    /// thread.
+    static ANY_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Holds one level of [`ANY_DEPTH`] and gives it back on drop.
+struct AnyDepthGuard;
+
+impl AnyDepthGuard {
+    /// One more level, or `None` when [`ANY_DEPTH_MAX`] levels are in use.
+    fn enter() -> Option<Self> {
+        ANY_DEPTH.with(|depth| {
+            let current = depth.get();
+            (current < ANY_DEPTH_MAX).then(|| {
+                depth.set(current + 1);
+                Self
+            })
+        })
+    }
+}
+
+impl Drop for AnyDepthGuard {
+    fn drop(&mut self) {
+        ANY_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
 /// An `Any` value (or a list of them) with the value replaced by
 /// gogoproto's decoding of the registered type re-encoded
 /// ([`Mode::Struct`]: what prost decodes into the struct Go holds); `None`
-/// when the type is unknown or does not decode.
+/// when the type is unknown, does not decode, or is nested more than
+/// [`ANY_DEPTH_MAX`] deep.
 fn normalize_anys(v: &Val) -> Option<Val> {
     match v {
         Val::List(items) => {
@@ -958,6 +995,7 @@ fn normalize_anys(v: &Val) -> Option<Val> {
             })
         }
         Val::Msg(any) => {
+            let _depth = AnyDepthGuard::enter()?;
             let raw = any.bytes(2);
             let info = crate::registry::resolve(any.bytes(1)).and_then(|i| info(i.name).ok())?;
             let mut inner = Dyn::new(info);

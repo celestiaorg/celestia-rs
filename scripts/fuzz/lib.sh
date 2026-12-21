@@ -116,6 +116,8 @@ fuzz_consensus_cost() {
     c_ed25519_batch) echo 139 ;; c_ed25519_std) echo 56 ;; c_secp256k1) echo 97 ;;
     c_prop) echo 31 ;; c_secp256r1) echo 151 ;; c_ics23) echo 50 ;; c_groth16) echo 791 ;;
     c_vblock) echo 320 ;;
+    # Measured on 2026-12-18 the same way (c_ed25519 measured 53 there).
+    c_x25519) echo 84 ;; c_merlin) echo 40 ;;
     *) echo 791 ;;
   esac
 }

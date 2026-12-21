@@ -58,7 +58,7 @@ corpus=$(cd "$corpus" && pwd)
 bin_dir=${FUZZ_BIN_DIR:-$root/fuzz/target/x86_64-unknown-linux-gnu/release}
 if ((build)); then
   build_start=$SECONDS
-  (cd "$root/fuzz" && cargo +nightly fuzz build --sanitizer none --features "$(fuzz_features "$manifest")")
+  (cd "$root/fuzz" && cargo +"${FUZZ_TOOLCHAIN:-nightly}" fuzz build --sanitizer none --features "$(fuzz_features "$manifest")")
   echo "run-all.sh: build took $((SECONDS - build_start)) s"
 fi
 

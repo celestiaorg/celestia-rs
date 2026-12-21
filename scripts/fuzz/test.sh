@@ -203,7 +203,7 @@ check "delete: confirms" grep -q "^deleted $vm " <<<"$out"
 # --- consensus volume helpers (F1.7) ------------------------------------------
 nightly=$here/../../crates/fuzz-diff/nightly.sh
 ops=$(fuzz_consensus_ops "$nightly")
-eq "consensus ops come from the nightly job" 19 "$(tr , '\n' <<<"$ops" | grep -c '^c_[a-z0-9_]*$')"
+eq "consensus ops come from the nightly job" 21 "$(tr , '\n' <<<"$ops" | grep -c '^c_[a-z0-9_]*$')"
 check "consensus ops include c_vblock" grep -qw c_vblock <<<"${ops//,/ }"
 eq "core of app 11" v0.42.8 "$(fuzz_core_for_app 11)"
 eq "core of app 10" v0.42.8 "$(fuzz_core_for_app 10)"
@@ -322,17 +322,17 @@ vmrun() {
 }
 check "vm run" vmrun "$t/vr" $(($(date +%s) + 3600))
 r=$t/vr/receipt.json
-eq "vm run: shards of VM 1" 19 "$(jq '.shards | length' "$r")"
+eq "vm run: shards of VM 1" 21 "$(jq '.shards | length' "$r")"
 eq "vm run: each shard did its inputs" 5 "$(jq '[.shards[] | .inputs] | unique | .[0]' "$r")"
 eq "vm run: c_vblock mismatched" mismatch "$(jq -r '.shards[] | select(.op == "c_vblock") | .status' "$r")"
-eq "vm run: the others are ok" 18 "$(jq '[.shards[] | select(.status == "ok")] | length' "$r")"
+eq "vm run: the others are ok" 20 "$(jq '[.shards[] | select(.status == "ok")] | length' "$r")"
 eq "vm run: odd seeds on VM 1" 0 "$(jq '[.shards[] | select(.seed % 2 == 1)] | length' "$r")"
 eq "vm run: oracle core" v0.42.8 "$(jq -r .oracle.celestia_core "$r")"
 check "vm run: fuzz-diff stops before the deadline" awk '$1 > 3400 && $1 < 3541 { ok = 1 } END { exit !ok }' "$t/secs"
 eq "vm run: the longest shard first" c_groth16 "$(head -n 1 "$t/vr/shards.txt" | cut -d' ' -f1)"
 eq "vm run: the shortest shard last" c_params "$(tail -n 1 "$t/vr/shards.txt" | cut -d' ' -f1)"
 check "vm run: result archive" tar tzf "$t/vr/result.tgz" receipt.json
-check "vm run: finished" grep -q "^done .*mismatch=1 ok=18" "$t/vr/finished"
+check "vm run: finished" grep -q "^done .*mismatch=1 ok=20" "$t/vr/finished"
 # A shard that hangs past the deadline (it ignores SIGTERM, and so does its
 # oracle child) is killed with its process group; the other shards still
 # get their receipt.
@@ -354,12 +354,12 @@ check "vm run with a hung shard" env CFUZZ_REPO="$here/../.." CFUZZ_OUT="$t/vh" 
   --app-version 11 --inputs 10 --shards-per-op 1 --vms 1 --vm-index 0 --jobs 30 --seed 7 --deadline $((start + 6))
 check "vm run with a hung shard: ends near the deadline" test $(($(date +%s) - start)) -lt 15
 eq "vm run with a hung shard: timeout" timeout "$(jq -r '.shards[] | select(.op == "c_vote") | .status' "$t/vh/receipt.json")"
-eq "vm run with a hung shard: the others are ok" 18 "$(jq '[.shards[] | select(.status == "ok")] | length' "$t/vh/receipt.json")"
+eq "vm run with a hung shard: the others are ok" 20 "$(jq '[.shards[] | select(.status == "ok")] | length' "$t/vh/receipt.json")"
 # Killed processes may stay zombies until init reaps them.
 alive() { [[ -r /proc/$1/stat ]] && [[ $(awk '{ print $3 }' "/proc/$1/stat") != Z ]]; }
 refute "vm run with a hung shard: its oracle child is gone" alive "$(cat "$t/child.pid")"
 check "vm run after the deadline" vmrun "$t/vr2" "$(date +%s)"
-eq "vm run after the deadline: all skipped" 19 "$(jq '[.shards[] | select(.status == "skipped")] | length' "$t/vr2/receipt.json")"
+eq "vm run after the deadline: all skipped" 21 "$(jq '[.shards[] | select(.status == "skipped")] | length' "$t/vr2/receipt.json")"
 refute "vm run refuses another commit" env CFUZZ_REPO="$here/../.." CFUZZ_OUT="$t/vr3" "$here/consensus-vm-run.sh" --run "$cvm" --vm x \
   --commit "$(printf 'f%.0s' {1..40})" --app-version 11 --inputs 1 --shards-per-op 1 --vms 1 --vm-index 0 --jobs 1 --seed 1 --deadline 1
 check "vm run: a refused run says why" grep -q "not f" "$t/vr3/finished"

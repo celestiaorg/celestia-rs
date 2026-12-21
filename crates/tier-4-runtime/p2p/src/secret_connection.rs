@@ -15,11 +15,11 @@ use std::io;
 use celestia_core_proto::tendermint::{crypto as pbcrypto, p2p as pb};
 use chacha20poly1305::aead::{AeadInPlace, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, Tag};
+use crypto::merlin::Transcript;
+use crypto::x25519::SecretKey as XSecretKey;
 use hkdf::Hkdf;
-use merlin::Transcript;
 use sha2::Sha256;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
-use x25519_dalek::{PublicKey as XPublicKey, StaticSecret};
 
 use crate::key::{NodeId, NodeKey};
 
@@ -455,19 +455,24 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SecretConnection<S> {
         node_key: &NodeKey,
         eph_secret: [u8; 32],
     ) -> Result<Self, SecretConnectionError> {
-        let (mut rd, mut wr) = tokio::io::split(stream);
+        let (rd, mut wr) = tokio::io::split(stream);
 
-        let secret = StaticSecret::from(eph_secret);
-        let loc_eph_pub = XPublicKey::from(&secret).to_bytes();
+        let secret = XSecretKey::from_bytes(eph_secret);
+        let loc_eph_pub = secret.public_key();
 
         // Exchange ephemeral public keys concurrently.
         let out = encode_delimited(&BytesValue {
             value: loc_eph_pub.to_vec(),
         });
-        let (w, r) = tokio::join!(wr.write_all(&out), async {
-            let mut src = Plain(&mut rd);
-            read_delimited(&mut src, HANDSHAKE_MAX_MSG).await
-        });
+        // `Plain` owns the read half here and gives it back after. A
+        // `Plain(&mut rd)` makes this future fail the `Send` check on
+        // nightly rustc 2026-12-17 ("higher-ranked lifetime error").
+        let mut src = Plain(rd);
+        let (w, r) = tokio::join!(
+            wr.write_all(&out),
+            read_delimited(&mut src, HANDSHAKE_MAX_MSG)
+        );
+        let Plain(rd) = src;
         w?;
         let (body, _) = r?;
         let bv = celestia_core_proto::gogo_decode::<BytesValue>(body.as_slice())
@@ -486,14 +491,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SecretConnection<S> {
         transcript.append_message(b"EPHEMERAL_UPPER_PUBLIC_KEY", &hi);
         let loc_is_least = loc_eph_pub == lo;
 
-        let shared = secret.diffie_hellman(&XPublicKey::from(rem_eph_pub));
-        if !shared.was_contributory() {
-            return Err(SecretConnectionError::SmallOrderRemotePubKey);
-        }
-        let dh = shared.to_bytes();
-        transcript.append_message(b"DH_SECRET", &dh);
+        // Go: `curve25519.X25519` refuses an all-zero secret (a low-order
+        // remote key).
+        let shared = secret
+            .diffie_hellman(&rem_eph_pub)
+            .map_err(|_| SecretConnectionError::SmallOrderRemotePubKey)?;
+        drop(secret);
+        let dh = shared.as_bytes();
+        transcript.append_message(b"DH_SECRET", dh);
 
-        let (recv_key, send_key) = derive_secrets(&dh, loc_is_least)?;
+        let (recv_key, send_key) = derive_secrets(dh, loc_is_least)?;
         let mut challenge = [0u8; 32];
         transcript.challenge_bytes(b"SECRET_CONNECTION_MAC", &mut challenge);
 

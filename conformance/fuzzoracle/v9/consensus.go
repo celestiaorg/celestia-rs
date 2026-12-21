@@ -28,6 +28,14 @@ package main
 //	            Verify (RFC 8032, cofactorless; x/fibre before v12), false for
 //	            a key that is not 32 bytes (Verify panics on one)
 //	c_secp256k1 1 public key (33 bytes), 2 message, 3 signature
+//	c_x25519    1 scalar, 2 u-coordinate: golang.org/x/crypto/curve25519.X25519,
+//	            the secret connection's DH secret (hex, or the refusal)
+//	c_merlin    1 app label, 2.. operations on one curve25519-voi merlin
+//	            transcript (the secret connection's): each is kind, label
+//	            length, label, then for kind bit 0 clear the message
+//	            (AppendMessage), set a u16 little-endian length mod 2049
+//	            (ExtractBytes, answered in order as c0, c1, ...); labels
+//	            are cut from the bytes 0..254 (the Rust fuzz target's table)
 //	c_prop      1 propagation.Message
 //	c_secp256r1 1 public key (33 bytes, cosmos-sdk), 2 message, 3 signature
 //	c_ics23     1 ibc-go MerkleProof, 2 root, 3 value (absent: non-membership),
@@ -40,6 +48,7 @@ import (
 	"bytes"
 	stded25519 "crypto/ed25519"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -65,6 +74,8 @@ import (
 	gnarklogger "github.com/consensys/gnark/logger"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256r1"
 	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	"github.com/oasisprotocol/curve25519-voi/primitives/merlin"
+	"golang.org/x/crypto/curve25519"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
@@ -118,6 +129,27 @@ func first(m map[protowire.Number][][]byte, n protowire.Number) []byte {
 		return v[0]
 	}
 	return nil
+}
+
+// merlinLabel is bytes start..start+n of 0, 1, ..., 254 (cut at 255): the
+// c_merlin labels, the same table the Rust side and fuzz target use.
+func merlinLabel(n, start int) []byte {
+	end := start + n
+	if end > 255 {
+		end = 255
+	}
+	b := make([]byte, 0, end-start)
+	for i := start; i < end; i++ {
+		b = append(b, byte(i))
+	}
+	return b
+}
+
+func firstByte(b []byte) byte {
+	if len(b) == 0 {
+		return 0
+	}
+	return b[0]
 }
 
 type cres struct{ b strings.Builder }
@@ -651,6 +683,36 @@ func consensusOp(op string, in []byte) (o out) {
 			}
 			return strconv.FormatBool(stded25519.Verify(stded25519.PublicKey(pk), first(m, 2), first(m, 3)))
 		})
+	case "c_x25519":
+		c.data("shared", func() string {
+			shared, err := curve25519.X25519(first(m, 1), first(m, 2))
+			if err != nil {
+				return "err:" + err.Error()
+			}
+			return h(shared)
+		})
+	case "c_merlin":
+		tr := merlin.NewTranscript(string(merlinLabel(int(firstByte(first(m, 1)))%255, 0)))
+		challenges := 0
+		for _, rec := range m[2] {
+			if len(rec) < 2 {
+				continue
+			}
+			kind, labelLen, rest := rec[0], int(rec[1]), rec[2:]
+			label := string(merlinLabel(labelLen, int(kind>>2)%64))
+			if kind&1 == 0 {
+				tr.AppendMessage(label, rest)
+				continue
+			}
+			n := 0
+			if len(rest) >= 2 {
+				n = int(binary.LittleEndian.Uint16(rest)) % 2049
+			}
+			out := make([]byte, n)
+			tr.ExtractBytes(out, label)
+			c.put(fmt.Sprintf("c%d", challenges), h(out))
+			challenges++
+		}
 	case "c_secp256k1":
 		c.data("ok", func() string {
 			return strconv.FormatBool(secp256k1.PubKey(first(m, 1)).VerifySignature(first(m, 2), first(m, 3)))

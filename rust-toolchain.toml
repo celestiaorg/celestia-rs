@@ -1,4 +1,10 @@
+# An exact version, so a new Rust release (new lints, new errors) cannot turn
+# main red without a change in this repository. CI's
+# `dtolnay/rust-toolchain@stable` steps install stable, but this file takes
+# precedence for every cargo and rustc call in the repository.
+# `.github/workflows/toolchain-updates.yml` opens an issue when a newer
+# stable is out; bump this line in a pull request to adopt it.
 [toolchain]
-channel = "stable"
+channel = "1.100.1"
 components = ["rustfmt", "clippy", "llvm-tools"]
 profile = "minimal"
