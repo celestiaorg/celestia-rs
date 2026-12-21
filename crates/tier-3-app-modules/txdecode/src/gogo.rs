@@ -767,12 +767,103 @@ pub(crate) enum Mode {
 
 /// gogoproto `Marshal`.
 pub(crate) fn marshal(d: &Dyn, mode: Mode) -> Vec<u8> {
-    let mut out = Vec::new();
+    let mut out = Enc::default();
     marshal_into(d, mode, &mut out);
-    out
+    out.finish()
 }
 
-fn marshal_into(d: &Dyn, mode: Mode, out: &mut Vec<u8>) {
+/// Output of [`marshal`]. A nested message is written in place, after a
+/// hole for its length, and [`Enc::finish`] fills the holes in one pass.
+/// The work is then linear in the output size, as in Go's generated code,
+/// which sizes each message once. Marshaling each child into its own
+/// buffer and copying it into its parent instead takes time that grows
+/// with the square of the nesting depth.
+#[derive(Default)]
+struct Enc {
+    /// The output without the length of any nested message.
+    buf: Vec<u8>,
+    /// One hole per nested message, in order of position in `buf`.
+    holes: Vec<Hole>,
+    /// The bytes that the lengths of the closed holes add to the output.
+    lengths_bytes: usize,
+}
+
+struct Hole {
+    /// The position in `buf` where the length goes.
+    at: usize,
+    /// The length of the message, with the lengths nested in it.
+    len: usize,
+}
+
+/// A nested message that [`Enc::open`] started.
+struct Frame {
+    tag_at: usize,
+    hole: usize,
+    lengths_bytes: usize,
+}
+
+impl std::ops::Deref for Enc {
+    type Target = Vec<u8>;
+
+    fn deref(&self) -> &Vec<u8> {
+        &self.buf
+    }
+}
+
+impl std::ops::DerefMut for Enc {
+    fn deref_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.buf
+    }
+}
+
+impl Enc {
+    /// Starts a length-delimited field `num` whose value is written next.
+    fn open(&mut self, num: u32) -> Frame {
+        let tag_at = self.buf.len();
+        append_tag(&mut self.buf, num, protowire::BYTES);
+        self.holes.push(Hole {
+            at: self.buf.len(),
+            len: 0,
+        });
+        Frame {
+            tag_at,
+            hole: self.holes.len() - 1,
+            lengths_bytes: self.lengths_bytes,
+        }
+    }
+
+    /// Ends the field that `frame` started and returns its value length.
+    /// Holes close innermost first, so the lengths added since `open` are
+    /// those of the messages nested in this one.
+    fn close(&mut self, frame: &Frame) -> usize {
+        let hole = &mut self.holes[frame.hole];
+        hole.len = (self.buf.len() - hole.at) + (self.lengths_bytes - frame.lengths_bytes);
+        self.lengths_bytes += protowire::size_varint(hole.len as u64);
+        hole.len
+    }
+
+    /// Removes the field that `frame` started and everything after it.
+    fn discard(&mut self, frame: Frame) {
+        self.buf.truncate(frame.tag_at);
+        self.holes.truncate(frame.hole);
+        self.lengths_bytes = frame.lengths_bytes;
+    }
+
+    fn finish(self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.buf.len() + self.lengths_bytes);
+        let mut copied = 0;
+        for hole in &self.holes {
+            out.extend_from_slice(&self.buf[copied..hole.at]);
+            append_varint(&mut out, hole.len as u64);
+            copied = hole.at;
+        }
+        out.extend_from_slice(&self.buf[copied..]);
+        debug_assert_eq!(out.len(), self.buf.len() + self.lengths_bytes);
+        out
+    }
+}
+
+fn marshal_into(d: &Dyn, mode: Mode, out: &mut Enc) {
     if mode == Mode::Struct
         && d.info.name == "google.protobuf.Any"
         && let Some(cached) = &d.cached
@@ -781,9 +872,10 @@ fn marshal_into(d: &Dyn, mode: Mode, out: &mut Vec<u8>) {
         if !type_url.is_empty() {
             protowire::append_bytes_field(out, 1, type_url);
         }
-        let value = marshal(cached, mode);
-        if !value.is_empty() {
-            protowire::append_bytes_field(out, 2, &value);
+        let value = out.open(2);
+        marshal_into(cached, mode, out);
+        if out.close(&value) == 0 {
+            out.discard(value);
         }
         out.extend_from_slice(&unknown_for(d, mode));
         return;
@@ -997,7 +1089,7 @@ fn strip_prost_incompatible(b: &[u8]) -> Vec<u8> {
 }
 
 /// Fields Go always marshals even when they were never decoded.
-fn marshal_absent(f: &FieldInfo, mode: Mode, out: &mut Vec<u8>) {
+fn marshal_absent(f: &FieldInfo, mode: Mode, out: &mut Enc) {
     if f.repeated || f.nullable {
         return;
     }
@@ -1081,7 +1173,7 @@ fn encode_timestamp(secs: i64, nanos: i32) -> Vec<u8> {
     b
 }
 
-fn marshal_value(f: &FieldInfo, v: &Val, mode: Mode, oneof: bool, out: &mut Vec<u8>) {
+fn marshal_value(f: &FieldInfo, v: &Val, mode: Mode, oneof: bool, out: &mut Enc) {
     match v {
         Val::Num(n) => {
             if oneof || !float_is_zero(f, *n) {
@@ -1094,7 +1186,11 @@ fn marshal_value(f: &FieldInfo, v: &Val, mode: Mode, oneof: bool, out: &mut Vec<
                 protowire::append_bytes_field(out, f.number, b);
             }
         }
-        Val::Msg(m) => protowire::append_bytes_field(out, f.number, &marshal(m, mode)),
+        Val::Msg(m) => {
+            let frame = out.open(f.number);
+            marshal_into(m, mode, out);
+            out.close(&frame);
+        }
         Val::Custom(c) => match (c, mode) {
             (Some(b), _) => protowire::append_bytes_field(out, f.number, b),
             (None, Mode::Marshal) => {
@@ -1215,5 +1311,46 @@ mod tests {
         assert!(unmarshal("cosmos.tx.v1beta1.Fee", &[0x0c]).is_err());
         // Field number 0.
         assert!(unmarshal("cosmos.tx.v1beta1.Fee", &[0x00, 0x00]).is_err());
+    }
+
+    /// Signature data nested `levels` times: each level is a
+    /// `Data{multi: Multi{signatures: [inner]}}`.
+    fn nested_signature_data(levels: usize) -> Vec<u8> {
+        let mut data = Vec::new();
+        protowire::append_bytes_field(&mut data, 1, &[0x08, 0x01, 0x12, 0x01, 0x07]);
+        for _ in 0..levels {
+            let mut multi = Vec::new();
+            protowire::append_bytes_field(&mut multi, 2, &data);
+            data.clear();
+            protowire::append_bytes_field(&mut data, 2, &multi);
+        }
+        data
+    }
+
+    #[test]
+    fn marshal_time_is_linear_in_nesting_depth() {
+        // Go sizes each nested message once, so its marshal time grows
+        // linearly with depth. Copying each child into its parent instead
+        // takes about 2 s in a release build at 100,000 levels and grows
+        // with the square of the depth; 200,000 levels then takes over a
+        // minute in a debug build, against well under a second here.
+        const LEVELS: usize = 200_000;
+        const STACK_BYTES: usize = 4 << 30;
+        let elapsed_limit = std::time::Duration::from_secs(10);
+        std::thread::Builder::new()
+            .stack_size(STACK_BYTES)
+            .spawn(move || {
+                let data = nested_signature_data(LEVELS);
+                let d = unmarshal("cosmos.tx.signing.v1beta1.SignatureDescriptor.Data", &data)
+                    .expect("deep signature data decodes");
+                let start = std::time::Instant::now();
+                let out = marshal(&d, Mode::Struct);
+                let elapsed = start.elapsed();
+                assert_eq!(out, data);
+                assert!(elapsed < elapsed_limit, "marshal took {elapsed:?}");
+            })
+            .expect("spawn test thread")
+            .join()
+            .expect("test thread");
     }
 }

@@ -105,6 +105,38 @@ fn with_stack(len: usize, f: impl FnOnce() -> sdk::Result<Tx> + Send) -> sdk::Re
     })
 }
 
+/// Runs `f` on a thread with a stack of `stack_bytes`, for the recursive
+/// gogoproto walkers ([`gogo_unmarshal`]) on deeply nested input. The
+/// thread takes the caller's app version and decoder schema ([`V1`],
+/// [`V9`]). A panic in `f` resumes on the caller's thread.
+///
+/// # Errors
+///
+/// `f`'s error, or an error when the thread cannot be spawned.
+pub fn on_stack<T: Send>(
+    stack_bytes: usize,
+    f: impl FnOnce() -> sdk::Result<T> + Send,
+) -> sdk::Result<T> {
+    let app_version = sdk::version::app_version();
+    let (v1, v9) = (v1(), v9());
+    std::thread::scope(|s| {
+        match std::thread::Builder::new()
+            .stack_size(stack_bytes)
+            .spawn_scoped(s, || {
+                sdk::version::set_app_version(app_version);
+                V1.with(|v| v.set(v1));
+                V9.with(|v| v.set(v9));
+                f()
+            }) {
+            Ok(h) => match h.join() {
+                Ok(v) => v,
+                Err(e) => std::panic::resume_unwind(e),
+            },
+            Err(e) => Err(undefined(format!("spawning decoder thread: {e}"))),
+        }
+    })
+}
+
 std::thread_local! {
     /// Set while decoding with celestia-app v9.0.8's decoder ([`decode_v9`]).
     static V9: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
