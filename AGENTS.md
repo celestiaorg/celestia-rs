@@ -8,11 +8,13 @@ symlink to this file.
 - Open completed pull requests as ready for review and enable auto-merge,
   so required CI controls merging. Do not bypass checks or push directly
   to `main`.
-- If GitHub refuses to arm auto-merge because every required check has
-  already passed (the pull request is "clean"), squash-merge it directly.
-  This is the same result auto-merge gives. Do not merge directly in any
-  other case: not with a required check pending or failing, and not to
-  get past a review thread or a hold someone placed on the pull request.
+- `main` uses a merge queue. Auto-merge adds the pull request to the queue
+  when its required checks pass. The queue tests it on top of `main` and
+  the pull requests ahead of it, then squash-merges it. A pull request
+  whose checks have already passed enters the queue the same way: arm
+  auto-merge. Do not merge directly; GitHub refuses it.
+- If the queue removes a pull request, read the failed `merge_group` run.
+  Merge `origin/main`, fix the failure, push, and arm auto-merge again.
 - Title pull requests as conventional commits,
   `<type>[(scope)][!]: <description>` (the `pr-title` check enforces it).
   Add `!` when operators must act on the change (removed or renamed flag,
