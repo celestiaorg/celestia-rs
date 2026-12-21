@@ -750,6 +750,11 @@ impl App {
         if path.len() >= 2 {
             match path[1] {
                 "simulate" => {
+                    // `oversizedSimulateQueryResponse`: App.Query answers
+                    // before BaseApp.Query, so the error is not wrapped.
+                    if let Err(e) = crate::query_services::check_simulate_tx_size(&req.data) {
+                        return query_result(&e);
+                    }
                     at_execution();
                     return match crate::query_services::simulate_json(self, &req.data) {
                         Ok(value) => ResponseQuery {
@@ -1230,6 +1235,43 @@ mod tests {
         });
         assert!(free, "RPC abci_query ran under the app lock");
         assert_eq!(held, Some(expected));
+    }
+
+    /// Simulation rejects a tx larger than MaxTxSize before it decodes it,
+    /// with the error CheckTx gives (celestia-app PROTOCO-4182 patch).
+    #[test]
+    fn simulate_rejects_txs_larger_than_max_tx_size() {
+        use prost::Message as _;
+        let max = crate::proposal::MAX_TX_SIZE;
+        let mut app = App::new();
+        app.execution_version = Some(11);
+        commit_key(&mut app, b"prefix1");
+        let oversized = vec![0u8; max + 1];
+        let expected = format!(
+            "tx size {} bytes is larger than the application's configured MaxTxSize of {max} bytes: transaction size exceeds maximum allowed limit",
+            max + 1
+        );
+
+        let resp = app.query(&RequestQuery {
+            path: "/app/simulate".into(),
+            data: oversized.clone(),
+            ..Default::default()
+        });
+        assert_eq!(resp.code, 11_142);
+        assert_eq!(resp.codespace, "app");
+        assert_eq!(resp.log, expected);
+
+        let req = celestia_proto::cosmos::tx::v1beta1::SimulateRequest {
+            tx_bytes: oversized,
+            ..Default::default()
+        };
+        let path = "/cosmos.tx.v1beta1.Service/Simulate";
+        let err = app.grpc_query(path, &req.encode_to_vec(), 0).unwrap_err();
+        let message = format!("{err:?}");
+        assert!(
+            message.contains(&format!("{expected} with gas used: '0'")),
+            "{message}"
+        );
     }
 
     /// Simulate reads and branches the check state, which only exists on
