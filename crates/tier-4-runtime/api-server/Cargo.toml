@@ -24,12 +24,13 @@ gostr = { path = "../../tier-0-primitives/gostr" }
 app = { path = "../app", default-features = false }
 axum = { version = "=0.7.9", default-features = false, features = ["http1", "http2", "tokio"] }
 bytes = "1"
+hyper-util = { version = "0.1", features = ["server-auto", "service", "tokio"] }
 celestia-proto = { path = "../../tier-1-protocol-types/celestia-proto" }
 grpc-query = { path = "../grpc-query" }
 math = { path = "../../tier-0-primitives/math" }
 sdk = { path = "../../tier-3-app-modules/sdk" }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "time", "io-util"] }
 tonic = { version = "=0.12.3", default-features = false }
 tracing = "0.1"
 
