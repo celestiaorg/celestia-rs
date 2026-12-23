@@ -161,7 +161,7 @@ impl Client {
             body.len()
         );
         s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
-        read_http(s, body_bytes_max)
+        read_http(s, Chunks::Framed, body_bytes_max)
     }
 }
 
@@ -190,10 +190,25 @@ fn read_line(
         .map_err(|e| e.to_string())
 }
 
+/// Whether a response body still carries its chunked transfer framing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Chunks {
+    /// The body is as the server sent it: decode a chunked body.
+    Framed,
+    /// The body was decoded already, as `curl` writes it, even when the
+    /// headers still say `Transfer-Encoding: chunked`.
+    Decoded,
+}
+
 /// Reads an HTTP/1.1 response: the status line and headers (at most Go's
-/// 10 MiB), then the body, de-chunked, with at most `body_bytes_max`
-/// decoded bytes. Chunk framing does not count against the limit.
-fn read_http(reader: impl std::io::Read, body_bytes_max: usize) -> Result<HttpResponse, String> {
+/// 10 MiB), then the body, de-chunked when `chunks` is `Framed`, with at
+/// most `body_bytes_max` decoded bytes. Chunk framing does not count
+/// against the limit.
+fn read_http(
+    reader: impl std::io::Read,
+    chunks: Chunks,
+    body_bytes_max: usize,
+) -> Result<HttpResponse, String> {
     let mut reader = std::io::BufReader::new(reader);
     let mut head = Vec::new();
     while !head.ends_with(b"\r\n\r\n") {
@@ -206,9 +221,10 @@ fn read_http(reader: impl std::io::Read, body_bytes_max: usize) -> Result<HttpRe
     let mut first = head.lines().next().unwrap_or_default().split_whitespace();
     let proto = first.next().unwrap_or("HTTP/1.1").to_owned();
     let status: u16 = first.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    let chunked = head
-        .to_ascii_lowercase()
-        .contains("transfer-encoding: chunked");
+    let chunked = chunks == Chunks::Framed
+        && head
+            .to_ascii_lowercase()
+            .contains("transfer-encoding: chunked");
     let mut body = Vec::new();
     let mut exceeded = false;
     if chunked {
@@ -286,7 +302,7 @@ fn curl_post(url: &str, body: &[u8], body_bytes_max: usize) -> Result<HttpRespon
         stdin.write_all(body).map_err(|e| e.to_string())?;
     }
     let read = match child.stdout.take() {
-        Some(stdout) => read_http(stdout, body_bytes_max),
+        Some(stdout) => read_http(stdout, Chunks::Decoded, body_bytes_max),
         None => Err("curl has no stdout".to_owned()),
     };
     let exceeded = matches!(&read, Ok(response) if response.exceeded);
@@ -596,7 +612,7 @@ mod tests {
         assert_eq!(c.url, "http://localhost:26657");
         // What `curl --include --http1.1` prints (CONNECT headers suppressed).
         let raw = b"HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":0,\"error\":{\"code\":-32603,\"message\":\"Internal error\"}}";
-        let response = read_http(&raw[..], usize::MAX)?;
+        let response = read_http(&raw[..], Chunks::Framed, usize::MAX)?;
         assert_eq!(
             (response.status, response.proto.as_str()),
             (500, "HTTP/1.1")
@@ -760,13 +776,27 @@ mod tests {
         assert_eq!(response.body, OK_BODY.as_bytes());
     }
 
+    // curl decodes a chunked body itself but still prints its
+    // `Transfer-Encoding: chunked` header, so the HTTPS path must not
+    // decode the body a second time.
+    #[test]
+    fn curl_output_of_a_chunked_response_is_read_once() {
+        let raw = String::from_utf8(one_byte_chunks(OK_BODY.as_bytes())).unwrap_or_default();
+        let raw: &'static str = Box::leak(raw.into_boxed_str());
+        let url = serve_once(raw, b' ', 0).replace("tcp://", "http://");
+        let read = curl_post(&url, b"{}", 1 << 20);
+        let response = read.unwrap_or_else(|e| panic!("curl: {e}"));
+        assert!(!response.exceeded);
+        assert_eq!(response.body, OK_BODY.as_bytes());
+    }
+
     // Go's transport stops at 10 MiB of response headers.
     #[test]
     fn headers_over_10_mib_are_rejected() {
         let mut raw = b"HTTP/1.1 200 OK\r\nX-Fill: ".to_vec();
         raw.resize(RESPONSE_HEADER_BYTES_MAX + 1, b'a');
         raw.extend_from_slice(b"\r\n\r\n");
-        let result = read_http(&raw[..], 1024);
+        let result = read_http(&raw[..], Chunks::Framed, 1024);
         assert_eq!(result.err().as_deref(), Some("malformed HTTP response"));
     }
 
