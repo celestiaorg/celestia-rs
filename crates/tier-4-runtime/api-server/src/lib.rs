@@ -405,24 +405,112 @@ pub async fn serve_grpc_on(
     axum::serve(listener, grpc_router(app)).await
 }
 
+/// How long a client may take to send its request headers, like the node's
+/// REST listener default.
+pub const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Serves `router` over HTTP/1, with upgrades, and closes a connection whose
+/// request headers take longer than `header_read_timeout`. `axum::serve`
+/// sets no hyper timer, so its connections have no header deadline.
+pub async fn serve_http1(
+    listener: tokio::net::TcpListener,
+    router: axum::Router,
+    header_read_timeout: std::time::Duration,
+) -> std::io::Result<()> {
+    use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+    use hyper_util::server::conn::auto::Builder;
+    use hyper_util::service::TowerToHyperService;
+    loop {
+        let (stream, addr) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(error) => {
+                // Like `axum::serve`: a failed accept, such as running out
+                // of file descriptors, pauses the loop instead of ending it.
+                tracing::debug!(%error, "accept failed");
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                continue;
+            }
+        };
+        let service = TowerToHyperService::new(router.clone());
+        tokio::spawn(async move {
+            let mut builder = Builder::new(TokioExecutor::new()).http1_only();
+            builder
+                .http1()
+                .timer(TokioTimer::new())
+                .header_read_timeout(Some(header_read_timeout));
+            let io = TokioIo::new(stream);
+            if let Err(error) = builder.serve_connection_with_upgrades(io, service).await {
+                tracing::debug!(%addr, %error, "HTTP connection closed");
+            }
+        });
+    }
+}
+
 /// Serves the REST API on a bound listener.
 pub async fn serve_rest_on(
     listener: tokio::net::TcpListener,
     app: Arc<AbciApp>,
 ) -> std::io::Result<()> {
-    axum::serve(listener, rest_router(app)).await
+    serve_http1(listener, rest_router(app), HEADER_READ_TIMEOUT).await
 }
 
 /// Serves the REST API on `addr`.
 pub async fn serve_rest(addr: SocketAddr, app: Arc<AbciApp>) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "REST API listening");
-    axum::serve(listener, rest_router(app)).await
+    serve_rest_on(listener, app).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sends the start of a request and no more, then returns how long the
+    /// server took to close the connection, or `None` after `wait`.
+    async fn time_to_close(
+        addr: SocketAddr,
+        wait: std::time::Duration,
+    ) -> std::io::Result<Option<std::time::Duration>> {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let mut stream = tokio::net::TcpStream::connect(addr).await?;
+        stream.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n").await?;
+        let start = std::time::Instant::now();
+        let mut rest = Vec::new();
+        let read = tokio::time::timeout(wait, stream.read_to_end(&mut rest)).await;
+        Ok(read.is_ok().then(|| start.elapsed()))
+    }
+
+    /// The REST API closes a connection whose request headers do not arrive
+    /// within `HEADER_READ_TIMEOUT`, so idle clients cannot hold sockets.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn rest_api_closes_a_connection_with_slow_headers() -> std::io::Result<()> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let app = Arc::new(AbciApp::new(app::App::new()));
+        tokio::spawn(serve_rest_on(listener, app));
+        let wait = HEADER_READ_TIMEOUT + std::time::Duration::from_secs(5);
+        let closed = time_to_close(addr, wait).await?;
+        assert!(closed.is_some(), "connection still open after {wait:?}");
+        Ok(())
+    }
+
+    /// `serve_http1` applies the header timeout it is given.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn serve_http1_applies_its_header_timeout() -> std::io::Result<()> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let router = axum::Router::new().fallback(|| async { "ok" });
+        let timeout = std::time::Duration::from_millis(300);
+        tokio::spawn(serve_http1(listener, router, timeout));
+        let closed = time_to_close(addr, std::time::Duration::from_secs(5)).await?;
+        let elapsed = closed.unwrap_or(std::time::Duration::MAX);
+        assert!(
+            elapsed >= std::time::Duration::from_millis(200),
+            "{elapsed:?}"
+        );
+        assert!(elapsed < std::time::Duration::from_secs(3), "{elapsed:?}");
+        Ok(())
+    }
 
     #[test]
     fn rest_repeated_height_is_ignored() {

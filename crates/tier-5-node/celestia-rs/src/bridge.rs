@@ -79,7 +79,7 @@ impl Server {
         let thread = std::thread::Builder::new().name("da-bridge".into()).spawn(move || {
             runtime.block_on(async move {
                 tokio::select! {
-                    result = axum::serve(listener, router).into_future() => {
+                    result = api_server::serve_http1(listener, router, api_server::HEADER_READ_TIMEOUT) => {
                         if let Err(error) = result { tracing::error!(%error, "bridge listener stopped"); }
                     }
                     _ = stopped => {}
