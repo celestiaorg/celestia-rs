@@ -1,24 +1,26 @@
 {
   "network": "mainnet",
   "chain_id": "celestia",
-  "crawled_at": 1798034267,
-  "duration_secs": 114,
+  "crawled_at": 1798120855,
+  "duration_secs": 109,
   "summary": {
-    "reachable": 209,
-    "direct": 59,
+    "reachable": 233,
+    "direct": 49,
     "rust": 0,
-    "go": 206,
-    "unknown": 3,
-    "unreachable": 4794,
+    "go": 229,
+    "unknown": 4,
+    "unreachable": 4770,
     "versions": {
       "0.0.1": 3,
-      "0.38.17": 177,
-      "0.38.17-celestia-app.11.0.3": 28,
-      "0.38.25": 1
+      "0.38.0": 1,
+      "0.38.17": 121,
+      "0.38.17-celestia-app.11.0.3": 106,
+      "0.38.25": 1,
+      "node-census/0.0.1": 1
     },
     "app_releases": {
       "11.0.0": 1,
-      "11.0.3": 28
+      "11.0.3": 106
     }
   },
   "nodes": [
@@ -32,9 +34,26 @@
     },
     {
       "id": "00fe9580c96963fd4ef81a3bd80b028dd2c3327c",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "new-validator",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
+    },
+    {
+      "id": "0184c5101c6922f658340b1a0f73b7b475fa7ffd",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "qn-tsw-ewr-10510",
+      "app_version": 11,
+      "source": "p2p"
+    },
+    {
+      "id": "035f44dfe4973e0f1c7b65b62c4776383123d532",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "bb-node",
       "app_version": 10,
       "source": "rpc"
     },
@@ -43,6 +62,22 @@
       "version": "0.38.17",
       "implementation": "go",
       "moniker": "PPBCN_Val",
+      "app_version": 11,
+      "source": "rpc"
+    },
+    {
+      "id": "0791a7bfeef924152bae87a5e408031e1f79f415",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "metatarz",
+      "app_version": 11,
+      "source": "p2p"
+    },
+    {
+      "id": "08139894fecec583999d87d9c509e9f079595507",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "P-OPS Team",
       "app_version": 11,
       "source": "rpc"
     },
@@ -60,7 +95,7 @@
       "implementation": "go",
       "moniker": "mainnet",
       "app_version": 10,
-      "source": "rpc"
+      "source": "p2p"
     },
     {
       "id": "0c380953bd93a8a2d999c89d26152386429cfdb0",
@@ -72,27 +107,29 @@
     },
     {
       "id": "0c6e906c27f8492c90e85c0bfe7a053e99baed80",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "stk-619",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
-      "id": "0d3fbcfb3f0a3fc090b6996b03939d07d18a96e1",
-      "version": "0.38.17",
-      "implementation": "go",
-      "moniker": "DTEAM | RPC",
-      "app_version": 11,
+      "id": "0d7f7c057e125abe5dbe362917304c5eda611c7a",
+      "version": "node-census/0.0.1",
+      "implementation": "unknown",
+      "moniker": "node-census",
+      "app_version": 0,
       "source": "rpc"
     },
     {
       "id": "0f474b17d3e591d62f6aa79299f523136b1764b3",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "[NODERS]_SERVICES_ARCHIVE",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "0fa6321d79aa6d13cc9c87a0a06ed6e78e6a4459",
@@ -105,9 +142,18 @@
     },
     {
       "id": "0fdb7a1c4aaafd09b0b05c997ce99ddc415cbfec",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "1a82362a350cba290e",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
+    },
+    {
+      "id": "10e48a91628d372c629204d0e874acfc465b4eee",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "klamqkqw",
       "app_version": 11,
       "source": "rpc"
     },
@@ -121,11 +167,12 @@
     },
     {
       "id": "12ad7c73c7e1f2460941326937a039139aa78884",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "seed",
       "app_version": 11,
-      "source": "p2p"
+      "source": "p2p",
+      "app_release": "11.0.3"
     },
     {
       "id": "13167f2a8ebb3ee1d473111429ab9b3e03e8f779",
@@ -160,21 +207,13 @@
       "source": "rpc"
     },
     {
-      "id": "17d093b9673a35fb50df323556bfe65f1f7b5a0c",
+      "id": "1866c9bb1db3f040142adb10ab4a9934eb01e9a7",
       "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
-      "moniker": "avenir_tia",
+      "moniker": "celestia_1",
       "app_version": 11,
       "source": "rpc",
       "app_release": "11.0.3"
-    },
-    {
-      "id": "194afcb88bd954fc4365f392c09da62c41638e15",
-      "version": "0.38.17",
-      "implementation": "go",
-      "moniker": "node-name",
-      "app_version": 11,
-      "source": "rpc"
     },
     {
       "id": "19b3ef846732c465cc32da3eaddb9c0fb41f57d2",
@@ -237,19 +276,38 @@
     },
     {
       "id": "26fcc26e2823e212118b43be6c26e61fc051f4b5",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "Cumulo",
       "app_version": 11,
-      "source": "p2p"
+      "source": "p2p",
+      "app_release": "11.0.3"
+    },
+    {
+      "id": "292c560bca440b3e73a2c42f3118a0ed68b22174",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "celestia mainnet",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
+    },
+    {
+      "id": "2af24fc829739599ade60eb00aae70ae43c09cf2",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "celestia-cb-01",
+      "app_version": 11,
+      "source": "rpc"
     },
     {
       "id": "2bba188e4a77dcc149edff5101bf07c915787490",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "new-validator",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "2c0d9c1a16dce6451b60971ffbe52ace0061f4c0",
@@ -261,18 +319,19 @@
     },
     {
       "id": "2e9058d8858215d7cdd1c4f75072ba284c68a574",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "node101-validator_singapore",
-      "app_version": 10,
-      "source": "rpc"
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
-      "id": "2ea0c8ac228e02c567d545ad1a52b26a8215c33f",
-      "version": "0.38.17",
+      "id": "320cace42240b47648230696a35d304821320981",
+      "version": "0.38.25",
       "implementation": "go",
-      "moniker": "sintral-s1",
-      "app_version": 11,
+      "moniker": "listener",
+      "app_version": 0,
       "source": "rpc"
     },
     {
@@ -289,7 +348,7 @@
       "implementation": "go",
       "moniker": "Tendermint",
       "app_version": 11,
-      "source": "p2p"
+      "source": "rpc"
     },
     {
       "id": "327fb4151de9f78f29ff10714085e347a4e3c836",
@@ -310,11 +369,12 @@
     },
     {
       "id": "34ed313fa63f704c393b03cdeca7da32abd112d5",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "cdao-sentry-01",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "3666a13ae086942cf6cda89b07b85491b5214669",
@@ -325,20 +385,13 @@
       "source": "rpc"
     },
     {
-      "id": "36a5f797d7fe57a4ee1d78dda8423e90c6789fab",
-      "version": "0.38.17",
-      "implementation": "go",
-      "moniker": "Kiln",
-      "app_version": 11,
-      "source": "rpc"
-    },
-    {
       "id": "38da6d3212b0f2c90b1389ed062e4ae64493cda6",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "node",
-      "app_version": 10,
-      "source": "rpc"
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "390859d59e98bb94131ff7bd89a0a241d0b75d91",
@@ -350,27 +403,30 @@
     },
     {
       "id": "3911210547b03ff95b999f90a7dad8462318420c",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "rpc-2.celestia.nodes.guru",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "39fb7db44759adbd49941084b1c602c12aa5fcae",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "archiveNode",
-      "app_version": 10,
-      "source": "p2p"
+      "app_version": 11,
+      "source": "p2p",
+      "app_release": "11.0.3"
     },
     {
       "id": "3b5781469fb0014f9293833cfcd0de13be188fbd",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "B-Harvest",
       "app_version": 11,
-      "source": "rpc"
+      "source": "p2p",
+      "app_release": "11.0.3"
     },
     {
       "id": "3b8c1c588e7fa940e8db5d936ad7e9656789a238",
@@ -390,19 +446,21 @@
     },
     {
       "id": "3c7cc3c01f2bf5d7a39faf666de9ab403e41c418",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "hello-celestia-backup",
       "app_version": 11,
-      "source": "p2p"
+      "source": "p2p",
+      "app_release": "11.0.3"
     },
     {
       "id": "3cf585e4142fc01f11dd6b67ec4103cc4319388b",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "node",
       "app_version": 11,
-      "source": "p2p"
+      "source": "p2p",
+      "app_release": "11.0.3"
     },
     {
       "id": "3f554fdb0b54edf388437ec11921db43f86b57e7",
@@ -435,6 +493,24 @@
       "moniker": "celestia",
       "app_version": 10,
       "source": "p2p"
+    },
+    {
+      "id": "436d2c94d4c46ac81a9981c58fcb8f565cbdd4ee",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "Cumulo",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
+    },
+    {
+      "id": "45436ba85d46ea3684c93f2003097b90b2d7a28d",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "sintral-s1",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "4600ad673b265bbcfa5e1860590f4403ea3bc4ec",
@@ -471,11 +547,12 @@
     },
     {
       "id": "490d99c7136d7af7c95fb9f9394d6b005212f271",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "DSRV",
-      "app_version": 10,
-      "source": "p2p"
+      "app_version": 11,
+      "source": "p2p",
+      "app_release": "11.0.3"
     },
     {
       "id": "491c37d5de210600463c5599a3ffd272c8690014",
@@ -486,10 +563,10 @@
       "source": "p2p"
     },
     {
-      "id": "4bfc7a804ca878eb99b3ca10f9bc657423dd6a76",
+      "id": "4928c12dc8ba4c97bf529296c9321341c6dbcfb1",
       "version": "0.38.17",
       "implementation": "go",
-      "moniker": "Tendermint",
+      "moniker": "Kyve_scale-1",
       "app_version": 11,
       "source": "rpc"
     },
@@ -499,7 +576,7 @@
       "implementation": "go",
       "moniker": "colossus-node1",
       "app_version": 11,
-      "source": "p2p"
+      "source": "rpc"
     },
     {
       "id": "4e1c2471efb89239fb04a4b75f9f87177fd91d00",
@@ -511,11 +588,12 @@
     },
     {
       "id": "4e3794b90622879719e446f26c3e6c4bbefcbeb5",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "nd-90a2ab",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "4ef3e314cacb7ae0ac1566bbf0ee57d591484950",
@@ -566,12 +644,21 @@
       "source": "rpc"
     },
     {
-      "id": "57d1ad3a0d823332350cf18302ee5ec03b4e8f91",
+      "id": "5765ba7fa3e92143d527aa9e23ae9e1c79a013be",
       "version": "0.38.17",
       "implementation": "go",
+      "moniker": "pgecls09vm",
+      "app_version": 11,
+      "source": "rpc"
+    },
+    {
+      "id": "57d1ad3a0d823332350cf18302ee5ec03b4e8f91",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
       "moniker": "node101-hetzner-10",
-      "app_version": 10,
-      "source": "p2p"
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "58e2c4d930c235aeee1e5bd4b906aa373f0ad4f5",
@@ -583,11 +670,12 @@
     },
     {
       "id": "58e6bd1ef12b58444118bbc95a3337184cf61db5",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "lucky",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "5a3eb4b36214df76b33349a103b17c93b35a0632",
@@ -598,12 +686,37 @@
       "source": "rpc"
     },
     {
+      "id": "5a48e70eda17f091404ee38c57361640e58582cc",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "qn-tsw-ewr-10510",
+      "app_version": 11,
+      "source": "p2p"
+    },
+    {
       "id": "5ca5ac07b20bd4973535b5085a32d0e8e2506d62",
       "version": "0.38.17",
       "implementation": "go",
       "moniker": "celestia-node00",
       "app_version": 11,
-      "source": "p2p"
+      "source": "rpc"
+    },
+    {
+      "id": "5ed86fa88f8f8d4ee3ce5f950c2e79ea3b3c7eef",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "Cumulo",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
+    },
+    {
+      "id": "6038a74bbdc1b2256d390e6808dc94355fc5aa8a",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "binary-builders",
+      "app_version": 11,
+      "source": "rpc"
     },
     {
       "id": "625c10902b0f7e88523bf1ec5bd66ade7a6d59c3",
@@ -615,43 +728,48 @@
     },
     {
       "id": "63c41f548fb3717d49e0cd3ba43be53adcdfd720",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "NODERS-donor-08",
       "app_version": 11,
-      "source": "p2p"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "64222e972a0d780ba6c9589c497cccdd44b3034e",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "hello-celestia-backup",
       "app_version": 11,
-      "source": "p2p"
+      "source": "p2p",
+      "app_release": "11.0.3"
     },
     {
       "id": "64493027c307569d0779b7313f039cf9877a0fd2",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "PathrockNetwork",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "67d2f343e8c1a3169edc2ca7a5f1bc6436af6c73",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "abc",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "6a13b88331ea071ffdea2fab36ff5ed1e8b47924",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "Unity",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "6a5e02ffafaef6554cfaa977594a69b96d70533b",
@@ -663,11 +781,21 @@
     },
     {
       "id": "6abaa1068992644ac40ce25a42aa9968014fa1c5",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "alphab.ai.archive",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
+    },
+    {
+      "id": "6ac1a8c47103db7f878df1f1e2363d277b299f63",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "st-server",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "6c2b867e20d06645372b1d14d7ed36d3d0e59251",
@@ -678,20 +806,30 @@
       "source": "rpc"
     },
     {
-      "id": "6d661e1af1f53e7cd34664313df055dc40399795",
+      "id": "6ca987ddca3cb1da161ca71d93f5654771ed0ff3",
       "version": "0.38.17",
       "implementation": "go",
-      "moniker": "BlackNodes",
+      "moniker": "chain-celestia-mainnet-v2-green-0",
       "app_version": 11,
       "source": "rpc"
     },
     {
+      "id": "6d661e1af1f53e7cd34664313df055dc40399795",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "BlackNodes",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
+    },
+    {
       "id": "6d7262b2a337da310bd50ebff8073c2c44c853ca",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "Luna",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "6d92e0a810864ea4b51c4925feb18489537e8557",
@@ -699,15 +837,24 @@
       "implementation": "go",
       "moniker": "Chiter in Cosmos",
       "app_version": 11,
-      "source": "p2p"
+      "source": "rpc"
+    },
+    {
+      "id": "6ff5239cdbdc7af26eb7a54ba96692d98111042c",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "nodehub-tia",
+      "app_version": 11,
+      "source": "rpc"
     },
     {
       "id": "73a12427e3ccc1f89f01e0eee62515d7477960ea",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "obcelestia02",
-      "app_version": 10,
-      "source": "rpc"
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "75ba9455f03c90ec8e0a81fc89f8f3daa9fc05a3",
@@ -718,10 +865,43 @@
       "source": "rpc"
     },
     {
+      "id": "79a1a8857a5342212655432a04777845cc912e28",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "DSRV",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
+    },
+    {
       "id": "7ab301186916e850e3c2ee48194fd1e3951e8e02",
       "version": "0.38.17",
       "implementation": "go",
       "moniker": "my-celestia-node",
+      "app_version": 11,
+      "source": "rpc"
+    },
+    {
+      "id": "7c97d619f3efe1938d1d5b9266e12946e5aacc6f",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "BlockPro",
+      "app_version": 11,
+      "source": "rpc"
+    },
+    {
+      "id": "7ce25039982144dd5f4e11a011dba76902f0c5bd",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "hardware-test",
+      "app_version": 11,
+      "source": "rpc"
+    },
+    {
+      "id": "7de5e4bef2acbe195bad29a6bb9917e31e82240f",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "Kiln",
       "app_version": 11,
       "source": "rpc"
     },
@@ -748,7 +928,7 @@
       "implementation": "go",
       "moniker": "ecad-infra",
       "app_version": 10,
-      "source": "p2p"
+      "source": "rpc"
     },
     {
       "id": "821fa0f7ce74a211c5f5ec93cc6cc301564b92b6",
@@ -760,11 +940,12 @@
     },
     {
       "id": "8240e8a13594d40b6839f183795c551503309d3c",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "Node",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "825d082bbb8610dd70e1c87f4d549a1d2d3fb4da",
@@ -775,20 +956,29 @@
       "source": "rpc"
     },
     {
-      "id": "84001911ea5e4850cc6688036047ab8dfd9efeb8",
+      "id": "8450528fb95b142b2818cc6e99e694c916af9985",
       "version": "0.38.17",
       "implementation": "go",
-      "moniker": "korbitia",
-      "app_version": 11,
+      "moniker": "okbtothemoon",
+      "app_version": 10,
       "source": "rpc"
     },
     {
+      "id": "8542cd7e6bf9d260fef543bc49e59be5a3fa9074",
+      "version": "0.38.0",
+      "implementation": "go",
+      "moniker": "4be34029c4ec",
+      "app_version": 0,
+      "source": "p2p"
+    },
+    {
       "id": "86915f2b2e2d7840a485332f9ca19630630576dd",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "noname-8158",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "89757803f40da51678451735445ad40d5b15e059",
@@ -816,19 +1006,12 @@
     },
     {
       "id": "8a1d095679a6f58b59bc017c39cefbe5af84737b",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "validator",
       "app_version": 11,
-      "source": "p2p"
-    },
-    {
-      "id": "8aeb9a6732bd054f273555e0bae59ff2026d7811",
-      "version": "0.38.17",
-      "implementation": "go",
-      "moniker": "celestia-cb-01",
-      "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "8d6de3a53282f2077249b0638ad798914782add0",
@@ -848,6 +1031,14 @@
       "app_release": "11.0.3"
     },
     {
+      "id": "8e425776ed33e7c2db394f42ff64fec607a70388",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "node",
+      "app_version": 10,
+      "source": "rpc"
+    },
+    {
       "id": "8e64242d0dc439b94acb03f7c84b55414e710544",
       "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
@@ -857,12 +1048,30 @@
       "app_release": "11.0.3"
     },
     {
-      "id": "90d0f6a0ec57d598e629451cd17d486847002701",
+      "id": "8edbfcb7dd6a3f0a2896a5c8072f2f6310c46e21",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "sintral-s1",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
+    },
+    {
+      "id": "8fe2dd59437a3af6f029c06daae77037c8bd5af5",
       "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "BlackBlocks-Sentry2",
+      "app_version": 10,
+      "source": "rpc"
+    },
+    {
+      "id": "90d0f6a0ec57d598e629451cd17d486847002701",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "Node",
       "app_version": 11,
-      "source": "rpc"
+      "source": "p2p",
+      "app_release": "11.0.3"
     },
     {
       "id": "91cb59d45be9de5b91941578ed33a8fee46b5275",
@@ -883,11 +1092,47 @@
     },
     {
       "id": "938d71fde49865cbeea97b3b00db1cb6f4a8c65d",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "tensile-mainnet",
-      "app_version": 10,
-      "source": "rpc"
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
+    },
+    {
+      "id": "93ac1965b49c35b58910567d860ca026b1a4d814",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "sintral-s1",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
+    },
+    {
+      "id": "940dfbbb0884185984b098457a21e523391545ac",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "celestia-bridge-node-1",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
+    },
+    {
+      "id": "950bb81041a3b3940dfe9197cb0e096b31f0bf85",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "qn-lsn-fra-14573",
+      "app_version": 11,
+      "source": "p2p"
+    },
+    {
+      "id": "973b841f61537883087b13e2c4ea92ff44f23a15",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "bgnode",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "975237ec35350f0643bce6618654cd1c76bf1dc0",
@@ -924,11 +1169,12 @@
     },
     {
       "id": "9a8b0ecc4f1287f458fa9459d51695bfc1a96785",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "celestia",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "9abf4d0b50d6ea4b5d40b63664017d8dbf21b349",
@@ -940,11 +1186,12 @@
     },
     {
       "id": "9d907b8aed06cbbb96bfdd3fffeb823a7544aa9a",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "CumuloConsensus",
       "app_version": 11,
-      "source": "p2p"
+      "source": "p2p",
+      "app_release": "11.0.3"
     },
     {
       "id": "9f21a4f163710710aa7932e1832a257ef326186f",
@@ -952,6 +1199,14 @@
       "implementation": "go",
       "moniker": "POSTHUMAN",
       "app_version": 10,
+      "source": "rpc"
+    },
+    {
+      "id": "a1575cf1c21ef3b86b7ed94d30e70445d5809683",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "celestia",
+      "app_version": 11,
       "source": "rpc"
     },
     {
@@ -964,19 +1219,21 @@
     },
     {
       "id": "a3d8d2c93b39f20df7a7e4188f842ba226e4fa25",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "risk-celestia",
-      "app_version": 10,
-      "source": "rpc"
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "a3ffe056b2f6e5b943f879c5ec51fd8a6a61a71c",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "hello-world",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "a57cbc6484c327a45d85b5402a8aaa3b4fa8b73e",
@@ -988,19 +1245,21 @@
     },
     {
       "id": "a5aea3c6eca68159404ebdedce8f74a59cab1c7d",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "localhost",
       "app_version": 11,
-      "source": "p2p"
+      "source": "p2p",
+      "app_release": "11.0.3"
     },
     {
       "id": "a5f01c0afea36df559b8d92e55626c0b5275dfd0",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "rpc-4.celestia.nodes.guru",
       "app_version": 11,
-      "source": "p2p"
+      "source": "p2p",
+      "app_release": "11.0.3"
     },
     {
       "id": "a8ddad6896dddccc42534f24afc6d14bbf278f33",
@@ -1012,17 +1271,27 @@
     },
     {
       "id": "a9493790ac794efbc119bb25a59c68c82ca7c4a8",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "hello-celestia-relayer",
       "app_version": 11,
-      "source": "p2p"
+      "source": "p2p",
+      "app_release": "11.0.3"
     },
     {
       "id": "ab82169cc06182d4272f7c738f4040a04274aaea",
       "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "b",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
+    },
+    {
+      "id": "ac1cd030b30699a38a82c76274e3f8cb163c73f2",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "alphab.ai.archive",
       "app_version": 11,
       "source": "rpc",
       "app_release": "11.0.3"
@@ -1062,11 +1331,12 @@
     },
     {
       "id": "ae9f99ea8ba1cd3a28b58676bc374279ca454d77",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "node101-hetzner-13-celestia-rpc",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "af17bdd546c1c483118bd961cfc9bc47496f2826",
@@ -1083,14 +1353,6 @@
       "implementation": "go",
       "moniker": "694bdb3a-3e2e7d",
       "app_version": 11,
-      "source": "rpc"
-    },
-    {
-      "id": "afab730cef61ac9787fbb6873af054690be343b9",
-      "version": "0.38.25",
-      "implementation": "go",
-      "moniker": "listener",
-      "app_version": 0,
       "source": "rpc"
     },
     {
@@ -1124,7 +1386,7 @@
       "implementation": "go",
       "moniker": "qn-lsn-fra-14573",
       "app_version": 11,
-      "source": "p2p"
+      "source": "rpc"
     },
     {
       "id": "b5436af232fcb06fb1dd788388524e2434a90272",
@@ -1146,19 +1408,21 @@
     },
     {
       "id": "b78864a1b3c0a48ba1128e5246a8a9834d8ff620",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "LiveRaveN",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "b789d2e87ba8f03ebf930c747a2c607bfe599060",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "stk-619",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "bb2db68b8f591f6f6dc8fe1a74ae17c832c66890",
@@ -1170,11 +1434,12 @@
     },
     {
       "id": "bb3fa92dcae743235636e8388a5022f337dec1aa",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "goldfish",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "bc759517db185cb75370d97cebd160f0d73219c6",
@@ -1190,7 +1455,7 @@
       "implementation": "go",
       "moniker": "Tendermint",
       "app_version": 11,
-      "source": "p2p"
+      "source": "rpc"
     },
     {
       "id": "bd86ee85a33718a3a3b457ce9eaeadf07633fb4a",
@@ -1202,19 +1467,12 @@
     },
     {
       "id": "bdfa2944f6382385ed36944349911f67599cbddc",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "bit-1",
       "app_version": 11,
-      "source": "rpc"
-    },
-    {
-      "id": "be8993270fe67225e0e94c0220d3b04d9f21bfe5",
-      "version": "0.38.17",
-      "implementation": "go",
-      "moniker": "Firstset",
-      "app_version": 10,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "bf40271a7abdc7fcf5e2f6929c54dcb6e88c7541",
@@ -1226,19 +1484,21 @@
     },
     {
       "id": "c0278333d96c32921f1708cfdb7df50bae115483",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "stakecat",
-      "app_version": 10,
-      "source": "p2p"
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "c04516cd6cb0e8980dd95a8ea4d6d4aabfd4d984",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "hello-celestia-main",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "c11d266d45279fae912d7b6ac6ff011306e2cc12",
@@ -1246,7 +1506,7 @@
       "implementation": "go",
       "moniker": "Anon-services",
       "app_version": 11,
-      "source": "p2p"
+      "source": "rpc"
     },
     {
       "id": "c124ce0b508e8b9ed1c5b6957f362225659b5343",
@@ -1258,19 +1518,12 @@
     },
     {
       "id": "c17bd8f0f08c1e4e6a84135f5f680c4d9631c538",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "Stakely",
-      "app_version": 10,
-      "source": "rpc"
-    },
-    {
-      "id": "c2537e2f23fa20514653422921a5c056372e65f7",
-      "version": "0.38.17",
-      "implementation": "go",
-      "moniker": "tendermint",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "c255975806075f4d90cd32d2408fc5f913b85768",
@@ -1289,36 +1542,21 @@
       "source": "rpc"
     },
     {
-      "id": "c3de1e61ebc76488dc09858919be9f93414ebc09",
-      "version": "0.38.17",
-      "implementation": "go",
-      "moniker": "chain-celestia-mainnet-v2-green-0",
-      "app_version": 11,
-      "source": "rpc"
-    },
-    {
       "id": "c529d57eb37115600095b16777871cfaeee49058",
       "version": "0.38.17",
       "implementation": "go",
       "moniker": "rpcmainnet",
       "app_version": 11,
-      "source": "rpc"
+      "source": "p2p"
     },
     {
       "id": "c6b0fe09d8c4cfc228defc674c49ec90f524d486",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "sdasfsdfsdfs",
       "app_version": 11,
-      "source": "rpc"
-    },
-    {
-      "id": "c8373500ee03c8f487bba811ae8291bbd49f2fab",
-      "version": "0.38.17",
-      "implementation": "go",
-      "moniker": "seele-1e-1",
-      "app_version": 10,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "c843a7ac4ee9bdc1e939de53620301964f51d0a8",
@@ -1338,20 +1576,30 @@
       "source": "rpc"
     },
     {
-      "id": "ca92abdc4599dd91dd63e689c64c468df5425f2c",
+      "id": "ca1e84db8cd82a4082d38e66288b998354b1f377",
       "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "Stakin-RPC",
+      "app_version": 11,
+      "source": "rpc"
+    },
+    {
+      "id": "ca92abdc4599dd91dd63e689c64c468df5425f2c",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "mainnet-backup-1",
       "app_version": 11,
-      "source": "p2p"
+      "source": "p2p",
+      "app_release": "11.0.3"
     },
     {
       "id": "cbe4a4c5b55874e568f576670d98df3c075cafce",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "deNodes",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "cc9613f5723fd2cbefea30e58f56a49c3df6db12",
@@ -1363,19 +1611,21 @@
     },
     {
       "id": "ce1ef517855260d07fd78c42eb30adabaa0da53c",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "val",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "ce99d7da2530f75d05880d13d9eda384d5a1afe4",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "celestia_rpc",
       "app_version": 11,
-      "source": "p2p"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "d1d802ceb532be5da8e52c5bae288b0a06a8e844",
@@ -1383,7 +1633,7 @@
       "implementation": "go",
       "moniker": "qnt2",
       "app_version": 11,
-      "source": "p2p",
+      "source": "rpc",
       "app_release": "11.0.3"
     },
     {
@@ -1392,14 +1642,6 @@
       "implementation": "go",
       "moniker": "test",
       "app_version": 11,
-      "source": "rpc"
-    },
-    {
-      "id": "d316ca261fc66899701ceeecc3fd222b5ac87b61",
-      "version": "0.38.17",
-      "implementation": "go",
-      "moniker": "mexctia",
-      "app_version": 10,
       "source": "rpc"
     },
     {
@@ -1417,7 +1659,16 @@
       "implementation": "go",
       "moniker": "krews-mainnet-snapshot",
       "app_version": 11,
-      "source": "p2p"
+      "source": "rpc"
+    },
+    {
+      "id": "d535cbf8d0efd9100649aa3f53cb5cbab33ef2d6",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "test",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "d644d846ab6db18474a5edc25bef56d86eb610d5",
@@ -1425,16 +1676,17 @@
       "implementation": "go",
       "moniker": "pnode",
       "app_version": 11,
-      "source": "p2p",
+      "source": "rpc",
       "app_release": "11.0.3"
     },
     {
       "id": "d8208e316ea187272488badb2a70f0a1f169fc6e",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "Node",
       "app_version": 11,
-      "source": "p2p"
+      "source": "p2p",
+      "app_release": "11.0.3"
     },
     {
       "id": "d825cc83f974b3b0e1f17492614bf5c36fa7de46",
@@ -1442,7 +1694,7 @@
       "implementation": "go",
       "moniker": "StakeUp_rpc",
       "app_version": 11,
-      "source": "p2p"
+      "source": "rpc"
     },
     {
       "id": "d8970b726fb156dbf898e2dfbfb99bb3c1ad535c",
@@ -1459,24 +1711,34 @@
       "implementation": "go",
       "moniker": "dvt",
       "app_version": 11,
-      "source": "p2p",
+      "source": "rpc",
       "app_release": "11.0.3"
     },
     {
-      "id": "d9bfa29e0cf9c4ce0cc9c26d98e5d97228f93b0b",
+      "id": "d928fcb03d5a16df30f935ce4d1874e429e8ff87",
       "version": "0.38.17",
       "implementation": "go",
-      "moniker": "mainnet-rpc-1",
+      "moniker": "qn-tsw-ewr-10510",
       "app_version": 11,
       "source": "p2p"
     },
     {
+      "id": "d9bfa29e0cf9c4ce0cc9c26d98e5d97228f93b0b",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "mainnet-rpc-1",
+      "app_version": 11,
+      "source": "p2p",
+      "app_release": "11.0.3"
+    },
+    {
       "id": "d9d45cb5041c7622df1bd6c8bf2d229c20f34ce2",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "Anonstake",
-      "app_version": 10,
-      "source": "rpc"
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "da2e194590fa122b68a487d3d417fe6cd0b8e457",
@@ -1487,36 +1749,31 @@
       "source": "rpc"
     },
     {
-      "id": "dd08304933182afeaa24e559a85d00fa34d71fb5",
-      "version": "0.38.17",
-      "implementation": "go",
-      "moniker": "chain-celestia-mainnet-v2-green-0",
-      "app_version": 11,
-      "source": "rpc"
-    },
-    {
       "id": "de4d84edd8f358c5c032c27f57318c9fb66c09c7",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "new-validator",
-      "app_version": 10,
-      "source": "rpc"
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "e02340daa13d0192c0668a685e04a316e4c58a14",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "Apollo",
       "app_version": 11,
-      "source": "p2p"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "e0c570997f9c4ecc3b1c4c0f5fbb2681031e5353",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "LithiumDigital-celestia-archive-archive2",
       "app_version": 11,
-      "source": "p2p"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "e1b058e5cfa2b836ddaa496b10911da62dcf182e",
@@ -1527,20 +1784,30 @@
       "source": "rpc"
     },
     {
-      "id": "e335c1e8d1309d507e43e40ffa810ce586256b3f",
+      "id": "e1cd615a1dc01d6573ddc39e7192c2d5c680b032",
       "version": "0.38.17",
       "implementation": "go",
-      "moniker": "celestia-14149",
-      "app_version": 11,
+      "moniker": "mainnet",
+      "app_version": 10,
       "source": "rpc"
     },
     {
+      "id": "e335c1e8d1309d507e43e40ffa810ce586256b3f",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "celestia-14149",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
+    },
+    {
       "id": "e37066b167b873cc7df2c1791b006baf1232d7ca",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "obcelestia02",
-      "app_version": 10,
-      "source": "rpc"
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "e4a9e9c06cd539a86e7ae172b6c1f6888dd86cb3",
@@ -1555,6 +1822,14 @@
       "version": "0.38.17",
       "implementation": "go",
       "moniker": "Tendermint",
+      "app_version": 11,
+      "source": "rpc"
+    },
+    {
+      "id": "e7f363ee772528a71fdc6f8b59b3366b51fdb1ba",
+      "version": "0.38.17",
+      "implementation": "go",
+      "moniker": "Atlas Staking",
       "app_version": 11,
       "source": "rpc"
     },
@@ -1575,14 +1850,6 @@
       "app_version": 11,
       "source": "rpc",
       "app_release": "11.0.3"
-    },
-    {
-      "id": "ec012a949a08acf35e0807f6ac124a9e7fc7fe5e",
-      "version": "0.38.17",
-      "implementation": "go",
-      "moniker": "15.235.227.7",
-      "app_version": 11,
-      "source": "rpc"
     },
     {
       "id": "eda6c9d514615893c77c379f29ce7668b575953d",
@@ -1625,18 +1892,19 @@
       "source": "rpc"
     },
     {
+      "id": "f34abe2ff366c6ff4734a74c579497da3c4c0563",
+      "version": "0.38.17-celestia-app.11.0.3",
+      "implementation": "go",
+      "moniker": "sintral-s1",
+      "app_version": 11,
+      "source": "rpc",
+      "app_release": "11.0.3"
+    },
+    {
       "id": "f4e1202796554c5c802b574bd404b0748c01a7be",
       "version": "0.38.17",
       "implementation": "go",
       "moniker": "celestia-cb-01",
-      "app_version": 11,
-      "source": "rpc"
-    },
-    {
-      "id": "f61d165d9924aba9d8b6598b0350d68201a34034",
-      "version": "0.38.17",
-      "implementation": "go",
-      "moniker": "mrno",
       "app_version": 11,
       "source": "rpc"
     },
@@ -1650,27 +1918,30 @@
     },
     {
       "id": "f94804b1c70f3d3dba6c8355d2a938ab9c719f2a",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "celestia-validator_mainnet-CroutonDigital",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "fa263b20056d7deb69a25835873f3d12836b1952",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "tends",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "fb779c787dda02b66c061ce030f77682494cc4c8",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "celestia-archive-CroutonDigital",
       "app_version": 11,
-      "source": "rpc"
+      "source": "rpc",
+      "app_release": "11.0.3"
     },
     {
       "id": "fb791e1cf8967a5decb0a23e3830e689345b9bbf",
@@ -1699,11 +1970,12 @@
     },
     {
       "id": "fdb293c5e9972de2af0cdb7e25ec1419669f69b5",
-      "version": "0.38.17",
+      "version": "0.38.17-celestia-app.11.0.3",
       "implementation": "go",
       "moniker": "VALIDARIOS",
       "app_version": 11,
-      "source": "p2p"
+      "source": "p2p",
+      "app_release": "11.0.3"
     },
     {
       "id": "fe25586ecd3d0081914ef0bea116e9adfbe6f043",
