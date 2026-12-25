@@ -78,13 +78,15 @@ impl SnapshotConn {
 
 impl statesync::AppConn for SnapshotConn {
     fn list_snapshots(&self) -> Result<abci::ResponseListSnapshots, String> {
-        Ok(self.app().list_snapshots())
+        let reader = self.app().snapshot_reader();
+        Ok(reader.list_snapshots())
     }
     fn load_snapshot_chunk(
         &self,
         req: abci::RequestLoadSnapshotChunk,
     ) -> Result<abci::ResponseLoadSnapshotChunk, String> {
-        Ok(self.app().load_snapshot_chunk(&req))
+        let reader = self.app().snapshot_reader();
+        Ok(reader.load_snapshot_chunk(&req))
     }
     fn offer_snapshot(
         &self,

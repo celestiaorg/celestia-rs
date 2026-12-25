@@ -724,6 +724,33 @@ impl std::fmt::Debug for InFlight {
     }
 }
 
+/// Read-only access to published snapshots. Pruning may remove a chunk
+/// between discovery and the read, just as for a remote peer.
+#[derive(Debug)]
+pub struct Reader {
+    dir: PathBuf,
+}
+
+impl Reader {
+    /// Complete snapshots, newest first.
+    pub fn list(&self) -> Result<Vec<Snapshot>> {
+        list_dir(&self.dir)
+    }
+
+    /// Chunk bytes, or `None` when the snapshot/chunk does not exist.
+    pub fn load_chunk(&self, height: u64, format: u32, chunk: u32) -> Result<Option<Vec<u8>>> {
+        let dir = self.dir.join(height.to_string()).join(format.to_string());
+        if !dir.join(METADATA_FILE).exists() {
+            return Ok(None);
+        }
+        match fs::read(dir.join(chunk.to_string())) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
 /// Creates, lists, serves and restores snapshots (Go `snapshots.Manager`).
 pub struct Manager {
     dir: PathBuf,
@@ -940,6 +967,14 @@ impl Manager {
         }
     }
 
+    /// Read handle independent of the manager's mutable snapshot state.
+    #[must_use]
+    pub fn reader(&self) -> Reader {
+        Reader {
+            dir: self.dir.clone(),
+        }
+    }
+
     /// Complete snapshots, newest first.
     pub fn list(&self) -> Result<Vec<Snapshot>> {
         list_dir(&self.dir)
@@ -947,15 +982,7 @@ impl Manager {
 
     /// Chunk bytes, or `None` when the snapshot/chunk does not exist.
     pub fn load_chunk(&self, height: u64, format: u32, chunk: u32) -> Result<Option<Vec<u8>>> {
-        let dir = self.snapshot_dir(height, format);
-        if !dir.join(METADATA_FILE).exists() {
-            return Ok(None);
-        }
-        match fs::read(dir.join(chunk.to_string())) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+        self.reader().load_chunk(height, format, chunk)
     }
 
     /// Deletes all but the `retain` newest snapshots; returns how many were
