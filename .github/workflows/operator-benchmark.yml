@@ -199,7 +199,7 @@ jobs:
             sleep 5
           done
 
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: inputs.prepare_existing || inputs.calibrate_existing || inputs.peer_wait_trial
         with:
           persist-credentials: false
@@ -243,7 +243,7 @@ jobs:
                 "setup-results/blocksync-$run.json" || true
             done
           fi
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.prepare_existing && always()
         with:
           name: genesis-sync-setup
@@ -271,7 +271,7 @@ jobs:
             printf '%s ' "$(basename "$result")"
             jq -c '{kind, heights, secs}' "$result"
           done
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: (inputs.calibrate_existing || inputs.peer_wait_trial) && always()
         with:
           name: genesis-sync-calibration
