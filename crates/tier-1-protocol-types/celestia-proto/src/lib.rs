@@ -19,6 +19,7 @@
 include!("gen/mod.rs");
 
 pub mod any;
+pub mod extension;
 pub mod getsigners_schema;
 pub mod registry;
 pub mod services;
