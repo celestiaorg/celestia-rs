@@ -669,6 +669,93 @@ fn paths(dir: &tempfile::TempDir) -> (PathBuf, PathBuf) {
     (dir.path().join("key.json"), dir.path().join("state.json"))
 }
 
+/// A precommit can reach disk before directory sync fails. An interrupted
+/// retry must leave that record intact even though memory still has a prevote.
+#[test]
+fn interrupted_retry_preserves_the_published_precommit() {
+    let (mut pv, dir) = temp_pv();
+    let (key_path, state_path) = paths(&dir);
+    let mut prevote = vote(&pv, PREVOTE_TYPE, 5, 1, 1);
+    pv.sign_vote("c", &mut prevote).unwrap();
+    let before = pv.last_sign_state.clone();
+    let mut commit = vote(&pv, PRECOMMIT_TYPE, 5, 1, 1);
+    commit.extension = b"extension".to_vec();
+    let attempt = |pv: &mut FilePv, commit: &mut pb::Vote, stage| {
+        let _fault = DirectoryFaultGuard::new(stage);
+        let error = pv.sign_vote("c", commit).unwrap_err();
+        assert!(error.0.contains("injected directory"), "{error}");
+        assert!(commit.signature.is_empty());
+        assert!(commit.extension_signature.is_empty());
+        assert_eq!(pv.last_sign_state, before);
+    };
+    attempt(&mut pv, &mut commit, DirectoryFault::Sync);
+    let published = fs::read(&state_path).unwrap();
+    attempt(&mut pv, &mut commit, DirectoryFault::CreateTemp);
+    drop(pv);
+    assert_eq!(fs::read(&state_path).unwrap(), published);
+
+    let mut restarted = FilePv::load(&key_path, &state_path).unwrap();
+    assert_eq!(restarted.last_sign_state.step, STEP_PRECOMMIT);
+    let mut conflict = vote(&restarted, PRECOMMIT_TYPE, 5, 1, 2);
+    assert_eq!(
+        restarted.sign_vote("c", &mut conflict).unwrap_err().0,
+        "error signing vote: conflicting data"
+    );
+    assert!(conflict.signature.is_empty());
+
+    let mut retry = commit.clone();
+    retry.timestamp = ts(1_700_000_099, 7);
+    restarted.sign_vote("c", &mut retry).unwrap();
+    assert_eq!(retry.timestamp, commit.timestamp);
+    assert_eq!(
+        restarted.last_sign_state.signature.as_ref(),
+        Some(&retry.signature)
+    );
+    let pk = restarted.key.pub_key();
+    assert!(pk.verify_signature(&vote_sign_bytes("c", &retry).unwrap(), &retry.signature));
+    assert!(pk.verify_signature(
+        &vote_extension_sign_bytes("c", &retry),
+        &retry.extension_signature
+    ));
+    assert_eq!(fs::read(&state_path).unwrap(), published);
+}
+
+/// A reader spanning a failed directory sync sees a complete old file.
+/// Opening the path again sees the complete proposal published by rename.
+#[cfg(unix)]
+#[test]
+fn reader_spanning_proposal_publication_keeps_the_previous_state() {
+    use std::io::Read as _;
+
+    let (mut pv, dir) = temp_pv();
+    let (key_path, state_path) = paths(&dir);
+    let mut commit = vote(&pv, PRECOMMIT_TYPE, 5, 1, 1);
+    pv.sign_vote("c", &mut commit).unwrap();
+    let before = fs::read(&state_path).unwrap();
+    let mut reader = fs::File::open(&state_path).unwrap();
+    let mut snapshot = vec![0; before.len()];
+    let (prefix, suffix) = snapshot.split_at_mut(before.len() / 2);
+    reader.read_exact(prefix).unwrap();
+
+    let mut next = proposal(6, 0, 2);
+    {
+        let _fault = DirectoryFaultGuard::new(DirectoryFault::Sync);
+        let error = pv.sign_proposal("c", &mut next).unwrap_err();
+        assert!(error.0.contains("injected directory"), "{error}");
+    }
+    assert!(next.signature.is_empty());
+    drop(pv);
+    reader.read_exact(suffix).unwrap();
+    assert_eq!(snapshot, before);
+
+    let mut restarted = FilePv::load(&key_path, &state_path).unwrap();
+    assert_eq!(restarted.last_sign_state.height, 6);
+    assert_eq!(restarted.last_sign_state.step, STEP_PROPOSE);
+    restarted.sign_proposal("c", &mut next).unwrap();
+    let pk = restarted.key.pub_key();
+    assert!(pk.verify_signature(&proposal_sign_bytes("c", &next).unwrap(), &next.signature));
+}
+
 /// A restarted signer refuses every vote and proposal below its persisted
 /// height / round / step, with Go's error strings, and leaves the state
 /// file as it was.
