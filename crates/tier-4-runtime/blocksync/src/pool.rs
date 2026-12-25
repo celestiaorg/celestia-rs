@@ -289,6 +289,22 @@ impl Requester {
         self.requested_from.contains(peer)
     }
 
+    // A full response queue can drop a request. If only the current peer
+    // serves this height, excluding it on timeout would stall until a new
+    // peer connected. Retransmit without consuming another pending slot
+    // or extending the peer's inactivity deadline.
+    fn sole_source(&self, peers: &HashMap<PeerId, BpPeer>, height: i64) -> Option<PeerId> {
+        let id = self.peer_id.as_ref()?;
+        let mut serving = peers
+            .values()
+            .filter(|p| !p.did_timeout && p.base <= height && height <= p.height);
+        if &serving.next()?.id == id && serving.next().is_none() {
+            Some(id.clone())
+        } else {
+            None
+        }
+    }
+
     /// `redo`: non-blocking, dropped if one is already queued.
     fn redo(&mut self, peer: &str) {
         if self.redo.is_none() {
@@ -743,6 +759,13 @@ impl BlockPool {
                             r.phase = Phase::Waiting { retry_at: None };
                             return;
                         }
+                        if let Some(peer) = r.sole_source(&g.peers, h) {
+                            r.phase = Phase::Waiting {
+                                retry_at: Some(now + g.retry_timeout),
+                            };
+                            out.push((h, peer));
+                            return;
+                        }
                         let mut np = g.num_pending;
                         let Some(r) = g.requesters.get_mut(&h) else {
                             return;
@@ -955,6 +978,11 @@ impl BlockPool {
         }
         if r.peer_id.as_deref() == Some(peer) {
             r.peer_id = None;
+        }
+        // Both replies may arrive after retransmission. Only the first
+        // reply from this peer completes its pending request.
+        if r.got_block_from.as_deref() == Some(peer) {
+            return (Ok(false), false);
         }
         let block_set = if r.block.is_some() {
             false

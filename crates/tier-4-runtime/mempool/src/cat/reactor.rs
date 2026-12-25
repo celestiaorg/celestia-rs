@@ -54,6 +54,8 @@ pub const DEFAULT_MAX_PERSISTENT_STICKY_PEERS: i32 = 4;
 pub const MAX_SIGNER_LENGTH: usize = 64;
 /// Default `MaxTxSize` (`DefaultMempoolConfig().MaxTxBytes`).
 pub const DEFAULT_MAX_TX_SIZE: i64 = 1024 * 1024;
+// Two maximum-size transactions plus envelope and announcement headroom.
+const TX_SEND_QUEUE_BYTES: usize = 17 * 1024 * 1024;
 
 /// `errSignerTooLong`.
 pub const ERR_SIGNER_TOO_LONG: &str = "signer field exceeds maximum length";
@@ -244,11 +246,13 @@ impl Reactor {
         vec![
             ChannelDescriptor {
                 send_queue_capacity: 10,
+                send_queue_capacity_bytes: TX_SEND_QUEUE_BYTES,
                 recv_message_capacity: tx_msg,
                 ..ChannelDescriptor::new(MEMPOOL_CHANNEL, 1)
             },
             ChannelDescriptor {
                 send_queue_capacity: 1000,
+                send_queue_capacity_bytes: TX_SEND_QUEUE_BYTES,
                 recv_message_capacity: tx_msg,
                 ..ChannelDescriptor::new(MEMPOOL_DATA_CHANNEL, 3)
             },
@@ -436,10 +440,13 @@ impl Reactor {
         {
             let peer_id = self.ids.get_id_for_peer(&src.id());
             tracing::trace!(peer_id, "sending a tx in response to a want msg");
-            let out = encode(Sum::Txs(Txs {
-                txs: vec![tx.tx().to_vec()],
-            }));
-            if src.try_send(MEMPOOL_DATA_CHANNEL, out) {
+            if src.try_reply(MEMPOOL_DATA_CHANNEL, &key, &|room| {
+                (txs_msg_size(tx.tx().len()) <= room).then(|| {
+                    encode(Sum::Txs(Txs {
+                        txs: vec![tx.tx().to_vec()],
+                    }))
+                })
+            }) {
                 self.mempool.peer_has_tx(peer_id, key);
             }
         }
@@ -769,6 +776,10 @@ impl MempoolPeer for P2pPeer {
 
     fn try_send(&self, ch: u8, msg: Vec<u8>) -> bool {
         self.0.try_send(ch, msg)
+    }
+
+    fn try_reply(&self, ch: u8, key: &[u8], build: &dyn Fn(usize) -> Option<Vec<u8>>) -> bool {
+        self.0.try_reply(ch, key, build)
     }
 }
 

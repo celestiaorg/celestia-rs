@@ -34,6 +34,9 @@ pub const STATUS_UPDATE_INTERVAL: Duration = Duration::from_secs(10);
 pub const SWITCH_TO_CONSENSUS_INTERVAL: Duration = Duration::from_secs(1);
 /// `ReactorIncomingMessageQueueSize`.
 pub const REACTOR_INCOMING_MESSAGE_QUEUE_SIZE: usize = 100;
+// Keep several ordinary blocks in flight, but bound the queue even when
+// all requests are for large blocks. An empty queue accepts a larger block.
+const BLOCK_SEND_QUEUE_BYTES: usize = 32 * 1024 * 1024;
 
 /// While fewer peers than this can serve the pool height, peers that
 /// pruned it are replaced (not in Go).
@@ -48,6 +51,16 @@ pub const EVICTIONS_PER_ROUND_MAX: usize = 3;
 pub trait Network: Send + Sync {
     /// `peer.TrySend` on the block sync channel.
     fn try_send(&self, peer: &str, msg: Vec<u8>) -> bool;
+    /// Let the live connection admit a reply before loading the block.
+    /// In-memory networks have no connection queue.
+    fn try_reply(
+        &self,
+        peer: &str,
+        _height: i64,
+        build: &dyn Fn(usize) -> Option<Vec<u8>>,
+    ) -> bool {
+        build(usize::MAX).is_some_and(|msg| self.try_send(peer, msg))
+    }
     /// `Switch.Broadcast` on the block sync channel.
     fn broadcast(&self, msg: Vec<u8>);
     /// `Switch.StopPeerForError`.
@@ -73,6 +86,16 @@ pub trait Network: Send + Sync {
 }
 
 impl Network for WeakSwitch {
+    fn try_reply(&self, peer: &str, height: i64, build: &dyn Fn(usize) -> Option<Vec<u8>>) -> bool {
+        let Some(sw) = self.upgrade() else {
+            return false;
+        };
+        sw.peers()
+            .into_iter()
+            .find(|p| p.id().to_string() == peer)
+            .is_some_and(|p| p.try_reply(BLOCKSYNC_CHANNEL, &height.to_be_bytes(), build))
+    }
+
     fn try_send(&self, peer: &str, msg: Vec<u8>) -> bool {
         let Some(sw) = self.upgrade() else {
             return false;
@@ -462,19 +485,31 @@ impl Reactor {
     /// extensions are enabled) or `NoBlockResponse`.
     pub fn respond_to_peer(&self, height: i64, peer: &str) -> bool {
         let Some(net) = self.net() else { return false };
+        net.try_reply(peer, height, &|room| self.block_reply(height, peer, room))
+    }
+
+    fn block_reply(&self, height: i64, peer: &str, room: usize) -> Option<Vec<u8>> {
+        // For a nonempty queue, check the encoded size before fetching all
+        // parts. Admission charges the exact wire size including the commit.
+        if room < MAX_MSG_SIZE
+            && let Ok(Some(meta)) = self.store.load_block_meta(height)
+            && usize::try_from(meta.block_size).unwrap_or(usize::MAX) > room
+        {
+            return None;
+        }
         let Ok(Some(block)) = self.store.load_block(height) else {
             tracing::info!(src = peer, height, "Peer asking for a block we don't have");
-            return net.try_send(peer, msgs::no_block_response(height));
+            return Some(msgs::no_block_response(height));
         };
         let state = match self.state_store.load() {
             Ok(Some(s)) => s,
             Ok(None) => {
                 tracing::error!("loading state: no state");
-                return false;
+                return None;
             }
             Err(e) => {
                 tracing::error!(err = %e, "loading state");
-                return false;
+                return None;
             }
         };
         let mut ext_commit = None;
@@ -488,25 +523,22 @@ impl Reactor {
                 ext_commit = Some(ec.to_proto());
             } else {
                 tracing::error!(height, "found block in store with no extended commit");
-                return false;
+                return None;
             }
         }
         let bl = match block.to_proto() {
             Ok(b) => b,
             Err(e) => {
                 tracing::error!(err = %e, "could not convert msg to protobuf");
-                return false;
+                return None;
             }
         };
-        net.try_send(
-            peer,
-            msgs::encode(bcproto::message::Sum::BlockResponse(
-                bcproto::BlockResponse {
-                    block: Some(bl),
-                    ext_commit,
-                },
-            )),
-        )
+        Some(msgs::encode(bcproto::message::Sum::BlockResponse(
+            bcproto::BlockResponse {
+                block: Some(bl),
+                ext_commit,
+            },
+        )))
     }
 
     /// `Receive` for a raw message from `peer`. `Err` means the peer must
@@ -1164,6 +1196,7 @@ impl p2p::Reactor for Reactor {
     fn channels(&self) -> Vec<ChannelDescriptor> {
         vec![ChannelDescriptor {
             send_queue_capacity: 1000,
+            send_queue_capacity_bytes: BLOCK_SEND_QUEUE_BYTES,
             recv_buffer_capacity: 50 * 4096,
             recv_message_capacity: MAX_MSG_SIZE,
             ..ChannelDescriptor::new(BLOCKSYNC_CHANNEL, 30)

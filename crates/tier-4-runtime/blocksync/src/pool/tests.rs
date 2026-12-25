@@ -171,6 +171,36 @@ fn no_block_response_redoes_request() {
     assert_ne!(again[0].peer_id, r.peer_id);
 }
 
+/// A dropped response can be retried with the only serving peer, without
+/// charging the same request or its eventual response twice.
+#[test]
+fn retry_with_one_serving_peer() {
+    let mut h = Harness::new(1);
+    h.pool.set_peer_range("archive", 1, 1, h.now);
+    h.pool.set_peer_range("pruned", 2, 2, h.now);
+    h.advance(PEER_CONN_WAIT);
+    let request = h.requests();
+    assert_eq!(request.len(), 1);
+    assert_eq!(request[0].peer_id, "archive");
+    let deadline = h.pool.lock().peers["archive"].timeout_at;
+    let (_, retry) = h.pool.params();
+    h.advance(retry);
+    assert_eq!(h.requests(), request);
+    assert_eq!(h.pool.lock().peers["archive"].timeout_at, deadline);
+    assert_eq!(h.pool.lock().peers["archive"].num_pending, 1);
+    for accepted in [true, false] {
+        let got = h
+            .pool
+            .add_block("archive", block(1), None, 10, h.now)
+            .unwrap();
+        assert_eq!(got, accepted);
+        assert_eq!(h.pool.lock().peers["archive"].num_pending, 0);
+        assert_eq!(h.pool.get_status().1, 0);
+    }
+    h.advance(retry);
+    assert!(h.requests().is_empty());
+}
+
 #[test]
 fn unrequested_block_reports_peer() {
     // TestAddBlockDoesNotDeadlockOnSendError: a block from a peer that was

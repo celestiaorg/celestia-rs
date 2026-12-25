@@ -43,6 +43,11 @@ pub trait MempoolPeer: Send + Sync {
     fn send(&self, ch: u8, msg: Vec<u8>) -> bool;
     /// `TrySend`: queues the message only if there is space now.
     fn try_send(&self, ch: u8, msg: Vec<u8>) -> bool;
+    /// Admit a keyed reply before copying a transaction. Test peers without
+    /// a connection queue build the message immediately.
+    fn try_reply(&self, ch: u8, _key: &[u8], build: &dyn Fn(usize) -> Option<Vec<u8>>) -> bool {
+        build(usize::MAX).is_some_and(|msg| self.try_send(ch, msg))
+    }
 }
 
 #[derive(Default)]

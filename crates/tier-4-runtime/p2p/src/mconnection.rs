@@ -9,7 +9,7 @@
 //! fails the connection if no pong arrives within `pong_timeout`. Both
 //! directions are rate-limited to `send_rate` / `recv_rate`.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, Ordering};
@@ -36,6 +36,10 @@ pub const DEFAULT_RECV_BUFFER_CAPACITY: usize = 4096;
 pub const DEFAULT_RECV_MESSAGE_CAPACITY: usize = 22_020_096;
 /// How long `send` waits for queue space.
 pub const DEFAULT_SEND_TIMEOUT: Duration = Duration::from_secs(10);
+
+// Limit each network write, and the entire drain on a flush stop. Rate
+// limiting between writes does not run down the normal write deadline.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// `sendQueueBytesPollInterval`: how often a blocking send rechecks a send
 /// queue that is at its byte limit (celestia-core v0.43).
@@ -176,12 +180,34 @@ enum Quit {
 #[derive(Debug)]
 struct Channel {
     desc: ChannelDescriptor,
-    queue: Mutex<VecDeque<Vec<u8>>>,
+    queue: Mutex<VecDeque<Queued>>,
+    replies: Arc<Mutex<HashSet<Arc<[u8]>>>>,
     space: Semaphore,
     queue_size: AtomicI32,
     /// `sendQueueBytes`: bytes of the messages counted by `queue_size`.
     queued_bytes: AtomicI64,
     recently_sent: AtomicI64,
+}
+
+#[derive(Debug)]
+struct Queued {
+    bytes: Vec<u8>,
+    // Keep the key until the last packet, including while partially sent.
+    _reply: Option<Reply>,
+}
+
+// A failed build, a rejected enqueue and a disconnect all free the key.
+#[derive(Debug)]
+struct Reply {
+    key: Arc<[u8]>,
+    replies: Arc<Mutex<HashSet<Arc<[u8]>>>>,
+}
+
+impl Drop for Reply {
+    fn drop(&mut self) {
+        let removed = lock(&self.replies).remove(&self.key);
+        debug_assert!(removed);
+    }
 }
 
 /// Bytes reserved in a channel's send queue for a message not queued yet.
@@ -276,8 +302,8 @@ impl Shared {
     fn stop_with(&self, mode: Quit, state: ConnState) {
         if self.running.swap(false, Ordering::SeqCst) {
             // A plain stop sends nothing more: release the queued messages
-            // at once. The send routine may be stuck writing to a peer that
-            // does not read; the message it holds is released when it ends.
+            // at once. The send routine cancels any pending socket write
+            // and releases its partially sent message on receipt of quit.
             // A flush stop sends the queue first.
             if mode == Quit::Stop {
                 self.drop_queued();
@@ -294,7 +320,7 @@ impl Shared {
     /// no `enqueue` adds one behind it.
     fn drop_queued(&self) {
         for c in &self.channels {
-            let dropped: Vec<usize> = lock(&c.queue).drain(..).map(|m| m.len()).collect();
+            let dropped: Vec<usize> = lock(&c.queue).drain(..).map(|m| m.bytes.len()).collect();
             for n in dropped {
                 c.release_bytes(n);
                 c.queue_size.fetch_sub(1, Ordering::SeqCst);
@@ -389,6 +415,7 @@ impl MConnection {
                 space: Semaphore::new(desc.send_queue_capacity),
                 desc,
                 queue: Mutex::new(VecDeque::new()),
+                replies: Arc::default(),
                 queue_size: AtomicI32::new(0),
                 queued_bytes: AtomicI64::new(0),
                 recently_sent: AtomicI64::new(0),
@@ -413,9 +440,12 @@ impl MConnection {
         });
         let (tx, rx) = mpsc::channel(16);
         let sender = SendRoutine {
-            sending: vec![None; shared.channels.len()],
+            sending: std::iter::repeat_with(|| None)
+                .take(shared.channels.len())
+                .collect(),
             shared: shared.clone(),
             writer,
+            writing: false,
             buf: Vec::with_capacity(MIN_WRITE_BUFFER_SIZE),
             flush_at: None,
         };
@@ -477,7 +507,7 @@ impl MConnection {
             return false;
         };
         p.forget();
-        self.enqueue(i, msg, reserved)
+        self.enqueue(i, msg, reserved, None)
     }
 
     /// Queue `msg` without waiting (`TrySend`).
@@ -502,14 +532,62 @@ impl MConnection {
             return false;
         };
         p.forget();
-        self.enqueue(i, msg, reserved)
+        self.enqueue(i, msg, reserved, None)
+    }
+
+    // Reserve a count slot and suppress duplicates before doing disk I/O or
+    // copying a response. The size is not always known until it is encoded,
+    // so pass available room to the builder and charge the result atomically.
+    pub(crate) fn try_reply(
+        &self,
+        ch: u8,
+        key: &[u8],
+        build: impl FnOnce(usize) -> Option<Vec<u8>>,
+    ) -> bool {
+        let Some(&i) = self.shared.index.get(&ch) else {
+            return false;
+        };
+        let c = &self.shared.channels[i];
+        let Ok(slot) = c.space.try_acquire() else {
+            return false;
+        };
+        let limit = c.desc.send_queue_capacity_bytes;
+        let queued = usize::try_from(c.queued_bytes.load(Ordering::SeqCst)).unwrap_or(usize::MAX);
+        let room = if queued == 0 || limit == 0 {
+            usize::MAX
+        } else {
+            limit.saturating_sub(queued)
+        };
+        if !self.is_running() || room == 0 {
+            return false;
+        }
+        let key = Arc::<[u8]>::from(key);
+        if !lock(&c.replies).insert(key.clone()) {
+            return false;
+        }
+        let reply = Reply {
+            key,
+            replies: c.replies.clone(),
+        };
+        let Some(msg) = build(room) else { return false };
+        let Some(reserved) = c.reserve(msg.len()) else {
+            return false;
+        };
+        slot.forget();
+        self.enqueue(i, msg, reserved, Some(reply))
     }
 
     /// Queues `msg`, whose bytes and slot are reserved, unless the
     /// connection stopped. The check is under the queue lock: the send
     /// routine's final cleanup (`release_unsent`) drains the queue under it
     /// once `running` is false, so a message is either drained or refused.
-    fn enqueue(&self, i: usize, msg: Vec<u8>, reserved: Reserved<'_>) -> bool {
+    fn enqueue(
+        &self,
+        i: usize,
+        msg: Vec<u8>,
+        reserved: Reserved<'_>,
+        reply: Option<Reply>,
+    ) -> bool {
         let c = &self.shared.channels[i];
         {
             let mut q = lock(&c.queue);
@@ -518,7 +596,10 @@ impl MConnection {
                 c.space.add_permits(1);
                 return false;
             }
-            q.push_back(msg);
+            q.push_back(Queued {
+                bytes: msg,
+                _reply: reply,
+            });
             c.queue_size.fetch_add(1, Ordering::SeqCst);
             reserved.keep();
         }
@@ -605,19 +686,66 @@ async fn sleep_until_opt(at: Option<Instant>) {
 struct SendRoutine<W> {
     shared: Arc<Shared>,
     writer: W,
+    // Remains set when a stop interrupts a write or flush.
+    writing: bool,
     buf: Vec<u8>,
     /// Per channel: message being sent and offset.
-    sending: Vec<Option<(Vec<u8>, usize)>>,
+    sending: Vec<Option<(Queued, usize)>>,
     flush_at: Option<Instant>,
 }
 
 impl<W: ByteWrite> SendRoutine<W> {
     async fn run(
         mut self,
+        quit: watch::Receiver<Quit>,
+        pong_req: mpsc::Receiver<()>,
+        pong_got: mpsc::Receiver<()>,
+    ) {
+        // Race the entire loop, including writes, flushes and rate waits.
+        // A cancelled partial frame is never resumed on the connection.
+        let mut stop = quit.clone();
+        let deadline = async {
+            if stop.changed().await.is_ok() && *stop.borrow() == Quit::FlushStop {
+                tokio::time::sleep(WRITE_TIMEOUT).await;
+                true
+            } else {
+                false
+            }
+        };
+        let failed = tokio::select! {
+            biased;
+            expired = deadline => expired,
+            result = self.drive(quit, pong_req, pong_got) => {
+                if let Err(error) = result {
+                    self.shared.stop_for_error(error);
+                    true
+                } else {
+                    false
+                }
+            }
+        };
+        self.release_unsent();
+        // Reset on an error or interrupted write to free kernel buffers.
+        // An ordinary idle close still sends FIN, as Go's conn.Close does.
+        let abort =
+            failed || self.writing || matches!(*self.shared.state.borrow(), ConnState::Errored(_));
+        let close = async {
+            if abort {
+                self.writer.abort_bytes().await
+            } else {
+                self.writer.shutdown_bytes().await
+            }
+        };
+        // The transport is dropped even if its close fails or stalls.
+        let _ = tokio::time::timeout(WRITE_TIMEOUT, close).await;
+    }
+
+    async fn drive(
+        &mut self,
         mut quit: watch::Receiver<Quit>,
         mut pong_req: mpsc::Receiver<()>,
         mut pong_got: mpsc::Receiver<()>,
-    ) {
+    ) -> Result<(), String> {
         let cfg = self.shared.config.clone();
         let mut ping =
             tokio::time::interval_at(Instant::now() + cfg.ping_interval, cfg.ping_interval);
@@ -631,9 +759,10 @@ impl<W: ByteWrite> SendRoutine<W> {
                         Quit::Running => Ok(()),
                         Quit::Stop => break,
                         Quit::FlushStop => {
-                            while let Ok(false) = self.send_some().await {}
-                            let _ = self.flush().await;
-                            break;
+                            // No new messages after stop. The outer deadline
+                            // bounds slow writes and throttling in this drain.
+                            while !self.send_some().await? {}
+                            return self.flush().await;
                         }
                     }
                 }
@@ -679,10 +808,7 @@ impl<W: ByteWrite> SendRoutine<W> {
                     }
                 }
             };
-            if let Err(e) = res {
-                self.shared.stop_for_error(e);
-                break;
-            }
+            res?;
             // Only `quit` says how to stop. `stop_with` clears `running`
             // just before it sets `quit`: between the two, a check of
             // `running` took a `flush_stop` for a plain stop and dropped
@@ -691,16 +817,7 @@ impl<W: ByteWrite> SendRoutine<W> {
                 break;
             }
         }
-        self.release_unsent();
-        // A failed connection (pong timeout, write or read error) resets
-        // the socket: a FIN queued behind data the peer may never read pins
-        // kernel buffers. A requested stop closes with a FIN, as Go's
-        // `conn.Close` does, so Go peers see EOF and not a reset.
-        if matches!(*self.shared.state.borrow(), ConnState::Errored(_)) {
-            let _ = self.writer.abort_bytes().await;
-        } else {
-            let _ = self.writer.shutdown_bytes().await;
-        }
+        Ok(())
     }
 
     /// Drops the messages a stopped connection will not send (queued, or
@@ -710,7 +827,7 @@ impl<W: ByteWrite> SendRoutine<W> {
         self.shared.drop_queued();
         for (i, c) in self.shared.channels.iter().enumerate() {
             if let Some((m, _)) = self.sending[i].take() {
-                c.release_bytes(m.len());
+                c.release_bytes(m.bytes.len());
                 c.queue_size.fetch_sub(1, Ordering::SeqCst);
             }
         }
@@ -721,10 +838,25 @@ impl<W: ByteWrite> SendRoutine<W> {
         if self.buf.is_empty() {
             return Ok(());
         }
-        let r = self.writer.write_all_bytes(&self.buf).await;
+        self.write_buffer().await?;
+        self.writing = true;
+        tokio::time::timeout(WRITE_TIMEOUT, self.writer.flush_bytes())
+            .await
+            .map_err(|_| "flush timeout".to_owned())?
+            .map_err(|e| e.to_string())?;
+        self.writing = false;
+        Ok(())
+    }
+
+    async fn write_buffer(&mut self) -> Result<(), String> {
+        self.writing = true;
+        tokio::time::timeout(WRITE_TIMEOUT, self.writer.write_all_bytes(&self.buf))
+            .await
+            .map_err(|_| "write timeout".to_owned())?
+            .map_err(|e| e.to_string())?;
+        self.writing = false;
         self.buf.clear();
-        r.map_err(|e| e.to_string())?;
-        self.writer.flush_bytes().await.map_err(|e| e.to_string())
+        Ok(())
     }
 
     /// `sendSomePacketMsgs`: returns true if all channels are exhausted.
@@ -793,9 +925,10 @@ impl<W: ByteWrite> SendRoutine<W> {
     async fn write_packet(&mut self, i: usize) -> Result<usize, String> {
         let max = self.shared.config.max_packet_msg_payload_size;
         let c = &self.shared.channels[i];
-        let Some((msg, off)) = self.sending[i].take() else {
+        let Some((queued, off)) = self.sending[i].take() else {
             return Ok(0);
         };
+        let msg = &queued.bytes;
         let rest = msg.len() - off;
         let packet = if rest <= max {
             c.queue_size.fetch_sub(1, Ordering::SeqCst);
@@ -803,7 +936,7 @@ impl<W: ByteWrite> SendRoutine<W> {
             msg_packet(c.desc.id, true, msg[off..].to_vec())
         } else {
             let p = msg_packet(c.desc.id, false, msg[off..off + max].to_vec());
-            self.sending[i] = Some((msg, off + max));
+            self.sending[i] = Some((queued, off + max));
             p
         };
         let n = packet.len();
@@ -811,9 +944,7 @@ impl<W: ByteWrite> SendRoutine<W> {
         c.recently_sent
             .fetch_add(i64::try_from(n).unwrap_or(i64::MAX), Ordering::SeqCst);
         if self.buf.len() >= MIN_WRITE_BUFFER_SIZE {
-            let r = self.writer.write_all_bytes(&self.buf).await;
-            self.buf.clear();
-            r.map_err(|e| e.to_string())?;
+            self.write_buffer().await?;
         }
         if self.flush_at.is_none() {
             self.flush_at = Some(Instant::now() + self.shared.config.flush_throttle);
@@ -1237,6 +1368,90 @@ mod tests {
         }]
     }
 
+    /// Admission comes before building a reply. A failed build and a
+    /// finished send both release the key for an honest retry.
+    #[tokio::test(start_paused = true)]
+    async fn replies_are_bounded_and_retryable() {
+        let (conn, _rx, mut pr, _pw) = with_raw_peer(&byte_capped(10), cfg());
+        let mut builds = 0;
+        let mut count = |_| {
+            builds += 1;
+            Some(vec![0])
+        };
+        assert!(conn.try_reply(1, b"a", |_| Some(vec![1; 8])));
+        assert!(!conn.try_reply(1, b"a", &mut count));
+        assert!(!conn.try_reply(1, b"b", |room| {
+            assert_eq!(room, 2);
+            None
+        }));
+        assert!(!conn.try_reply(1, b"b", |_| Some(vec![2; 3])));
+        assert!(conn.try_reply(1, b"b", |_| Some(vec![2; 2])));
+        assert!(!conn.try_reply(1, b"c", &mut count));
+        assert_eq!(builds, 0);
+        assert_eq!(conn.status().channels[0].send_queue_bytes, 10);
+        for _ in 0..2 {
+            read_delimited(&mut pr, 64).await.unwrap();
+        }
+        assert!(lock(&conn.shared.channels[0].replies).is_empty());
+        assert!(conn.try_reply(1, b"a", |_| Some(vec![1; 11])));
+        conn.stop();
+        assert!(lock(&conn.shared.channels[0].replies).is_empty());
+    }
+
+    /// A large block may exceed the queue budget. Once a prior message
+    /// drains, the block and an eventual retry both arrive intact, even
+    /// across multiple writes and a flush stop.
+    #[tokio::test(start_paused = true)]
+    async fn oversized_reply_can_retry_after_drain() {
+        let (a, b) = tokio::io::duplex(MIN_WRITE_BUFFER_SIZE);
+        let (ar, aw) = tokio::io::split(a);
+        let (br, bw) = tokio::io::split(b);
+        let desc = byte_capped(1024);
+        let (sender, _rx) = MConnection::start(Plain(ar), Plain(aw), &desc, cfg()).unwrap();
+        let (_peer, mut rx) = MConnection::start(Plain(br), Plain(bw), &desc, cfg()).unwrap();
+        let block = vec![9; 2 * MIN_WRITE_BUFFER_SIZE];
+        let build = |room| (room >= block.len()).then(|| block.clone());
+        assert!(sender.try_send(1, vec![1]));
+        assert!(!sender.try_reply(1, b"height", build));
+        assert_eq!(rx.recv().await, Some((1, vec![1])));
+        for drain in [false, true] {
+            assert!(sender.try_reply(1, b"height", build));
+            assert!(!sender.try_reply(1, b"next", |_| Some(vec![2])));
+            if drain {
+                sender.flush_stop();
+            }
+            assert_eq!(rx.recv().await, Some((1, block.clone())));
+            assert_eq!(queued_bytes(&sender), 0);
+        }
+        assert_eq!(sender.state(), ConnState::Stopped);
+    }
+
+    /// A snapshot batch can hold its last slot and key while sending the
+    /// preceding offers, even with a local discovery request outstanding.
+    #[tokio::test(start_paused = true)]
+    async fn a_batch_holds_its_key_through_the_last_reply() {
+        let desc = [ChannelDescriptor {
+            send_queue_capacity: 3,
+            send_queue_capacity_bytes: 3,
+            ..ChannelDescriptor::new(1, 1)
+        }];
+        let (conn, _rx, mut pr, _pw) = with_raw_peer(&desc, cfg());
+        assert!(conn.try_send(1, vec![0]));
+        assert!(conn.try_reply(1, b"offers", |room| {
+            assert_eq!(room, 2);
+            assert!(!conn.try_reply(1, b"offers", |_| Some(vec![3])));
+            assert!(conn.try_send(1, vec![1]));
+            assert!(!conn.try_send(1, vec![3]));
+            Some(vec![2])
+        }));
+        for i in 0..3 {
+            let (body, _) = read_delimited(&mut pr, 16).await.unwrap();
+            assert_eq!(body, msg_packet(1, true, vec![i])[1..]);
+        }
+        assert!(conn.try_reply(1, b"offers", |_| Some(vec![1])));
+        conn.stop();
+    }
+
     /// #1027 item 16 (celestia-core v0.43.2 `reserveSendQueueBytes`): past
     /// the channel's byte limit, `try_send` fails, although the message
     /// count limit has room. The bytes of a message count until its last
@@ -1416,9 +1631,8 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         conn.stop();
         assert!(!waiting.await.unwrap(), "refused after the stop");
-        // The queued messages are released at the stop. The writer is stuck
-        // on a peer that does not read and still holds one message, which
-        // is released when its routine ends.
+        // The stop drops queued messages synchronously. The writer releases
+        // at most one more message when it observes the stop signal.
         let status = conn.status();
         assert!(status.channels[0].send_queue_bytes <= 10_000, "{status:?}");
         assert!(status.channels[0].send_queue_size <= 1, "{status:?}");
@@ -1442,7 +1656,7 @@ mod tests {
         }));
         conn.stop();
         assert_eq!(conn.closed().await, ConnState::Stopped);
-        assert!(!conn.enqueue(0, vec![0; 1000], reserved));
+        assert!(!conn.enqueue(0, vec![0; 1000], reserved, None));
         assert_eq!(queued_bytes(&conn), 0);
         assert_eq!(conn.status().channels[0].send_queue_size, 0);
     }
@@ -1713,6 +1927,106 @@ mod tests {
     /// Records how the send routine closed its writer.
     #[derive(Clone, Default)]
     struct CloseLog(Arc<Mutex<Vec<&'static str>>>);
+
+    /// Stalls in one of the two transport operations, then records how the
+    /// connection closes and when the writer is released.
+    struct StalledWriter {
+        flush: bool,
+        started: Arc<Notify>,
+        released: Arc<Notify>,
+        log: CloseLog,
+    }
+
+    impl Drop for StalledWriter {
+        fn drop(&mut self) {
+            self.released.notify_one();
+        }
+    }
+
+    impl ByteWrite for StalledWriter {
+        async fn write_all_bytes(&mut self, _: &[u8]) -> std::io::Result<()> {
+            if self.flush {
+                return Ok(());
+            }
+            self.started.notify_one();
+            std::future::pending().await
+        }
+
+        async fn flush_bytes(&mut self) -> std::io::Result<()> {
+            self.started.notify_one();
+            std::future::pending().await
+        }
+
+        fn shutdown_bytes(
+            &mut self,
+        ) -> impl std::future::Future<Output = std::io::Result<()>> + Send {
+            self.log.shutdown_bytes()
+        }
+
+        fn abort_bytes(&mut self) -> impl std::future::Future<Output = std::io::Result<()>> + Send {
+            self.log.abort_bytes()
+        }
+    }
+
+    /// Ordinary writes and graceful drains have deadlines. Explicit stops
+    /// and read errors must release the writer without waiting for either.
+    #[tokio::test(start_paused = true)]
+    async fn stalled_io_is_cancelled_and_releases_the_writer() {
+        for flush in [true, false] {
+            for quit in [
+                Some(Quit::Stop),
+                Some(Quit::FlushStop),
+                Some(Quit::Running),
+                None,
+            ] {
+                let (reader, peer) = tokio::io::duplex(16);
+                let writer = StalledWriter {
+                    flush,
+                    started: Arc::default(),
+                    released: Arc::default(),
+                    log: CloseLog::default(),
+                };
+                let started = writer.started.clone();
+                let released = writer.released.clone();
+                let log = writer.log.clone();
+                let (conn, _rx) =
+                    MConnection::start(Plain(reader), writer, &byte_capped(400_000), cfg())
+                        .unwrap();
+                let size = if flush { 10 } else { 2 * MIN_WRITE_BUFFER_SIZE };
+                assert!(conn.try_reply(1, b"a", |_| Some(vec![1; size])));
+                tokio::time::timeout(Duration::from_secs(1), started.notified())
+                    .await
+                    .unwrap();
+                if !flush {
+                    assert!(!conn.try_reply(1, b"a", |_| Some(vec![2])));
+                }
+                let mut wait = Duration::from_secs(1);
+                match quit {
+                    Some(Quit::Stop) => conn.stop(),
+                    Some(Quit::FlushStop) => {
+                        conn.flush_stop();
+                        wait += WRITE_TIMEOUT;
+                    }
+                    Some(Quit::Running) => wait += WRITE_TIMEOUT,
+                    None => drop(peer),
+                }
+                tokio::time::timeout(wait, released.notified())
+                    .await
+                    .unwrap();
+                assert_eq!(log.wait().await, vec!["abort"]);
+                assert_eq!(conn.status().channels[0].send_queue_bytes, 0);
+                assert!(lock(&conn.shared.channels[0].replies).is_empty());
+                if quit == Some(Quit::Running) {
+                    let err = if flush {
+                        "flush timeout"
+                    } else {
+                        "write timeout"
+                    };
+                    assert_eq!(conn.state(), ConnState::Errored(err.to_owned()));
+                }
+            }
+        }
+    }
 
     impl ByteWrite for CloseLog {
         fn write_all_bytes(

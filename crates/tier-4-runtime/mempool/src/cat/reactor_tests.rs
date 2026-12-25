@@ -187,6 +187,16 @@ fn failed_want_tx_reply_does_not_mark_peer_as_having_tx() {
     );
     assert!(peer.sends().is_empty());
     assert!(!pool.seen_tracker.has(&key, id));
+
+    // A refusal leaves the peer free to ask again. A completed send is
+    // tracked for gossip, but a lost reply must also remain retryable.
+    peer.try_send_ok
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    for attempts in 2..=3 {
+        recv(&r, &peer, MEMPOOL_WANTS_CHANNEL, &want(&key)).unwrap();
+        assert_eq!(peer.try_sends().len(), attempts);
+        assert!(pool.seen_tracker.has(&key, id));
+    }
 }
 
 #[test]
@@ -342,6 +352,10 @@ fn channels_match_go() {
     let big = txs(vec![vec![0; 1024 * 1024]]).len();
     assert_eq!(ch[0].recv_message_capacity, big);
     assert_eq!(ch[1].recv_message_capacity, big);
+    for d in &ch[..2] {
+        assert!(d.send_queue_capacity_bytes >= big);
+        assert_eq!(d.send_queue_capacity_bytes, 17 * 1024 * 1024);
+    }
     assert_eq!(
         ch[2].recv_message_capacity,
         msg(Sum::SeenTx(SeenTx {
