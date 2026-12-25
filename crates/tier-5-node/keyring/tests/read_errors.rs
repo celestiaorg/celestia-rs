@@ -2,6 +2,7 @@
 
 use keyring::{Backend, Error, Keyring};
 
+// A prompt would return WrongPassword and mask the original I/O failure.
 #[test]
 fn unreadable_keyhash_does_not_prompt_for_a_new_password() -> std::io::Result<()> {
     let home = tempfile::tempdir()?;
@@ -17,6 +18,7 @@ fn unreadable_keyhash_does_not_prompt_for_a_new_password() -> std::io::Result<()
     Ok(())
 }
 
+// A failed lookup must not trigger fallback to an address lookup.
 #[test]
 fn only_missing_items_are_reported_as_absent() -> std::io::Result<()> {
     let home = tempfile::tempdir()?;
@@ -27,6 +29,7 @@ fn only_missing_items_are_reported_as_absent() -> std::io::Result<()> {
     Ok(())
 }
 
+// First use is empty, but a file in place of the directory must fail.
 #[test]
 fn only_missing_directories_are_listed_as_empty() -> Result<(), Box<dyn std::error::Error>> {
     let home = tempfile::tempdir()?;
