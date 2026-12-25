@@ -24,6 +24,8 @@ use crate::types::{
     CachedTx, Mempool, MempoolConfig, MempoolLock, PostCheckFunc, PreCheckFunc, TxInfo, TxKey,
 };
 
+const MALFORMED_TX: &str = "previously rejected malformed transaction";
+
 /// The state Go guards with `TxPool.mtx` (modified once per height).
 #[derive(Default)]
 pub struct PoolState {
@@ -40,6 +42,7 @@ pub struct TxPool {
     app: Arc<dyn AppConnMempool>,
     state: Mutex<PoolState>,
     rejected_tx_cache: RejectedTxCache,
+    malformed: LruTxCache,
     evicted_tx_cache: LruTxCache,
     /// Peers known to have txs; future-sequence SeenTx queue.
     pub(crate) seen_tracker: SeenTracker,
@@ -79,6 +82,7 @@ impl TxPool {
     pub fn new(config: MempoolConfig, app: Arc<dyn AppConnMempool>, height: i64) -> Self {
         Self {
             rejected_tx_cache: RejectedTxCache::new(config.cache_size),
+            malformed: LruTxCache::new(config.cache_size.min(4096)),
             evicted_tx_cache: LruTxCache::new(config.cache_size / 5),
             config,
             app,
@@ -208,6 +212,7 @@ impl TxPool {
     pub fn was_recently_rejected(&self, key: &TxKey) -> (bool, u32, String) {
         match self.rejected_tx_cache.get(key) {
             Some((code, log)) => (true, code, log),
+            None if self.malformed.has(key) => (true, 0, MALFORMED_TX.into()),
             None => (false, 0, String::new()),
         }
     }
@@ -272,6 +277,26 @@ impl TxPool {
         self.broadcast_notify.notify_one();
     }
 
+    // Called under the pool lock. Hash the entire envelope: a malformed
+    // blob and a valid one can have the same inner transaction key.
+    fn check_new_tx(&self, tx: &CachedTx) -> Result<ResponseCheckTx, MempoolError> {
+        let cache = self.app.cache_check_tx_errors();
+        if cache && !self.malformed.is_empty() && self.malformed.has(&hash::sha256(tx.tx())) {
+            return Err(MempoolError::App(MALFORMED_TX.into()));
+        }
+        self.app
+            .check_tx(RequestCheckTx {
+                tx: tx.tx().to_vec(),
+                r#type: CheckTxType::New as i32,
+            })
+            .map_err(|err| {
+                if cache {
+                    self.malformed.push(hash::sha256(tx.tx()));
+                }
+                MempoolError::App(err)
+            })
+    }
+
     /// `TryAddNewTx`: checks a tx not seen before with the app and adds it
     /// if valid and there is room. `Ok` with a non-zero code means the app
     /// rejected it.
@@ -302,13 +327,7 @@ impl TxPool {
         self.app.error().map_err(MempoolError::App)?;
 
         let mut st = self.lock_state();
-        let rsp = self
-            .app
-            .check_tx(RequestCheckTx {
-                tx: tx.tx().to_vec(),
-                r#type: CheckTxType::New as i32,
-            })
-            .map_err(MempoolError::App)?;
+        let rsp = self.check_new_tx(&tx)?;
         if rsp.code != 0 {
             self.rejected_tx_cache.push(key, rsp.code, &rsp.log);
             return Ok(rsp);
@@ -345,6 +364,7 @@ impl TxPool {
         self.store.reset();
         self.seen_tracker.reset();
         self.rejected_tx_cache.reset();
+        self.malformed.reset();
         self.evicted_tx_cache.reset();
         self.broadcast_queue
             .lock()
@@ -630,6 +650,7 @@ impl TxPoolGuard<'_> {
         );
         tracing::debug!(height, txs = block_txs.len(), "updating mempool");
         let pool = self.pool;
+        pool.malformed.reset();
         let st = &mut *self.state;
         st.height = height;
         st.notified_txs_available = false;

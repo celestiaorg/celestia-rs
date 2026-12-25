@@ -9,7 +9,7 @@ use num_bigint::{BigInt, Sign};
 use num_traits::{Signed, ToPrimitive, Zero};
 
 use crate::int::big_int_overflows;
-use crate::parse::{Base, parse_go_big_int};
+use crate::parse::{Base, bounded};
 use crate::{Int, MathError, Result, json_string, to_json_string};
 
 /// Number of decimal places of [`LegacyDec`] (Go `LegacyPrecision`).
@@ -142,8 +142,10 @@ impl LegacyDec {
             return Err(MathError::ExcessPrecision(len_decs));
         }
         combined.extend(std::iter::repeat_n('0', prec - len_decs));
-        let mut v = parse_go_big_int(combined.as_bytes(), Base::Ten)
-            .ok_or(MathError::InvalidDecimalDigits(combined))?;
+        let mut v = bounded(combined.as_bytes(), Base::Ten).map_err(|e| match e {
+            MathError::IntOutOfRange => MathError::InvalidDecimalStr,
+            _ => MathError::InvalidDecimalDigits(combined),
+        })?;
         if neg {
             v = -v;
         }
@@ -416,8 +418,10 @@ impl LegacyDec {
         if data.is_empty() {
             return Ok(Self::zero());
         }
-        let v = parse_go_big_int(data, Base::Auto)
-            .ok_or_else(|| MathError::InvalidInt(String::from_utf8_lossy(data).into_owned()))?;
+        let v = bounded(data, Base::Auto).map_err(|e| match e {
+            MathError::IntOutOfRange => MathError::DecOutOfRange,
+            other => other,
+        })?;
         if !Self::in_range(&v) {
             return Err(MathError::DecOutOfRange);
         }

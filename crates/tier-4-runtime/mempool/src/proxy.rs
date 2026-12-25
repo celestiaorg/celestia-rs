@@ -14,6 +14,12 @@ pub trait AppConnMempool: Send + Sync {
     /// `CheckTx` (`type` New or Recheck).
     fn check_tx(&self, req: RequestCheckTx) -> Result<ResponseCheckTx, String>;
 
+    /// Opt in only for an in-process app whose CheckTx errors are
+    /// deterministic input failures. Never cache transport failures.
+    fn cache_check_tx_errors(&self) -> bool {
+        false
+    }
+
     /// `QuerySequence`: the next sequence the app expects from `signer`.
     fn query_sequence(&self, signer: &[u8]) -> Result<u64, String>;
 

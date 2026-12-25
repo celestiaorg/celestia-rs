@@ -35,15 +35,13 @@ pub(crate) fn unmarshal(
             if data.is_empty() {
                 return Ok(prev);
             }
-            let v = math::Int::unmarshal(data).map_err(
-                |e| match math::Int::unmarshal_overflow_bits(data) {
-                    Some(bits) => GoError::new(format!(
-                        "integer out of range; got: {bits}, max: {}",
-                        math::MAX_BIT_LEN
-                    )),
-                    None => big_err(data, &e),
-                },
-            )?;
+            let v = math::Int::unmarshal_with_bits(data).map_err(|(e, bits)| match bits {
+                Some(bits) => GoError::new(format!(
+                    "integer out of range; got: {bits}, max: {}",
+                    math::MAX_BIT_LEN
+                )),
+                None => big_err(data, &e),
+            })?;
             Ok(Some(v.marshal()))
         }
         LEGACY_DEC => {

@@ -6,7 +6,7 @@ use std::str::FromStr;
 use num_bigint::{BigInt, Sign};
 use num_traits::{Signed, ToPrimitive, Zero};
 
-use crate::parse::{Base, parse_go_big_int};
+use crate::parse::{Base, bounded};
 use crate::{LegacyDec, MathError, Result, json_string, to_json_string};
 
 /// Maximum bit length of [`Int`] and [`crate::Uint`] values (Go `MaxBitLen`).
@@ -69,9 +69,7 @@ impl Int {
     /// `big.Int.SetString(s, 0)` plus the 256-bit range check). Accepts an
     /// optional sign, `0x`/`0b`/`0o`/`0` prefixes and `_` separators.
     pub fn parse(s: &str) -> Result<Self> {
-        let i = parse_go_big_int(s.as_bytes(), Base::Auto)
-            .ok_or_else(|| MathError::InvalidInt(s.to_owned()))?;
-        Self::from_bigint(i)
+        Self::from_bigint(bounded(s.as_bytes(), Base::Auto)?)
     }
 
     /// Borrows the underlying [`BigInt`].
@@ -233,21 +231,26 @@ impl Int {
     /// and enforces the 256-bit bound. An empty slice yields zero (Go leaves
     /// the value untouched, i.e. nil, which marshals identically).
     pub fn unmarshal(data: &[u8]) -> Result<Self> {
+        Self::unmarshal_with_bits(data).map_err(|(err, _)| err)
+    }
+
+    /// Decode once, reporting the exact overflow width if the literal fits
+    /// the scanner's bounded conversion buffer.
+    pub fn unmarshal_with_bits(data: &[u8]) -> std::result::Result<Self, (MathError, Option<u64>)> {
         if data.is_empty() {
             return Ok(Self::zero());
         }
-        let i = parse_go_big_int(data, Base::Auto)
-            .ok_or_else(|| MathError::InvalidInt(String::from_utf8_lossy(data).into_owned()))?;
-        Self::from_bigint(i)
+        let i = bounded(data, Base::Auto).map_err(|e| (e, None))?;
+        if big_int_overflows(&i) {
+            return Err((MathError::IntOutOfRange, Some(i.bits())));
+        }
+        Ok(Self(i))
     }
 
-    /// The bit length of a non-empty `data` that [`Int::unmarshal`] rejects
-    /// as out of range (Go's `integer out of range; got: %d, max: 256`);
-    /// `None` when it parses within range or does not parse.
+    /// Exact width of a representable overflow diagnostic, when available.
     #[must_use]
     pub fn unmarshal_overflow_bits(data: &[u8]) -> Option<u64> {
-        let i = parse_go_big_int(data, Base::Auto)?;
-        big_int_overflows(&i).then(|| i.bits())
+        Self::unmarshal_with_bits(data).err()?.1
     }
 
     /// JSON encoding (Go `MarshalJSON`): the decimal string as a JSON string.

@@ -240,9 +240,11 @@ fn consume_sig_gas(
                 if !txview::bit_get(ba, i)? {
                     continue;
                 }
-                let sub_pk = idx(keys, usize::try_from(i).unwrap_or(usize::MAX))?.clone();
-                let sub_sig = idx(signatures, sig_index)?.clone();
-                consume_sig_gas(ctx, Some(&sub_pk), sub_sig.as_ref(), params)?;
+                // The signature subtree may be deeper than the key subtree.
+                // Never recurse into it via a derived Clone.
+                let sub_pk = idx(keys, usize::try_from(i).unwrap_or(usize::MAX))?;
+                let sub_sig = idx(signatures, sig_index)?;
+                consume_sig_gas(ctx, Some(sub_pk), sub_sig.as_ref(), params)?;
                 sig_index += 1;
             }
             Ok(())
@@ -269,13 +271,11 @@ pub fn sig_gas_consume(ctx: &mut Context<'_>, tx: &Tx, simulate: bool) -> R<()> 
 
 /// `OnlyLegacyAminoSigners`.
 fn only_legacy_amino_signers(data: Option<&SigData>) -> bool {
-    match data {
+    txview::signature_nodes(data).all(|node| match node {
         Some(SigData::Single { mode, .. }) => *mode == signing::SIGN_MODE_LEGACY_AMINO_JSON,
-        Some(SigData::Multi { signatures, .. }) => signatures
-            .iter()
-            .all(|s| only_legacy_amino_signers(s.as_ref())),
+        Some(SigData::Multi { .. }) => true,
         None => false,
-    }
+    })
 }
 
 /// `SigVerificationDecorator` (no verification on ReCheckTx or simulation).

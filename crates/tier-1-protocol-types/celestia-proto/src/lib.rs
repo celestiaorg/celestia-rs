@@ -28,10 +28,26 @@ pub mod wire_table;
 pub use any::Any;
 pub use celestia_core_proto;
 
+// Legacy transactions can contain thousands of nested modes. The decoder
+// uses a large stack, but any caller can drop its result on a worker thread.
+// Drain descendants before their generated fields are dropped recursively.
+impl Drop for cosmos::tx::v1beta1::mode_info::Multi {
+    fn drop(&mut self) {
+        use cosmos::tx::v1beta1::mode_info::Sum;
+        let mut pending = std::mem::take(&mut self.mode_infos);
+        while let Some(mode) = pending.pop() {
+            if let Some(Sum::Multi(mut child)) = mode.sum {
+                pending.append(&mut child.mode_infos);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use prost::Message;
 
+    /// Link types from the generated message packages.
     #[test]
     fn celestia_and_cosmos_types_link() {
         let p = super::celestia::blob::v1::Params {
@@ -43,9 +59,9 @@ mod tests {
             super::celestia::blob::v1::Params::decode(b.as_slice()).unwrap(),
             p
         );
-        let _ = super::cosmos::bank::v1beta1::MsgSend::default();
-        let _ = super::hyperlane::warp::v1::HypToken::default();
-        let _ = super::ibc::core::client::v1::Params::default();
+        drop(super::cosmos::bank::v1beta1::MsgSend::default());
+        drop(super::hyperlane::warp::v1::HypToken::default());
+        drop(super::ibc::core::client::v1::Params::default());
     }
 
     /// gogoproto keeps invalid UTF-8 in string fields (any bytes); the Go
@@ -85,6 +101,7 @@ mod tests {
         );
     }
 
+    /// Preserve the concrete message type through Any JSON.
     #[test]
     fn any_jsonpb_roundtrip() {
         use super::cosmos::bank::v1beta1::MsgSend;
