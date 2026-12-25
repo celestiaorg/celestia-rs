@@ -211,6 +211,27 @@ legacy = "host=db password=hidden-j"
     assert_eq!(table["status"].as_str(), Some("ok"));
 }
 
+// TOML keys are data too. Omit whole entries so URLs that share a host
+// cannot collide when redacted, and nested table names cannot leak.
+#[test]
+fn credential_bearing_keys_are_omitted_at_every_depth() {
+    let src = r#"
+"https://user:hidden-a@rpc.example" = "private-a"
+"https://rpc.example/hidden-b" = "private-b"
+peers = [{ "password=hidden-c" = 1, safe = "kept" }]
+[servers."https://user:hidden-d@rpc.example"]
+description = "private-d"
+[servers.local]
+port = 26657
+"#;
+    let out = debug_bundle::redact_toml(src);
+    assert!(!out.contains("hidden-"));
+    assert!(!out.contains("private-"));
+    let table = out.parse::<toml::Table>().unwrap();
+    assert_eq!(table["peers"][0]["safe"].as_str(), Some("kept"));
+    assert_eq!(table["servers"]["local"]["port"].as_integer(), Some(26657));
+}
+
 // Neither the source nor TOML diagnostics are safe to include on failure.
 #[test]
 fn invalid_config_is_omitted() {

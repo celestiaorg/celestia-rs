@@ -558,14 +558,23 @@ pub fn redact_toml(src: &str) -> String {
 }
 
 fn redact_table(table: &mut toml::Table) {
-    for (key, value) in table {
+    table.retain(|key, value| {
+        // Quoted keys and table headers can contain credentials themselves.
+        // Omit the entry to avoid collisions between redacted key names.
+        if key.contains("://")
+            || key.contains('@')
+            || (key.contains(['=', ':']) && secret_name(key))
+        {
+            return false;
+        }
         if secret_name(key) {
             // Redact the whole connection string regardless of libpq syntax.
             *value = toml::Value::String(REDACTED.into());
         } else {
             redact_value(value);
         }
-    }
+        true
+    });
 }
 
 fn redact_value(value: &mut toml::Value) {
