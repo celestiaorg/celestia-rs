@@ -168,8 +168,9 @@ fn sends_tx_after_receiving_want_tx() {
     assert!(pool.seen_tracker.has(&key, id));
 }
 
-#[test]
-fn failed_want_tx_reply_does_not_mark_peer_as_having_tx() {
+/// A busy channel coalesces pulls and marks delivery only after admission.
+#[tokio::test(start_paused = true)]
+async fn failed_want_tx_reply_waits_for_space_before_marking_peer() {
     let (r, pool, _) = setup_reactor();
     let tx = new_default_tx("hello");
     let key = tx_key(&tx);
@@ -188,15 +189,98 @@ fn failed_want_tx_reply_does_not_mark_peer_as_having_tx() {
     assert!(peer.sends().is_empty());
     assert!(!pool.seen_tracker.has(&key, id));
 
-    // A refusal leaves the peer free to ask again. A completed send is
-    // tracked for gossip, but a lost reply must also remain retryable.
+    // Repeated pulls coalesce while the reply is deferred.
+    recv(&r, &peer, MEMPOOL_WANTS_CHANNEL, &want(&key)).unwrap();
+    assert_eq!(peer.try_sends().len(), 1);
     peer.try_send_ok
         .store(true, std::sync::atomic::Ordering::SeqCst);
-    for attempts in 2..=3 {
-        recv(&r, &peer, MEMPOOL_WANTS_CHANNEL, &want(&key)).unwrap();
-        assert_eq!(peer.try_sends().len(), attempts);
-        assert!(pool.seen_tracker.has(&key, id));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(peer.try_sends().len(), 2);
+    assert!(pool.seen_tracker.has(&key, id));
+    recv(&r, &peer, MEMPOOL_WANTS_CHANNEL, &want(&key)).unwrap();
+    assert_eq!(peer.try_sends().len(), 3);
+}
+
+/// A full window of pulls from the only advertiser, with a single reply
+/// slot. No new SeenTx or WantTx messages arrive while that slot drains.
+#[tokio::test(start_paused = true)]
+async fn pulls_complete_without_a_second_announcement() {
+    let (server, pool, _) = setup_reactor();
+    let (client, received, _) = setup_reactor();
+    let source = MockPeer::random();
+    init(&client, &source);
+    let (inbox, mut responses) = tokio::sync::mpsc::channel(1);
+    let requester: Arc<dyn MempoolPeer> = Arc::new(Link {
+        remote_id: "client".into(),
+        local_id: source.id.clone(),
+        inbox,
+    });
+    server.init_peer(requester.clone());
+    let mut keys = Vec::new();
+    for i in 0..MAX_REQUESTS_PER_PEER {
+        let tx = super::test_util::new_tx(i, 1, b"payload", 1);
+        pool.check_tx(&tx, TxInfo::default()).unwrap();
+        let key = tx_key(&tx);
+        recv(
+            &client,
+            &source,
+            MEMPOOL_DATA_CHANNEL,
+            &seen(&key, b"sender", 0),
+        )
+        .unwrap();
+        keys.push(key);
     }
+    let requests = wants_sent(&source);
+    assert_eq!(requests.len(), MAX_REQUESTS_PER_PEER);
+    for request in requests {
+        server
+            .receive(&requester, MEMPOOL_WANTS_CHANNEL, &request)
+            .unwrap();
+    }
+    for key in keys {
+        let (_, ch, reply) = tokio::time::timeout(Duration::from_secs(1), responses.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        recv(&client, &source, ch, &reply).unwrap();
+        assert!(received.has(&key));
+        assert_eq!(client.requests.for_tx(&key), 0);
+    }
+    assert_eq!(wants_sent(&source).len(), MAX_REQUESTS_PER_PEER);
+}
+
+/// Remove the first queued transaction and replace a peer before a retry.
+/// Neither stale transaction data nor a prior registration may send later.
+#[tokio::test(start_paused = true)]
+async fn deferred_replies_follow_pool_and_peer_lifetimes() {
+    use std::sync::atomic::Ordering;
+    let (r, pool, _) = setup_reactor();
+    let slow = MockPeer::random();
+    let other = MockPeer::random();
+    init(&r, &slow);
+    init(&r, &other);
+    let first = new_default_tx("first");
+    let next = super::test_util::new_tx(1, 0, b"next", 1);
+    pool.check_tx(&first, TxInfo::default()).unwrap();
+    pool.check_tx(&next, TxInfo::default()).unwrap();
+    for peer in [&slow, &other] {
+        peer.try_send_ok.store(false, Ordering::SeqCst);
+        for tx in [&first, &next] {
+            recv(&r, peer, MEMPOOL_WANTS_CHANNEL, &want(&tx_key(tx))).unwrap();
+        }
+        peer.try_send_ok.store(true, Ordering::SeqCst);
+    }
+    pool.remove_tx_by_key(&tx_key(&first));
+    let replacement = MockPeer::named(&slow.id);
+    init(&r, &replacement);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(slow.try_sends().len(), 1);
+    assert!(replacement.try_sends().is_empty());
+    assert_eq!(other.try_sends().len(), 2);
+    assert_eq!(
+        other.try_sends()[1],
+        (MEMPOOL_DATA_CHANNEL, txs(vec![next]))
+    );
 }
 
 #[test]

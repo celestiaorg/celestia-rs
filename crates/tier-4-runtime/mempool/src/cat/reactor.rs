@@ -23,7 +23,9 @@ use celestia_core_proto::tendermint::mempool::{Message, SeenTx, Txs, WantTx, mes
 use p2p::{ChannelDescriptor, Envelope, Peer, WeakSwitch};
 use prost::Message as _;
 
-use super::peers::{MempoolIds, MempoolPeer, PEER_STATE_KEY, PeerState, peer_state_of};
+use super::peers::{
+    MempoolIds, MempoolPeer, PEER_STATE_KEY, PeerState, RegisteredPeer, peer_state_of,
+};
 use super::pool::TxPool;
 use super::received_buffer::ReceivedTxBuffer;
 use super::requests::{DEFAULT_GLOBAL_REQUEST_TIMEOUT, OnTimeout, RequestScheduler};
@@ -435,22 +437,84 @@ impl Reactor {
                 return Err(e);
             }
         };
-        if let Some(tx) = self.mempool.get_tx_by_key(&key)
-            && !self.opts.listen_only
-        {
-            let peer_id = self.ids.get_id_for_peer(&src.id());
-            tracing::trace!(peer_id, "sending a tx in response to a want msg");
-            if src.try_reply(MEMPOOL_DATA_CHANNEL, &key, &|room| {
-                (txs_msg_size(tx.tx().len()) <= room).then(|| {
-                    encode(Sum::Txs(Txs {
-                        txs: vec![tx.tx().to_vec()],
-                    }))
-                })
-            }) {
-                self.mempool.peer_has_tx(peer_id, key);
-            }
+        if self.opts.listen_only || !self.mempool.has(&key) {
+            return Ok(());
+        }
+        let Some((id, entry)) = self.ids.registration(&src.id()) else {
+            return Ok(());
+        };
+        if entry.peer.reply_pending(MEMPOOL_DATA_CHANNEL, &key) {
+            return Ok(());
+        }
+        // A requester may have only one source. Queue up to its entire
+        // request window in FIFO order, retaining keys alone across retries.
+        if entry.next_reply().is_none() && self.try_tx_reply(id, &entry, key) {
+            return Ok(());
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return Ok(());
+        };
+        if entry.defer(key) {
+            // One worker only on the empty-to-nonempty transition. Neither
+            // the reactor nor the connection is kept alive by a sleeping task.
+            runtime.spawn(Self::retry_replies(
+                self.me.clone(),
+                self.quit.subscribe(),
+                id,
+                Arc::downgrade(&entry),
+            ));
         }
         Ok(())
+    }
+
+    /// False only while the reply still needs queue space. Evicted
+    /// transactions must not hold up the next key.
+    fn try_tx_reply(&self, id: u16, entry: &RegisteredPeer, key: TxKey) -> bool {
+        let Some(tx) = self.mempool.get_tx_by_key(&key) else {
+            return true;
+        };
+        if !entry.peer.try_reply(MEMPOOL_DATA_CHANNEL, &key, &|room| {
+            (txs_msg_size(tx.tx().len()) <= room).then(|| {
+                encode(Sum::Txs(Txs {
+                    txs: vec![tx.tx().to_vec()],
+                }))
+            })
+        }) {
+            return false;
+        }
+        self.mempool.peer_has_tx(id, key);
+        true
+    }
+
+    async fn retry_replies(
+        reactor: Weak<Self>,
+        mut quit: tokio::sync::watch::Receiver<bool>,
+        id: u16,
+        peer: Weak<RegisteredPeer>,
+    ) {
+        // Match the transport's byte-budget polling interval. Retry one
+        // key per tick so other connections can make progress too.
+        const RETRY_INTERVAL: Duration = Duration::from_millis(10);
+        loop {
+            // Both shutdown and a dropped sender end the worker.
+            if tokio::time::timeout(RETRY_INTERVAL, quit.changed())
+                .await
+                .is_ok()
+            {
+                return;
+            }
+            let (Some(r), Some(entry)) = (reactor.upgrade(), peer.upgrade()) else {
+                return;
+            };
+            let Some(reply) = entry.next_reply() else {
+                return;
+            };
+            let done = tokio::time::Instant::now() >= reply.expires
+                || blocking(|| r.try_tx_reply(id, &entry, reply.key));
+            if done && entry.finish_reply(reply.key) {
+                return;
+            }
+        }
     }
 
     /// `broadcastSeenTx` at the pool's height.
@@ -780,6 +844,10 @@ impl MempoolPeer for P2pPeer {
 
     fn try_reply(&self, ch: u8, key: &[u8], build: &dyn Fn(usize) -> Option<Vec<u8>>) -> bool {
         self.0.try_reply(ch, key, build)
+    }
+
+    fn reply_pending(&self, ch: u8, key: &[u8]) -> bool {
+        self.0.reply_pending(ch, key)
     }
 }
 

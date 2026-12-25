@@ -535,6 +535,13 @@ impl MConnection {
         self.enqueue(i, msg, reserved, None)
     }
 
+    pub(crate) fn reply_pending(&self, ch: u8, key: &[u8]) -> bool {
+        self.shared
+            .index
+            .get(&ch)
+            .is_some_and(|&i| lock(&self.shared.channels[i].replies).contains(key))
+    }
+
     // Reserve a count slot and suppress duplicates before doing disk I/O or
     // copying a response. The size is not always known until it is encoded,
     // so pass available room to the builder and charge the result atomically.
@@ -1379,6 +1386,7 @@ mod tests {
             Some(vec![0])
         };
         assert!(conn.try_reply(1, b"a", |_| Some(vec![1; 8])));
+        assert!(conn.reply_pending(1, b"a"));
         assert!(!conn.try_reply(1, b"a", &mut count));
         assert!(!conn.try_reply(1, b"b", |room| {
             assert_eq!(room, 2);
@@ -1393,6 +1401,7 @@ mod tests {
             read_delimited(&mut pr, 64).await.unwrap();
         }
         assert!(lock(&conn.shared.channels[0].replies).is_empty());
+        assert!(!conn.reply_pending(1, b"a"));
         assert!(conn.try_reply(1, b"a", |_| Some(vec![1; 11])));
         conn.stop();
         assert!(lock(&conn.shared.channels[0].replies).is_empty());

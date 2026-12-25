@@ -146,6 +146,12 @@ impl Peer {
         self.mconn.try_send(ch, msg)
     }
 
+    /// Whether this key is already being built, queued or sent on the channel.
+    #[must_use]
+    pub fn reply_pending(&self, ch: u8, key: &[u8]) -> bool {
+        self.mconn.reply_pending(ch, key)
+    }
+
     /// Queue one reply for this channel and request key. A duplicate
     /// cannot trigger another build until the previous reply leaves the
     /// queue. The builder receives the current byte budget, or `usize::MAX`
