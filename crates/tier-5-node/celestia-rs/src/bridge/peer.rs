@@ -1,5 +1,6 @@
 //! Inbound go-header exchange and SHREX over negotiated libp2p streams.
 mod admin;
+mod admission;
 mod bandwidth;
 mod connections;
 mod negotiation;
@@ -18,10 +19,10 @@ mod network;
 mod ping;
 mod protected;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io::{ErrorKind, Write as _};
 use std::path::Path;
-use std::sync::{Arc, Weak, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -29,8 +30,9 @@ use futures::{AsyncReadExt, AsyncWriteExt, StreamExt as _};
 use libp2p::Transport as _;
 use libp2p::{Multiaddr, Stream, SwarmBuilder, identity, swarm::SwarmEvent, tcp};
 use prost::Message;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+use tokio::sync::{Semaphore, oneshot};
 
+use self::admission::{Admission, Admissions};
 use super::{Bridge, Committed, HeaderWire, Server, index};
 
 struct PeerIdentity {
@@ -79,61 +81,6 @@ fn identity(path: &Path) -> Result<identity::Keypair> {
             Ok(key)
         }
         Err(e) => Err(e.into()),
-    }
-}
-
-// A Go DAS worker opens a stream per sample. Allow a batch while leaving
-// at least half the admissions for other peers, across all connections.
-const MAX_STREAMS: usize = 64;
-const MAX_STREAMS_PER_PEER: usize = MAX_STREAMS / 2;
-const MAX_WORKERS: usize = 2;
-
-struct PeerSlots {
-    streams: Arc<Semaphore>,
-    large_response: Semaphore,
-}
-
-struct Admission {
-    _global: OwnedSemaphorePermit,
-    _stream: OwnedSemaphorePermit,
-    peer: Arc<PeerSlots>,
-}
-
-struct Admissions {
-    global: Arc<Semaphore>,
-    peers: HashMap<libp2p::PeerId, Weak<PeerSlots>>,
-}
-
-impl Admissions {
-    fn new() -> Self {
-        Self {
-            global: Arc::new(Semaphore::new(MAX_STREAMS)),
-            peers: HashMap::new(),
-        }
-    }
-
-    fn try_acquire(&mut self, id: libp2p::PeerId) -> Option<Admission> {
-        let global = self.global.clone().try_acquire_owned().ok()?;
-        let peer = self
-            .peers
-            .get(&id)
-            .and_then(Weak::upgrade)
-            .unwrap_or_else(|| {
-                // Each live entry owns at least one global permit.
-                self.peers.retain(|_, peer| peer.strong_count() > 0);
-                let slots = Arc::new(PeerSlots {
-                    streams: Arc::new(Semaphore::new(MAX_STREAMS_PER_PEER)),
-                    large_response: Semaphore::new(1),
-                });
-                self.peers.insert(id, Arc::downgrade(&slots));
-                slots
-            });
-        let stream = peer.streams.clone().try_acquire_owned().ok()?;
-        Some(Admission {
-            _global: global,
-            _stream: stream,
-            peer,
-        })
     }
 }
 
@@ -198,7 +145,7 @@ impl Serving {
         let request = tokio::time::timeout(TIMEOUT, Query::read(kind, stream)).await??;
         let _responses = if matches!(kind, Kind::Eds | Kind::Range | Kind::Namespace) {
             let permits = async {
-                let peer = admission.peer.large_response.acquire().await?;
+                let peer = admission.large_response().acquire().await?;
                 Ok::<_, tokio::sync::AcquireError>((peer, self.large_responses.acquire().await?))
             };
             let Ok(Ok(permits)) = tokio::time::timeout(TIMEOUT, permits).await else {
@@ -533,6 +480,7 @@ struct HeaderResponse {
     status: i32,
 }
 
+const MAX_WORKERS: usize = 2;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 async fn read_frame(stream: &mut Stream) -> Result<Vec<u8>> {
@@ -837,30 +785,6 @@ impl From<celestia_proto::celestia::core::v1::proof::NmtProof> for Proof {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // A full batch from one peer leaves stream and large-response capacity
-    // for another. Finishing streams must also retire their peer entries.
-    #[test]
-    fn stream_slots_are_shared_across_connections_per_peer() -> Result<()> {
-        let mut admissions = Admissions::new();
-        let id = libp2p::PeerId::random();
-        let batch = (0..MAX_STREAMS_PER_PEER)
-            .map(|_| admissions.try_acquire(id).context("sample admission"))
-            .collect::<Result<Vec<_>>>()?;
-        assert!(admissions.try_acquire(id).is_none());
-        let other = admissions
-            .try_acquire(libp2p::PeerId::random())
-            .context("other peer")?;
-        let large = batch[0].peer.large_response.try_acquire()?;
-        assert!(batch[1].peer.large_response.try_acquire().is_err());
-        assert!(other.peer.large_response.try_acquire().is_ok());
-        drop(large);
-        drop((batch, other));
-        assert_eq!(admissions.global.available_permits(), MAX_STREAMS);
-        assert!(admissions.try_acquire(id).is_some());
-        assert_eq!(admissions.peers.len(), 1);
-        Ok(())
-    }
 
     // The write stage preserves the SHREX status and ordered row frames.
     #[tokio::test]
