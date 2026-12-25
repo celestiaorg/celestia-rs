@@ -96,10 +96,10 @@ fn grpc_status(resp: &http::Response<hyper::body::Incoming>) -> Option<(i32, Str
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn declared_upload_sizes_are_admitted_against_the_memory_budget() {
     let max = fibre_server::params::DEFAULT_PROTOCOL_PARAMS.max_message_size();
-    // Room for two maximum uploads (each reserves twice its size: the
-    // receive buffer and the decoded copy).
+    // Room for four maximum uploads, two per IP (each reserves twice
+    // its size for the receive buffer and the decoded copy).
     let t = start_with(|cfg, _| {
-        cfg.max_inflight_upload_bytes = i64::try_from(4 * max).unwrap();
+        cfg.max_inflight_upload_bytes = i64::try_from(8 * max).unwrap();
     })
     .await;
     let len = u32::try_from(max).unwrap();
@@ -115,8 +115,10 @@ async fn declared_upload_sizes_are_admitted_against_the_memory_budget() {
         .await
     );
 
-    // A third is refused at once, before any body byte is buffered.
-    let (_held_c, call_c) = declare_upload(&mut send, len).await;
+    // A third on another connection from the same IP is refused at once,
+    // before any body byte is buffered. Other IPs still have capacity.
+    let mut other = h2(&t).await;
+    let (_held_c, call_c) = declare_upload(&mut other, len).await;
     let resp = tokio::time::timeout(Duration::from_secs(5), call_c)
         .await
         .expect("refused promptly")
@@ -132,7 +134,7 @@ async fn declared_upload_sizes_are_admitted_against_the_memory_budget() {
         1
     );
 
-    // Small requests are unaffected while the budget is full.
+    // Small requests are unaffected while the IP budget is full.
     let ch = channel(t.server.listen_address(), t.fixture.validator_key())
         .await
         .unwrap();
