@@ -6,9 +6,21 @@ use sdk::error::sdk as errs;
 
 use crate::{R, txview};
 
-/// `SetGasMeter`: simulation and the genesis block run unmetered.
+/// Simulation has no trustworthy gas declaration. Use the block gas
+/// limit, capped at the local SDK query budget even for unlimited blocks.
+const SIMULATION_GAS_LIMIT: u64 = 100_000_000;
+
+/// `SetGasMeter`: only genesis execution runs unmetered.
 pub fn set_gas_meter(ctx: &mut Context<'_>, simulate: bool, gas_limit: u64) {
-    ctx.gas = if simulate || ctx.height() == 0 {
+    ctx.gas = if simulate {
+        let limit = ctx
+            .consensus_params
+            .block
+            .as_ref()
+            .filter(|block| block.max_gas > 0)
+            .map_or(SIMULATION_GAS_LIMIT, |block| block.max_gas.unsigned_abs());
+        GasMeter::new(limit.min(SIMULATION_GAS_LIMIT))
+    } else if ctx.height() == 0 {
         GasMeter::infinite()
     } else {
         GasMeter::new(gas_limit)
@@ -48,6 +60,23 @@ mod tests {
     };
     use celestia_proto::cosmos::tx::v1beta1::Fee;
     use sdk::{ExecMode, Header, MultiStore};
+
+    /// A missing block limit or a zero declaration never disables the query budget.
+    #[test]
+    fn simulation_is_bounded_even_without_block_limit() {
+        let mut ms = MultiStore::new();
+        let mut ctx = Context::new(&mut ms, Header::default(), ExecMode::Simulate);
+        set_gas_meter(&mut ctx, true, 0);
+        assert_eq!(ctx.gas.limit(), Some(SIMULATION_GAS_LIMIT));
+        ctx.consensus_params.block = Some(BlockParams {
+            max_gas: 1234,
+            ..Default::default()
+        });
+        set_gas_meter(&mut ctx, true, 0);
+        assert_eq!(ctx.gas.limit(), Some(1234));
+        set_gas_meter(&mut ctx, false, 0);
+        assert_eq!(ctx.gas.limit(), None);
+    }
 
     /// The block max gas check is cosmos-sdk v0.50's: v0.46 (app versions 1
     /// to 3) has none.

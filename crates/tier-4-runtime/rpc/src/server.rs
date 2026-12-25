@@ -26,6 +26,8 @@ use crate::json::{self, J, Node, Val};
 use crate::params::{self, Arg};
 use crate::query::Query;
 
+pub(crate) mod write_timeout;
+
 const WS_WRITE_WAIT: Duration = Duration::from_secs(10);
 const WS_READ_WAIT: Duration = Duration::from_secs(30);
 const WS_PING_PERIOD: Duration = Duration::from_secs(27);
@@ -328,29 +330,43 @@ enum CallError {
     Busy,
 }
 
-/// Calls a route (blocking work on the blocking pool;
-/// `broadcast_tx_commit` waits for the tx event).
+// A batch and its blocking job share one permit. Cancelling an async waiter
+// cannot stop an already running blocking closure, so it must keep its own
+// reference until the work returns.
+type Admission = Option<Arc<HeavyGuard>>;
+
+async fn run_admitted<T: Send + 'static>(
+    admission: &Admission,
+    run: impl FnOnce() -> Result<T, CallError> + Send + 'static,
+) -> Result<T, CallError> {
+    let permit = admission.clone();
+    tokio::task::spawn_blocking(move || {
+        // No waiter remains if the queued job owns the last reference.
+        if permit
+            .as_ref()
+            .is_some_and(|slot| Arc::strong_count(slot) == 1)
+        {
+            return Err(CallError::Busy);
+        }
+        let result = run();
+        drop(permit);
+        result
+    })
+    .await
+    .map_err(|e| CallError::Internal(e.to_string()))?
+}
+
+/// Calls a route, reusing the admission of previous heavy calls in the batch.
 async fn call_route(
     env: &Arc<Environment>,
     route: &'static Route,
     args: Vec<Arg>,
     remote: &str,
+    admission: &mut Admission,
 ) -> Result<J, CallError> {
-    let Some(guard) = env.try_acquire(route) else {
-        return Err(CallError::Busy);
-    };
-    let result = call_route_admitted(env, route, args, remote).await;
-    drop(guard);
-    result
-}
-
-/// Calls a route whose heavy-request slot is already held by the caller.
-async fn call_route_admitted(
-    env: &Arc<Environment>,
-    route: &'static Route,
-    args: Vec<Arg>,
-    remote: &str,
-) -> Result<J, CallError> {
+    if route.heavy && admission.is_none() {
+        *admission = Some(Arc::new(env.try_acquire(route).ok_or(CallError::Busy)?));
+    }
     if route.name == "broadcast_tx_commit" {
         return broadcast_tx_commit(
             env,
@@ -362,7 +378,7 @@ async fn call_route_admitted(
     }
     let env2 = Arc::clone(env);
     let name = route.name;
-    tokio::task::spawn_blocking(move || {
+    run_admitted(admission, move || {
         if name == "abci_query" {
             let arg = |i: usize| args.get(i).cloned().unwrap_or(Arg::Null);
             env2.abci_query_response(arg(0).str(), arg(1).bytes(), arg(2).int(), arg(3).bool())
@@ -373,7 +389,6 @@ async fn call_route_admitted(
         }
     })
     .await
-    .map_err(|e| CallError::Internal(e.to_string()))?
 }
 
 /// Typed result shared by JSON-RPC and core gRPC broadcast adapters.
@@ -506,7 +521,8 @@ struct Ctx {
 // on the frame's backing allocation until the transport releases it.
 struct GuardedBytes {
     data: String,
-    _guard: HeavyGuard,
+    _guard: Arc<HeavyGuard>,
+    _pending: tokio::sync::watch::Sender<()>,
 }
 
 impl AsRef<[u8]> for GuardedBytes {
@@ -535,15 +551,18 @@ fn guarded_json_response(
     status: StatusCode,
     body: String,
     cache: bool,
-    guard: Option<HeavyGuard>,
+    guard: Admission,
 ) -> Response<Body> {
     let Some(guard) = guard else {
         return json_response(status, body, cache);
     };
     let mut response = json_response(status, String::new(), cache);
+    let (pending, monitor) = tokio::sync::watch::channel(());
+    response.extensions_mut().insert(monitor);
     *response.body_mut() = Body::from(Bytes::from_owner(GuardedBytes {
         data: body,
         _guard: guard,
+        _pending: pending,
     }));
     response
 }
@@ -706,7 +725,7 @@ async fn uri_handler(
         .await
         {
             Ok(Ok((body, permit))) => {
-                guarded_json_response(StatusCode::OK, body, false, Some(permit))
+                guarded_json_response(StatusCode::OK, body, false, Some(Arc::new(permit)))
             }
             Ok(Err(e)) => json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -720,11 +739,21 @@ async fn uri_handler(
             ),
         };
     }
-    match call_route(&ctx.env, route, args, &ctx.remote.to_string()).await {
-        Ok(j) => json_response(
+    let mut admission = None;
+    match call_route(
+        &ctx.env,
+        route,
+        args,
+        &ctx.remote.to_string(),
+        &mut admission,
+    )
+    .await
+    {
+        Ok(j) => guarded_json_response(
             StatusCode::OK,
             RpcResponse::ok(uri_id(), &j).encode(),
             cache,
+            admission,
         ),
         Err(CallError::Busy) => json_response(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -829,19 +858,14 @@ async fn jsonrpc_handler(ctx: &Ctx, body: &[u8], host: &str) -> Response<Body> {
         if cache && !route.cacheable_with(&args) {
             cache = false;
         }
-        let result = if route.heavy {
-            if heavy_guard.is_none() {
-                let Some(guard) = ctx.env.try_acquire(route) else {
-                    responses.push(RpcResponse::internal(Some(id), ERR_HEAVY_LIMIT));
-                    cache = false;
-                    continue;
-                };
-                heavy_guard = Some(guard);
-            }
-            call_route_admitted(&ctx.env, route, args, &ctx.remote.to_string()).await
-        } else {
-            call_route(&ctx.env, route, args, &ctx.remote.to_string()).await
-        };
+        let result = call_route(
+            &ctx.env,
+            route,
+            args,
+            &ctx.remote.to_string(),
+            &mut heavy_guard,
+        )
+        .await;
         match result {
             Ok(j) => responses.push(RpcResponse::ok(Some(id), &j)),
             Err(CallError::Busy) => {
@@ -1237,6 +1261,12 @@ async fn serve_transport(
     env: Arc<Environment>,
     tls: Option<TlsAcceptor>,
 ) -> std::io::Result<()> {
+    let write_timeout = Duration::from_millis(
+        env.config
+            .timeout_broadcast_tx_commit_ms
+            .saturating_add(1_000),
+    )
+    .max(Duration::from_secs(10));
     let limit = env.config.max_open_connections;
     let sem = (limit > 0).then(|| Arc::new(tokio::sync::Semaphore::new(limit)));
     loop {
@@ -1250,6 +1280,7 @@ async fn serve_transport(
             None => None,
         };
         let (stream, remote) = listener.accept().await?;
+        let stream = write_timeout::WriteTimeout::new(stream, write_timeout);
         let app = router(Arc::clone(&env), remote);
         let configured_header_limit = env.config.max_header_bytes;
         // Go `rpcserver.Serve` sets `ReadHeaderTimeout = ReadTimeout`.
@@ -1273,19 +1304,22 @@ async fn serve_transport(
                     }
                 };
                 let h2 = stream.get_ref().1.alpn_protocol() == Some(b"h2");
-                let svc = hyper_util::service::TowerToHyperService::new(app);
                 if h2 {
+                    let (app, expired) = write_timeout::monitor(app, write_timeout);
+                    let svc = hyper_util::service::TowerToHyperService::new(app);
                     let mut builder = hyper::server::conn::http2::Builder::new(
                         hyper_util::rt::TokioExecutor::new(),
                     );
                     builder.max_header_list_size(u32::try_from(header_limit).unwrap_or(u32::MAX));
-                    if let Err(error) = builder
-                        .serve_connection(hyper_util::rt::TokioIo::new(stream), svc)
-                        .await
-                    {
-                        tracing::debug!(%error, %remote, "rpc HTTP/2 connection error");
+                    let conn = builder.serve_connection(hyper_util::rt::TokioIo::new(stream), svc);
+                    tokio::select! {
+                        result = conn => if let Err(error) = result {
+                            tracing::debug!(%error, %remote, "rpc HTTP/2 connection error");
+                        },
+                        () = expired.notified() => tracing::debug!(%remote, "rpc HTTP/2 response timed out"),
                     }
                 } else {
+                    let svc = hyper_util::service::TowerToHyperService::new(app);
                     let mut builder = hyper::server::conn::http1::Builder::new();
                     builder.timer(hyper_util::rt::TokioTimer::new());
                     builder.header_read_timeout(Some(read_timeout));
@@ -1522,7 +1556,7 @@ async fn ws_request(
             .event_bus
             .unsubscribe_all(remote)
             .map(|()| J::Obj(Vec::new())),
-        _ => match call_route(env, route, args, remote).await {
+        _ => match call_route(env, route, args, remote, &mut None).await {
             Ok(j) => Ok(j),
             Err(CallError::Busy) => Err(ERR_HEAVY_LIMIT.to_owned()),
             Err(CallError::EmptyQueryResponse) => {
@@ -1884,6 +1918,81 @@ pub(crate) mod broadcast_tests {
                 );
             }
         }
+    }
+
+    // Cancelling a caller must not allow a second job while the first still runs.
+    #[tokio::test]
+    async fn disconnected_caller_cannot_release_a_running_job() {
+        let mut env = environment(Ok(abci::ResponseCheckTx::default()), 1_000);
+        Arc::get_mut(&mut env)
+            .unwrap()
+            .config
+            .max_concurrent_heavy_requests = 1;
+        let route = find_route("genesis", false).unwrap();
+        let admission = Some(Arc::new(env.try_acquire(route).unwrap()));
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (finish, wait) = std::sync::mpsc::sync_channel(1);
+        let waiter = tokio::spawn(async move {
+            run_admitted(&admission, move || {
+                started.send(()).unwrap();
+                wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                Ok(())
+            })
+            .await
+        });
+        ready.await.unwrap();
+        waiter.abort();
+        assert!(matches!(waiter.await, Err(e) if e.is_cancelled()));
+        assert!(env.try_acquire(route).is_none());
+        finish.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while env.try_acquire(route).is_none() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    // A closed HTTP/2 flow-control window can stall the body before any socket write.
+    #[tokio::test]
+    async fn unpolled_heavy_response_triggers_the_connection_deadline() {
+        use tower::ServiceExt as _;
+
+        let env = environment(Ok(abci::ResponseCheckTx::default()), 1_000);
+        let app = router(env, "127.0.0.1:1234".parse().unwrap());
+        let (app, expired) = write_timeout::monitor(app, Duration::from_millis(10));
+        let request = Request::builder()
+            .version(Version::HTTP_2)
+            .uri("/genesis")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        tokio::time::timeout(Duration::from_secs(1), expired.notified())
+            .await
+            .unwrap();
+        drop(response);
+    }
+
+    // URI and JSON-RPC response bytes must both retain heavy admission until dropped.
+    #[tokio::test]
+    async fn heavy_uri_is_charged_until_response_is_released() {
+        let mut env = environment(Ok(abci::ResponseCheckTx::default()), 1_000);
+        Arc::get_mut(&mut env)
+            .unwrap()
+            .config
+            .max_concurrent_heavy_requests = 1;
+        let ctx = Ctx {
+            env: Arc::clone(&env),
+            remote: "127.0.0.1:1234".parse().unwrap(),
+        };
+        let route = find_route("genesis", false).unwrap();
+        let response = uri_handler(&ctx, false, route, "", None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(env.try_acquire(route).is_none());
+        drop(response);
+        assert!(env.try_acquire(route).is_some());
     }
 
     #[tokio::test]

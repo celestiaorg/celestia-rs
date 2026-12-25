@@ -132,6 +132,21 @@ async fn reflection_error(
             .expect_err("reflection request unexpectedly produced a response"),
     }
 }
+// TCP can connect to the backlog before accept. A completed RPC proves
+// that the listener actually admitted another HTTP/2 connection.
+async fn assert_extra_connection_waits(addr: SocketAddr, method: &'static str) {
+    let blocked_call = tokio::time::timeout(Duration::from_millis(300), async {
+        let mut blocked = tonic::client::Grpc::new(channel(addr).await?);
+        unary(&mut blocked, method, Vec::new()).await?;
+        Ok::<(), anyhow::Error>(())
+    })
+    .await;
+    assert!(
+        blocked_call.is_err(),
+        "a second RPC unexpectedly acquired capacity on {addr}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn custom_app_limits_reach_module_and_block_api_and_core_capacity_recovers()
 -> anyhow::Result<()> {
@@ -291,25 +306,9 @@ async fn custom_app_limits_reach_module_and_block_api_and_core_capacity_recovers
         error.message(),
         format!("trying to send message larger than max ({part_length} vs. 128)")
     );
-    // Saturating core connections must not consume SDK capacity. Closing the
-    // first HTTP/2 channel makes the core slot usable again.
-    // A TCP connect may complete into the kernel backlog before accept. Only
-    // an actual HTTP/2 RPC distinguishes accepted capacity from a queued socket.
-    let blocked_call = tokio::time::timeout(Duration::from_millis(300), async {
-        let mut blocked = tonic::client::Grpc::new(channel(core).await?);
-        unary(
-            &mut blocked,
-            "/tendermint.rpc.grpc.BroadcastAPI/Ping",
-            Vec::new(),
-        )
-        .await?;
-        Ok::<(), anyhow::Error>(())
-    })
-    .await;
-    assert!(
-        blocked_call.is_err(),
-        "a second core RPC unexpectedly acquired capacity"
-    );
+    // The two listeners have independent limits. Existing channels still work.
+    assert_extra_connection_waits(core, "/tendermint.rpc.grpc.BroadcastAPI/Ping").await;
+    assert_extra_connection_waits(app, "/cosmos.base.node.v1beta1.Service/Config").await;
     unary(
         &mut sdk,
         "/cosmos.base.node.v1beta1.Service/Config",
