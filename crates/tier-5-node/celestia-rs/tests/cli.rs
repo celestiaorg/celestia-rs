@@ -40,6 +40,23 @@ fn init_home(home: &Path, chain: &str) -> init::InitInfo {
     .unwrap()
 }
 
+// Debug diagnostics for a failed recovery must omit the mnemonic.
+#[test]
+fn init_debug_omits_recovery_phrase() {
+    let opts = init::InitOptions {
+        home: "test-home".into(),
+        moniker: "n0".into(),
+        chain_id: "test-chain".into(),
+        network: None,
+        overwrite: false,
+        recover_mnemonic: Some(MNEMONIC.into()),
+        download_genesis: false,
+    };
+    let debug = format!("{opts:?}");
+    assert!(debug.contains("test-chain"));
+    assert!(!debug.contains("abandon"));
+}
+
 #[test]
 fn init_never_resets_an_incomplete_signing_pair() {
     for missing in [

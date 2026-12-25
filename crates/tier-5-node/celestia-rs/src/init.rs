@@ -17,7 +17,7 @@ use crate::networks::Network;
 use crate::util;
 
 /// Options of `init`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct InitOptions {
     /// Node home.
     pub home: PathBuf,
@@ -33,6 +33,26 @@ pub struct InitOptions {
     pub recover_mnemonic: Option<String>,
     /// Try to download the network genesis.
     pub download_genesis: bool,
+}
+
+impl std::fmt::Debug for InitOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InitOptions")
+            .field("home", &self.home)
+            .field("moniker", &self.moniker)
+            .field("chain_id", &self.chain_id)
+            .field("network", &self.network)
+            .field("overwrite", &self.overwrite)
+            .field("download_genesis", &self.download_genesis)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for InitOptions {
+    fn drop(&mut self) {
+        use zeroize::Zeroize as _;
+        self.recover_mnemonic.zeroize();
+    }
 }
 
 /// What `init` created (Go's printed `printInfo`).
