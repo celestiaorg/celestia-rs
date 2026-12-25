@@ -365,6 +365,46 @@ pub fn count_cosmos_tx_entries(data: &[u8]) -> Option<usize> {
     Some(count)
 }
 
+/// A field number and its length-delimited payload (`None` for another wire
+/// type).
+pub type WireField<'a> = (i32, Option<&'a [u8]>);
+
+/// The fields of an encoded message as gogoproto's generated `Unmarshal`
+/// splits them: field numbers truncated to `int32`, varints without an
+/// overflow check, groups skipped by depth. `None` when `Unmarshal` fails.
+#[must_use]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "Go's int32(wire >> 3) truncates the same way; positions are in 0..=end"
+)]
+pub fn wire_fields(data: &[u8]) -> Option<Vec<WireField<'_>>> {
+    let end = i64::try_from(data.len()).ok()?;
+    let mut fields = Vec::new();
+    let mut pos = 0;
+    while pos < end {
+        let start = pos;
+        let tag = read_varint(data, &mut pos, end).ok()?;
+        let number = (tag >> 3) as i32;
+        if number <= 0 || tag & 7 == 4 {
+            return None;
+        }
+        let payload = if tag & 7 == 2 {
+            let (from, to) = read_len(data, &mut pos, end).ok()?;
+            pos = to;
+            Some(&data[from as usize..to as usize])
+        } else {
+            pos = start.checked_add(skip(&data[start as usize..]).ok()?)?;
+            if pos > end {
+                return None;
+            }
+            None
+        };
+        fields.push((number, payload));
+    }
+    Some(fields)
+}
+
 /// `skipXxx`: the length of the unknown field starting at `data[0]`.
 #[expect(
     clippy::cast_possible_wrap,
@@ -874,7 +914,7 @@ fn marshal_into(d: &Dyn, mode: Mode, out: &mut Enc) {
         }
         let value = out.open(2);
         marshal_into(cached, mode, out);
-        if out.close(&value) == 0 {
+        if out.close(&value) == 0 && !d.fields.contains_key(&2) {
             out.discard(value);
         }
         out.extend_from_slice(&unknown_for(d, mode));
@@ -887,6 +927,10 @@ fn marshal_into(d: &Dyn, mode: Mode, out: &mut Enc) {
             oneof_last.insert(f.oneof, f.number);
         }
     }
+    // An empty `Any.Value` that is present is not nil in Go. prost reads it
+    // as absent, but handlers can tell the two apart on the wire (a solo
+    // machine's `Initialize` compares them).
+    let keeps_empty_value = mode == Mode::Struct && d.info.name == "google.protobuf.Any";
     for f in d.info.fields {
         if f.oneof >= 0 {
             if oneof_last.get(&f.oneof) != Some(&f.number) {
@@ -908,7 +952,7 @@ fn marshal_into(d: &Dyn, mode: Mode, out: &mut Enc) {
             v => v,
         };
         match v {
-            Some(v) => marshal_value(f, v, mode, false, out),
+            Some(v) => marshal_value(f, v, mode, keeps_empty_value && f.number == 2, out),
             None => marshal_absent(f, mode, out),
         }
     }
@@ -1001,8 +1045,11 @@ fn normalize_anys(v: &Val) -> Option<Val> {
             let mut inner = Dyn::new(info);
             unmarshal_into(&mut inner, raw).ok()?;
             let mut any = any.clone();
-            any.fields
-                .insert(2, Val::Bytes(marshal(&inner, Mode::Struct)));
+            let value = marshal(&inner, Mode::Struct);
+            // An absent value stays absent (see `marshal_into`).
+            if !value.is_empty() || any.fields.contains_key(&2) {
+                any.fields.insert(2, Val::Bytes(value));
+            }
             Some(Val::Msg(any))
         }
         _ => None,

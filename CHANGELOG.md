@@ -112,6 +112,10 @@
 
 ### Fixed
 
+- `MsgCreateClient` for a solo machine compares the public key value of the
+  client state and the consensus state as ibc-go does: an empty value and a
+  missing value are different.
+
 - Block propagation gets a block from its original parts when the parity
   parts of the compact block do not decode to it, as celestia-core
   v0.42.11 does. After a failed decode the node drops the parity parts,
