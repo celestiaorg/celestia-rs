@@ -26,13 +26,15 @@ fn go(s: &str) -> String {
 /// `orderedmap` normalization: last value wins, a repeated key moves to the
 /// end.
 fn dedup(members: &[(String, Value)]) -> Vec<(&str, &Value)> {
-    let mut out: Vec<(&str, &Value)> = Vec::new();
-    for (k, v) in members {
-        if let Some(pos) = out.iter().position(|(ek, _)| ek == k) {
-            out.remove(pos);
+    // Scan backwards so the first occurrence seen is the one Go retains.
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (key, value) in members.iter().rev() {
+        if seen.insert(key.as_str()) {
+            out.push((key.as_str(), value));
         }
-        out.push((k, v));
     }
+    out.reverse();
     out
 }
 
@@ -552,6 +554,15 @@ mod tests {
             classify(r#"{"forward":{"timeout":null}}"#),
             Memo::ParseError("invalid duration".into())
         );
+    }
+
+    /// The order of the final occurrences determines the forwarded bytes.
+    #[test]
+    fn repeated_memo_keys_move_to_the_end() {
+        let next = unmarshal_next(r#"{"a":1,"b":2,"c":3,"b":4,"a":5}"#)
+            .unwrap()
+            .unwrap();
+        assert_eq!(next, r#"{"c":3,"b":4,"a":5}"#);
     }
 
     #[test]
