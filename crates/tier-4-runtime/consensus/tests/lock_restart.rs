@@ -144,7 +144,17 @@ fn boot(pv: SharedPv, disk: MemWalDisk, only_internal_wal: bool) -> Node {
 
 /// [`boot`] with `txs` in the mempool.
 fn boot_with(pv: SharedPv, disk: MemWalDisk, only_internal_wal: bool, txs: &[Vec<u8>]) -> Node {
-    let genesis = genesis();
+    boot_at(pv, disk, only_internal_wal, txs, genesis())
+}
+
+/// [`boot_with`] on the chain of `genesis`.
+fn boot_at(
+    pv: SharedPv,
+    disk: MemWalDisk,
+    only_internal_wal: bool,
+    txs: &[Vec<u8>],
+    genesis: GenesisDoc,
+) -> Node {
     let bs = BlockStore::new(Arc::new(MemBackend::new())).unwrap();
     let ss = StateStore::new(Arc::new(MemBackend::new()));
     let state = ss.load_from_db_or_genesis(&genesis).unwrap();
@@ -1371,4 +1381,178 @@ fn a_held_block_is_not_used_for_another_hash() {
     );
     assert_ne!(n.our_vote(PRECOMMIT_TYPE, r), Some(block_id(&f.x)));
     assert_ne!(n.our_vote(PRECOMMIT_TYPE, r), Some(other));
+}
+
+// ---------------------------------------------------------------------
+// The canonical proposal encoding rule (celestia-core v0.43): from app
+// version 12 a node does not vote for a proposal block whose parts are not
+// the block's canonical encoding. Ports of `consensus/state_test.go`.
+
+/// A node with key `i` on a chain at `app_version`.
+fn boot_at_version(i: usize, app_version: u64) -> Node {
+    let mut genesis = genesis();
+    genesis.consensus_params.version.app = app_version;
+    let disk = Arc::new(Mutex::new(Vec::new()));
+    boot_at(SharedPv::new(i), disk, true, &[], genesis)
+}
+
+/// Our node at `app_version`, in the propose step of round 0.
+fn proposing_at_version(app_version: u64) -> Node {
+    let mut n = boot_at_version(ours(), app_version);
+    n.tick_until(|cs| cs.round_state().step == RoundStep::Propose);
+    n
+}
+
+/// The round 0 proposer's block at `app_version`.
+fn block_at_version(app_version: u64) -> (Proposal, PartSet) {
+    let mut p0 = boot_at_version(proposer(0), app_version);
+    let propagator = p0.propagator.clone();
+    p0.tick_until(|_| propagator.proposed.lock().unwrap().is_some());
+    propagator.proposed.lock().unwrap().clone().unwrap()
+}
+
+/// How a test encodes a block.
+#[derive(Clone, Copy, Debug)]
+enum Encoding {
+    Canonical,
+    /// Field 100, varint, value 1 after the block.
+    TrailingUnknownField,
+    /// The tag of field 1 (the header) as two bytes.
+    NonMinimalTag,
+}
+
+/// The block of `x` proposed at `round` in `encoding`: the same block hash,
+/// and another part-set header unless the encoding is canonical.
+fn encoded(x: &(Proposal, PartSet), round: i32, encoding: Encoding) -> (Proposal, PartSet) {
+    let canonical = x.1.get_bytes().unwrap();
+    let bytes = match encoding {
+        Encoding::Canonical => canonical.to_vec(),
+        Encoding::TrailingUnknownField => [canonical, &[0xa0, 0x06, 0x01]].concat(),
+        Encoding::NonMinimalTag => {
+            assert_eq!(canonical[0], 0x0a);
+            [&[0x8a, 0x00], &canonical[1..]].concat()
+        }
+    };
+    let parts = PartSet::from_data(&bytes, ctypes::BLOCK_PART_SIZE_BYTES).unwrap();
+    let id = BlockId {
+        hash: x.0.block_id.hash.clone(),
+        part_set_header: parts.header(),
+    };
+    (signed_proposal(proposer(round), round, -1, id), parts)
+}
+
+const NON_CANONICAL: [Encoding; 2] = [Encoding::TrailingUnknownField, Encoding::NonMinimalTag];
+
+/// `TestCanonicalProposalEncodingRuleIsGatedOnAppVersion`,
+/// `TestStateDoesNotLockNonCanonicalProposalBlock`,
+/// `TestStateCommitsNonCanonicalProposalBlockBelowGate`: from app version 12
+/// a node prevotes and precommits nil for a non-canonical block, and does
+/// not lock on it or record it as the valid block. Below, it votes for it.
+/// Either way it finalizes the block once +2/3 precommit it.
+#[test]
+fn a_non_canonical_block_gets_no_vote_from_app_version_12() {
+    for app_version in [1, 11, 12, 13] {
+        let x = block_at_version(app_version);
+        for encoding in NON_CANONICAL {
+            let rule = app_version >= 12;
+            let name = format!("app version {app_version}, {encoding:?}");
+            let p = encoded(&x, 0, encoding);
+            let id = block_id(&p);
+            assert_ne!(id, block_id(&x), "{name}");
+            let voted = if rule { BlockId::default() } else { id.clone() };
+
+            let mut n = proposing_at_version(app_version);
+            n.propose(&p);
+            assert_eq!(n.cs.round_state().proposal_block_non_canonical, rule);
+            assert_eq!(n.our_vote(PREVOTE_TYPE, 0), Some(voted.clone()), "{name}");
+            n.votes(ours(), PREVOTE_TYPE, 0, &id);
+            assert_eq!(n.our_vote(PRECOMMIT_TYPE, 0), Some(voted), "{name}");
+            let rs = n.cs.round_state();
+            let round = if rule { -1 } else { 0 };
+            assert_eq!((rs.locked_round, rs.valid_round), (round, round), "{name}");
+            assert_eq!(rs.valid_block.is_none(), rule, "{name}");
+            assert!(rs.proposal_block.is_some(), "{name}: kept for a commit");
+
+            n.votes(ours(), PRECOMMIT_TYPE, 0, &id);
+            tick_to_height_2(&mut n);
+            assert_eq!(n.cs.round_state().height, 2, "{name}: finalized");
+            assert!(!n.cs.round_state().proposal_block_non_canonical);
+        }
+    }
+}
+
+/// A canonically encoded block is voted for under the rule.
+#[test]
+fn a_canonical_block_is_voted_for_at_app_version_12() {
+    let p = encoded(&block_at_version(12), 0, Encoding::Canonical);
+    let mut n = proposing_at_version(12);
+    n.propose(&p);
+    assert!(!n.cs.round_state().proposal_block_non_canonical);
+    assert_eq!(n.our_vote(PREVOTE_TYPE, 0), Some(block_id(&p)));
+    n.votes(ours(), PREVOTE_TYPE, 0, &block_id(&p));
+    assert_eq!(n.our_vote(PRECOMMIT_TYPE, 0), Some(block_id(&p)));
+    assert_eq!(n.cs.round_state().valid_round, 0);
+}
+
+/// `TestNonCanonicalProposalBlockIsNotValidBlock` (`handleCompleteProposal`):
+/// the block completes after its polka.
+#[test]
+fn a_non_canonical_block_completed_after_its_polka_is_not_the_valid_block() {
+    let x = block_at_version(12);
+    for encoding in NON_CANONICAL {
+        let p = encoded(&x, 0, encoding);
+        let mut n = proposing_at_version(12);
+        n.votes(ours(), PREVOTE_TYPE, 0, &block_id(&p));
+        n.deliver(ConsensusMessage::Proposal(p.0.clone()));
+        deliver_parts(&mut n, 0, &p.1);
+        let rs = n.cs.round_state();
+        assert!(rs.proposal_block_non_canonical);
+        assert_eq!((rs.locked_round, rs.valid_round), (-1, -1));
+        assert_eq!(n.our_vote(PREVOTE_TYPE, 0), Some(BlockId::default()));
+        assert_eq!(n.our_vote(PRECOMMIT_TYPE, 0), Some(BlockId::default()));
+    }
+}
+
+/// `TestNonCanonicalProposalBlockIsFinalizedWhenCommitted`: the block
+/// completes at the commit step, where no more votes are cast.
+#[test]
+fn a_non_canonical_block_completed_after_its_commit_is_finalized() {
+    let p = encoded(&block_at_version(12), 0, Encoding::TrailingUnknownField);
+    let mut n = proposing_at_version(12);
+    n.votes(ours(), PRECOMMIT_TYPE, 0, &block_id(&p));
+    assert_eq!(n.cs.round_state().step, RoundStep::Commit);
+    deliver_parts(&mut n, 0, &p.1);
+    tick_to_height_2(&mut n);
+    assert_eq!(n.cs.round_state().height, 2);
+}
+
+/// `TestPolkaForValidBlockLocksItOverNonCanonicalProposalBlock`: a polka for
+/// the valid block makes it the proposal block instead of a non-canonical
+/// one, and the node precommits it.
+#[test]
+fn a_polka_for_the_valid_block_replaces_a_non_canonical_proposal() {
+    let x = block_at_version(12);
+    let mut n = proposing_at_version(12);
+    n.propose(&x);
+    n.votes(ours(), PREVOTE_TYPE, 0, &block_id(&x));
+    Fixture::move_to_round_1(&mut n);
+    // A nil polka at round 1 releases the lock; x stays the valid block.
+    n.votes(ours(), PREVOTE_TYPE, 1, &BlockId::default());
+    n.tick_until(|cs| cs.round_state().locked_round == -1);
+
+    let r = later_round_not_ours();
+    n.votes(ours(), PRECOMMIT_TYPE, r - 1, &BlockId::default());
+    n.tick_until(|cs| {
+        let rs = cs.round_state();
+        rs.round == r && rs.step == RoundStep::Propose
+    });
+    n.propose(&encoded(&x, r, Encoding::TrailingUnknownField));
+    assert!(n.cs.round_state().proposal_block_non_canonical);
+    assert_eq!(n.our_vote(PREVOTE_TYPE, r), Some(BlockId::default()));
+
+    n.votes(ours(), PREVOTE_TYPE, r, &block_id(&x));
+    let rs = n.cs.round_state();
+    assert!(!rs.proposal_block_non_canonical);
+    assert_eq!((rs.locked_round, rs.valid_round), (r, r));
+    assert_eq!(n.our_vote(PRECOMMIT_TYPE, r), Some(block_id(&x)));
 }

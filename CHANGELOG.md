@@ -112,6 +112,13 @@
 
 ### Fixed
 
+- From app version 12, a validator votes for a proposal block only if its
+  parts are the block's canonical encoding, as celestia-core v0.43 does.
+  For another encoding of a block it prevotes and precommits nil, and it
+  does not lock on the block or propose it again. It still finalizes the
+  block if +2/3 of the voting power precommits it. Below app version 12
+  nothing changes.
+
 - Block propagation gets a block from its original parts when the parity
   parts of the compact block do not decode to it, as celestia-core
   v0.42.11 does. After a failed decode the node drops the parity parts,
