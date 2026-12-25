@@ -518,7 +518,7 @@ impl Keyring {
         Ok(Some(item.data))
     }
 
-    fn encrypt_item(&mut self, key: &str, data: Vec<u8>) -> Result<String, Error> {
+    fn set_item(&mut self, key: &str, data: Vec<u8>) -> Result<(), Error> {
         self.ensure_dir()?;
         let password = self.password()?;
         let item = Item {
@@ -530,7 +530,20 @@ impl Keyring {
             keychain_not_synchronizable: false,
         };
         let json = serde_json::to_vec(&item).map_err(|e| Error::Corrupt(e.to_string()))?;
-        jwe::encrypt(&json, &password, &go_time_now())
+        let token = jwe::encrypt(&json, &password, &go_time_now())?;
+        let path = self.item_path(key);
+        // Only the address index is replaceable. Named records always
+        // end in .info, even if the user chose a name ending in .address.
+        if key.ends_with(ADDRESS_SUFFIX) {
+            return private_file::replace(&path, token.as_bytes()).map_err(io_err);
+        }
+        match private_file::create(&path, token.as_bytes()) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(Error::AlreadyExists(key.to_owned()))
+            }
+            Err(e) => Err(io_err(e)),
+        }
     }
 
     fn item_keys(&self) -> Vec<String> {
@@ -585,24 +598,16 @@ impl Keyring {
     fn write(&mut self, rec: &KeyRecord) -> Result<(), Error> {
         let info_key = format!("{}{INFO_SUFFIX}", rec.name);
         let addr_key = format!("{}{ADDRESS_SUFFIX}", hex::encode(rec.address()));
-        let info_path = self.item_path(&info_key);
-        if info_path.try_exists().map_err(io_err)? {
+        // This check avoids an unnecessary prompt. Only publication decides
+        // who owns the name if two writers pass the check.
+        if self.item_path(&info_key).try_exists().map_err(io_err)? {
             return Err(Error::AlreadyExists(info_key));
-        }
-        // The early check avoids an unnecessary prompt. Only publication
-        // decides who owns the name if two writers pass that check.
-        let info = self.encrypt_item(&info_key, rec.to_record().encode_to_vec())?;
-        if let Err(e) = private_file::create(&info_path, info.as_bytes()) {
-            if e.kind() == std::io::ErrorKind::AlreadyExists {
-                return Err(Error::AlreadyExists(info_key));
-            }
-            return Err(io_err(e));
         }
         // Like Go's `existsInDb`, an address item without this name's record
         // is replaced: the address then resolves to the new name (the old
         // record stays listed under its own name).
-        let addr = self.encrypt_item(&addr_key, info_key.into_bytes())?;
-        private_file::replace(&self.item_path(&addr_key), addr.as_bytes()).map_err(io_err)
+        self.set_item(&info_key, rec.to_record().encode_to_vec())?;
+        self.set_item(&addr_key, info_key.into_bytes())
     }
 
     /// `NewAccount(name, mnemonic, bip39Passphrase, hdPath, Secp256k1)`.
