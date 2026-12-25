@@ -138,7 +138,10 @@ pub fn interpolate(
 struct BpPeer {
     did_timeout: bool,
     cur_rate: i64,
-    num_pending: i32,
+    /// Each outstanding height consumes one slot, even across retries.
+    /// Keep these on the peer so a late reply can complete its own slot
+    /// after another peer's block has been popped. Bounded by `MAX_REQ_LIMIT`.
+    pending: HashSet<i64>,
     height: i64,
     base: i64,
     id: PeerId,
@@ -162,7 +165,7 @@ impl BpPeer {
         Self {
             did_timeout: false,
             cur_rate: 0,
-            num_pending: 0,
+            pending: HashSet::new(),
             height,
             base,
             id,
@@ -188,7 +191,7 @@ impl BpPeer {
         } else {
             MIN_RECV_RATE as f64
         };
-        f64::from(self.num_pending.max(0) + 1) / rate
+        f64::from(u32::try_from(self.pending.len() + 1).unwrap_or(u32::MAX)) / rate
     }
 
     fn reset_monitor(&mut self, epoch: Instant, now: Instant) {
@@ -201,16 +204,18 @@ impl BpPeer {
         self.recv_monitor = Some(m);
     }
 
-    fn incr_pending(&mut self, epoch: Instant, now: Instant) {
-        if self.num_pending == 0 {
+    fn incr_pending(&mut self, height: i64, epoch: Instant, now: Instant) {
+        if self.pending.insert(height) && self.pending.len() == 1 {
             self.reset_monitor(epoch, now);
             self.timeout_at = Some(now + PEER_TIMEOUT);
             self.busy_since = Some(now);
         }
-        self.num_pending += 1;
     }
 
-    fn decr_pending(&mut self, recv_size: usize, now: Instant) {
+    fn decr_pending(&mut self, height: i64, recv_size: usize, now: Instant) {
+        if !self.pending.remove(&height) {
+            return;
+        }
         if let Some(since) = self.busy_since {
             // At least 1 ms: the pool ticks every 2 ms.
             let secs = now
@@ -228,11 +233,11 @@ impl BpPeer {
                 sample
             };
         }
-        self.num_pending -= 1;
-        self.busy_since = (self.num_pending > 0).then_some(now);
-        if self.num_pending == 0 {
+        if self.pending.is_empty() {
+            self.busy_since = None;
             self.timeout_at = None;
         } else {
+            self.busy_since = Some(now);
             if let Some(m) = &mut self.recv_monitor {
                 m.update(recv_size, now);
             }
@@ -485,7 +490,7 @@ impl Inner {
         prev: Option<&str>,
         now: Instant,
     ) -> Option<PeerId> {
-        let max_pending = self.req_limit;
+        let max_pending = usize::try_from(self.req_limit).unwrap_or(0);
         let mut timed_out = Vec::new();
         let mut best: Option<(f64, &PeerId)> = None;
         for id in &self.sorted_peers {
@@ -499,7 +504,7 @@ impl Inner {
                 timed_out.push(id.clone());
                 continue;
             }
-            if i64::from(p.num_pending) >= max_pending {
+            if p.pending.len() >= max_pending && !p.pending.contains(&height) {
                 continue;
             }
             if height < p.base || height > p.height {
@@ -519,7 +524,7 @@ impl Inner {
         }
         let pick = pick?;
         let epoch = self.epoch;
-        self.peers.get_mut(&pick)?.incr_pending(epoch, now);
+        self.peers.get_mut(&pick)?.incr_pending(height, epoch, now);
         Some(pick)
     }
 
@@ -531,7 +536,7 @@ impl Inner {
             let Some(p) = self.peers.get_mut(&id) else {
                 continue;
             };
-            if !p.did_timeout && p.num_pending > 0 {
+            if !p.did_timeout && !p.pending.is_empty() {
                 let cur = p.recv_monitor.as_mut().map_or(0, |m| m.cur_rate(now));
                 if cur != 0 && cur < MIN_RECV_RATE {
                     tracing::error!(
@@ -953,7 +958,7 @@ impl BlockPool {
                 );
             }
             if let Some(p) = g.peers.get_mut(peer) {
-                p.decr_pending(block_size, now);
+                p.decr_pending(height, block_size, now);
             }
             return (
                 Err(format!(
@@ -979,11 +984,6 @@ impl BlockPool {
         if r.peer_id.as_deref() == Some(peer) {
             r.peer_id = None;
         }
-        // Both replies may arrive after retransmission. Only the first
-        // reply from this peer completes its pending request.
-        if r.got_block_from.as_deref() == Some(peer) {
-            return (Ok(false), false);
-        }
         let block_set = if r.block.is_some() {
             false
         } else {
@@ -993,11 +993,11 @@ impl BlockPool {
             r.got_block_signal = true;
             true
         };
-        g.num_pending -= 1;
         if let Some(p) = g.peers.get_mut(peer) {
-            p.decr_pending(block_size, now);
+            p.decr_pending(height, block_size, now);
         }
         if block_set {
+            g.num_pending -= 1;
             g.last_received_blocks.add(block_size);
             g.recalculate_params();
             tracing::trace!(

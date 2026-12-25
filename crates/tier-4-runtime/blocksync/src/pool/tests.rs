@@ -154,6 +154,13 @@ fn retry_moves_request_to_another_peer() {
     h.pool
         .add_block(&first[0].peer_id, block(1), None, 10, h.now)
         .unwrap();
+    // The slower peer still owns one slot until it sends its reply.
+    h.pool.pop_request();
+    let slow = &second[0].peer_id;
+    assert_eq!(h.pool.lock().peers[slow].pending.len(), 1);
+    assert!(h.pool.add_block(slow, block(1), None, 10, h.now).is_err());
+    assert!(h.pool.lock().peers[slow].pending.is_empty());
+    assert!(h.pool.lock().peers[slow].timeout_at.is_none());
 }
 
 #[test]
@@ -187,18 +194,78 @@ fn retry_with_one_serving_peer() {
     h.advance(retry);
     assert_eq!(h.requests(), request);
     assert_eq!(h.pool.lock().peers["archive"].timeout_at, deadline);
-    assert_eq!(h.pool.lock().peers["archive"].num_pending, 1);
+    assert_eq!(h.pool.lock().peers["archive"].pending.len(), 1);
     for accepted in [true, false] {
         let got = h
             .pool
             .add_block("archive", block(1), None, 10, h.now)
             .unwrap();
         assert_eq!(got, accepted);
-        assert_eq!(h.pool.lock().peers["archive"].num_pending, 0);
+        assert!(h.pool.lock().peers["archive"].pending.is_empty());
         assert_eq!(h.pool.get_status().1, 0);
     }
     h.advance(retry);
     assert!(h.requests().is_empty());
+}
+
+/// A late retransmission cannot complete a different height after the
+/// original requester has been popped.
+#[test]
+fn late_retry_preserves_the_next_height_and_its_deadline() {
+    let mut h = Harness::new(1);
+    h.pool.set_peer_range("archive", 1, 2, h.now);
+    h.advance(PEER_CONN_WAIT);
+    assert_eq!(h.requests()[0].height, 1);
+    let (_, retry) = h.pool.params();
+    h.advance(retry);
+    let requests = h.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].height, 1);
+    assert_eq!(requests[1].height, 2);
+    assert_eq!(
+        h.pool.add_block("archive", block(1), None, 10, h.now),
+        Ok(true)
+    );
+    h.pool.pop_request();
+    let deadline = h.now + PEER_TIMEOUT;
+    h.advance(REQUEST_INTERVAL);
+    let duplicate = h.pool.add_block("archive", block(1), None, 10, h.now);
+    assert!(duplicate.unwrap_err().contains("already committed"));
+    let g = h.pool.lock();
+    let peer = &g.peers["archive"];
+    assert_eq!(peer.pending, HashSet::from([2]));
+    assert_eq!(peer.timeout_at, Some(deadline));
+    assert_eq!(g.num_pending, 1);
+}
+
+/// Rotating back to the original peer shares its existing request. Each
+/// peer completes once and only the winning reply fills the pool slot.
+#[test]
+fn rotating_retries_charge_each_peer_once() {
+    let mut h = Harness::new(1);
+    h.pool.set_peer_range("a", 1, 1, h.now);
+    h.pool.set_peer_range("b", 1, 1, h.now);
+    h.advance(PEER_CONN_WAIT);
+    let first = h.requests();
+    let (_, retry) = h.pool.params();
+    h.advance(retry);
+    let second = h.requests();
+    assert_ne!(first[0].peer_id, second[0].peer_id);
+    h.advance(retry);
+    assert_eq!(h.requests(), first);
+    let a = &first[0].peer_id;
+    let b = &second[0].peer_id;
+    assert_eq!(h.pool.lock().peers[a].pending.len(), 1);
+    for (peer, accepted) in [(a, true), (a, false), (b, false), (b, false)] {
+        assert_eq!(
+            h.pool.add_block(peer, block(1), None, 10, h.now),
+            Ok(accepted)
+        );
+        let g = h.pool.lock();
+        assert!(g.peers[peer].pending.is_empty());
+        assert!(g.peers[peer].timeout_at.is_none());
+        assert_eq!(g.num_pending, 0);
+    }
 }
 
 #[test]
