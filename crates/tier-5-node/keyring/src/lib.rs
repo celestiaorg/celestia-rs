@@ -83,6 +83,15 @@ fn io_err(e: impl fmt::Display) -> Error {
     Error::Io(e.to_string())
 }
 
+// Only an absent path permits first-use initialization or an empty lookup.
+fn optional_read<T>(result: std::io::Result<T>) -> Result<Option<T>, Error> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io_err(e)),
+    }
+}
+
 /// Keyring backends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
@@ -469,7 +478,7 @@ impl Keyring {
             Error::Unsupported("no passphrase source for the file keyring".into())
         })?;
         let keyhash_path = self.dir.join("keyhash");
-        let stored = std::fs::read(&keyhash_path).ok();
+        let stored = optional_read(std::fs::read(&keyhash_path))?;
         for _ in 0..MAX_PASSPHRASE_ATTEMPTS {
             if let Some(hash) = &stored {
                 let pass = source(Prompt::Unlock)?;
@@ -503,7 +512,7 @@ impl Keyring {
 
     fn get_item(&mut self, key: &str) -> Result<Option<Vec<u8>>, Error> {
         let path = self.item_path(key);
-        let Ok(token) = std::fs::read_to_string(&path) else {
+        let Some(token) = optional_read(std::fs::read_to_string(&path))? else {
             return Ok(None);
         };
         let password = self.password()?;
@@ -532,22 +541,23 @@ impl Keyring {
         write_private(&self.item_path(key), token.as_bytes())
     }
 
-    fn item_keys(&self) -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(&self.dir)
-            .map(|rd| {
-                rd.filter_map(Result::ok)
-                    .map(|e| unescape(&e.file_name().to_string_lossy()))
-                    .collect()
-            })
-            .unwrap_or_default();
+    fn item_keys(&self) -> Result<Vec<String>, Error> {
+        let Some(entries) = optional_read(std::fs::read_dir(&self.dir))? else {
+            return Ok(Vec::new());
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(io_err)?;
+            names.push(unescape(&entry.file_name().to_string_lossy()));
+        }
         names.sort();
-        names
+        Ok(names)
     }
 
     /// Every key (`keys list`), in item-file order.
     pub fn list(&mut self) -> Result<Vec<KeyRecord>, Error> {
         let mut out = Vec::new();
-        for k in self.item_keys() {
+        for k in self.item_keys()? {
             if let Some(name) = k.strip_suffix(INFO_SUFFIX) {
                 out.push(self.key(name)?);
             }
