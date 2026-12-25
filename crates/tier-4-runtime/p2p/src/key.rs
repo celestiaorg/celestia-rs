@@ -1,7 +1,7 @@
 //! Node identity: `node_key.json` and node IDs (port of `p2p/key.go`).
 
 use std::fmt;
-use std::io::Write as _;
+use std::io::{ErrorKind, Write as _};
 use std::path::Path;
 use std::str::FromStr;
 
@@ -242,12 +242,41 @@ impl NodeKey {
 
     /// `LoadOrGenNodeKey`.
     pub fn load_or_generate(path: &Path) -> Result<Self, NodeKeyError> {
-        if path.exists() {
-            return Self::load(path);
+        match Self::load(path) {
+            Err(NodeKeyError::Io(e)) if e.kind() == ErrorKind::NotFound => {
+                Self::generate().publish_initial(path)
+            }
+            result => result,
         }
-        let key = Self::generate();
-        key.save(path)?;
-        Ok(key)
+    }
+
+    // Unlike an explicit save, a first start must never replace another
+    // process's identity. Publish only a complete key and load the winner.
+    fn publish_initial(self, path: &Path) -> Result<Self, NodeKeyError> {
+        let dir = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        #[cfg(unix)]
+        let directory = std::fs::File::open(dir)?;
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        file.write_all(self.to_json().as_bytes())?;
+        file.as_file().sync_all()?;
+        let published = match file.persist_noclobber(path) {
+            Ok(file) => file,
+            Err(e) if e.error.kind() == ErrorKind::AlreadyExists => return Self::load(path),
+            Err(e) => return Err(e.error.into()),
+        };
+        // As in privval, use fsync for directory metadata and flush the
+        // device through the regular file on Apple. Propagate sync failures
+        // even though the key may already be visible.
+        #[cfg(unix)]
+        rustix::fs::fsync(&directory).map_err(std::io::Error::from)?;
+        #[cfg(target_vendor = "apple")]
+        published.sync_all()?;
+        drop(published);
+        Ok(self)
     }
 }
 
@@ -271,34 +300,12 @@ mod tests {
         assert_eq!(back.id(), k.id());
     }
 
-    /// A directory under the system temp directory, removed on drop.
-    struct TempDir(std::path::PathBuf);
-
-    impl TempDir {
-        fn new(name: &str) -> Self {
-            let dir =
-                std::env::temp_dir().join(format!("p2p-node-key-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     /// A node key file that cannot be used is an error with the reason.
     /// An existing file is never replaced by a new key: the node ID that
     /// peers and signers know must not change behind the operator's back.
     #[test]
     fn unusable_key_files_are_refused_and_never_replaced() {
-        let dir = TempDir::new("unusable");
+        let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("node_key.json");
         let key = NodeKey::from_seed(&[7; 32]);
         let good = key.to_json();
@@ -345,7 +352,7 @@ mod tests {
     /// The first start writes a key and later starts load the same one.
     #[test]
     fn load_or_generate_keeps_the_generated_identity() {
-        let dir = TempDir::new("generate");
+        let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config").join("node_key.json");
         let first = NodeKey::load_or_generate(&path).unwrap();
         let on_disk = std::fs::read_to_string(&path).unwrap();
@@ -366,13 +373,68 @@ mod tests {
         ));
     }
 
+    /// Both starters saw an absent file. Even if both reach publication,
+    /// they must return the same identity and leave only that key on disk.
+    #[test]
+    fn concurrent_initial_publications_share_one_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("node_key.json");
+        let first = NodeKey::from_seed(&[1; 32]);
+        let second = NodeKey::from_seed(&[2; 32]);
+        let expected = [first.id(), second.id()];
+        let (left, right) = std::thread::scope(|scope| {
+            let other = scope.spawn(|| first.publish_initial(&path).unwrap());
+            let local = second.publish_initial(&path).unwrap();
+            (other.join().unwrap(), local)
+        });
+        assert!(expected.contains(&left.id()));
+        assert_eq!(left.id(), right.id());
+        assert_eq!(NodeKey::load(&path).unwrap().id(), left.id());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+
+    /// A malformed file appearing after the initial read is still an error.
+    #[test]
+    fn late_corrupt_key_cannot_be_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("node_key.json");
+        std::fs::write(&path, b"invalid").unwrap();
+        assert!(matches!(
+            NodeKey::generate().publish_initial(&path),
+            Err(NodeKeyError::Format(_))
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"invalid");
+    }
+
+    /// A dangling link cannot redirect generation into an unrelated path.
+    #[cfg(unix)]
+    #[test]
+    fn first_start_refuses_dangling_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("node_key.json");
+        let target = dir.path().join("absent");
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(matches!(
+            NodeKey::load_or_generate(&path),
+            Err(NodeKeyError::Io(_))
+        ));
+        assert!(path.is_symlink());
+        assert!(!target.try_exists().unwrap());
+    }
+
     /// The key file is private to its owner, also when it replaces a file
     /// that was not, and no old bytes remain after a shorter write.
     #[cfg(unix)]
     #[test]
     fn saved_key_file_is_owner_only_and_fully_replaced() {
         use std::os::unix::fs::PermissionsExt as _;
-        let dir = TempDir::new("save");
+        let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("node_key.json");
         let key = NodeKey::from_seed(&[7; 32]);
         std::fs::write(&path, "x".repeat(4096)).unwrap();
