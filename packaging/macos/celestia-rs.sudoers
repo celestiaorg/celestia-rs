@@ -5,9 +5,14 @@
 # these exact command lines are allowed; any other argument (another label,
 # plist or launchctl verb) still needs the password. Install:
 #
-#   sed "s|__USER__|$(id -un)|g" packaging/macos/celestia-rs.sudoers > /tmp/celestia-rs.sudoers
-#   sudo visudo -cf /tmp/celestia-rs.sudoers
-#   sudo install -m 440 -o root -g wheel /tmp/celestia-rs.sudoers /etc/sudoers.d/celestia-rs
+#   (
+#   set -eu
+#   stage=$(mktemp -d)
+#   trap 'rm -rf "$stage"' EXIT
+#   sed "s|__USER__|$(id -un)|g" packaging/macos/celestia-rs.sudoers > "$stage/celestia-rs.sudoers"
+#   sudo visudo -cf "$stage/celestia-rs.sudoers"
+#   sudo install -m 440 -o root -g wheel "$stage/celestia-rs.sudoers" /etc/sudoers.d/celestia-rs
+#   )
 Cmnd_Alias CELESTIA_RS = \
     /bin/launchctl bootout system/org.celestia.celestia-rs, \
     /bin/launchctl bootstrap system /Library/LaunchDaemons/org.celestia.celestia-rs.plist, \
