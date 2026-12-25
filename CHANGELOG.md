@@ -112,6 +112,9 @@
 
 ### Fixed
 
+- Module queries decode their request as gogoproto does. The error text of a
+  request that does not decode is Go's.
+
 - Block propagation gets a block from its original parts when the parity
   parts of the compact block do not decode to it, as celestia-core
   v0.42.11 does. After a failed decode the node drops the parity parts,
