@@ -112,6 +112,9 @@
 
 ### Fixed
 
+- The ante handler gives the same result for a multisig signature on every
+  thread. Results and gas do not change.
+
 - Block propagation gets a block from its original parts when the parity
   parts of the compact block do not decode to it, as celestia-core
   v0.42.11 does. After a failed decode the node drops the parity parts,

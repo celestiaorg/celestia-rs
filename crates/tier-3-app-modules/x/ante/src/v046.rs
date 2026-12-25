@@ -96,14 +96,7 @@ pub fn consume_tx_size_gas(ctx: &mut Context<'_>, tx: &Tx, simulate: bool) -> R<
 
 /// `isIncompleteSignature`.
 fn is_incomplete(data: Option<&txview::SigData>) -> bool {
-    use txview::SigData;
-    match data {
-        None => true,
-        Some(SigData::Single { signature, .. }) => signature.is_empty(),
-        Some(SigData::Multi { signatures, .. }) => {
-            signatures.is_empty() || signatures.iter().any(|s| is_incomplete(s.as_ref()))
-        }
-    }
+    data.is_none_or(txview::SigData::is_incomplete)
 }
 
 /// celestia `MsgExecDecorator` (CheckTx only): no `MsgExec` or

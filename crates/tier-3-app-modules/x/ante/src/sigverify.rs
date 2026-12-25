@@ -269,13 +269,7 @@ pub fn sig_gas_consume(ctx: &mut Context<'_>, tx: &Tx, simulate: bool) -> R<()> 
 
 /// `OnlyLegacyAminoSigners`.
 fn only_legacy_amino_signers(data: Option<&SigData>) -> bool {
-    match data {
-        Some(SigData::Single { mode, .. }) => *mode == signing::SIGN_MODE_LEGACY_AMINO_JSON,
-        Some(SigData::Multi { signatures, .. }) => signatures
-            .iter()
-            .all(|s| only_legacy_amino_signers(s.as_ref())),
-        None => false,
-    }
+    data.is_some_and(SigData::is_legacy_amino_only)
 }
 
 /// `SigVerificationDecorator` (no verification on ReCheckTx or simulation).

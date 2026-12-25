@@ -241,6 +241,49 @@ pub enum SigData {
     },
 }
 
+impl SigData {
+    /// `isIncompleteSignature` of non-nil data: some signature in it is empty
+    /// or nil, or some multisig has none. A loop, not recursion (see `Drop`).
+    pub(crate) fn is_incomplete(&self) -> bool {
+        let mut pending = vec![self];
+        while let Some(data) = pending.pop() {
+            match data {
+                SigData::Single { signature, .. } if signature.is_empty() => return true,
+                SigData::Single { .. } => {}
+                SigData::Multi { signatures, .. } => {
+                    if signatures.is_empty() || signatures.iter().any(Option::is_none) {
+                        return true;
+                    }
+                    pending.extend(signatures.iter().flatten());
+                }
+            }
+        }
+        false
+    }
+
+    /// `OnlyLegacyAminoSigners` of non-nil data. A loop, not recursion (see
+    /// `Drop`).
+    pub(crate) fn is_legacy_amino_only(&self) -> bool {
+        let mut pending = vec![self];
+        while let Some(data) = pending.pop() {
+            match data {
+                SigData::Single { mode, .. } => {
+                    if *mode != crate::signing::SIGN_MODE_LEGACY_AMINO_JSON {
+                        return false;
+                    }
+                }
+                SigData::Multi { signatures, .. } => {
+                    if signatures.iter().any(Option::is_none) {
+                        return false;
+                    }
+                    pending.extend(signatures.iter().flatten());
+                }
+            }
+        }
+        true
+    }
+}
+
 /// Drops nested signature data with a loop, not recursion: gogoproto
 /// decodes any nesting depth, so a deep value must not overflow the stack
 /// when it is dropped.
@@ -352,6 +395,18 @@ fn skip_field(buf: &[u8], wire: u64) -> Result<&[u8], SdkError> {
     }
 }
 
+/// The stack one multisig level may use before the next level checks it.
+const MULTISIG_RED_ZONE_BYTES: usize = 64 << 10;
+/// The size of each stack segment that a deep multisig maps.
+const MULTISIG_STACK_SEGMENT_BYTES: usize = 1 << 20;
+
+/// Runs `f`, one level of a multisig walk, on a new stack segment when little
+/// stack is left. The decoder accepts thousands of levels below app version
+/// 12, and Go's goroutine stack grows.
+pub(crate) fn multisig_level<T>(f: impl FnOnce() -> T) -> T {
+    stacker::maybe_grow(MULTISIG_RED_ZONE_BYTES, MULTISIG_STACK_SEGMENT_BYTES, f)
+}
+
 /// `ModeInfoAndSigToSignatureData`.
 pub fn mode_info_to_sig_data(mi: &ModeInfo, sig: &[u8]) -> R<SigData> {
     match &mi.sum {
@@ -365,7 +420,8 @@ pub fn mode_info_to_sig_data(mi: &ModeInfo, sig: &[u8]) -> R<SigData> {
             // mode infos (more mode infos than signatures: index panic).
             let mut out = vec![None; sigs.len()];
             for (i, mi) in m.mode_infos.iter().enumerate() {
-                let d = mode_info_to_sig_data(mi, idx(&sigs, i)?)?;
+                let sig = idx(&sigs, i)?;
+                let d = multisig_level(|| mode_info_to_sig_data(mi, sig))?;
                 out[i] = Some(d);
             }
             Ok(SigData::Multi {
@@ -614,5 +670,43 @@ mod tests {
             value,
         };
         assert_eq!(msg_exec_msgs(&exec).unwrap(), Some(Vec::new()));
+    }
+
+    /// A multisig nested as deeply as the decoder allows below app version
+    /// 12 converts on a small stack: the walk does not depend on the
+    /// caller's stack size.
+    #[test]
+    fn deep_multisig_converts_on_a_small_stack() {
+        use celestia_proto::cosmos::tx::v1beta1::mode_info::{Multi, Single, Sum};
+        const DEPTH: usize = 4_998;
+        let mut mode_info = ModeInfo {
+            sum: Some(Sum::Single(Single { mode: 1 })),
+        };
+        let mut signature = vec![7u8];
+        for _ in 0..DEPTH {
+            mode_info = ModeInfo {
+                sum: Some(Sum::Multi(Multi {
+                    bitarray: None,
+                    mode_infos: vec![mode_info],
+                })),
+            };
+            let mut outer = Vec::with_capacity(signature.len() + 4);
+            prost::encoding::bytes::encode(1, &signature, &mut outer);
+            signature = outer;
+        }
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(256 << 10)
+                .spawn_scoped(scope, || {
+                    let data = mode_info_to_sig_data(&mode_info, &signature).unwrap();
+                    assert!(!data.is_incomplete());
+                    assert!(!data.is_legacy_amino_only());
+                })
+                .unwrap()
+                .join()
+                .unwrap();
+        });
+        // The derived drop of a prost message is recursive.
+        std::mem::forget(mode_info);
     }
 }

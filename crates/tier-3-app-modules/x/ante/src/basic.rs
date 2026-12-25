@@ -132,13 +132,7 @@ pub fn validate_memo(ctx: &mut Context<'_>, tx: &Tx) -> R<()> {
 
 /// `isIncompleteSignature`.
 fn is_incomplete(data: Option<&SigData>) -> bool {
-    match data {
-        None => true,
-        Some(SigData::Single { signature, .. }) => signature.is_empty(),
-        Some(SigData::Multi { signatures, .. }) => {
-            signatures.is_empty() || signatures.iter().any(|s| is_incomplete(s.as_ref()))
-        }
-    }
+    data.is_none_or(SigData::is_incomplete)
 }
 
 /// celestia `ConsumeTxSizeGasDecorator` (`app/ante/tx_size_gas.go`):

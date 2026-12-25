@@ -106,7 +106,7 @@ pub fn check_signing_tx_data(tx: &Tx, sdk_v046: bool) -> R<()> {
         use celestia_proto::cosmos::tx::v1beta1::mode_info::Sum;
         if let Some(Sum::Multi(m)) = &mi.sum {
             for inner in &m.mode_infos {
-                adapt(inner, sdk_v046)?;
+                txview::multisig_level(|| adapt(inner, sdk_v046))?;
             }
             // v0.46 has no adapter: its `CompactBitArray.Count()` of nil
             // is 0, so `VerifyMultisignature` fails instead.
@@ -319,7 +319,9 @@ pub fn verify_multisig_with(
                 if !matches!(key, PubKey::Multisig { .. }) {
                     return Ok(Err(format!("unable to parse pubkey of index {i}")));
                 }
-                if let Err(e) = verify_multisig_with(key, nested, get_sign_bytes)? {
+                if let Err(e) =
+                    txview::multisig_level(|| verify_multisig_with(key, nested, get_sign_bytes))?
+                {
                     return Ok(Err(e));
                 }
             }

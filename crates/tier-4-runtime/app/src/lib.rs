@@ -2043,6 +2043,75 @@ mod finalize_gas_tests {
         assert!(ctx.tx_bytes.is_empty());
     }
 
+    /// `tx` with its signer's mode info and signature nested in `depth`
+    /// multisigs.
+    fn nested_in_multisigs(tx: &[u8], depth: usize) -> Vec<u8> {
+        use prost::encoding::bytes;
+        let mut raw = TxRaw::decode(tx).unwrap();
+        // ModeInfo.Single { mode: 1 }, wrapped as ModeInfo.Multi.mode_infos.
+        let mut mode_info = vec![0x0a, 2, 8, 1];
+        for _ in 0..depth {
+            let mut multi = vec![0x0a, 5, 8, 1, 0x12, 1, 0x80];
+            bytes::encode(2, &mode_info, &mut multi);
+            mode_info.clear();
+            bytes::encode(2, &multi, &mut mode_info);
+            let mut signature = Vec::new();
+            bytes::encode(1, &raw.signatures[0], &mut signature);
+            raw.signatures[0] = signature;
+        }
+        let mut auth = AuthInfo::decode(raw.auth_info_bytes.as_slice()).unwrap();
+        auth.fee.as_mut().unwrap().amount[0].amount = "8000".into();
+        let key = auth.signer_infos.remove(0).public_key.unwrap();
+        let mut signer = Vec::new();
+        bytes::encode(1, &key.encode_to_vec(), &mut signer);
+        bytes::encode(2, &mode_info, &mut signer);
+        raw.auth_info_bytes.clear();
+        bytes::encode(1, &signer, &mut raw.auth_info_bytes);
+        raw.auth_info_bytes.extend(auth.encode_to_vec());
+        raw.encode_to_vec()
+    }
+
+    /// CheckTx and Simulate give a tx with a deeply nested multisig the same
+    /// response on the default thread stack as on a large one.
+    #[test]
+    fn deep_multisig_responses_do_not_depend_on_the_stack() {
+        const DEPTH: usize = 4_990;
+        let run = |stack_bytes: usize, simulate: bool| {
+            std::thread::Builder::new()
+                .stack_size(stack_bytes)
+                .spawn(move || {
+                    let mut app = App::new();
+                    app.check_header = Header {
+                        chain_id: "test".into(),
+                        height: 5,
+                        ..Default::default()
+                    };
+                    app.execution_version = Some(11);
+                    let header = app.check_header.clone();
+                    let mut ctx = Context::new(&mut app.ms, header, ExecMode::Check);
+                    let tx = signed_sends(&mut ctx, 1, 2_000_000);
+                    drop(ctx);
+                    let tx = nested_in_multisigs(&tx, DEPTH);
+                    if simulate {
+                        format!("{:?}", query_services::simulate(&mut app, &tx))
+                    } else {
+                        let req = abci::RequestCheckTx {
+                            tx,
+                            ..Default::default()
+                        };
+                        format!("{:?}", app.check_tx(&req))
+                    }
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        };
+        for simulate in [false, true] {
+            let large = run(1 << 30, simulate);
+            assert_eq!(run(2 << 20, simulate), large);
+        }
+    }
+
     #[test]
     fn finalize_charges_for_additional_sdk_messages_from_v12() {
         let gas_used = |app_version, message_count| {
