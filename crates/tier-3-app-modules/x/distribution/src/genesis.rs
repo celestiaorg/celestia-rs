@@ -30,7 +30,7 @@ fn split_lp(k: &[u8]) -> Result<(Vec<u8>, &[u8])> {
 }
 
 fn val_str(a: &[u8]) -> Result<String> {
-    Ok(sdk::address::to_bech32(sdk::address::VALOPER_PREFIX, a))
+    Ok(sdk::address::to_bech32(sdk::address::prefixes().valoper, a))
 }
 
 /// `ExportGenesis` (`keeper/genesis.go`).
@@ -58,7 +58,7 @@ pub fn export_genesis(ctx: &mut Context<'_>) -> Result<pb::GenesisState> {
     let previous_proposer = match ctx.get(crate::STORE_KEY, store::PROPOSER)? {
         Some(b) => {
             let v = dec::<protobuf_wkt::BytesValue>(&b)?.value;
-            sdk::address::to_bech32(sdk::address::VALCONS_PREFIX, &v)
+            sdk::address::to_bech32(sdk::address::prefixes().valcons, &v)
         }
         None => String::new(),
     };

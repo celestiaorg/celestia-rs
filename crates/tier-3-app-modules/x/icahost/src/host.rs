@@ -620,7 +620,7 @@ fn authenticate_tx(
         }
         let signers = msg_v1_signers(v9_registry(ctx), m)?;
         for bytes in signers {
-            let got = sdk::address::to_bech32(sdk::address::ACC_PREFIX, &bytes);
+            let got = sdk::address::to_bech32(sdk::address::prefixes().acc, &bytes);
             if got != ica {
                 return Err(ierr::unauthorized(format!(
                     "unexpected signer address: expected {ica}, got {got}"

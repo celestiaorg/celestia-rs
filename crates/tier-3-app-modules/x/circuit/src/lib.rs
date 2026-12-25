@@ -83,7 +83,7 @@ pub fn export_genesis(ctx: &mut Context<'_>) -> Result<GenesisState> {
     while let Some((k, v)) = it.next(ctx)? {
         account_permissions.push(
             celestia_proto::cosmos::circuit::v1::GenesisAccountPermissions {
-                address: sdk::address::to_bech32(sdk::address::ACC_PREFIX, &k[1..]),
+                address: sdk::address::to_bech32(sdk::address::prefixes().acc, &k[1..]),
                 permissions: Some(
                     Permissions::decode(v.as_slice()).map_err(|e| undefined(e.to_string()))?,
                 ),

@@ -5,6 +5,8 @@
 //! codespace `undefined`, code 1); empty or over-long decoded addresses are
 //! `ErrUnknownAddress`.
 
+use std::sync::OnceLock;
+
 use crate::error::{SdkError, sdk};
 
 /// Account address prefix.
@@ -13,6 +15,47 @@ pub const ACC_PREFIX: &str = "celestia";
 pub const VALOPER_PREFIX: &str = "celestiavaloper";
 /// Validator consensus address prefix.
 pub const VALCONS_PREFIX: &str = "celestiavalcons";
+
+/// The bech32 prefixes of a chain's addresses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Prefixes {
+    /// Accounts.
+    pub acc: &'static str,
+    /// Validator operators.
+    pub valoper: &'static str,
+    /// Validator consensus addresses.
+    pub valcons: &'static str,
+}
+
+impl Prefixes {
+    /// Celestia's prefixes, the default.
+    pub const CELESTIA: Self = Self {
+        acc: ACC_PREFIX,
+        valoper: VALOPER_PREFIX,
+        valcons: VALCONS_PREFIX,
+    };
+}
+
+static PREFIXES: OnceLock<Prefixes> = OnceLock::new();
+
+/// Sets the prefixes of this process (Go `sdk.GetConfig().SetBech32Prefix*`
+/// and `Seal`). For programs that run another chain with these crates; call
+/// it at startup.
+///
+/// # Errors
+///
+/// Returns the prefixes in force if they are already set, or already used,
+/// and different.
+pub fn set_prefixes(new: Prefixes) -> Result<(), Prefixes> {
+    let current = *PREFIXES.get_or_init(|| new);
+    if current == new { Ok(()) } else { Err(current) }
+}
+
+/// The prefixes in force.
+#[must_use]
+pub fn prefixes() -> &'static Prefixes {
+    PREFIXES.get_or_init(|| Prefixes::CELESTIA)
+}
 
 /// An error from a Go `error` that has no registered ABCI code
 /// (`errorsmod.ABCIInfo` maps it to codespace `undefined`, code 1).
@@ -52,12 +95,12 @@ pub fn from_bech32(s: &str, prefix: &str) -> Result<Vec<u8>, SdkError> {
 /// The account `address.Codec` (`x/auth/codec` `bech32Codec.StringToBytes`):
 /// like `AccAddressFromBech32` but a wrong prefix is `ErrLogic`.
 pub fn acc_codec_to_bytes(s: &str) -> Result<Vec<u8>, SdkError> {
-    codec_to_bytes(s, ACC_PREFIX)
+    codec_to_bytes(s, prefixes().acc)
 }
 
 /// The validator operator `address.Codec` (`Bech32Codec.StringToBytes`).
 pub fn val_codec_to_bytes(s: &str) -> Result<Vec<u8>, SdkError> {
-    codec_to_bytes(s, VALOPER_PREFIX)
+    codec_to_bytes(s, prefixes().valoper)
 }
 
 fn codec_to_bytes(s: &str, prefix: &str) -> Result<Vec<u8>, SdkError> {
@@ -104,9 +147,10 @@ fn acc_from_bech32_frames(s: &str) -> Result<Vec<u8>, (String, Option<u32>)> {
         return Err(("empty address string is not allowed".into(), None));
     }
     let (hrp, bz) = encoding::bech32::decode_and_convert(s).map_err(|e| (e, None))?;
-    if hrp != ACC_PREFIX {
+    let prefix = prefixes().acc;
+    if hrp != prefix {
         return Err((
-            format!("invalid Bech32 prefix; expected {ACC_PREFIX}, got {hrp}"),
+            format!("invalid Bech32 prefix; expected {prefix}, got {hrp}"),
             None,
         ));
     }
@@ -143,17 +187,17 @@ pub fn val_codec_go(s: &str) -> Result<Vec<u8>, String> {
 
 /// Go `sdk.AccAddressFromBech32` / the account address codec.
 pub fn acc_from_bech32(s: &str) -> Result<Vec<u8>, SdkError> {
-    from_bech32(s, ACC_PREFIX)
+    from_bech32(s, prefixes().acc)
 }
 
 /// Go `sdk.ValAddressFromBech32`.
 pub fn val_from_bech32(s: &str) -> Result<Vec<u8>, SdkError> {
-    from_bech32(s, VALOPER_PREFIX)
+    from_bech32(s, prefixes().valoper)
 }
 
 /// Go `sdk.ConsAddressFromBech32`.
 pub fn cons_from_bech32(s: &str) -> Result<Vec<u8>, SdkError> {
-    from_bech32(s, VALCONS_PREFIX)
+    from_bech32(s, prefixes().valcons)
 }
 
 /// Bech32 encoding (`AccAddress.String()` etc.; empty bytes encode to "").

@@ -179,7 +179,7 @@ pub fn handle_update_params(
         AbciParams, BlockParams, EvidenceParams, ValidatorParams, VersionParams,
     };
     let authority = sdk::address::to_bech32(
-        sdk::address::ACC_PREFIX,
+        sdk::address::prefixes().acc,
         &sdk::address::module_address("gov"),
     );
     if authority != msg.authority {

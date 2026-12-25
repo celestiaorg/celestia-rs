@@ -15,7 +15,7 @@ use celestia_proto::cosmos::evidence::v1beta1::{
 };
 use prost::{Message, Name};
 use protobuf_wkt::Timestamp;
-use sdk::address::{VALCONS_PREFIX, to_bech32};
+use sdk::address::{prefixes, to_bech32};
 use sdk::error::sdk as sdkerr;
 use sdk::{Context, Result, SdkError};
 
@@ -73,7 +73,7 @@ pub fn from_abci(m: &Misbehavior) -> (Equivocation, Vec<u8>) {
             height: m.height,
             time: Some(m.time.unwrap_or_default()),
             power,
-            consensus_address: to_bech32(VALCONS_PREFIX, &addr),
+            consensus_address: to_bech32(prefixes().valcons, &addr),
         },
         addr,
     )

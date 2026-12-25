@@ -517,10 +517,10 @@ pub fn acc_address(s: &str) -> Result<Vec<u8>> {
     // `sdk.AccAddressFromBech32`: `GetFromBech32` (plain errors with Go's
     // bech32 messages) then `VerifyAddressFormat`.
     let (hrp, bz) = encoding::bech32::decode_and_convert(s).map_err(x_ibc::errors::unregistered)?;
-    if hrp != encoding::bech32::ACCOUNT_PREFIX {
+    if hrp != sdk::address::prefixes().acc {
         return Err(x_ibc::errors::unregistered(format!(
             "invalid Bech32 prefix; expected {}, got {hrp}",
-            encoding::bech32::ACCOUNT_PREFIX
+            sdk::address::prefixes().acc
         )));
     }
     if bz.is_empty() {

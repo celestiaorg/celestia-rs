@@ -7,16 +7,13 @@ use celestia_proto::cosmos::crypto::multisig::v1beta1::CompactBitArray;
 use celestia_proto::cosmos::tx::v1beta1::{Fee, ModeInfo, mode_info};
 use celestia_proto::signers::Signer;
 use sdk::SdkError;
+use sdk::address::prefixes;
 use sdk::error::sdk as errs;
 use sdk::tx::Tx;
 
 use crate::pubkey::PubKey;
 use crate::{Fail, R, idx, internal, panic};
 
-/// Bech32 prefix of account addresses.
-pub const ACCOUNT_PREFIX: &str = "celestia";
-/// Bech32 prefix of validator operator addresses.
-pub const VALIDATOR_PREFIX: &str = "celestiavaloper";
 /// `address.MaxAddrLen`.
 pub const MAX_ADDR_LEN: usize = 255;
 
@@ -68,9 +65,10 @@ pub fn acc_address_from_bech32(text: &str) -> Result<Vec<u8>, SdkError> {
         return Err(internal("empty address string is not allowed"));
     }
     let (hrp, bz) = encoding::bech32::decode_and_convert(text).map_err(internal)?;
-    if hrp != ACCOUNT_PREFIX {
+    let prefix = prefixes().acc;
+    if hrp != prefix {
         return Err(internal(format!(
-            "invalid Bech32 prefix; expected {ACCOUNT_PREFIX}, got {hrp}"
+            "invalid Bech32 prefix; expected {prefix}, got {hrp}"
         )));
     }
     verify_address_format(&bz)?;
@@ -83,7 +81,7 @@ pub fn bytes_to_bech32(bz: &[u8]) -> String {
     if bz.is_empty() {
         return String::new();
     }
-    encoding::bech32::encode(ACCOUNT_PREFIX, bz).unwrap_or_default()
+    encoding::bech32::encode(prefixes().acc, bz).unwrap_or_default()
 }
 
 /// Signers of one message (`codec.GetMsgAnySigners` via `x/tx` signing
@@ -118,7 +116,7 @@ fn v046_msg_signers(any: &Any) -> Option<Result<Vec<Vec<u8>>, SdkError>> {
     Some(
         <RegisterEvmAddress as prost::Message>::decode(any.value.as_slice())
             .map_err(|e| internal(e.to_string()))
-            .and_then(|m| bech32_to_bytes(&m.validator_address, VALIDATOR_PREFIX))
+            .and_then(|m| bech32_to_bytes(&m.validator_address, prefixes().valoper))
             .map(|v| vec![v]),
     )
 }
@@ -129,9 +127,9 @@ fn v046_msg_signers(any: &Any) -> Option<Result<Vec<Vec<u8>>, SdkError>> {
 /// a wrong prefix is `ErrLogic`, decoding errors plain errors).
 pub fn signer_bytes(type_url: &str, signers: Vec<Signer>) -> Result<Vec<Vec<u8>>, SdkError> {
     let prefix = if crate::signing::is_validator_signer(type_url) {
-        VALIDATOR_PREFIX
+        prefixes().valoper
     } else {
-        ACCOUNT_PREFIX
+        prefixes().acc
     };
     signers
         .into_iter()
@@ -177,7 +175,7 @@ pub fn signers(tx: &Tx) -> Result<Vec<Vec<u8>>, SdkError> {
     }
     let payer = tx.auth_info.fee.as_ref().map_or("", |f| f.payer.as_str());
     if !payer.is_empty() {
-        let addr = bech32_to_bytes(payer, ACCOUNT_PREFIX)?;
+        let addr = bech32_to_bytes(payer, prefixes().acc)?;
         if !out.contains(&addr) {
             out.push(addr);
         }
@@ -189,7 +187,7 @@ pub fn signers(tx: &Tx) -> Result<Vec<Vec<u8>>, SdkError> {
 pub fn fee_payer(tx: &Tx) -> R<Vec<u8>> {
     let f = fee(tx)?;
     if !f.payer.is_empty() {
-        return bech32_to_bytes(&f.payer, ACCOUNT_PREFIX).or_else(|e| panic(e.log));
+        return bech32_to_bytes(&f.payer, prefixes().acc).or_else(|e| panic(e.log));
     }
     match signers(tx) {
         Ok(s) => Ok(idx(&s, 0)?.clone()),
@@ -204,7 +202,7 @@ pub fn fee_granter(tx: &Tx) -> R<Option<Vec<u8>>> {
     if f.granter.is_empty() {
         return Ok(None);
     }
-    bech32_to_bytes(&f.granter, ACCOUNT_PREFIX).map_or_else(|e| panic(e.log), |b| Ok(Some(b)))
+    bech32_to_bytes(&f.granter, prefixes().acc).map_or_else(|e| panic(e.log), |b| Ok(Some(b)))
 }
 
 /// `wrapper.GetPubKeys`.

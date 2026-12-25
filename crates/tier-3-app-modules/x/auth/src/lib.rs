@@ -21,8 +21,6 @@ pub const STORE_KEY: &str = "acc";
 pub const MODULE_NAME: &str = "auth";
 /// Consensus version.
 pub const CONSENSUS_VERSION: u64 = 5;
-/// Bech32 account prefix.
-pub const BECH32_PREFIX: &str = "celestia";
 
 const PARAMS_KEY: &[u8] = &[0x00];
 const ACCOUNTS_PREFIX: u8 = 0x01;
@@ -81,17 +79,19 @@ pub fn module_address(name: &str) -> Address {
     hash::sha256(name.as_bytes())[..20].to_vec()
 }
 
-/// Bech32 (`celestia1…`) form of an address.
+/// Bech32 (such as `celestia1…`) form of an address.
 pub fn bech32(addr: &[u8]) -> Result<String> {
-    encoding::bech32::encode(BECH32_PREFIX, addr).map_err(|e| errs::invalid_address(e.to_string()))
+    encoding::bech32::encode(sdk::address::prefixes().acc, addr)
+        .map_err(|e| errs::invalid_address(e.to_string()))
 }
 
 /// Parses a bech32 account address.
 pub fn parse_bech32(s: &str) -> Result<Address> {
     let (hrp, bytes) = encoding::bech32::decode_and_convert(s).map_err(errs::invalid_address)?;
-    if hrp != BECH32_PREFIX {
+    let prefix = sdk::address::prefixes().acc;
+    if hrp != prefix {
         return Err(errs::invalid_address(format!(
-            "invalid Bech32 prefix; expected {BECH32_PREFIX}, got {hrp}"
+            "invalid Bech32 prefix; expected {prefix}, got {hrp}"
         )));
     }
     if bytes.is_empty() {
