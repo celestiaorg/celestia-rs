@@ -1,24 +1,21 @@
 #!/bin/sh
 # Installs or updates celestia-rs from its GitHub release archives.
 #
-#   curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/celestiaorg/celestia-rs/main/scripts/install.sh | sh
-#
-# Re-run the same command to update. Pass options after `sh -s --`:
-#
-#   ... | sh -s -- --version v0.1.0     # a specific release
-#   ... | sh -s -- --prerelease         # newest release, pre-releases included
-#   ... | sh -s -- --channel mainnet    # the release a network's channel names
-#   ... | sh -s -- --no-modify-path     # leave shell profiles alone
-#   ... | sh -s -- --uninstall          # remove the binary and the PATH lines
+# From a trusted checkout with authenticated gh:
+#   sh scripts/install.sh --channel mainnet
+#   sh scripts/install.sh --version v0.1.0
+#   sh scripts/install.sh --prerelease
+#   sh scripts/install.sh --no-modify-path
+#   sh scripts/install.sh --uninstall
 #
 # The binary goes to $CELESTIA_RS_HOME/bin (default ~/.celestia-rs/bin, the
 # path docs/operator-guide.md uses). ~/.celestia-rs is also the node's
 # default --home, so the installer only ever writes bin/celestia-rs and its
 # own env files there, and never removes the directory.
 #
-# Every archive is checked against the release's SHA-256 checksum before it
-# is unpacked. The binary is swapped in with a rename, so a node already
-# running keeps its old binary until it restarts.
+# Requires an authenticated GitHub CLI with attestation support. Verify
+# provenance and the release commit before extracting the archive. A running
+# node keeps its old binary until it restarts.
 #
 # Environment:
 #   CELESTIA_RS_HOME     install root (default ~/.celestia-rs)
@@ -60,6 +57,7 @@ usage() {
 celestia-rs installer
 
 Installs the latest celestia-rs release, or updates an existing install.
+Release verification requires an authenticated gh with attestation support.
 
 USAGE:
     install.sh [OPTIONS]
@@ -146,6 +144,9 @@ main() {
     *) version=v$version ;;
   esac
 
+  printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' ||
+    err "invalid release tag"
+  case $version in *[!0-9A-Za-z.-]*) err "invalid release tag" ;; esac
   current=$(installed_tag)
   if [ "$current" = "$version" ]; then
     say "celestia-rs $version is already installed at $bin_dir/celestia-rs"
@@ -471,6 +472,33 @@ fetch_assets() {
   done
 }
 
+# Tie the exact archive bytes to the release workflow at the tagged
+# commit on main. Require CI for that commit even for a manually chosen tag.
+verify_release() {
+  need gh
+  sha=$(gh api "repos/$REPO/commits/refs/tags/$1" --jq '.sha') ||
+    err "cannot resolve release tag (check gh authentication)"
+  case $sha in *[!0-9a-f]*) err "invalid release commit" ;; esac
+  [ "${#sha}" = 40 ] || err "invalid release commit"
+  ancestor=$(gh api "repos/$REPO/compare/$sha...main" --jq '.merge_base_commit.sha') ||
+    err "cannot verify release ancestry"
+  [ "$ancestor" = "$sha" ] || err "release commit is not on main"
+  suite=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$sha&per_page=1" \
+    --jq ".workflow_runs[0] | select(.head_sha == \"$sha\" and .conclusion == \"success\") | .check_suite_id") ||
+    err "cannot query release CI"
+  case $suite in ''|*[!0-9]*) err "release lacks a successful CI run on main" ;; esac
+  checks=$(gh api "repos/$REPO/commits/$sha/check-runs?per_page=100" --jq "
+    (.total_count == (.check_runs | length)) and
+    any(.check_runs[]; .name == \"ci-ok\" and .check_suite.id == $suite and
+      .app.slug == \"github-actions\" and .conclusion == \"success\")") ||
+    err "cannot verify release checks"
+  [ "$checks" = true ] || err "release checks incomplete or failed"
+  gh attestation verify "$2" --repo "$REPO" --deny-self-hosted-runners \
+    --signer-workflow "$REPO/.github/workflows/release.yml" \
+    --source-ref refs/heads/main --source-digest "$sha" ||
+    err "release provenance verification failed"
+}
+
 # install_release TAG TARGET
 install_release() {
   name=celestia-rs-$1-$2
@@ -491,6 +519,7 @@ Is $1 a release with a $2 build? If the repository is private, set GITHUB_TOKEN
     err "checksum mismatch for $name.tar.gz: expected $want, got $got"
   fi
   say "verified SHA-256 $got"
+  verify_release "$1" "$tmp/$name.tar.gz"
 
   tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
   [ -f "$tmp/$name/celestia-rs" ] || err "$name.tar.gz has no $name/celestia-rs"

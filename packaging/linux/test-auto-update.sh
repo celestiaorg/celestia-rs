@@ -23,23 +23,25 @@ binary() {
 }
 
 mkdir -p "$work/tools"
-# curl: channel files, the installer at a tag, and the node's /status.
+# Local installer stand-in. Any attempt to download an installer fails.
+cat >"$work/tools/installer" <<'EOF'
+#!/bin/sh
+set -eu
+echo "installer $*" >>"$T/calls"
+[ "$1 $2 $3" = "--version $(cat "$T/channel") --no-modify-path" ] || exit 1
+[ ! -e "$T/verification-failed" ] || exit 1
+mkdir -p "$CELESTIA_RS_HOME/bin"
+printf '#!/bin/sh\necho %s\n' "$(cat "$T/built-version")" >"$CELESTIA_RS_HOME/bin/celestia-rs"
+chmod 755 "$CELESTIA_RS_HOME/bin/celestia-rs"
+EOF
+chmod 755 "$work/tools/installer"
+# curl: only channel files and the node's /status.
 cat >"$work/tools/curl" <<'EOF'
 #!/usr/bin/env bash
 url=${!#}
 echo "curl $url" >>"$T/calls"
 case $url in
   */channels/*) [[ -f $T/channel ]] || exit 22; cat "$T/channel" ;;
-  */scripts/install.sh)
-    # A fake installer: installs a binary reporting $T/built-version.
-    cat <<INSTALLER
-set -eu
-[ "\$1 \$2" = "--version \$(cat $T/channel)" ] || { echo "bad args: \$*" >&2; exit 1; }
-mkdir -p "\$CELESTIA_RS_HOME/bin"
-printf '#!/bin/sh\necho %s\n' "\$(cat $T/built-version)" >"\$CELESTIA_RS_HOME/bin/celestia-rs"
-chmod 755 "\$CELESTIA_RS_HOME/bin/celestia-rs"
-INSTALLER
-    ;;
   */status)
     h=$(cat "$T/height" 2>/dev/null || echo 100)
     [[ -f $T/stuck ]] || echo $((h + 1)) >"$T/height"
@@ -65,7 +67,7 @@ reset() {
 run() {
   set +e
   T=$work/t PATH="$work/tools:$PATH" CHANNEL=mocha BIN=$work/t/bin/celestia-rs \
-    STATE=$work/t/state MIN_BLOCKS=3 HEALTH_TIMEOUT=5 HEALTH_POLL=0 \
+    INSTALLER=${TEST_INSTALLER:-$work/tools/installer} STATE=$work/t/state MIN_BLOCKS=3 HEALTH_TIMEOUT=5 HEALTH_POLL=0 \
     bash "$script" "$@" >"$work/out" 2>&1
   status=$?
   set -e
@@ -78,12 +80,28 @@ t="installs the channel's release and restarts the service"
 reset
 if run && [ "$(runs)" = 0.1.0-main.2 ] && [ "$(restarts)" = 1 ] &&
   [ "$("$work/t/bin/celestia-rs.prev")" = 0.1.0-main.1 ] &&
-  grep -q 'raw.githubusercontent.com/celestiaorg/celestia-rs/v0.1.0-main.2/scripts/install.sh' "$work/t/calls"; then
+  grep -Fxq 'installer --version v0.1.0-main.2 --no-modify-path' "$work/t/calls" &&
+  ! grep -q 'scripts/install.sh' "$work/t/calls"; then
   pass "$t"
 else fail "$t"; fi
 
 t="already on the channel's release: no install, no restart"
 if run && grep -q "up to date" "$work/out" && [ "$(restarts)" = 1 ]; then pass "$t"; else fail "$t"; fi
+
+t="missing local installer never falls back to downloading one"
+reset
+if ! TEST_INSTALLER="$work/missing" run && [ "$(runs)" = 0.1.0-main.1 ] && [ "$(restarts)" = 0 ] &&
+  grep -q 'trusted installer missing' "$work/out" && ! grep -q 'scripts/install.sh' "$work/t/calls"; then
+  pass "$t"
+else fail "$t"; fi
+
+t="installer verification failure leaves the node untouched"
+reset
+touch "$work/t/verification-failed"
+if ! run && [ "$(runs)" = 0.1.0-main.1 ] && [ "$(restarts)" = 0 ] &&
+  grep -q 'install of v0.1.0-main.2 failed' "$work/out"; then
+  pass "$t"
+else fail "$t"; fi
 
 t="an unhealthy node is rolled back and the release is not retried"
 reset

@@ -35,38 +35,31 @@ defaults or a claim that the current machine still has the same setup.
 
 ## 1. Build or download
 
-**Install** (tagged releases) with the installer from the README:
+**Install a tagged release.** Use a trusted copy of the installer from
+a reviewed checkout and an authenticated [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify)
+with attestation support. The account needs read access to the repository,
+check runs, Actions runs and attestations.
 
 ```sh
-curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/celestiaorg/celestia-rs/main/scripts/install.sh | sh
+gh auth status
+sh scripts/install.sh --channel mainnet
 ```
 
-It puts the binary at `~/.celestia-rs/bin/celestia-rs` (the path section 8
-uses) and adds that directory to `PATH`. Re-run it to update, or pass
-`sh -s -- --version <tag>` to pin or roll back. It verifies the archive's
-SHA-256, keeps the binary it replaces as `celestia-rs.prev`, and swaps the
-new one in with a rename, so a running node keeps its binary until you
-restart it. `sh -s -- --help` lists the options.
+Choose the channel that matches the node's network. The installer checks
+the tag's ancestry on `main`, CI, SHA-256 and the archive's build provenance
+before extraction. Releases without attestations fail verification. To use
+an older version, build a reviewed commit from source.
 
-**Download** by hand instead. Each archive has a `.sha256` next to it and
-the release carries `SHA256SUMS`:
+The installer writes `~/.celestia-rs/bin/celestia-rs` and adds that directory
+to `PATH`. It preserves the previous binary as `celestia-rs.prev` and installs
+the replacement with a rename. Restart the node to switch versions.
+Run `sh scripts/install.sh --help` for pinning and rollback options.
 
-```sh
-V=v0.1.0                 # the tag to install
-T=aarch64-apple-darwin   # or x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
-curl -fLO https://github.com/celestiaorg/celestia-rs/releases/download/$V/celestia-rs-$V-$T.tar.gz
-curl -fLO https://github.com/celestiaorg/celestia-rs/releases/download/$V/celestia-rs-$V-$T.tar.gz.sha256
-shasum -a 256 -c celestia-rs-$V-$T.tar.gz.sha256
-tar -xzf celestia-rs-$V-$T.tar.gz
-sudo install -m 755 celestia-rs-$V-$T/celestia-rs /usr/local/bin/celestia-rs
-celestia-rs version --long
-```
-
-The archive also holds `packaging/` (launchd plist, systemd unit,
-`check-apphash.sh`). The macOS binary is ad-hoc signed by the linker
-(required on Apple silicon); `gh` and `curl` do not set the quarantine
-attribute, so Gatekeeper does not interfere (after a browser download:
-`xattr -d com.apple.quarantine celestia-rs`).
+For unattended Linux upgrades, install the trusted local installer as root
+at `/usr/local/libexec/celestia-rs-install.sh`. Configure read-only GitHub CLI
+access for the updater service account. Follow the setup instructions in
+[`celestia-rs-auto-update.service`](../packaging/linux/celestia-rs-auto-update.service).
+Update the host's installer separately when its verification policy changes.
 
 **Build from source:**
 
@@ -895,8 +888,8 @@ Verified on the Mocha validator 2026-10-16.
 `packaging/macos/celestia-rs-auto-update.sh` deploys to each node the
 release its network's channel names (`mocha`, `mainnet`; see "Automatic
 releases and release channels" in [releasing.md](releasing.md)), once every
-CI check on its commit is green. Unreleased commits on `main` are never
-deployed. It fetches the exact release tag,
+CI check on its commit is green. The tag must point to a commit on `main`
+with a successful `ci.yml` push run and a matching `ci-ok` check. It fetches the exact release tag,
 resolves its commit and builds that source with locked dependencies in
 `~/.celestia-rs/src`. The binary must report both the release version and
 commit before it is swapped in for the Mocha node first. It
@@ -2019,15 +2012,10 @@ interval can go back to 1500.
 
 ## 12. Mainnet validator (M14)
 
-Mainnet (`celestia`) runs app version **9** (celestia-app v9.0.8, ADR
-0004); celestia-rs executes v9 blocks at parity (followed over HTTPS with
-every app hash matching, `docs/milestones-completed.md` S3) and v10 blocks, and performs
-the v9→v10 upgrade inside `Commit` like Go's multiplexer
-(`devnet-conformance` `v9-upgrade`). So the same binary runs a mainnet
-validator before and after the v10 upgrade, and no binary swap is needed
-at the upgrade height; when mainnet's validators signal v10 (`tx signal
-signal 10`) and `try-upgrade` schedules it, sign the signal from your
-operator key like everyone else and keep the node running.
+Check the app version in a recent committed Mainnet (`celestia`) block
+before using version-specific instructions. The v9 execution and v9→v10
+upgrade results in ADR 0004 and
+`docs/milestones-completed.md` S3 describe historical compatibility.
 
 The procedure is section 11 with:
 

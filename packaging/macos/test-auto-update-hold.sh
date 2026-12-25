@@ -7,7 +7,7 @@ trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/auto-update" "$t/bin"
 cat >"$t/bin/git" <<'EOF'
 #!/usr/bin/env bash
-echo "git unexpectedly invoked" >&2
+echo "${0##*/} unexpectedly invoked" >&2
 exit 42
 EOF
 chmod +x "$t/bin/git"
@@ -35,6 +35,9 @@ grep -q 'invalid qualification hold deadline' "$t/out"
 echo "$(( $(date +%s) - 1 ))" >"$t/auto-update/qualification-hold-until"
 rc=0
 PATH="$t/bin:$PATH" CELESTIA_RS_DIR="$t" "$script" >"$t/out" 2>&1 || rc=$?
-[[ $rc == 42 ]]
-grep -q 'git unexpectedly invoked' "$t/out"
+# A resumed pass attempts the channel read and translates curl failure
+# to the updater's documented error code.
+[[ $rc == 2 ]]
+grep -q 'curl unexpectedly invoked' "$t/out"
+grep -q 'cannot read channel' "$t/out"
 echo "all auto-update hold tests passed"

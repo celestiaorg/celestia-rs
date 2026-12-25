@@ -41,6 +41,8 @@ if tool == 'curl':
         print(f.read_text())
     elif '/check-runs?' in url:
         print((r/'checks.json').read_text())
+    elif '/actions/workflows/ci.yml/runs?' in url:
+        print((r/'runs.json').read_text())
     elif url.endswith('/status'):
         state = r/('mocha-height' if ':26657' in url else 'mainnet-height')
         height = int(state.read_text()) if state.exists() else 100
@@ -53,6 +55,8 @@ elif tool == 'git':
     if 'fetch' in args: (r/'fetched').write_text(args[-1])
     elif 'rev-parse' in args:
         print('b'*40 if any(t in (r/'fetched').read_text() for t in ('v0.1.0-rc.6', 'v0.1.7')) else 'a'*40)
+    elif 'merge-base' in args:
+        if (r/'unmerged').exists(): sys.exit(1)
     elif 'checkout' not in args: sys.exit('unexpected git operation')
 elif tool == 'cargo':
     (r/'cargo-env').write_text(os.environ.get('CELESTIA_RS_RELEASE_VERSION', '<unset>'))
@@ -85,6 +89,7 @@ class ReleaseUpdateTests(unittest.TestCase):
         self.channel("mocha", "v0.1.0-rc.6")
         self.channel("mainnet", "v0.1.0-rc.6")
         self.checks("completed", "success")
+        self.ci_run()
 
     def channel(self, name, tag):
         (self.root/"channels").mkdir(exist_ok=True)
@@ -94,9 +99,17 @@ class ReleaseUpdateTests(unittest.TestCase):
         else:
             path.write_text(tag+"\n")
 
-    def checks(self, status, conclusion):
-        (self.root/"checks.json").write_text(json.dumps({"check_runs": [
-            dict(name="test", status=status, conclusion=conclusion)]}))
+    def checks(self, status, conclusion, *, total=1, **override):
+        check = dict(name="ci-ok", status=status, conclusion=conclusion, head_sha=NEW,
+                     app={"slug": "github-actions"}, check_suite={"id": 42})
+        check.update(override)
+        (self.root/"checks.json").write_text(json.dumps({"total_count": total, "check_runs": [check]}))
+
+    def ci_run(self, *, total=1, **override):
+        run = dict(event="push", head_branch="main", status="completed", conclusion="success",
+                   head_sha=NEW, check_suite_id=42)
+        run.update(override)
+        (self.root/"runs.json").write_text(json.dumps({"total_count": total, "workflow_runs": [run]}))
 
     def run_update(self, **extra):
         env = dict(os.environ, TEST_ROOT=str(self.root), CELESTIA_RS_DIR=str(self.root),
@@ -120,9 +133,13 @@ class ReleaseUpdateTests(unittest.TestCase):
             "https://raw.githubusercontent.com/celestiaorg/celestia-rs/release-channels/channels/mocha",
             "https://raw.githubusercontent.com/celestiaorg/celestia-rs/release-channels/channels/mainnet"])
         fetch = [c for c in self.calls if c[0] == "git" and "fetch" in c]
-        self.assertEqual([c[-1] for c in fetch], ["refs/tags/v0.1.0-rc.6"])
+        self.assertEqual([c[-2:] for c in fetch], [[
+            "+refs/heads/main:refs/remotes/origin/main", "+refs/tags/v0.1.0-rc.6:refs/celestia-rs/candidate"]])
         resolve = [c for c in self.calls if c[0] == "git" and "rev-parse" in c]
-        self.assertEqual(resolve[0][-1], "FETCH_HEAD^{commit}")
+        self.assertEqual(resolve[0][-1], "refs/celestia-rs/candidate^{commit}")
+        ancestor = [c for c in self.calls if c[0] == "git" and "merge-base" in c]
+        self.assertEqual(ancestor[0][-3:], ["--is-ancestor", NEW, "refs/remotes/origin/main"])
+        self.assertTrue(any("head_sha="+NEW in c[-1] for c in self.calls if c[0] == "curl"))
         restarts = [c[-1] for c in self.calls if c[0] == "sudo"]
         self.assertEqual(restarts, ["system/org.celestia.celestia-rs", "system/org.celestia.celestia-rs-mainnet"])
         for name in ("celestia-rs", "celestia-rs-mainnet"):
@@ -197,6 +214,38 @@ class ReleaseUpdateTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
                 self.no_deployment()
                 self.assertFalse(any(c[0] == "cargo" for c in self.calls))
+
+    def denied_before_build(self, code):
+        result = self.run_update()
+        self.assertEqual(result.returncode, code, result.stdout+result.stderr)
+        self.no_deployment()
+        self.assertFalse(any(c[0] == "cargo" or "checkout" in c for c in self.calls))
+
+    def test_unmerged_tag_cannot_build(self):
+        (self.root/"unmerged").touch()
+        self.denied_before_build(2)
+
+    def test_success_must_be_a_main_push_for_this_commit(self):
+        for change in ({"event": "pull_request"}, {"head_branch": "other"},
+                       {"head_sha": OLD}, {"conclusion": "failure"}, {"check_suite_id": 43}):
+            with self.subTest(change=change):
+                self.ci_run(**change)
+                self.denied_before_build(0)
+
+    def test_release_checks_or_other_apps_cannot_replace_ci_ok(self):
+        for change in ({"name": "publish"}, {"app": {"slug": "other"}}, {"head_sha": OLD}):
+            with self.subTest(change=change):
+                self.checks("completed", "success", **change)
+                self.denied_before_build(0)
+        self.checks("completed", "skipped")
+        self.denied_before_build(0)
+
+    def test_truncated_api_results_fail_closed(self):
+        self.checks("completed", "success", total=101)
+        self.denied_before_build(2)
+        self.checks("completed", "success")
+        self.ci_run(total=101)
+        self.denied_before_build(2)
 
     def test_wrong_built_version_or_commit_never_replaces_a_node(self):
         for commit, version in ((NEW, "0.1.0-rc.5"), (OLD, "0.1.0-rc.6")):

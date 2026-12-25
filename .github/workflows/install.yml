@@ -1,6 +1,6 @@
 name: install
 
-# Tests scripts/install.sh, the one-line installer in the README.
+# Tests scripts/install.sh, the release installer in the README.
 #
 # - mock: scripts/test-install.sh against a mock GitHub on localhost, across
 #   macOS and Linux runners, Linux distros (glibc and musl) and shells.
@@ -31,6 +31,9 @@ on:
 
 permissions:
   contents: read
+  attestations: read
+  actions: read
+  checks: read
 
 # Cancel superseded runs on the same PR. Pushes to branches get a unique group
 # (run_id), so post-merge runs are never cancelled.
@@ -43,7 +46,9 @@ jobs:
     if: github.event_name != 'workflow_run'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: shellcheck -s sh scripts/install.sh scripts/test-install.sh
 
   mock:
@@ -61,7 +66,9 @@ jobs:
           - { os: macos-15, shell: zsh }
           - { os: macos-15, shell: bash }
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: zsh and fish (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y zsh fish
@@ -88,7 +95,9 @@ jobs:
     steps:
       # Before checkout, which needs tar (not in amazonlinux).
       - run: ${{ matrix.setup }}
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: sh scripts/test-install.sh
         env:
           TEST_SHELL: ${{ matrix.shell }}
@@ -99,7 +108,9 @@ jobs:
     runs-on: ubuntu-latest
     container: alpine:latest
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: |
           set +e
           sh scripts/install.sh --version v0.0.0 >out 2>&1
@@ -130,7 +141,6 @@ jobs:
     if: needs.live-check.outputs.has_release == 'true'
     name: live (${{ matrix.os }}${{ matrix.image && format(', {0}', matrix.image) || '' }})
     runs-on: ${{ matrix.os }}
-    container: ${{ matrix.image }}
     strategy:
       fail-fast: false
       matrix:
@@ -138,30 +148,25 @@ jobs:
           - { os: macos-15 }
           - { os: ubuntu-22.04 }
           - { os: ubuntu-24.04-arm }
-          # Minimal images: the binary's runtime libraries must be there.
-          - { os: ubuntu-latest, image: "debian:12-slim", setup: "apt-get update && apt-get install -y --no-install-recommends curl ca-certificates" }
-          - { os: ubuntu-latest, image: "ubuntu:22.04", setup: "apt-get update && apt-get install -y --no-install-recommends curl ca-certificates" }
-          - { os: ubuntu-latest, image: "fedora:latest", setup: "dnf install -y tar gzip" }
-          - { os: ubuntu-latest, image: "amazonlinux:2023", setup: "dnf install -y tar gzip" }
+          # Verify on the host with gh. Exercise the same binary in
+          # minimal containers without giving them a token.
+          - { os: ubuntu-latest, image: "debian:12-slim" }
+          - { os: ubuntu-latest, image: "ubuntu:22.04" }
+          - { os: ubuntu-latest, image: "fedora:latest" }
+          - { os: ubuntu-latest, image: "amazonlinux:2023" }
     steps:
-      # Before checkout, which needs tar (not in amazonlinux).
-      - if: matrix.setup
-        run: ${{ matrix.setup }}
-      - uses: actions/checkout@v7.0.1
-      # Anonymous, like a user. PRs test their own copy of the installer;
-      # everything else runs the README's command, which fetches the script
-      # from main.
-      - name: Install (README command)
-        shell: sh
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify and install the release
         env:
-          PR: ${{ github.event_name == 'pull_request' }}
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/install.sh
+      - name: Check the runtime libraries in a minimal image
+        if: matrix.image
         run: |
-          set -eu
-          if [ "$PR" = true ]; then
-            sh scripts/install.sh
-          else
-            curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/install.sh | sh
-          fi
+          docker run --rm --network none --mount "type=bind,source=$HOME/.celestia-rs/bin/celestia-rs,target=/celestia-rs,readonly" \
+            "${{ matrix.image }}" /celestia-rs version --long
       - name: Run the installed binary
         shell: sh
         run: |

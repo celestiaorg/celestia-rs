@@ -40,6 +40,23 @@ class PromoteTests(unittest.TestCase):
     def current(self, name):
         return self.state["channels"][name]["tag"]
 
+    def test_manual_channel_needs_an_explicit_pin_even_after_soak(self):
+        policy = {"channels": [dict(c, manual=c["name"] == "mainnet")
+                               for c in POLICY["channels"]]}
+        tag = "v0.1.0-main.1"
+        releases = [{"tag_name": tag, "published_at": t(1), "draft": False, "position": 1}]
+        for day in (1, 3, 7):
+            rc.promote(self.state, policy, releases, t(day))
+        self.assertEqual(self.current("mocha"), tag)
+        self.assertIsNone(self.current("mainnet"))
+        rc.pin(self.state, "mainnet", tag, t(7), policy)
+        self.assertEqual(self.current("mainnet"), tag)
+
+    def test_excluded_tag_cannot_supply_its_own_position(self):
+        self.releases[1]["position"] = None
+        self.promote(t(3))
+        self.assertEqual(self.current("corto"), "v0.1.0-main.1")
+
     def test_first_channel_takes_newest_published_release(self):
         changes = self.promote(t(2, 1))
         self.assertEqual(self.current("corto"), "v0.1.0-main.2")
@@ -192,6 +209,15 @@ class RealPolicyBakeTests(unittest.TestCase):
                 if releases and rnd.random() < 0.01:
                     rc.yank(state, rnd.choice(releases)["tag_name"])
                 rc.promote(state, policy, releases, iso)
+                self.assertIsNone(state["channels"]["mainnet"]["tag"])
+            # Explicit approval after the soak is the only mainnet move.
+            for entry in reversed(state["channels"]["mocha"]["history"]):
+                tag = entry["tag"]
+                if tag in state["yanked"]:
+                    continue
+                if rc.parse_time(entry["at"]) <= rc.parse_time(iso) - timedelta(hours=24):
+                    rc.pin(state, "mainnet", tag, iso, policy)
+                    break
             entered = {name: {} for name in hours}
             for name in hours:
                 for e in state["channels"][name]["history"]:
