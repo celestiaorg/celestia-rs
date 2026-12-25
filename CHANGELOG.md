@@ -112,6 +112,10 @@
 
 ### Fixed
 
+- IBC non-membership proofs split their wire fields with the same rules as
+  the proof decoder and gogoproto, so the check of the proof's neighbours
+  gives the same result as in Go for every encoding that decodes.
+
 - Block propagation gets a block from its original parts when the parity
   parts of the compact block do not decode to it, as celestia-core
   v0.42.11 does. After a failed decode the node drops the parity parts,
