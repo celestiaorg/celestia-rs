@@ -594,6 +594,38 @@ async fn peer_messages_wait_while_the_state_machine_queue_is_full() {
     p.stop();
 }
 
+/// While the node syncs, the state machine takes no input, so majority
+/// claims are dropped: more of them than the queue has room for do not hold
+/// up the peer's later messages. After the sync they go to the state machine.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn majority_claims_do_not_wait_for_the_state_machine_while_syncing() {
+    let config = ReactorConfig {
+        gossip_data_enabled: true,
+        peer_gossip_sleep: Duration::from_secs(3600),
+        peer_query_maj23_sleep: Duration::from_secs(3600),
+        msg_queue_size: 2,
+    };
+    let p = pair_with_config(true, config, empty_store()).await;
+    let claim = ConsensusMessage::VoteSetMaj23 {
+        height: HEIGHT,
+        round: 0,
+        vote_type: PRECOMMIT_TYPE,
+        block_id: block_id(),
+    };
+    for _ in 0..4 {
+        p.send(STATE_CHANNEL, &claim).await;
+    }
+    p.settle(1).await;
+    p.no_input();
+    assert_eq!(p.node.peers().len(), 1);
+
+    p.reactor.set_wait_sync(false);
+    p.send(STATE_CHANNEL, &claim).await;
+    let input = p.inputs.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(input, Input::PeerMaj23 { .. }), "{input:?}");
+    p.stop();
+}
+
 /// A claim of a +2/3 majority goes to the state machine only for the
 /// node's own height. A message type on a channel it does not belong to
 /// is dropped: a vote on the state channel is not a vote.
