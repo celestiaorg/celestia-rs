@@ -2,11 +2,7 @@
 use anyhow::{Context, Result};
 use libp2p::{Multiaddr, multiaddr::Protocol};
 use libp2p_webrtc::tokio::Certificate;
-use std::{
-    fs,
-    io::{ErrorKind, Write},
-    path::Path,
-};
+use std::{fs, io::ErrorKind, path::Path};
 
 pub(super) fn for_listeners(
     peer_key: &Path,
@@ -29,12 +25,9 @@ pub(super) fn for_listeners(
         Err(error) => return Err(error.into()),
     }
     let certificate = Certificate::generate(&mut webrtc_rand::rng())?;
-    let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    file.write_all(certificate.serialize_pem().as_bytes())?;
-    file.as_file().sync_all()?;
-    match file.persist_noclobber(&path) {
-        Ok(_) => Ok(Some(certificate)),
-        Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {
+    match keyring::private_file::create(&path, certificate.serialize_pem().as_bytes()) {
+        Ok(()) => Ok(Some(certificate)),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
             Ok(Some(Certificate::from_pem(&fs::read_to_string(path)?)?))
         }
         Err(error) => Err(error.into()),

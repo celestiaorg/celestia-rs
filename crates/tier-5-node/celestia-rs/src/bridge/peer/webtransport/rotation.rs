@@ -11,8 +11,7 @@ use rustls::{
     sign::CertifiedKey,
 };
 use std::{
-    fs,
-    io::{self, Write},
+    fs, io,
     path::Path,
     sync::{Arc, RwLock},
     time::Duration,
@@ -51,13 +50,10 @@ fn material(dir: &Path, start: i64) -> io::Result<Material> {
                 .map_err(io::Error::other)?;
             let cert = params.self_signed(&key).map_err(io::Error::other)?;
             let bytes = serde_json::to_vec(&(cert.der().as_ref(), key.serialize_der()))?;
-            let mut file = tempfile::NamedTempFile::new_in(dir)?;
-            file.write_all(&bytes)?;
-            file.as_file().sync_all()?;
-            match file.persist_noclobber(&path) {
-                Ok(_) => bytes,
-                Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => fs::read(&path)?,
-                Err(e) => return Err(e.error),
+            match keyring::private_file::create(&path, &bytes) {
+                Ok(()) => bytes,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => fs::read(&path)?,
+                Err(e) => return Err(e),
             }
         }
         Err(e) => return Err(e),

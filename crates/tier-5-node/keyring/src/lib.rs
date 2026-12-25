@@ -19,6 +19,7 @@
 pub mod armor;
 pub mod hd;
 pub mod jwe;
+pub mod private_file;
 
 use std::fmt;
 use std::fmt::Write as _;
@@ -490,7 +491,8 @@ impl Keyring {
             let hash = bcrypt::hash_with_result(&pass, 10)
                 .map_err(|e| Error::Crypto(e.to_string()))?
                 .format_for_version(bcrypt::Version::TwoA);
-            write_private(&keyhash_path, hash.as_bytes())?;
+            // A concurrent initializer may have chosen a different passphrase.
+            private_file::create(&keyhash_path, hash.as_bytes()).map_err(io_err)?;
             self.password = Some(pass.clone());
             return Ok(pass);
         }
@@ -516,7 +518,7 @@ impl Keyring {
         Ok(Some(item.data))
     }
 
-    fn set_item(&mut self, key: &str, data: Vec<u8>) -> Result<(), Error> {
+    fn encrypt_item(&mut self, key: &str, data: Vec<u8>) -> Result<String, Error> {
         self.ensure_dir()?;
         let password = self.password()?;
         let item = Item {
@@ -528,8 +530,7 @@ impl Keyring {
             keychain_not_synchronizable: false,
         };
         let json = serde_json::to_vec(&item).map_err(|e| Error::Corrupt(e.to_string()))?;
-        let token = jwe::encrypt(&json, &password, &go_time_now())?;
-        write_private(&self.item_path(key), token.as_bytes())
+        jwe::encrypt(&json, &password, &go_time_now())
     }
 
     fn item_keys(&self) -> Vec<String> {
@@ -584,14 +585,24 @@ impl Keyring {
     fn write(&mut self, rec: &KeyRecord) -> Result<(), Error> {
         let info_key = format!("{}{INFO_SUFFIX}", rec.name);
         let addr_key = format!("{}{ADDRESS_SUFFIX}", hex::encode(rec.address()));
-        if self.item_path(&info_key).exists() {
+        let info_path = self.item_path(&info_key);
+        if info_path.try_exists().map_err(io_err)? {
             return Err(Error::AlreadyExists(info_key));
+        }
+        // The early check avoids an unnecessary prompt. Only publication
+        // decides who owns the name if two writers pass that check.
+        let info = self.encrypt_item(&info_key, rec.to_record().encode_to_vec())?;
+        if let Err(e) = private_file::create(&info_path, info.as_bytes()) {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                return Err(Error::AlreadyExists(info_key));
+            }
+            return Err(io_err(e));
         }
         // Like Go's `existsInDb`, an address item without this name's record
         // is replaced: the address then resolves to the new name (the old
         // record stays listed under its own name).
-        self.set_item(&info_key, rec.to_record().encode_to_vec())?;
-        self.set_item(&addr_key, info_key.into_bytes())
+        let addr = self.encrypt_item(&addr_key, info_key.into_bytes())?;
+        private_file::replace(&self.item_path(&addr_key), addr.as_bytes()).map_err(io_err)
     }
 
     /// `NewAccount(name, mnemonic, bip39Passphrase, hdPath, Secp256k1)`.
@@ -659,19 +670,6 @@ impl Keyring {
         let _ = std::fs::remove_file(addr);
         std::fs::remove_file(self.item_path(&format!("{name}{INFO_SUFFIX}"))).map_err(io_err)
     }
-}
-
-fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    use std::io::Write as _;
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        opts.mode(0o600);
-    }
-    let mut f = opts.open(path).map_err(io_err)?;
-    f.write_all(bytes).map_err(io_err)
 }
 
 #[cfg(test)]
