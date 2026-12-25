@@ -60,6 +60,16 @@ fn parse_int(b: &[u8]) -> Result<Amount> {
     Amount::parse(s).map_err(math_err)
 }
 
+/// `BalanceValueCodec`: a balance is its amount, or a whole `Coin` if it was
+/// last written before cosmos-sdk v0.46.
+fn parse_balance(b: &[u8]) -> Result<Amount> {
+    use celestia_proto::cosmos::base::v1beta1::Coin as PbCoin;
+    parse_int(b).or_else(|_| {
+        let coin = PbCoin::decode(b).map_err(|e| errs::logic(e.to_string()))?;
+        Amount::parse(&coin.amount).map_err(math_err)
+    })
+}
+
 /// Params.
 pub fn get_params(ctx: &mut Context<'_>) -> Result<Params> {
     // cosmos-sdk v0.46 (app versions 1 to 3) keeps the params in the
@@ -119,7 +129,7 @@ fn pbjson_bool(b: bool) -> Vec<u8> {
 pub fn get_balance(ctx: &mut Context<'_>, addr: &[u8], denom: &str) -> Result<Coin> {
     let amount = ctx
         .get(STORE_KEY, &balance_key(addr, denom))?
-        .map(|b| parse_int(&b))
+        .map(|b| parse_balance(&b))
         .transpose()?
         .unwrap_or_else(Amount::zero);
     Ok(Coin::with_amount(denom, amount))
@@ -132,7 +142,7 @@ pub fn get_all_balances(ctx: &mut Context<'_>, addr: &[u8]) -> Result<Coins> {
     let mut out = Vec::new();
     while let Some((k, v)) = it.next(ctx)? {
         let denom = gostr::from_go_bytes(&k[prefix.len()..]).into_owned();
-        out.push(Coin::with_amount(denom, parse_int(&v)?));
+        out.push(Coin::with_amount(denom, parse_balance(&v)?));
     }
     Ok(Coins(out))
 }
@@ -697,7 +707,7 @@ pub fn export_genesis(ctx: &mut Context<'_>) -> Result<GenesisState> {
         let denom = gostr::from_go_bytes(&k[2 + n..]).into_owned();
         let coin = PbCoin {
             denom,
-            amount: parse_int(&v)?.to_string(),
+            amount: parse_balance(&v)?.to_string(),
         };
         if last.as_deref() == Some(addr.as_slice()) {
             if let Some(b) = balances.last_mut() {
@@ -746,6 +756,24 @@ pub fn export_genesis(ctx: &mut Context<'_>) -> Result<GenesisState> {
 mod tests {
     use super::*;
     use sdk::{ExecMode, Header, Kind, MultiStore};
+
+    /// Before cosmos-sdk v0.46 a balance was stored as a whole `Coin`.
+    #[test]
+    fn reads_balances_stored_as_coins() {
+        let mut stores = MultiStore::new();
+        stores.mount(STORE_KEY, Kind::Iavl).unwrap();
+        let ctx = &mut Context::new(&mut stores, Header::default(), ExecMode::Finalize);
+        let addr = [1; 20];
+        let coin = Coin::new("utia", 7629);
+        let key = balance_key(&addr, &coin.denom);
+        ctx.set(STORE_KEY, key.clone(), coin.to_proto().encode_to_vec())
+            .unwrap();
+        assert_eq!(get_balance(ctx, &addr, "utia").unwrap(), coin);
+        assert_eq!(get_all_balances(ctx, &addr).unwrap().0, [coin]);
+
+        ctx.set(STORE_KEY, key, b"\xff".to_vec()).unwrap();
+        assert!(get_balance(ctx, &addr, "utia").is_err());
+    }
 
     /// celestia-app v4.1.0 to v6.4.10 `BlockedAddresses` hashes each module
     /// address's bech32 string again (`NewModuleAddress(addr.String())`)

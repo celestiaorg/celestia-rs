@@ -112,6 +112,9 @@
 
 ### Fixed
 
+- Bank balances that were last written before cosmos-sdk v0.46, as a whole
+  `Coin`, are read as in Go. Celestia has none, but older chains do.
+
 - Block propagation gets a block from its original parts when the parity
   parts of the compact block do not decode to it, as celestia-core
   v0.42.11 does. After a failed decode the node drops the parity parts,
