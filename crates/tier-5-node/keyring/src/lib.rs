@@ -19,6 +19,7 @@
 pub mod armor;
 pub mod hd;
 pub mod jwe;
+pub mod private_file;
 
 use std::fmt;
 use std::fmt::Write as _;
@@ -501,7 +502,8 @@ impl Keyring {
             let hash = bcrypt::hash_with_result(pass.as_bytes(), 10)
                 .map_err(|e| Error::Crypto(e.to_string()))?
                 .format_for_version(bcrypt::Version::TwoA);
-            write_private(&keyhash_path, hash.as_bytes())?;
+            // A concurrent initializer may have chosen a different passphrase.
+            private_file::create(&keyhash_path, hash.as_bytes()).map_err(io_err)?;
             self.password = Some(pass.clone());
             return Ok(pass);
         }
@@ -540,7 +542,19 @@ impl Keyring {
         };
         let json = serde_json::to_vec(&item).map_err(|e| Error::Corrupt(e.to_string()))?;
         let token = jwe::encrypt(&json, &password, &go_time_now())?;
-        write_private(&self.item_path(key), token.as_bytes())
+        let path = self.item_path(key);
+        // Only the address index is replaceable. Named records always
+        // end in .info, even if the user chose a name ending in .address.
+        if key.ends_with(ADDRESS_SUFFIX) {
+            return private_file::replace(&path, token.as_bytes()).map_err(io_err);
+        }
+        match private_file::create(&path, token.as_bytes()) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(Error::AlreadyExists(key.to_owned()))
+            }
+            Err(e) => Err(io_err(e)),
+        }
     }
 
     fn item_keys(&self) -> Vec<String> {
@@ -595,7 +609,9 @@ impl Keyring {
     fn write(&mut self, rec: &KeyRecord) -> Result<(), Error> {
         let info_key = format!("{}{INFO_SUFFIX}", rec.name);
         let addr_key = format!("{}{ADDRESS_SUFFIX}", hex::encode(rec.address()));
-        if self.item_path(&info_key).exists() {
+        // This check avoids an unnecessary prompt. Only publication decides
+        // who owns the name if two writers pass the check.
+        if self.item_path(&info_key).try_exists().map_err(io_err)? {
             return Err(Error::AlreadyExists(info_key));
         }
         // Like Go's `existsInDb`, an address item without this name's record
@@ -670,19 +686,6 @@ impl Keyring {
         let _ = std::fs::remove_file(addr);
         std::fs::remove_file(self.item_path(&format!("{name}{INFO_SUFFIX}"))).map_err(io_err)
     }
-}
-
-fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    use std::io::Write as _;
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        opts.mode(0o600);
-    }
-    let mut f = opts.open(path).map_err(io_err)?;
-    f.write_all(bytes).map_err(io_err)
 }
 
 #[cfg(test)]

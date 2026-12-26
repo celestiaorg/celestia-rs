@@ -19,7 +19,7 @@ mod ping;
 mod protected;
 
 use std::collections::HashSet;
-use std::io::{ErrorKind, Write as _};
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -66,20 +66,30 @@ fn identity(path: &Path) -> Result<identity::Keypair> {
         Ok(bytes) => Ok(identity::Keypair::from_protobuf_encoding(&bytes)?),
         Err(e) if e.kind() == ErrorKind::NotFound => {
             let key = identity::Keypair::generate_ed25519();
-            let mut opts = std::fs::OpenOptions::new();
-            opts.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt as _;
-                opts.mode(0o600);
+            match keyring::private_file::create(path, &key.to_protobuf_encoding()?) {
+                Ok(()) => Ok(key),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    let bytes = std::fs::read(path)?;
+                    Ok(identity::Keypair::from_protobuf_encoding(&bytes)?)
+                }
+                Err(e) => Err(e.into()),
             }
-            let mut f = opts.open(path)?;
-            f.write_all(&key.to_protobuf_encoding()?)?;
-            f.sync_all()?;
-            Ok(key)
         }
         Err(e) => Err(e.into()),
     }
+}
+
+// Reopening keeps the peer ID. An unreadable identity must never trigger rotation.
+#[test]
+fn peer_identity_survives_restart_and_rejects_corruption() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("da_peer.key");
+    let first = identity(&path)?.public();
+    assert_eq!(identity(&path)?.public(), first);
+    std::fs::write(&path, b"invalid")?;
+    assert!(identity(&path).is_err());
+    assert_eq!(std::fs::read(&path)?, b"invalid");
+    Ok(())
 }
 
 pub(crate) struct Serving {

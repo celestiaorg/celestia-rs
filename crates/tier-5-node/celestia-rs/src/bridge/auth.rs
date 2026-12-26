@@ -1,5 +1,5 @@
 //! Go-compatible HS256 permissions and durable token revocation.
-use std::io::{ErrorKind, Write as _};
+use std::io::ErrorKind;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
@@ -45,19 +45,12 @@ fn secret(home: &Path) -> Result<[u8; 32]> {
     }
     let mut key = [0; 32];
     OsRng.try_fill_bytes(&mut key)?;
-    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
-    file.write_all(&key)?;
-    file.as_file().sync_all()?;
-    match file.persist_noclobber(&path) {
-        Ok(_) => {
-            #[cfg(unix)]
-            std::fs::File::open(dir)?.sync_all()?;
-            Ok(key)
-        }
-        Err(e) if e.error.kind() == ErrorKind::AlreadyExists => std::fs::read(path)?
+    match keyring::private_file::create(&path, &key) {
+        Ok(()) => Ok(key),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => std::fs::read(path)?
             .try_into()
             .map_err(|_| anyhow::anyhow!("invalid DA token key length")),
-        Err(e) => Err(e.error.into()),
+        Err(e) => Err(e.into()),
     }
 }
 
