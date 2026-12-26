@@ -11,9 +11,9 @@
 #
 # One pass, for each release the nodes' channels name (a node's channel is
 # its name: mocha, mainnet; CHANNEL_<name> overrides it):
-#   1. Fetch the release's exact tag into $SRC. Unreleased main commits are
-#      never deployed. Skip the release if its nodes already run it, the
-#      commit failed a deploy before, or its CI is not green yet.
+#   1. Fetch the release tag and main into $SRC. Require a commit on main
+#      with successful push CI. Skip the release if its nodes already run
+#      it, the commit failed a deploy before, or its checks are incomplete.
 #   2. Build it (`cargo build --release --locked --features bridge-p2p`) and check that the
 #      binary reports that commit.
 #   3. For each node in NODES order (Mocha first): keep the running binary
@@ -279,17 +279,44 @@ for n in "${NODES[@]}"; do
   TAGS+=("$tag")
 done
 
+# Require the ci-ok job from the successful ci.yml push on this commit.
+# Match the check suite too, since other workflows can use the same job name.
+# Reject truncated responses instead of ignoring checks on subsequent pages.
+green_ci() {
+  local sha=$1 api="https://api.github.com/repos/$REPO" runs suites
+  runs=$(curl -fsS --connect-timeout 10 --max-time 30 \
+    "$api/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$sha&status=success&per_page=100") ||
+    die "cannot query main CI for ${sha:0:7}"
+  suites=$(jq -ce --arg sha "$sha" '
+    select((.workflow_runs | type) == "array" and .total_count == (.workflow_runs | length)) |
+    [.workflow_runs[] | select(.event == "push" and .head_branch == "main" and
+      .head_sha == $sha and .status == "completed" and .conclusion == "success") |
+      .check_suite_id | numbers]' <<<"$runs") || die "incomplete main CI results for ${sha:0:7}"
+  runs=$(curl -fsS --connect-timeout 10 --max-time 30 "$api/commits/$sha/check-runs?per_page=100") ||
+    die "cannot query checks for ${sha:0:7}"
+  jq -e '(.check_runs | type) == "array" and .total_count == (.check_runs | length)' \
+    <<<"$runs" >/dev/null || die "incomplete check results for ${sha:0:7}"
+  jq -e --arg sha "$sha" --argjson suites "$suites" '
+    all(.check_runs[]; .status == "completed" and (.conclusion | IN("success", "skipped", "neutral"))) and
+    any(.check_runs[]; .name == "ci-ok" and .app.slug == "github-actions" and
+      .head_sha == $sha and .conclusion == "success" and
+      (.check_suite.id as $id | $suites | index($id) != null))' <<<"$runs" >/dev/null
+}
+
 # deploy TAG: steps 1-3 for the nodes whose channel names TAG. Returns 0
 # when there is nothing to do or the deploy succeeded; exits 1 after a
 # rollback, so no later release or node is touched.
 deploy() {
-local TAG=$1 SHA NEW stale=() targets=() i n name label bin local_rpc ref canary start runs total pending failed
+local TAG=$1 SHA NEW stale=() targets=() i n name label bin local_rpc ref canary start
 for i in "${!NODES[@]}"; do
   [[ ${TAGS[$i]} == "$TAG" ]] && targets+=("${NODES[$i]}")
 done
-[[ -d $SRC/.git ]] || git clone --quiet "https://github.com/$REPO.git" "$SRC"
-git -C "$SRC" fetch --quiet origin "refs/tags/$TAG"
-SHA=$(git -C "$SRC" rev-parse 'FETCH_HEAD^{commit}')
+[[ -d $SRC/.git ]] || git clone --quiet --no-checkout "https://github.com/$REPO.git" "$SRC"
+git -C "$SRC" fetch --quiet --no-tags origin '+refs/heads/main:refs/remotes/origin/main' \
+  "+refs/tags/$TAG:refs/celestia-rs/candidate" || die "cannot fetch main and $TAG"
+SHA=$(git -C "$SRC" rev-parse --verify 'refs/celestia-rs/candidate^{commit}') || die "cannot resolve $TAG"
+git -C "$SRC" merge-base --is-ancestor "$SHA" refs/remotes/origin/main ||
+  die "$TAG is not a verified ancestor of main"
 
 for n in "${targets[@]}"; do
   IFS='|' read -r name _ bin _ _ <<<"$n"
@@ -304,19 +331,8 @@ if grep -qx "$SHA" "$STATE/bad-commits"; then
   return 0
 fi
 
-# Every check run on the commit must have finished green.
-runs=$(curl -fsS "https://api.github.com/repos/$REPO/commits/$SHA/check-runs?per_page=100") ||
-  die "cannot query CI for ${SHA:0:7}"
-total=$(jq '.check_runs | length' <<<"$runs")
-pending=$(jq '[.check_runs[] | select(.status != "completed")] | length' <<<"$runs")
-failed=$(jq -r '[.check_runs[] | select(.status == "completed"
-  and (.conclusion | IN("success", "skipped", "neutral") | not)) | .name] | join(", ")' <<<"$runs")
-if ((total == 0 || pending > 0)); then
-  log "wait: CI for ${SHA:0:7} not finished ($pending of $total runs pending)"
-  return 0
-fi
-if [[ -n $failed ]]; then
-  log "skip ${SHA:0:7}: CI failed ($failed)"
+if ! green_ci "$SHA"; then
+  log "skip ${SHA:0:7}: missing successful main push CI or some checks pending or failed"
   return 0
 fi
 log "deploy $TAG (${SHA:0:7}) to: ${stale[*]}"

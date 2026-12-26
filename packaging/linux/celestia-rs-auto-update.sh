@@ -9,8 +9,9 @@
 # One pass:
 #   1. Read the channel's tag. Stop if the node already runs it, or a
 #      deploy of it was rolled back here before.
-#   2. Install it with that release's own scripts/install.sh into $STATE
-#      (it verifies the archive's SHA-256), and check that the binary
+#   2. Run the trusted, locally installed scripts/install.sh. It verifies
+#      the archive's SHA-256, and its provenance if gh is logged in, before
+#      staging the binary under $STATE. Check that the staged binary
 #      reports the release.
 #   3. Keep the running binary as $BIN.prev, swap the new one in
 #      atomically and restart $SERVICE.
@@ -29,6 +30,7 @@ BIN=${BIN:-/usr/local/bin/celestia-rs}
 SERVICE=${SERVICE:-celestia-rs}
 RPC=${RPC:-http://127.0.0.1:26657}
 STATE=${STATE:-/var/lib/celestia-rs-auto-update}
+INSTALLER=${INSTALLER:-/usr/local/libexec/celestia-rs-install.sh}
 MIN_BLOCKS=${MIN_BLOCKS:-20}
 HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-900}
 HEALTH_POLL=${HEALTH_POLL:-5}
@@ -65,11 +67,11 @@ fi
 # --- 2. install into the staging home -----------------------------------
 
 log "installing $TAG (channel $CHANNEL)"
+[[ $INSTALLER == /* && -f $INSTALLER && -x $INSTALLER ]] ||
+  die "trusted installer missing or not executable at $INSTALLER"
 stage=$STATE/stage
 rm -rf "$stage"
-installer=$(curl -fsSL --connect-timeout 10 --max-time 60 \
-  "https://raw.githubusercontent.com/$REPO/$TAG/scripts/install.sh") || die "cannot download the $TAG installer"
-CELESTIA_RS_HOME=$stage CELESTIA_RS_REPO=$REPO sh -c "$installer" install.sh \
+CELESTIA_RS_HOME=$stage CELESTIA_RS_REPO=$REPO "$INSTALLER" \
   --version "$TAG" --no-modify-path || die "install of $TAG failed"
 NEW=$stage/bin/celestia-rs
 [[ "v$("$NEW" version 2>/dev/null)" == "$TAG" ]] || die "installed binary does not report $TAG"

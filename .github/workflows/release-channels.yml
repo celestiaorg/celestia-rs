@@ -38,6 +38,8 @@ on:
   pull_request:
     paths:
       - .github/scripts/release_channels.py
+      - .github/scripts/verify-release-ci.sh
+      - .github/scripts/test_verify_release_ci.py
       - .github/scripts/test_release_channels.py
       - .github/release-channels.json
       - .github/workflows/release-channels.yml
@@ -45,6 +47,8 @@ on:
     branches: [main]
     paths:
       - .github/scripts/release_channels.py
+      - .github/scripts/verify-release-ci.sh
+      - .github/scripts/test_verify_release_ci.py
       - .github/scripts/test_release_channels.py
       - .github/release-channels.json
       - .github/workflows/release-channels.yml
@@ -60,16 +64,17 @@ jobs:
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: python3 .github/scripts/test_release_channels.py -v
+      - run: python3 .github/scripts/test_verify_release_ci.py -v
       - name: The policy is valid
         run: |
           python3 -c 'import json, sys; sys.path.insert(0, ".github/scripts"); import release_channels as rc; rc.check_policy(json.load(open(".github/release-channels.json")))'
 
   channels:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     # One writer at a time; the signed-commit helper also rejects a commit
     # whose base moved.
@@ -78,10 +83,10 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      actions: read
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
           fetch-depth: 0
           persist-credentials: false
       - name: Check out the channel state
@@ -89,13 +94,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if ! git ls-remote --exit-code --heads "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" "$BRANCH" >/dev/null; then
+          repo_git() { git -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"; }
+          if ! repo_git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
             # First run: start the branch at main's head. Its files are
             # never read; only channels.json and channels/ are.
             gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$(git rev-parse HEAD)" >/dev/null
             echo "::notice::created branch $BRANCH"
           fi
-          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' clone --quiet --depth 1 --branch "$BRANCH" "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/release-channel-state"
+          repo_git clone --quiet --depth 1 --branch "$BRANCH" "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/release-channel-state"
       - name: Update the channels
         id: update
         env:
@@ -112,9 +118,11 @@ jobs:
               gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[]' | jq -s . >raw.json
               # Order releases by their commit's position on main, not by
               # publication time (parallel builds publish out of order).
-              git fetch --quiet --tags origin
               jq -r '.[].tag_name' raw.json | while read -r tag; do
-                if p=$(git rev-list --count "refs/tags/$tag" 2>/dev/null); then echo "$tag $p"; fi
+                [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || continue
+                sha=$(git rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null) || continue
+                git merge-base --is-ancestor "$sha" HEAD || continue
+                echo "$tag $(git rev-list --count "$sha")"
               done >positions.txt
               jq --rawfile pos positions.txt '
                 ($pos | split("\n") | map(select(length > 0) | split(" ") | {(.[0]): (.[1] | tonumber)}) | add // {}) as $p
@@ -124,6 +132,7 @@ jobs:
             freeze | unfreeze) run "$ACTION" "$CHANNEL" >changes.txt ;;
             yank | unyank) run "$ACTION" "$TAG" >changes.txt ;;
             pin)
+              [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || exit 1
               gh release view "$TAG" --json isDraft --jq 'if .isDraft then error("draft") else . end' >/dev/null ||
                 { echo "::error::$TAG is not a published release"; exit 1; }
               # shellcheck disable=SC2086 # FORCE is empty or one flag
@@ -131,6 +140,21 @@ jobs:
               ;;
             *) echo "::error::unknown action $ACTION"; exit 1 ;;
           esac
+          # Verify each changed pointer before committing any of them.
+          # Force skips only soak time. A pin also needs CI when unchanged.
+          state="$RUNNER_TEMP/release-channel-state"
+          for file in "$state"/channels/*; do
+            [[ -f $file ]] || continue
+            channel=${file##*/}
+            if [[ $ACTION != pin || $CHANNEL != "$channel" ]]; then
+              old=$(git -C "$state" show "HEAD:channels/$channel" 2>/dev/null || true)
+              [[ "$old" != "$(cat "$file")" ]] || continue
+            fi
+            tag=$(cat "$file")
+            sha=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+            git merge-base --is-ancestor "$sha" HEAD
+            bash .github/scripts/verify-release-ci.sh "$sha"
+          done
           cat changes.txt
           {
             echo "## Release channels"

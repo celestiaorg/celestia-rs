@@ -40,6 +40,11 @@ class PromoteTests(unittest.TestCase):
     def current(self, name):
         return self.state["channels"][name]["tag"]
 
+    def test_excluded_tag_cannot_supply_its_own_position(self):
+        self.releases[1]["position"] = None
+        self.promote(t(3))
+        self.assertEqual(self.current("corto"), "v0.1.0-main.1")
+
     def test_first_channel_takes_newest_published_release(self):
         changes = self.promote(t(2, 1))
         self.assertEqual(self.current("corto"), "v0.1.0-main.2")

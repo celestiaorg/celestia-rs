@@ -7,6 +7,7 @@ name: install
 # - live: the real installer against the real GitHub releases, then runs the
 #   installed binary. After every release build, weekly, and on PRs that
 #   touch the installer. Skipped while the repo has no release.
+# - provenance: installs the newest release and requires its attestation.
 
 on:
   pull_request:
@@ -43,7 +44,9 @@ jobs:
     if: github.event_name != 'workflow_run'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: shellcheck -s sh scripts/install.sh scripts/test-install.sh
 
   mock:
@@ -61,7 +64,9 @@ jobs:
           - { os: macos-15, shell: zsh }
           - { os: macos-15, shell: bash }
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: zsh and fish (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y zsh fish
@@ -88,7 +93,9 @@ jobs:
     steps:
       # Before checkout, which needs tar (not in amazonlinux).
       - run: ${{ matrix.setup }}
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: sh scripts/test-install.sh
         env:
           TEST_SHELL: ${{ matrix.shell }}
@@ -99,7 +106,9 @@ jobs:
     runs-on: ubuntu-latest
     container: alpine:latest
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: |
           set +e
           sh scripts/install.sh --version v0.0.0 >out 2>&1
@@ -147,7 +156,9 @@ jobs:
       # Before checkout, which needs tar (not in amazonlinux).
       - if: matrix.setup
         run: ${{ matrix.setup }}
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Anonymous, like a user. PRs test their own copy of the installer;
       # everything else runs the README's command, which fetches the script
       # from main.
@@ -178,3 +189,37 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: sh scripts/install.sh 2>&1 | tee out && grep -q "already installed" out
+
+  # `live` installs like most users, without a GitHub login. This checks the
+  # newest release's attestation, before the channels move it to mainnet.
+  provenance:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the newest release with verified provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
+          if [[ -z $tag ]]; then
+            echo "::notice::no releases yet; nothing to verify"
+            exit 0
+          fi
+          # Check history, not whether there is an attestation: one that is
+          # missing on a later release must fail.
+          attested=$(gh api "repos/$GH_REPO/commits?sha=refs/tags/$tag&path=.github/scripts/verify-release-ci.sh&per_page=1" --jq length)
+          if [[ $attested == 0 ]]; then
+            echo "::notice::$tag was released before builds were attested; nothing to verify"
+            exit 0
+          fi
+          sh scripts/install.sh --version "$tag" --require-provenance

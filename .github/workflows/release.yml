@@ -9,11 +9,10 @@ name: release
 # - Push to main that changes that version (the merged release PR from
 #   prepare-release.yml): tag the commit v<version>, then build and publish.
 #   The tag is pushed with GITHUB_TOKEN, which starts no workflows, so the
-#   build runs here rather than on the tag push.
-# - Push of a v* tag by hand: build and publish it, if the tag matches the
-#   crate version.
-# - Daily at 14:00 UTC: an automatic release of the newest main commit
-#   whose ci push run passed, if it is not released yet. Its version comes
+#   build runs here rather than on the tag push. Tags pushed by hand release
+#   nothing.
+# - Daily at 14:00 UTC: an automatic release of the main tip
+#   once its ci push run passes, if it is not released yet. Its version comes
 #   from the conventional commits since the last release
 #   (.github/scripts/release_version.py): before 1.0 a breaking change
 #   bumps the minor version, anything else the patch; its notes group the
@@ -27,9 +26,7 @@ name: release
 on:
   push:
     branches: [main]
-    # Not applied to tag pushes.
     paths: [crates/tier-5-node/celestia-rs/Cargo.toml]
-    tags: ["v*"]
   schedule:
     - cron: "0 14 * * *"
   workflow_dispatch:
@@ -48,6 +45,7 @@ permissions:
 
 jobs:
   plan:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -63,6 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # The daily release counts its commit's position on main.
           fetch-depth: ${{ github.event_name == 'schedule' && '0' || '1' }}
       - id: plan
@@ -71,6 +70,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          repo_git() { git -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"; }
           crate_version() { sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1; }
           version=$(crate_version <"$MANIFEST")
           sha=$(git rev-parse HEAD)
@@ -82,7 +82,7 @@ jobs:
           # this run made the tag or a re-run finds it on $sha.
           tag_once() {
             local tagged
-            if tagged=$(git ls-remote --exit-code --tags origin "refs/tags/$1^{}" "refs/tags/$1"); then
+            if tagged=$(repo_git ls-remote --exit-code --tags origin "refs/tags/$1^{}" "refs/tags/$1"); then
               if printf '%s\n' "$tagged" | grep -q "^$sha"; then
                 release=true # a re-run of this release (say, after a failed build)
               else
@@ -93,21 +93,15 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git tag -a "$1" -m "celestia-rs $1" "$sha"
-            git push origin "refs/tags/$1"
+            repo_git push origin "refs/tags/$1"
             echo "::notice::tagged $sha as $1"
             release=true
           }
           case "$GITHUB_EVENT_NAME/$GITHUB_REF_TYPE" in
             schedule/*)
-              # The newest main commit whose ci push run passed.
-              green=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci --branch main --event push \
-                --status success --limit 1 --json headSha --jq '.[0].headSha // empty')
-              if [ -z "$green" ] || ! git merge-base --is-ancestor "$green" HEAD; then
-                echo "::error::no main commit with a passing ci push run"
-                exit 1
-              fi
-              git checkout -q --detach "$green"
-              sha=$green
+              # Provenance binds to the triggering SHA. Never sign a
+              # different checkout; wait for the main tip's CI instead.
+              bash .github/scripts/verify-release-ci.sh "$sha" 90
               version=$(crate_version <"$MANIFEST")
               previous=$(git show "HEAD^:$MANIFEST" 2>/dev/null | crate_version || true)
               released=$(git tag --points-at "$sha" 'v*' | head -n 1)
@@ -154,16 +148,9 @@ jobs:
                 tag_once "$tag"
               fi
               ;;
-            push/tag)
-              if [ "$GITHUB_REF_NAME" != "$tag" ]; then
-                echo "::error::tag $GITHUB_REF_NAME, but $MANIFEST is at $version. Release with the 'prepare release' workflow (docs/releasing.md), or tag the commit that carries the version."
-                exit 1
-              fi
-              release=true
-              ;;
             push/branch)
               previous=""
-              if git fetch -q --depth=1 origin "$BEFORE" 2>/dev/null; then
+              if repo_git fetch -q --depth=1 origin "$BEFORE" 2>/dev/null; then
                 previous=$(git show "$BEFORE:$MANIFEST" | crate_version)
               fi
               if [ "$previous" = "$version" ]; then
@@ -206,6 +193,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -292,12 +280,29 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
-          sparse-checkout: CHANGELOG.md
+          persist-credentials: false
+          sparse-checkout: |
+            CHANGELOG.md
+            .github/scripts/verify-release-ci.sh
           sparse-checkout-cone-mode: false
+      - name: Verify the release source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" == "$GITHUB_SHA" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)" == "$SHA" ]]
+          # A version bump builds while its CI still runs.
+          bash .github/scripts/verify-release-ci.sh "$SHA" 90
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
@@ -307,6 +312,11 @@ jobs:
         run: |
           cat *.tar.gz.sha256 > SHA256SUMS
           sha256sum -c SHA256SUMS
+      - name: Attest the release archives
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: 'dist/*.tar.gz'
+          create-storage-record: false
       - name: Create the release and attach the archives
         env:
           GH_TOKEN: ${{ github.token }}

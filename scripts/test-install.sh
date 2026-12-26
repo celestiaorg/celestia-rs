@@ -261,9 +261,29 @@ base=http://127.0.0.1:$(head -n 1 "$work/port")
 
 # Fake GitHub CLIs: one logged in (token "secret"), one logged out.
 mkdir -p "$work/gh-in" "$work/gh-out"
-# shellcheck disable=SC2016 # expanded by the fake gh
-printf '#!/bin/sh\n[ "$1 $2" = "auth token" ] && echo secret\n' >"$work/gh-in/gh"
-printf '#!/bin/sh\necho "not logged in" >&2\nexit 1\n' >"$work/gh-out/gh"
+cat >"$work/gh-in/gh" <<'EOF'
+#!/bin/sh
+set -eu
+sha=0123456789012345678901234567890123456789
+case "$1 $2" in
+  "auth token") case "$0" in */gh-in/gh) echo secret ;; *) exit 1 ;; esac ;;
+  "api "*/commits/refs/tags/*) echo "$sha" ;;
+  "api "*/commits?sha=refs/tags/*) echo "${TEST_ATTESTED:-1}" ;;
+  "api "*/compare/*) echo "${TEST_ANCESTOR:-$sha}" ;;
+  "api "*/actions/workflows/ci.yml/runs*) echo "${TEST_CI:-1234}" ;;
+  "api "*/check-runs*) echo "${TEST_CHECKS:-true}" ;;
+  "attestation verify")
+    [ "$3" != --help ] || exit "${TEST_OLD_GH:-0}"
+    [ -f "$3" ] || exit 1
+    [ "$4" = --repo ] || exit 1
+    repo=$5
+    shift 5
+    [ "$*" = "--deny-self-hosted-runners --signer-workflow $repo/.github/workflows/release.yml --source-ref refs/heads/main --source-digest $sha" ] || exit 1
+    [ "${TEST_ATTEST:-ok}" = ok ] ;;
+  *) exit 1 ;;
+esac
+EOF
+cp "$work/gh-in/gh" "$work/gh-out/gh"
 chmod 755 "$work/gh-in/gh" "$work/gh-out/gh"
 
 # --- helpers -----------------------------------------------------------------
@@ -277,7 +297,8 @@ new_home() {
 
 # run REPO [ARGS...]: run the installer piped into $shell, as the README
 # does. T_TOKEN is the GitHub token to pass (none by default) and T_GH the
-# fake gh to put on PATH (in or out; out by default); set them in a
+# fake gh to put on PATH (in or out; out by default), or T_PATH the whole
+# PATH; set them in a
 # subshell, `(T_GH=in && run ...)`, since bash 3.2 (macOS sh) keeps an
 # assignment written before a function call. Output goes to
 # $work/out; the exit status is the installer's.
@@ -286,7 +307,7 @@ run() {
   shift
   set +e
   HOME=$h SHELL=/bin/bash ZDOTDIR="" XDG_CONFIG_HOME="" CELESTIA_RS_HOME="" \
-    GITHUB_TOKEN=${T_TOKEN:-} GH_TOKEN="" PATH="$work/gh-${T_GH:-out}:$PATH" \
+    GITHUB_TOKEN=${T_TOKEN:-} GH_TOKEN="" PATH="${T_PATH:-$work/gh-${T_GH:-out}:$PATH}" \
     CELESTIA_RS_REPO=$repo CELESTIA_RS_GITHUB_URL=$base CELESTIA_RS_GITHUB_API=$base/api \
     CELESTIA_RS_CHANNELS_URL=$base/$repo/release-channels/channels \
     $shell -s -- "$@" <"$installer" >"$work/out" 2>&1
@@ -300,6 +321,52 @@ receipt() { cut -d' ' -f1 "$h/.celestia-rs/.install-receipt" 2>/dev/null || true
 has_out() { grep -qF -- "$1" "$work/out"; }
 
 # --- scenarios ---------------------------------------------------------------
+
+for gate in TEST_ANCESTOR TEST_CI TEST_CHECKS TEST_ATTEST; do
+  t="with gh logged in, an unverified release is refused ($gate)"
+  new_home "$gate"
+  if ! (export "$gate=failed" && T_GH=in && run mock/stable) &&
+    [ ! -e "$h/.celestia-rs/bin/celestia-rs" ]; then
+    pass "$t"
+  else fail "$t"; fi
+done
+
+t="with gh logged in, the provenance is verified"
+new_home provenance
+if (T_GH=in && run mock/stable) && [ "$(installed)" = v0.2.0 ] && has_out "verified provenance"; then
+  pass "$t"
+else fail "$t"; fi
+
+# Provenance is optional: who cannot check it gets the SHA-256 check and a
+# note, unless they asked for more.
+no_provenance() { # no_provenance NAME T_GH [VAR=VALUE]
+  t="$1: installs with the SHA-256 check only"
+  new_home optional
+  if (export "${3:-TEST_NONE=1}" && T_GH=$2 && run mock/stable) && [ "$(installed)" = v0.2.0 ] &&
+    has_out "verified SHA-256" && has_out "provenance not checked"; then
+    pass "$t"
+  else fail "$t"; fi
+  t="$1: --require-provenance refuses to install"
+  new_home required
+  if ! (export "${3:-TEST_NONE=1}" && T_GH=$2 && run mock/stable --require-provenance) &&
+    [ ! -e "$h/.celestia-rs/bin/celestia-rs" ] && has_out "cannot verify provenance"; then
+    pass "$t"
+  else fail "$t"; fi
+}
+no_provenance "gh logged out" out
+no_provenance "gh without attestation support" in TEST_OLD_GH=1
+no_provenance "a release from before attestations" in TEST_ATTESTED=0
+
+t="without gh: installs with the SHA-256 check only"
+new_home nogh
+mkdir -p "$work/no-gh"
+for tool in /usr/bin/* /bin/*; do
+  name=${tool##*/}
+  [ "$name" = gh ] || [ -e "$work/no-gh/$name" ] || ln -s "$tool" "$work/no-gh/$name"
+done
+if (T_PATH=$work/no-gh && run mock/stable) && [ "$(installed)" = v0.2.0 ] && has_out "provenance not checked"; then
+  pass "$t"
+else fail "$t"; fi
 
 t="fresh install picks the latest stable release"
 new_home fresh
