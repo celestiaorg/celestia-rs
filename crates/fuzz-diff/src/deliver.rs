@@ -4676,8 +4676,15 @@ impl Gen {
         }
     }
 
-    /// One message signed by account `i`.
+    /// One message signed by account `i`, with every `max_validators` in it
+    /// bounded ([`bound_max_validators`]).
     fn msg(&mut self, i: usize) -> Any {
+        bound_max_validators(self.msg_unbounded(i))
+    }
+
+    /// [`Gen::msg`] before the bound: byte and wire mutations write any value
+    /// into any field.
+    fn msg_unbounded(&mut self, i: usize) -> Any {
         let who = self.who(i);
         let t = self.types.clone();
         let base = match self.m.rng.below(10) {
@@ -10170,6 +10177,48 @@ fn go_deterministic(msg: Any) -> Any {
         }
         _ => msg,
     }
+}
+
+/// The largest staking `max_validators` a generated message may carry.
+const MAX_VALIDATORS_MAX: u32 = 1000;
+
+/// `msg` with staking `max_validators` at most [`MAX_VALIDATORS_MAX`], also
+/// inside gov proposals and `MsgExec`. Go's staking `BeginBlock` allocates
+/// that many validators up front (`GetLastValidators`), so a passed proposal
+/// with a huge value runs the Go app out of memory, which leaves nothing to
+/// compare (#1130). A message within the bound keeps its exact bytes.
+fn bound_max_validators(msg: Any) -> Any {
+    use celestia_proto::cosmos::authz::v1beta1 as authz;
+    use celestia_proto::cosmos::gov::v1 as gov;
+    use celestia_proto::cosmos::staking::v1beta1 as staking;
+    // Each level decodes a strictly shorter value, so the recursion ends.
+    let bound_all = |msgs: &mut Vec<Any>| {
+        let bounded: Vec<Any> = msgs.iter().cloned().map(bound_max_validators).collect();
+        let changed = bounded != *msgs;
+        *msgs = bounded;
+        changed
+    };
+    if msg.type_url == staking::MsgUpdateParams::type_url() {
+        if let Ok(mut m) = staking::MsgUpdateParams::decode(msg.value.as_slice())
+            && let Some(p) = m.params.as_mut()
+            && p.max_validators > MAX_VALIDATORS_MAX
+        {
+            p.max_validators = MAX_VALIDATORS_MAX;
+            return Any::pack(&m);
+        }
+    } else if msg.type_url == gov::MsgSubmitProposal::type_url() {
+        if let Ok(mut m) = gov::MsgSubmitProposal::decode(msg.value.as_slice())
+            && bound_all(&mut m.messages)
+        {
+            return Any::pack(&m);
+        }
+    } else if msg.type_url == authz::MsgExec::type_url()
+        && let Ok(mut m) = authz::MsgExec::decode(msg.value.as_slice())
+        && bound_all(&mut m.msgs)
+    {
+        return Any::pack(&m);
+    }
+    msg
 }
 
 /// `DELIVER_GOVPASS`: gov-authority messages that set each module's
@@ -17856,6 +17905,89 @@ mod tests {
             };
             let max = m.params.map_or(0, |p| p.max_validators);
             assert!(max <= 1000, "max_validators {max}");
+        }
+    }
+
+    /// The largest `max_validators` in `msg`, also in nested messages.
+    fn largest_max_validators(msg: &Any) -> u32 {
+        use celestia_proto::cosmos::{
+            authz::v1beta1 as authz, gov::v1 as gov, staking::v1beta1 as staking,
+        };
+        let value = msg.value.as_slice();
+        let nested = match msg.type_url.as_str() {
+            "/cosmos.staking.v1beta1.MsgUpdateParams" => {
+                return staking::MsgUpdateParams::decode(value)
+                    .ok()
+                    .and_then(|m| m.params)
+                    .map_or(0, |p| p.max_validators);
+            }
+            "/cosmos.gov.v1.MsgSubmitProposal" => {
+                gov::MsgSubmitProposal::decode(value).map(|m| m.messages)
+            }
+            "/cosmos.authz.v1beta1.MsgExec" => authz::MsgExec::decode(value).map(|m| m.msgs),
+            _ => return 0,
+        };
+        let nested = nested.unwrap_or_default();
+        nested.iter().map(largest_max_validators).max().unwrap_or(0)
+    }
+
+    /// `max_validators` in a staking `MsgUpdateParams`, as is, in a proposal
+    /// and in a `MsgExec` that submits the proposal.
+    fn max_validators_msgs(max_validators: u32) -> [Any; 3] {
+        use celestia_proto::cosmos::{
+            authz::v1beta1 as authz, gov::v1 as gov, staking::v1beta1 as staking,
+        };
+        let update = Any::pack(&staking::MsgUpdateParams {
+            authority: GOV.into(),
+            params: Some(staking::Params {
+                max_validators,
+                ..Default::default()
+            }),
+        });
+        let proposal = Any::pack(&gov::MsgSubmitProposal {
+            messages: vec![update.clone()],
+            ..Default::default()
+        });
+        let exec = Any::pack(&authz::MsgExec {
+            grantee: String::new(),
+            msgs: vec![proposal.clone()],
+        });
+        [update, proposal, exec]
+    }
+
+    /// Values above the bound are lowered at every nesting level; a message
+    /// within it keeps its bytes, also when they are not canonical.
+    #[test]
+    fn max_validators_is_bounded_in_nested_messages() {
+        for max in [1001, 1 << 31, u32::MAX] {
+            for msg in max_validators_msgs(max) {
+                assert_eq!(largest_max_validators(&msg), max);
+                assert_eq!(largest_max_validators(&bound_max_validators(msg)), 1000);
+            }
+        }
+        for mut msg in max_validators_msgs(1000) {
+            // An unknown field, which a decode and encode would drop.
+            msg.value.extend_from_slice(&[0xf8, 0x7f, 0x01]);
+            assert_eq!(bound_max_validators(msg.clone()), msg);
+        }
+    }
+
+    /// Byte and wire mutations put any varint into any field. A generated
+    /// 2^31 passed as a proposal and ran the Go app out of memory (#1130).
+    #[test]
+    fn mutated_max_validators_stays_small() {
+        for wire in [false, true] {
+            let mut g = offline_gen(10, 3, false);
+            g.scenario_msgs = max_validators_msgs(100).to_vec();
+            g.wire.on = wire;
+            let mut unbounded_max = 0;
+            for _ in 0..20_000 {
+                let msg = g.msg_unbounded(0);
+                unbounded_max = unbounded_max.max(largest_max_validators(&msg));
+                assert!(largest_max_validators(&bound_max_validators(msg)) <= 1000);
+                assert!(largest_max_validators(&g.msg(0)) <= 1000);
+            }
+            assert!(unbounded_max > 1000, "wire {wire}: the bound is not needed");
         }
     }
 
