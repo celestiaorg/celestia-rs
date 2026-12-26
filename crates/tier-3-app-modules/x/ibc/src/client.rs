@@ -767,6 +767,24 @@ fn solomachine_client_consensus(client: &Any) -> Option<Vec<u8>> {
     None
 }
 
+/// The payloads of every length-delimited field `number` of the encoded
+/// messages `parts`, which Go merges into one struct.
+fn merged_fields<'a>(parts: &[&'a [u8]], number: i32) -> Vec<&'a [u8]> {
+    parts
+        .iter()
+        .filter_map(|part| txdecode::wire_fields(part))
+        .flatten()
+        .filter_map(|(n, payload)| payload.filter(|_| n == number))
+        .collect()
+}
+
+/// Whether the public key `Any` (field 1) of the solo machine consensus
+/// state encoded in `parts` has a non-nil `Value` in Go: gogoproto sets an
+/// empty slice when field 2 is present with length 0.
+fn solomachine_key_value_is_set(parts: &[&[u8]]) -> bool {
+    !merged_fields(&merged_fields(parts, 1), 2).is_empty()
+}
+
 /// Keeper `CreateClient`.
 pub fn create_client(
     ctx: &mut Context<'_>,
@@ -791,7 +809,8 @@ pub fn create_client(
         ClientState::Solomachine(c) => {
             // `reflect.DeepEqual` of the decoded structs, which includes
             // the public key `Any`'s unknown fields: compare the gogoproto
-            // `Marshal` of both (prost drops those fields).
+            // `Marshal` of both (prost drops those fields). `Marshal` does
+            // not write an empty key value, so compare its presence too.
             let in_client = c
                 .consensus_state
                 .is_some()
@@ -801,7 +820,10 @@ pub fn create_client(
                 .unpack::<sm::ConsensusState>()
                 .and_then(core::result::Result::ok)
                 .map(|_| txdecode::gogo_repack(consensus_state).value);
-            if in_client != cons {
+            let key_value_in_client =
+                solomachine_key_value_is_set(&merged_fields(&[&client_state.value], 3));
+            let key_value_in_msg = solomachine_key_value_is_set(&[&consensus_state.value]);
+            if in_client != cons || key_value_in_client != key_value_in_msg {
                 return Err(cerr::invalid_consensus(format!(
                     "consensus state in initial client does not equal initial consensus state. expected: {}, got: {}",
                     solomachine_consensus_text(in_client.as_deref()),
@@ -1505,5 +1527,56 @@ mod tests {
         assert!(error.log.starts_with(
             "consensus state's client-type does not match client. expected: 07-tendermint, got: 06-solomachine"
         ));
+    }
+
+    /// `reflect.DeepEqual` tells an empty `Any.Value` (field 2 present with
+    /// length 0) from a nil one (field 2 absent), also after the router
+    /// normalized the message.
+    #[test]
+    fn solomachine_initialize_compares_empty_and_absent_public_key_values() {
+        const KEY_TYPE: &[u8] = b"/cosmos.crypto.multisig.LegacyAminoPubKey";
+        let field = |number: u8, value: &[u8]| {
+            let mut out = vec![number << 3 | 2, u8::try_from(value.len()).unwrap()];
+            out.extend_from_slice(value);
+            out
+        };
+        // ConsensusState { public_key: 1, timestamp: 3 }
+        let consensus = |value: &[u8]| {
+            let key = [field(1, KEY_TYPE), value.to_vec()].concat();
+            [field(1, &key), vec![0x18, 7]].concat()
+        };
+        let absent = consensus(&[]);
+        let empty = consensus(&[0x12, 0]);
+        for (in_client, in_msg) in [
+            (&absent, &absent),
+            (&empty, &empty),
+            (&empty, &absent),
+            (&absent, &empty),
+        ] {
+            let msg = celestia_proto::ibc::core::client::v1::MsgCreateClient {
+                client_state: Some(Any {
+                    type_url: sm::ClientState::type_url(),
+                    value: [vec![0x08, 1], field(3, in_client)].concat(),
+                }),
+                consensus_state: Some(Any {
+                    type_url: sm::ConsensusState::type_url(),
+                    value: in_msg.clone(),
+                }),
+                ..Default::default()
+            };
+            let routed = txdecode::prost_compatible(&Any::pack(&msg)).unwrap();
+            let routed: celestia_proto::ibc::core::client::v1::MsgCreateClient =
+                routed.unpack().unwrap().unwrap();
+            for msg in [msg, routed] {
+                let mut ms = localhost_ctx_ms();
+                let mut ctx = sm_create_ctx(&mut ms);
+                let created = create_client(
+                    &mut ctx,
+                    &msg.client_state.unwrap(),
+                    &msg.consensus_state.unwrap(),
+                );
+                assert_eq!(created.is_ok(), in_client == in_msg, "{created:?}");
+            }
+        }
     }
 }

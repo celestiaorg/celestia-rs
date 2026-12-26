@@ -49,6 +49,10 @@
   per-channel byte limit (`send_queue_capacity_bytes`); an empty queue
   still takes one message over the limit.
 
+- `MsgCreateClient` for a solo machine compares the public key value of the
+  client state and the consensus state as ibc-go does: an empty value and a
+  missing value are different.
+
 - After a node commits a block, the propagation reactor fills its
   incomplete copies of that block from the block store and answers the
   requests peers left waiting on them (#1027 item 8), as celestia-core

@@ -914,7 +914,7 @@ fn marshal_into(d: &Dyn, mode: Mode, out: &mut Enc) {
         }
         let value = out.open(2);
         marshal_into(cached, mode, out);
-        if out.close(&value) == 0 {
+        if out.close(&value) == 0 && !d.fields.contains_key(&2) {
             out.discard(value);
         }
         out.extend_from_slice(&unknown_for(d, mode));
@@ -927,6 +927,10 @@ fn marshal_into(d: &Dyn, mode: Mode, out: &mut Enc) {
             oneof_last.insert(f.oneof, f.number);
         }
     }
+    // An empty `Any.Value` that is present is not nil in Go. prost reads it
+    // as absent, but handlers can tell the two apart on the wire (a solo
+    // machine's `Initialize` compares them).
+    let keeps_empty_value = mode == Mode::Struct && d.info.name == "google.protobuf.Any";
     for f in d.info.fields {
         if f.oneof >= 0 {
             if oneof_last.get(&f.oneof) != Some(&f.number) {
@@ -948,7 +952,7 @@ fn marshal_into(d: &Dyn, mode: Mode, out: &mut Enc) {
             v => v,
         };
         match v {
-            Some(v) => marshal_value(f, v, mode, false, out),
+            Some(v) => marshal_value(f, v, mode, keeps_empty_value && f.number == 2, out),
             None => marshal_absent(f, mode, out),
         }
     }
@@ -1041,8 +1045,11 @@ fn normalize_anys(v: &Val) -> Option<Val> {
             let mut inner = Dyn::new(info);
             unmarshal_into(&mut inner, raw).ok()?;
             let mut any = any.clone();
-            any.fields
-                .insert(2, Val::Bytes(marshal(&inner, Mode::Struct)));
+            let value = marshal(&inner, Mode::Struct);
+            // An absent value stays absent (see `marshal_into`).
+            if !value.is_empty() || any.fields.contains_key(&2) {
+                any.fields.insert(2, Val::Bytes(value));
+            }
             Some(Val::Msg(any))
         }
         _ => None,
