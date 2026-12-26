@@ -241,8 +241,13 @@ pub fn create(opts: &Options) -> anyhow::Result<PathBuf> {
     let entries = collect(opts);
     let root = bundle_root(&path);
     let bytes = tar_gz(&root, &entries)?;
-    // The bundle holds the node config: readable by its owner only.
-    util::write_private(&path, &bytes).with_context(|| format!("write {}", path.display()))?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    // A bundle contains node configuration and logs. Publish a fresh 0600
+    // file so an existing destination cannot grant access or redirect writes.
+    privval::write_file_atomic(&path, &bytes)
+        .with_context(|| format!("write {}", path.display()))?;
     Ok(path)
 }
 
