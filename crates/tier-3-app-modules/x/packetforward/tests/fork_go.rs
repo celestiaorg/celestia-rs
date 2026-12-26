@@ -124,6 +124,7 @@ fn memo_decisions_match_the_fork() {
                 let p = packet(7, "transfer", "channel-7", &memo);
                 let ack = module.on_recv_packet(&mut ctx, &p, &[]).unwrap().unwrap();
                 assert!(!ack.success, "{name}");
+                assert_eq!(encoding::hex::encode(&ack.bytes), error_ack, "{name}");
                 assert_error_event(&ctx, &v["event"], name);
             }
             "forward" => {

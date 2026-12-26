@@ -114,8 +114,7 @@ fn pfm_error_text(ctx: &Context<'_>, err: &str) -> String {
 }
 
 /// `newErrorAcknowledgement` for the received packet `p` (the fork's
-/// `recvErrorAcknowledgement`), then (from app version 12) celestia-app's
-/// `pfmIBCMiddleware`, which commits [`fixed_error_ack`] instead.
+/// `recvErrorAcknowledgement`).
 fn error_ack(ctx: &mut Context<'_>, p: &Packet, err: &str) -> Acknowledgement {
     emit_forward_error(
         ctx,
@@ -124,9 +123,6 @@ fn error_ack(ctx: &mut Context<'_>, p: &Packet, err: &str) -> Acknowledgement {
         p.sequence,
         err,
     );
-    if is_v12(ctx) {
-        return Acknowledgement::error_string(&fixed_error_ack());
-    }
     Acknowledgement::error_string(&pfm_error_text(ctx, err))
 }
 
@@ -144,15 +140,6 @@ fn pfm(ctx: &Context<'_>) -> Pfm {
     } else {
         Pfm::Upstream
     }
-}
-
-/// celestia-app v12 `fixedPFMErrorAck`: the text of
-/// `channeltypes.NewErrorAcknowledgement(apperrors.ErrPacketForward)`
-/// (codespace `app`, code 11151), which carries only the ABCI code. Go
-/// writes the original PFM error text to the node log only, never to an
-/// event, so no Go error text is needed from app version 12.
-fn fixed_error_ack() -> String {
-    "ABCI code: 11151: error handling packet: see events for details".to_owned()
 }
 
 /// `GetReceiver`: `bech32(address.Hash(ModuleName, "<channel>/<sender>")[:20])`.
@@ -483,18 +470,6 @@ fn write_ack_for_forwarded_packet(
     write_refund_ack(ctx, &cap, ifp, &ack, nil_result)
 }
 
-/// celestia-app v12 `pfmICS4Wrapper`: a PFM error acknowledgement of a
-/// forwarded packet (made here or relayed from the next chain) is replaced
-/// before it is written. `None` keeps `ack`.
-fn fixed_forwarded_ack(ctx: &mut Context<'_>, ack: &AckResponse) -> Option<AckResponse> {
-    match ack {
-        AckResponse::Error(e) if e.starts_with(ERROR_ACK_PREFIX) && is_v12(ctx) => {
-            Some(AckResponse::Error(fixed_error_ack()))
-        }
-        _ => None,
-    }
-}
-
 /// `ics4Wrapper.WriteAcknowledgement` on the reconstructed inbound packet:
 /// it writes `ack.Acknowledgement()`, so a nil `result` (`nil_result`)
 /// stays `{"result":null}`.
@@ -511,8 +486,6 @@ fn write_refund_ack(
 ) -> Result<()> {
     let timeout_height = x_ibc::height::parse(&ifp.packet_timeout_height)
         .map_err(|e| sdk::error::go_panic(format!("MustParseHeight: {}", e.log)))?;
-    let fixed = fixed_forwarded_ack(ctx, ack);
-    let ack = fixed.as_ref().unwrap_or(ack);
     let packet = Packet {
         sequence: ifp.refund_sequence,
         source_port: ifp.packet_src_port_id.clone(),
@@ -523,7 +496,7 @@ fn write_refund_ack(
         timeout_height: Some(timeout_height),
         timeout_timestamp: ifp.packet_timeout_timestamp,
     };
-    let bz = x_ibc::channel::marshal_acknowledgement_go(ack, nil_result && fixed.is_none());
+    let bz = x_ibc::channel::marshal_acknowledgement_go(ack, nil_result);
     x_ibc::channel::write_acknowledgement(ctx, cap, &packet, &bz)
 }
 
@@ -738,6 +711,13 @@ impl<A: IbcModule> IbcModule for PacketForwardMiddleware<A> {
         let Ok(data) = PacketData::decode(&p.data) else {
             return self.app.on_recv_packet(ctx, p, relayer);
         };
+        // celestia-app's `pfmForwardLimits`, around the middleware from app
+        // version 12.
+        if is_v12(ctx)
+            && let Err(e) = memo::check_forward_limits(&data.memo)
+        {
+            return Ok(Some(error_ack(ctx, p, &e)));
+        }
         let md = match memo::on_recv(&data.memo, pfm(ctx)) {
             Recv::NotForward => return self.app.on_recv_packet(ctx, p, relayer),
             Recv::Error(e) => return Ok(Some(error_ack(ctx, p, &e))),
@@ -927,10 +907,9 @@ mod tests {
         }
     }
 
-    /// From app version 12, celestia-app commits a fixed PFM error
-    /// acknowledgement that carries only the ABCI code of its
-    /// `ErrPacketForward` (PROTOCO-3759), whatever the error text. The
-    /// fork emits the error text in a `packet_forward_error` event instead.
+    /// From app version 12, the fork commits one fixed error
+    /// acknowledgement (celestia-app `TestPFMErrorAckIsFixed`) and puts the
+    /// error text in a `packet_forward_error` event.
     #[test]
     fn error_acknowledgements_are_fixed_from_v12() {
         let module = PacketForwardMiddleware {
@@ -986,7 +965,7 @@ mod tests {
             assert!(!ack.success, "{memo}");
             assert_eq!(
                 String::from_utf8(ack.bytes).unwrap(),
-                r#"{"error":"ABCI code: 11151: error handling packet: see events for details"}"#,
+                r#"{"error":"packet-forward-middleware error: forward failed"}"#,
                 "{memo}"
             );
             assert_eq!(
@@ -1076,36 +1055,6 @@ mod tests {
     }
 
     #[test]
-    fn forwarded_error_acknowledgements_are_fixed_from_v12() {
-        let timeout = AckResponse::Error(
-            "packet-forward-middleware error: giving up on packet on channel (channel-1) port (transfer) after max retries".into(),
-        );
-        let ibc_go = AckResponse::Error(
-            "ABCI code: 5: error handling packet: see events for details".into(),
-        );
-        let result = AckResponse::Result(b"packet-forward-middleware error: x".to_vec());
-        for app in [10, 11, 12] {
-            let mut store = sdk::MultiStore::new();
-            let mut ctx = Context::new(&mut store, sdk::Header::default(), sdk::ExecMode::Finalize);
-            ctx.consensus_params.version =
-                Some(celestia_proto::celestia_core_proto::tendermint::types::VersionParams { app });
-            let fixed = fixed_forwarded_ack(&mut ctx, &timeout);
-            if app == 12 {
-                assert_eq!(
-                    fixed.map(|a| a.marshal()).as_deref(),
-                    Some(
-                        r#"{"error":"ABCI code: 11151: error handling packet: see events for details"}"#
-                    )
-                );
-            } else {
-                assert!(fixed.is_none());
-            }
-            assert!(fixed_forwarded_ack(&mut ctx, &ibc_go).is_none());
-            assert!(fixed_forwarded_ack(&mut ctx, &result).is_none());
-        }
-    }
-
-    #[test]
     fn receiver_and_denoms() {
         // The override receiver is a module-style derived address.
         assert!(get_receiver("channel-0", "celestia1abc").starts_with("celestia1"));
@@ -1179,8 +1128,7 @@ mod tests {
         SENT.with(|s| std::mem::take(&mut *s.borrow_mut()))
     }
 
-    const FIXED_ACK: &str =
-        r#"{"error":"ABCI code: 11151: error handling packet: see events for details"}"#;
+    const FIXED_ACK: &str = r#"{"error":"packet-forward-middleware error: forward failed"}"#;
 
     fn transfer_packet(memo: &str) -> Packet {
         Packet {
@@ -1204,7 +1152,7 @@ mod tests {
     }
 
     /// PFM's own error text: upstream's carries the Go error; the fork's
-    /// is fixed (celestia-app then commits [`fixed_error_ack`] from 12).
+    /// is fixed.
     #[test]
     fn pfm_error_text_is_fixed_in_the_fork() {
         let give_up =
@@ -1225,8 +1173,6 @@ mod tests {
                 format!(r#"{{"error":"{want}"}}"#)
             };
             assert_eq!(String::from_utf8(ack.bytes).unwrap(), committed);
-            // The fork's text keeps the prefix that celestia-app replaces.
-            assert!(FORK_ERROR_ACK_MESSAGE.starts_with(ERROR_ACK_PREFIX));
         }
     }
 
@@ -1372,7 +1318,7 @@ mod tests {
     }
 
     /// From app version 12 the fork rejects these memos with an error
-    /// acknowledgement (celestia-app commits its fixed one) before any
+    /// acknowledgement before any
     /// funds are received. Before 12, upstream v8.2.0 receives the funds
     /// first (or panics on a forward that decodes to nil).
     #[test]
@@ -1420,6 +1366,70 @@ mod tests {
             let (res, received) = recv(app, &big);
             assert_eq!(received, 1);
             assert!(res.unwrap().unwrap().success);
+        }
+    }
+
+    /// celestia-app v12.x `TestPFMForwardLimits`: a forward above the
+    /// timeout or retries limit gets the fork's error acknowledgement
+    /// before any funds are received. Before 12 there are no limits.
+    #[test]
+    fn forward_limits_from_v12() {
+        const FIELDS: &str = r#""receiver":"cosmos1abc","port":"transfer","channel":"channel-0""#;
+        let fwd = |extra: &str| format!(r#"{{"forward":{{{FIELDS}{extra}}}}}"#);
+        let timeout_error =
+            |timeout: &str| Some(format!("forward timeout {timeout} is longer than 24h0m0s"));
+        let retries_error =
+            |retries: u8| Some(format!("forward retries {retries} are more than 10"));
+        let cases = [
+            (String::new(), None),
+            ("hello".to_owned(), None),
+            (fwd(""), None),
+            (fwd(r#","timeout":"24h","retries":10"#), None),
+            (
+                fwd(r#","timeout":"24h0m0.000000001s""#),
+                timeout_error("24h0m0.000000001s"),
+            ),
+            (
+                fwd(r#","timeout":"2562047h47m16.854775807s""#),
+                timeout_error("2562047h47m16.854775807s"),
+            ),
+            (
+                fwd(r#","timeout":86400000000001"#),
+                timeout_error("24h0m0.000000001s"),
+            ),
+            (fwd(r#","retries":11"#), retries_error(11)),
+            (fwd(r#","retries":255"#), retries_error(255)),
+            // The limits come before the metadata checks.
+            (
+                r#"{"forward":{"receiver":"","retries":11}}"#.to_owned(),
+                retries_error(11),
+            ),
+            (
+                format!(r#"{{"forward":null,"Forward":{{{FIELDS},"retries":255}}}}"#),
+                None,
+            ),
+            (format!(r#"{{"Forward":{{{FIELDS},"retries":255}}}}"#), None),
+            // Not a map in Go (float64 overflow), so not a forward.
+            (
+                format!(r#"{{"forward":{{{FIELDS},"retries":255}},"x":1e400}}"#),
+                None,
+            ),
+        ];
+        for (memo, want) in cases {
+            let (res, received, events) = recv_events(12, &memo);
+            let Some(error) = want else {
+                assert_eq!(received, 1, "{memo}");
+                continue;
+            };
+            assert_eq!(received, 0, "{memo}");
+            assert_eq!(res.unwrap().unwrap().bytes, FIXED_ACK.as_bytes(), "{memo}");
+            assert_eq!(events.len(), 1, "{memo}");
+            assert_eq!(events[0][0], ("error".to_owned(), error), "{memo}");
+        }
+        for app in [10, 11] {
+            for extra in [r#","retries":11"#, r#","timeout":"25h""#] {
+                assert_eq!(recv(app, &fwd(extra)).1, 1, "{app} {extra}");
+            }
         }
     }
 

@@ -228,3 +228,70 @@ fn nil_result_acknowledgement_is_written_back_as_null() {
         x_ibc::channel::commit_acknowledgement(br#"{"result":null}"#)
     );
 }
+
+/// Forwards one packet with no retries, lets `finish` complete it, and
+/// returns the acknowledgement commitment written for the inbound packet.
+fn refund_commitment(
+    finish: impl FnOnce(&PacketForwardMiddleware<TransferModule>, &mut Context<'_>, &Packet),
+) -> Vec<u8> {
+    let mut store = store();
+    let mut ctx = Context::new(
+        &mut store,
+        Header {
+            height: 1,
+            ..Default::default()
+        },
+        ExecMode::Finalize,
+    );
+    open_channel(&mut ctx, "channel-0");
+    open_channel_end(&mut ctx, "channel-7");
+    let middleware = PacketForwardMiddleware::new(TransferModule);
+    let memo = r#"{"forward":{"receiver":"next","port":"transfer","channel":"channel-0"}}"#;
+    receive(&mut ctx, &middleware, memo);
+    let sent = last_sent(&ctx);
+    finish(&middleware, &mut ctx, &sent);
+    ctx.get(
+        x_ibc::STORE_KEY,
+        &x_ibc::host::packet_acknowledgement_key("transfer", "channel-7", 1),
+    )
+    .unwrap()
+    .unwrap()
+}
+
+/// celestia-app v12.x has no wrapper around PFM: an error acknowledgement
+/// from the next chain is written for the inbound packet unchanged, also
+/// when that chain's PFM made it.
+#[test]
+fn error_acknowledgements_of_the_next_chain_are_written_unchanged() {
+    for ack in [
+        r#"{"error":"packet-forward-middleware error: forward failed"}"#,
+        r#"{"error":"packet-forward-middleware error: receiver cannot be empty"}"#,
+        r#"{"error":"ABCI code: 5: error handling packet: see events for details"}"#,
+    ] {
+        let written = refund_commitment(|middleware, ctx, sent| {
+            middleware
+                .on_acknowledgement_packet(ctx, sent, ack.as_bytes(), &[])
+                .unwrap();
+        });
+        assert_eq!(
+            written,
+            x_ibc::channel::commit_acknowledgement(ack.as_bytes()),
+            "{ack}"
+        );
+    }
+}
+
+/// A forwarded packet that times out with no retries left commits the
+/// fork's fixed error acknowledgement.
+#[test]
+fn giving_up_writes_the_error_acknowledgement_of_the_fork() {
+    let written = refund_commitment(|middleware, ctx, sent| {
+        middleware.on_timeout_packet(ctx, sent, &[]).unwrap();
+    });
+    assert_eq!(
+        written,
+        x_ibc::channel::commit_acknowledgement(
+            br#"{"error":"packet-forward-middleware error: forward failed"}"#
+        )
+    );
+}

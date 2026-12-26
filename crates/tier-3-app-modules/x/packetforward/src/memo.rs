@@ -168,6 +168,12 @@ pub enum Pfm {
 /// `transfertypes.MaximumMemoLength`, in Go bytes.
 pub const MAX_FORWARD_MEMO_LENGTH: usize = x_transfer::relay::MAXIMUM_MEMO_LENGTH;
 
+/// celestia-app v12 `maxPFMForwardTimeout`: 24 hours, in nanoseconds.
+const FORWARD_TIMEOUT_NS_MAX: i64 = 86_400_000_000_000;
+
+/// celestia-app v12 `maxPFMForwardRetries`.
+const FORWARD_RETRIES_MAX: u8 = 10;
+
 /// 2^63: the fork accepts a numeric timeout `v` (a `float64`) only when
 /// `-2^63 <= v < 2^63` (`maxDurationFloat`).
 const MAX_DURATION_FLOAT: f64 = 9_223_372_036_854_775_808.0;
@@ -358,6 +364,31 @@ pub fn on_recv(memo: &str, pfm: Pfm) -> Recv {
             },
         }
     })
+}
+
+/// celestia-app v12 `checkForwardLimits`: an error if the middleware would
+/// forward `memo` with a timeout or retries above the limits. A memo that
+/// it would not forward, or rejects itself, passes.
+pub fn check_forward_limits(memo: &str) -> Result<(), String> {
+    if gostr::go_len(memo) > MAX_FORWARD_MEMO_LENGTH {
+        return Ok(());
+    }
+    let Memo::Forward(metadata) = classify_as(memo, Pfm::Fork) else {
+        return Ok(());
+    };
+    if metadata.timeout > FORWARD_TIMEOUT_NS_MAX {
+        return Err(format!(
+            "forward timeout {} is longer than {}",
+            sdk::time::go_duration_string(i128::from(metadata.timeout)),
+            sdk::time::go_duration_string(i128::from(FORWARD_TIMEOUT_NS_MAX)),
+        ));
+    }
+    match metadata.retries {
+        Some(retries) if retries > FORWARD_RETRIES_MAX => Err(format!(
+            "forward retries {retries} are more than {FORWARD_RETRIES_MAX}"
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// `RetryTimeout`'s `metadata.Next` for the memo of the timed-out packet:
