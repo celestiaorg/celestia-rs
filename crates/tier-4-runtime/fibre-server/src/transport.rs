@@ -39,7 +39,7 @@ use hyper::body::Incoming;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::net::TcpListener;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{AcquireError, OwnedSemaphorePermit, Semaphore};
 use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -66,6 +66,10 @@ const HEALTH_REQUEST_BYTES_MAX: usize = 1024;
 /// Permit a short pause and require 1 MiB/s on average after that grace.
 const UPLOAD_GRACE: Duration = Duration::from_secs(15);
 const UPLOAD_BYTES_PER_SECOND: usize = 1 << 20;
+
+/// Sockets that may wait for each connection slot of an IP. Go leaves them
+/// in the listen backlog. Here that would hold up every other IP too.
+const WAITING_PER_CONNECTION: usize = 4;
 
 /// Transport settings derived from the configuration.
 #[derive(Debug, Clone, Copy)]
@@ -121,6 +125,8 @@ fn is_temporary(e: &std::io::Error) -> bool {
 /// still being served when a connection closes.
 struct PeerBudget {
     connections: Arc<Semaphore>,
+    /// Accepted sockets that wait for one of `connections`.
+    waiting: Arc<Semaphore>,
     uploads: Arc<Semaphore>,
 }
 
@@ -133,29 +139,27 @@ impl PeerBudgets {
         ip: IpAddr,
         opts: TransportOptions,
         upload_bytes: usize,
-    ) -> Option<(Arc<PeerBudget>, OwnedSemaphorePermit)> {
+    ) -> Option<Arc<PeerBudget>> {
         let ip = ip.to_canonical();
-        let budget = if let Some(budget) = self.0.get(&ip).and_then(Weak::upgrade) {
-            budget
-        } else {
-            self.0.retain(|_, peer| peer.strong_count() > 0);
-            if self.0.len() >= opts.max_connections {
-                return None;
-            }
-            // Leave half the slots and bytes for other clients. Even a
-            // small server must fit a maximum upload and a second channel
-            // for health checks, subject to the global limits.
-            let connections = (opts.max_connections / 2).max(2);
-            let uploads = (upload_bytes / 2).max(2 * opts.max_message_size);
-            let budget = Arc::new(PeerBudget {
-                connections: Arc::new(Semaphore::new(connections)),
-                uploads: Arc::new(Semaphore::new(uploads.min(Semaphore::MAX_PERMITS))),
-            });
-            self.0.insert(ip, Arc::downgrade(&budget));
-            budget
-        };
-        let permit = Arc::clone(&budget.connections).try_acquire_owned().ok()?;
-        Some((budget, permit))
+        if let Some(budget) = self.0.get(&ip).and_then(Weak::upgrade) {
+            return Some(budget);
+        }
+        self.0.retain(|_, peer| peer.strong_count() > 0);
+        if self.0.len() >= opts.max_connections {
+            return None;
+        }
+        // Leave half the slots and bytes for other clients. Even a
+        // small server must fit a maximum upload and a second channel
+        // for health checks, subject to the global limits.
+        let connections = (opts.max_connections / 2).max(2);
+        let uploads = (upload_bytes / 2).max(2 * opts.max_message_size);
+        let budget = Arc::new(PeerBudget {
+            connections: Arc::new(Semaphore::new(connections)),
+            waiting: Arc::new(Semaphore::new(WAITING_PER_CONNECTION * connections)),
+            uploads: Arc::new(Semaphore::new(uploads.min(Semaphore::MAX_PERMITS))),
+        });
+        self.0.insert(ip, Arc::downgrade(&budget));
+        Some(budget)
     }
 }
 
@@ -203,7 +207,16 @@ pub(crate) async fn serve(
             }
             Err(e) => return Err(e),
         };
-        let Some((budget, peer_permit)) = budgets.admit(peer.ip(), opts, upload_bytes) else {
+        let Some(budget) = budgets.admit(peer.ip(), opts, upload_bytes) else {
+            continue;
+        };
+        let admitted = if let Ok(slot) = Arc::clone(&budget.connections).try_acquire_owned() {
+            Ok((permit, slot))
+        } else if let Ok(waiting) = Arc::clone(&budget.waiting).try_acquire_owned() {
+            // The global slot is for an IP that can use it now.
+            drop(permit);
+            Err((waiting, Arc::clone(&slots), Arc::clone(&budget.connections)))
+        } else {
             continue;
         };
         let _ = tcp.set_nodelay(true);
@@ -216,7 +229,24 @@ pub(crate) async fn serve(
             force: force.clone(),
         };
         connections.spawn(async move {
-            let _permits = (permit, peer_permit);
+            let _permits = match admitted {
+                Ok(permits) => permits,
+                Err((_waiting, global, own)) => {
+                    // The IP's slot comes first, so that a waiting socket
+                    // never holds a global slot it cannot use.
+                    let permits = async {
+                        let slot = own.acquire_owned().await?;
+                        Ok::<_, AcquireError>((global.acquire_owned().await?, slot))
+                    };
+                    tokio::select! {
+                        () = conn.shutdown.cancelled() => return,
+                        permits = permits => match permits {
+                            Ok(permits) => permits,
+                            Err(_) => return,
+                        },
+                    }
+                }
+            };
             conn.run(tcp, peer).await;
         });
     }
@@ -832,16 +862,17 @@ mod tests {
         };
         let mut budgets = PeerBudgets::default();
         let ip = Ipv4Addr::LOCALHOST;
-        let first = budgets.admit(ip.into(), opts, 200).expect("first slot");
+        let first = budgets.admit(ip.into(), opts, 200).expect("first");
         let second = budgets
             .admit(ip.to_ipv6_mapped().into(), opts, 200)
-            .expect("second slot");
-        assert!(Arc::ptr_eq(&first.0, &second.0));
-        assert!(budgets.admit(ip.into(), opts, 200).is_none());
-        assert_eq!(first.0.uploads.available_permits(), 100);
+            .expect("second");
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(first.connections.available_permits(), 2);
+        assert_eq!(first.waiting.available_permits(), 8);
+        assert_eq!(first.uploads.available_permits(), 100);
         drop((first, second));
         let other = Ipv4Addr::new(127, 0, 0, 2);
-        let (budget, _) = budgets.admit(other.into(), opts, 100).expect("new peer");
+        let budget = budgets.admit(other.into(), opts, 100).expect("new peer");
         assert_eq!(budget.uploads.available_permits(), 80);
         assert_eq!(budgets.0.len(), 1);
     }

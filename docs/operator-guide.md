@@ -401,7 +401,9 @@ the embedded server adds a process-wide budget, `max_inflight_upload_bytes`
 declares before its body is read and keeps the reservation until its
 handler is done. One IP can normally use half the connections and half
 the upload budget. The per-IP allowance accommodates at least two connections
-and one maximum-size message, subject to both global limits. The server
+and one maximum-size message, subject to both global limits. Further
+connections from the IP wait for a slot, up to four for each slot, and the
+server closes any beyond that. The server
 allows 15 seconds of initial grace, then requires 1 MiB/s on average and
 closes an upload that stays idle for 15 seconds.
 An upload that does not fit is refused at once with

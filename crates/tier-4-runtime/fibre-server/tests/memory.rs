@@ -196,3 +196,32 @@ fn the_budget_must_fit_one_maximum_upload() {
     cfg.max_inflight_upload_bytes = i64::try_from(2 * max).unwrap();
     cfg.validate().unwrap();
 }
+
+/// An IP that holds all of its slots gets the next one when it closes a
+/// connection, as with Go's `LimitListener`. Meanwhile other IPs connect.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn connections_past_the_ip_limit_wait_for_a_slot() {
+    let t = start_with(|cfg, _| cfg.max_connections = 4).await;
+    let first = h2(&t).await;
+    let _second = h2(&t).await;
+
+    let mut third = std::pin::pin!(h2(&t));
+    let early = tokio::time::timeout(Duration::from_millis(300), &mut third).await;
+    assert!(early.is_err(), "the IP has only two slots");
+
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.2:0".parse().unwrap()).unwrap();
+    let other = socket.connect(t.server.listen_address()).await.unwrap();
+    let connector = tls_connector(t.fixture.validator_key(), CHAIN_ID);
+    let name = rustls::pki_types::ServerName::try_from("celestia-fibre").unwrap();
+    let other = connector.connect(name, other);
+    tokio::time::timeout(Duration::from_secs(5), other)
+        .await
+        .expect("the other IP is not held up")
+        .unwrap();
+
+    drop(first);
+    tokio::time::timeout(Duration::from_secs(5), third)
+        .await
+        .expect("served after a connection closed");
+}

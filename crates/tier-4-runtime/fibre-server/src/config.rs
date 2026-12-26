@@ -125,7 +125,8 @@ pub struct ServerConfig {
     pub upload_verify_workers: i64,
     /// Cap on concurrent connections (`max_connections`, default 16).
     /// A single IP can use half the slots, with room for at least two
-    /// connections when the global cap permits it.
+    /// connections when the global cap permits it. Further connections from
+    /// the IP wait, up to four for each of its slots.
     pub max_connections: i64,
     /// Cap on concurrent streams per connection (`max_concurrent_streams`,
     /// default 13).
