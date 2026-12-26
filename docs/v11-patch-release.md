@@ -114,25 +114,27 @@ The v12 rules are checked against Go only partly. The one Go reference is
 the
 [`v12-main-upgrade`](../conformance/fixtures/devnet/upgrade/v12-main-upgrade/README.md)
 capture: Go v11.0.0 runs heights 1 to 5 and signals v12, and the untagged
-celestia-app main commit
-[`bb3a9e52d`](https://github.com/celestiaorg/celestia-app/tree/bb3a9e52d09620323b35b8305922f764b2df6a3e)
+celestia-app v12.x commit
+[`15040cb9`](https://github.com/celestiaorg/celestia-app/tree/15040cb9577273cecd6fd8d05fc6b7cad78db932)
 runs heights 6 and 7. `devnet-conformance` `v12_upgrade` requires every
 app hash and the full FinalizeBlock responses from height 6 in three
 modes: continuously, after a reopen before the upgrade block, and in
 ABCI mode, where the v11 release halts at height 6 with
 `UPGRADE "v12" NEEDED`, writes `upgrade-info.json`, and the reopened
 node authenticates it and runs v12. A one-off run in
-[`replay-43ba527`](evidence/replay-43ba527/README.md) extended this to
-1,000 empty v12 blocks.
+[`replay-43ba527`](evidence/replay-43ba527/README.md) extended an earlier
+capture (celestia-app `bb3a9e52d`) to 1,000 empty v12 blocks.
 
 - No celestia-app v12 release tag or release candidate exists yet
-  (checked 2026-11-27). The v12 rules are pinned to the development
-  commit `bb3a9e52d`. When a tag appears, re-run the capture and the
+  for Mocha or mainnet (checked 2026-12-26). The v12 rules are pinned to
+  the development commit `15040cb9`. When a tag appears, re-run the capture and the
   replay against it; each network's v12 release needs its own check.
 - The chain covers the upgrade block and one more. There are no v12
   probe transactions like the v4 to v9 fixtures have, and no synthetic
   segment after v11.
 - There is no Mocha data.
+- celestia-rs does not return `block_limits`, a `ResponseFinalizeBlock`
+  field that Go added for v12. It is not part of the app hash.
 
 `celestia-rs start` and `celestia-rs follow` switch to the v12 rules
 in-process when a chain signals v12, as they do for every earlier app

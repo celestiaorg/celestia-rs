@@ -422,7 +422,12 @@ pub fn migrate_escrows(ctx: &mut Context<'_>) -> Result<()> {
         records.withdrawals.push(withdrawal);
     }
     genesis::validate_records(&records)?;
-    genesis::migrate_legacy_escrows(ctx, &records)
+    // Go runs the migration on its own event manager and drops the events:
+    // their number grows with the number of legacy escrows.
+    let block_events = std::mem::take(&mut ctx.events);
+    let migrated = genesis::migrate_legacy_escrows(ctx, &records);
+    ctx.events = block_events;
+    migrated
 }
 
 fn write_genesis(ctx: &mut Context<'_>, gs: &GenesisState, is_v12: bool) -> Result<()> {

@@ -1059,7 +1059,7 @@ cp ~/.celestia-rs/mocha/config/priv_validator_key.json /Volumes/<usb>/mocha-priv
   upgrade (and v11 to v12 on a chain that signals it, such as Mocha)
   needs no restart and RPC stays up. No celestia-app v12 release exists
   yet: the v12 rules are matched only against the pre-release commit
-  `bb3a9e52d` on a short test chain (see
+  `15040cb9` on a short test chain (see
   [the v12 gap](v11-patch-release.md#known-gap-v12-execution)); an
   app-hash mismatch after a v12 upgrade stops the node. The node switches
   once the block before the upgrade commits the new consensus version

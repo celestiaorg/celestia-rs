@@ -6,7 +6,8 @@ use x_upgrade::VersionMap;
 
 use super::{V12_APP_VERSION, run_migrations};
 
-/// Migrations and block-count parameter changes in upstream v12.
+/// Migrations, block-count parameter changes and the solo machine client
+/// removal in upstream v12.
 pub(super) fn handler(ctx: &mut Context<'_>, from: VersionMap) -> Result<VersionMap> {
     x_blob::ensure_params(ctx)?;
     let versions = run_migrations(ctx, &from, V12_APP_VERSION)?;
@@ -48,5 +49,13 @@ pub(super) fn handler(ctx: &mut Context<'_>, from: VersionMap) -> Result<Version
     let mut connection = x_ibc::connection::get_params(ctx)?;
     connection.max_expected_time_per_block = 4_000_000_000;
     x_ibc::connection::set_params(ctx, &connection)?;
+
+    // Existing solo machine clients become `Unauthorized`; governance can
+    // allow the type again (celestia-app#9031).
+    let mut client = x_ibc::client::get_params(ctx)?;
+    client
+        .allowed_clients
+        .retain(|client_type| client_type != x_ibc::client::SOLOMACHINE);
+    x_ibc::client::set_params(ctx, &client)?;
     Ok(versions)
 }
