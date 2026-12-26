@@ -98,6 +98,12 @@
   signature, and stopped a single-validator chain for good. A signer
   answer that does not decode now fails with "remote signer sent an
   invalid response" and is not retried.
+- From app version 12, a validator votes for a proposal block only if its
+  parts are the block's canonical encoding, as celestia-core v0.43 does.
+  For another encoding of a block it prevotes and precommits nil, and it
+  does not lock on the block or propose it again. It still finalizes the
+  block if +2/3 of the voting power precommits it. Below app version 12
+  nothing changes.
 - End-to-end tests run a validator with tmkms v0.15.0 (softsign and
   YubiHSM 2), tmkms v0.14.0-celestia, a 2-of-3 Horcrux v3.3.3-celestia
   cluster and cosmos/kms v0.1.0 (`conformance/remote-signers/`). cosmos/kms

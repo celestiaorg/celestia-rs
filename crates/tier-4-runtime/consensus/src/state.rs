@@ -295,6 +295,7 @@ impl ConsensusState {
             proposal: None,
             proposal_block: None,
             proposal_block_parts: None,
+            proposal_block_non_canonical: false,
             locked_round: -1,
             locked_block_id: BlockId::default(),
             locked_block_time: Time::ZERO,
@@ -842,6 +843,8 @@ impl ConsensusState {
                 self.share_block(round, parts.as_ref());
                 self.rs.proposal_block = block;
                 self.rs.proposal_block_parts = parts;
+                // Locked and valid blocks are never flagged.
+                self.rs.proposal_block_non_canonical = false;
                 return true;
             }
         }
@@ -1242,6 +1245,7 @@ impl ConsensusState {
         self.rs.proposal = None;
         self.rs.proposal_block = None;
         self.rs.proposal_block_parts = None;
+        self.rs.proposal_block_non_canonical = false;
         self.clear_lock();
         self.rs.valid_round = -1;
         self.rs.valid_block = None;
@@ -1458,6 +1462,7 @@ impl ConsensusState {
             self.rs.proposal = None;
             self.rs.proposal_block = None;
             self.rs.proposal_block_parts = None;
+            self.rs.proposal_block_non_canonical = false;
         }
         self.rs.votes.set_round(round.saturating_add(1));
         self.rs.triggered_timeout_precommit = false;
@@ -1686,6 +1691,13 @@ impl ConsensusState {
             self.sign_add_vote(PREVOTE_TYPE, Vec::new(), PartSetHeader::default(), None);
             return;
         };
+        if self.rs.proposal_block_non_canonical {
+            tracing::error!(
+                "prevote step: proposal block parts are not the canonical block encoding; prevoting nil"
+            );
+            self.sign_add_vote(PREVOTE_TYPE, Vec::new(), PartSetHeader::default(), None);
+            return;
+        }
         let mut b = block.clone();
         let state = self.state.clone();
         let now = self.now();
@@ -1826,7 +1838,7 @@ impl ConsensusState {
                 b,
             );
             self.write_lock_info();
-        } else if self.use_held_block(round, &block_id) {
+        } else if self.use_held_block(round, &block_id) && !self.rs.proposal_block_non_canonical {
             let mut b = self.rs.proposal_block.clone().unwrap_or_default();
             let state = self.state.clone();
             let now = self.now();
@@ -1849,7 +1861,8 @@ impl ConsensusState {
             );
             self.write_lock_info();
         } else {
-            // A polka for a block we do not have: unlock, fetch, precommit nil.
+            // A polka for a block we do not have, or whose parts are not its
+            // canonical encoding: unlock, fetch, precommit nil.
             let unlocked = self.unlock();
             if parts_has_header(
                 self.rs.proposal_block_parts.as_ref(),
@@ -1863,6 +1876,7 @@ impl ConsensusState {
                 }
             } else {
                 self.rs.proposal_block = None;
+                self.rs.proposal_block_non_canonical = false;
                 self.rs.proposal_block_parts = Some(PartSet::from_header(
                     &block_id.part_set_header,
                     BLOCK_PART_SIZE_BYTES,
@@ -1925,6 +1939,7 @@ impl ConsensusState {
         // If we don't have the block being committed, set up to get it.
         if !self.use_held_block(commit_round, &block_id) {
             self.rs.proposal_block = None;
+            self.rs.proposal_block_non_canonical = false;
             if parts_has_header(
                 self.rs.proposal_block_parts.as_ref(),
                 &block_id.part_set_header,
@@ -2199,7 +2214,23 @@ impl ConsensusState {
             };
             match Block::decode(bz) {
                 Ok(b) => {
+                    // Other nodes (block sync) rebuild the part-set header
+                    // from the block, so they cannot verify a commit for
+                    // another encoding. This is a voting rule: the block is
+                    // kept so that it can be finalized if it is committed.
+                    // At the commit step no more votes are cast.
+                    let non_canonical = self.rs.step != RoundStep::Commit
+                        && self.state.version.app >= CANONICAL_PROPOSAL_ENCODING_APP_VERSION
+                        && !is_canonical_block_encoding(&b, bz, parts.total());
+                    if non_canonical {
+                        tracing::error!(
+                            height,
+                            peer,
+                            "proposal block parts are not the canonical block encoding; will not vote for it"
+                        );
+                    }
                     tracing::info!(height, "received complete proposal block");
+                    self.rs.proposal_block_non_canonical = non_canonical;
                     self.rs.proposal_block = Some(b);
                     self.record_replayed_block();
                 }
@@ -2251,6 +2282,8 @@ impl ConsensusState {
         if let Some(id) = &polka
             && !id.is_zero()
             && self.rs.valid_round < round
+            // Never recorded as the valid block, so never proposed again.
+            && !self.rs.proposal_block_non_canonical
             && block_matches(
                 self.rs.proposal_block.as_ref(),
                 self.rs.proposal_block_parts.as_ref(),
@@ -2416,13 +2449,19 @@ impl ConsensusState {
                         &block_id.part_set_header,
                     );
                 if block_hashes_to(self.rs.proposal_block.as_ref(), &block_id.hash) && parts_match {
-                    self.rs.valid_round = vote_round;
-                    self.rs.valid_block.clone_from(&self.rs.proposal_block);
-                    self.rs
-                        .valid_block_parts
-                        .clone_from(&self.rs.proposal_block_parts);
+                    // A non-canonical block is kept, so that it can still be
+                    // finalized, but is never the valid block, so it is
+                    // never proposed again.
+                    if !self.rs.proposal_block_non_canonical {
+                        self.rs.valid_round = vote_round;
+                        self.rs.valid_block.clone_from(&self.rs.proposal_block);
+                        self.rs
+                            .valid_block_parts
+                            .clone_from(&self.rs.proposal_block_parts);
+                    }
                 } else if self.rs.proposal_block.is_some() {
                     self.rs.proposal_block = None;
+                    self.rs.proposal_block_non_canonical = false;
                 }
                 if !parts_match {
                     self.rs.proposal_block_parts = Some(PartSet::from_header(
@@ -2712,6 +2751,25 @@ impl ConsensusState {
             .flatten()
             .map(|c| c.to_proto().encode_to_vec())
     }
+}
+
+/// `canonicalProposalEncodingAppVersion`: the first app version at which a
+/// node does not vote for a proposal block whose parts are not its canonical
+/// encoding. The app version comes from committed state, so every validator
+/// starts to apply the rule at the same height.
+const CANONICAL_PROPOSAL_ENCODING_APP_VERSION: u64 = 12;
+
+/// `isCanonicalBlockEncoding`: whether `bz`, received as `total` parts, is
+/// what `Block::make_part_set` would produce. Every part but the last is
+/// full, so a matching part count also rules out a trailing empty part. An
+/// encoding error is not canonical.
+fn is_canonical_block_encoding(block: &Block, bz: &[u8], total: u32) -> bool {
+    let Ok(pb) = block.to_proto() else {
+        return false;
+    };
+    let canonical = pb.encode_to_vec();
+    let canonical_total = canonical.len().div_ceil(BLOCK_PART_SIZE_BYTES as usize);
+    total as usize == canonical_total && canonical == bz
 }
 
 /// `txMetaData`: the hash and position in the encoded block of every

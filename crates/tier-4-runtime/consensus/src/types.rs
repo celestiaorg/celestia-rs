@@ -98,6 +98,11 @@ pub struct RoundState {
     pub proposal_block: Option<Block>,
     /// Parts of the proposal block.
     pub proposal_block_parts: Option<PartSet>,
+    /// The parts are not the canonical encoding of the proposal block
+    /// (`ProposalBlockNonCanonical`). Such a block is never voted for,
+    /// locked or recorded as the valid block, but it is still finalized if
+    /// it gets +2/3 precommits. Set only from app version 12 on.
+    pub proposal_block_non_canonical: bool,
     /// Round we are locked at (-1 if none). The lock is
     /// `locked_round` and `locked_block_id` (celestia-core v0.43).
     pub locked_round: i32,
