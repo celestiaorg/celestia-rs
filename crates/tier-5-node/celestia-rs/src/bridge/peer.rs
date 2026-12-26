@@ -16,6 +16,7 @@ mod flood;
 mod inbound;
 mod nat_pmp;
 mod network;
+mod pace;
 mod ping;
 mod protected;
 
@@ -166,8 +167,7 @@ impl Serving {
             request.prepare(&bridge)
         })
         .await??;
-        // Include the final close and all shares in one deadline.
-        let found = tokio::time::timeout(TIMEOUT, reply.send(stream)).await??;
+        let found = reply.send(stream).await?;
         Ok(if found { "served" } else { "not_found" })
     }
 
@@ -540,6 +540,7 @@ enum Reply {
 
 impl Reply {
     async fn send(self, stream: &mut (impl futures::AsyncWrite + Unpin)) -> Result<bool> {
+        let mut stream = pace::Paced::new(stream);
         let found = match self {
             Self::Header(responses) => {
                 let found = responses.iter().any(|r| r.status == 1);
@@ -784,6 +785,8 @@ impl From<celestia_proto::celestia::core::v1::proof::NmtProof> for Proof {
 
 #[cfg(test)]
 mod tests {
+    use std::future::Future as _;
+
     use super::*;
 
     // The write stage preserves the SHREX status and ordered row frames.
@@ -796,6 +799,71 @@ mod tests {
         let mut stream = futures::io::Cursor::new(Vec::new());
         assert!(!Reply::Shrex(Ok(None)).send(&mut stream).await?);
         assert_eq!(stream.into_inner(), [2, 8, 2]);
+        Ok(())
+    }
+
+    /// Takes a second for every `rate` bytes.
+    struct SlowPeer {
+        rate: usize,
+        ready: std::pin::Pin<Box<tokio::time::Sleep>>,
+    }
+
+    impl SlowPeer {
+        fn new(rate: usize) -> Self {
+            Self {
+                rate,
+                ready: Box::pin(tokio::time::sleep(Duration::ZERO)),
+            }
+        }
+    }
+
+    impl futures::AsyncWrite for SlowPeer {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::task::ready!(self.ready.as_mut().poll(cx));
+            // At most a second's worth, so that a write makes progress.
+            let written = buf.len().min(self.rate);
+            let busy = Duration::from_secs_f64(written as f64 / self.rate as f64);
+            self.ready
+                .as_mut()
+                .reset(tokio::time::Instant::now() + busy);
+            std::task::Poll::Ready(Ok(written))
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_close(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    // A square of 64 MiB at 2 MiB/s takes 32 s. A peer that is slower than
+    // the minimum rate or stops reading must not keep its permits.
+    #[tokio::test(start_paused = true)]
+    async fn large_replies_last_as_long_as_the_peer_keeps_up() -> Result<()> {
+        let rows = || Reply::Shrex(Ok(Some(Payload::Rows(vec![vec![0; 1 << 18]; 256]))));
+        let start = tokio::time::Instant::now();
+        assert!(rows().send(&mut SlowPeer::new(2 << 20)).await?);
+        assert!(start.elapsed() > 2 * TIMEOUT);
+
+        let start = tokio::time::Instant::now();
+        assert!(rows().send(&mut SlowPeer::new(1 << 19)).await.is_err());
+        assert!(start.elapsed() < 3 * TIMEOUT);
+
+        let start = tokio::time::Instant::now();
+        assert!(rows().send(&mut SlowPeer::new(1)).await.is_err());
+        assert!(start.elapsed() <= TIMEOUT + Duration::from_secs(1));
         Ok(())
     }
 }
