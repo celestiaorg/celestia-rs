@@ -102,25 +102,26 @@ pub struct SignerData {
 /// omit the key, and signature verification takes it from the account
 /// (mainnet block 713,480); a nil bit array fails verification.
 pub fn check_signing_tx_data(tx: &Tx, sdk_v046: bool) -> R<()> {
-    fn adapt(mi: &celestia_proto::cosmos::tx::v1beta1::ModeInfo, sdk_v046: bool) -> R<()> {
-        use celestia_proto::cosmos::tx::v1beta1::mode_info::Sum;
-        if let Some(Sum::Multi(m)) = &mi.sum {
-            for inner in &m.mode_infos {
-                adapt(inner, sdk_v046)?;
-            }
-            // v0.46 has no adapter: its `CompactBitArray.Count()` of nil
-            // is 0, so `VerifyMultisignature` fails instead.
-            if m.bitarray.is_none() && !sdk_v046 {
-                return panic("runtime error: invalid memory address or nil pointer dereference");
-            }
-        }
-        Ok(())
+    use celestia_proto::cosmos::tx::v1beta1::mode_info::Sum;
+    // v0.46 has no adapter: its `CompactBitArray.Count()` of nil
+    // is 0, so `VerifyMultisignature` fails instead.
+    if sdk_v046 {
+        return Ok(());
     }
+    let mut pending = Vec::new();
     for si in &tx.auth_info.signer_infos {
-        if let Some(mi) = &si.mode_info {
-            adapt(mi, sdk_v046)?;
+        pending.extend(si.mode_info.as_ref());
+        while let Some(mi) = pending.pop() {
+            if let Some(Sum::Multi(m)) = &mi.sum {
+                if m.bitarray.is_none() {
+                    return panic(
+                        "runtime error: invalid memory address or nil pointer dereference",
+                    );
+                }
+                pending.extend(&m.mode_infos);
+            }
         }
-        if si.public_key.is_none() && !sdk_v046 {
+        if si.public_key.is_none() {
             return panic("signerInfo.PublicKey cannot be nil");
         }
     }

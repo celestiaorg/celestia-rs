@@ -22,6 +22,23 @@ pub(crate) enum Base {
 /// Parses `s` exactly like Go's `new(big.Int).SetString(s, base)`, returning
 /// `None` where Go returns `ok == false`.
 pub(crate) fn parse_go_big_int(s: &[u8], base: Base) -> Option<BigInt> {
+    scan(s, base, usize::MAX)?.ok()
+}
+
+// Even LegacyDec fits within 316 binary digits. Keep a small margin for
+// exact overflow diagnostics, but never grow the accumulator with the wire size.
+const SIGNIFICANT_DIGITS_MAX: usize = 320;
+
+pub(crate) fn bounded(s: &[u8], base: Base) -> crate::Result<BigInt> {
+    scan(s, base, SIGNIFICANT_DIGITS_MAX).unwrap_or_else(|| {
+        Err(crate::MathError::InvalidInt(
+            String::from_utf8_lossy(s).into_owned(),
+        ))
+    })
+}
+
+// Syntax errors take precedence over overflow, including a trailing separator.
+fn scan(s: &[u8], base: Base, limit: usize) -> Option<crate::Result<BigInt>> {
     let auto = base == Base::Auto;
 
     // scanSign
@@ -60,7 +77,7 @@ pub(crate) fn parse_go_big_int(s: &[u8], base: Base) -> Option<BigInt> {
         }
     }
 
-    let mut digits: Vec<u8> = Vec::with_capacity(s.len());
+    let mut digits: Vec<u8> = Vec::with_capacity(s.len().min(limit));
     while let Some(c) = ch {
         if c == b'_' && auto {
             if prev != b'0' {
@@ -81,7 +98,9 @@ pub(crate) fn parse_go_big_int(s: &[u8], base: Base) -> Option<BigInt> {
             }
             prev = b'0';
             count += 1;
-            digits.push(d);
+            if digits.len() <= limit && (d != 0 || !digits.is_empty()) {
+                digits.push(d);
+            }
         }
         pos += 1;
         ch = s.get(pos).copied();
@@ -92,14 +111,16 @@ pub(crate) fn parse_go_big_int(s: &[u8], base: Base) -> Option<BigInt> {
     }
     if count == 0 {
         // Only the octal prefix `0` (interpreted as decimal 0) is valid.
-        return (prefix == b'0').then(BigInt::default);
+        return (prefix == b'0').then(|| Ok(BigInt::default()));
     }
     if digits.is_empty() {
-        // The lone "0" case: the digit was consumed while probing for a prefix.
-        return Some(BigInt::default());
+        return Some(Ok(BigInt::default()));
+    }
+    if digits.len() > limit {
+        return Some(Err(crate::MathError::IntOutOfRange));
     }
     let sign = if neg { Sign::Minus } else { Sign::Plus };
-    BigInt::from_radix_be(sign, &digits, u32::from(radix))
+    BigInt::from_radix_be(sign, &digits, u32::from(radix)).map(Ok)
 }
 
 #[cfg(test)]
@@ -139,5 +160,30 @@ mod tests {
         assert_eq!(p("0x1"), None);
         assert_eq!(p("1_0"), None);
         assert_eq!(p("007"), Some(BigInt::from(7)));
+    }
+}
+
+#[cfg(test)]
+mod bounded_tests {
+    use crate::{Int, LegacyDec, MathError};
+
+    // Validate the entire literal and ignore leading zeroes, even beyond the working buffer.
+    #[test]
+    fn overflow_preserves_syntax_precedence() {
+        let digits = "9".repeat(2048);
+        assert_eq!(
+            Int::unmarshal(digits.as_bytes()),
+            Err(MathError::IntOutOfRange)
+        );
+        assert_eq!(
+            LegacyDec::unmarshal(digits.as_bytes()),
+            Err(MathError::DecOutOfRange)
+        );
+        assert!(matches!(
+            Int::unmarshal(format!("{digits}_").as_bytes()),
+            Err(MathError::InvalidInt(_))
+        ));
+        let padded = format!("-0x{}f", "0_".repeat(1024));
+        assert_eq!(Int::unmarshal(padded.as_bytes()), Int::parse("-15"));
     }
 }

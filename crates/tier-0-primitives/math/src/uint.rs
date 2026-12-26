@@ -7,7 +7,7 @@ use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{ToPrimitive, Zero};
 
 use crate::int::MAX_BIT_LEN;
-use crate::parse::{Base, parse_go_big_int};
+use crate::parse::{Base, bounded};
 use crate::{MathError, Result, json_string, to_json_string};
 
 /// Arbitrary-precision unsigned integer bounded to `2^256 - 1`, matching Go
@@ -17,6 +17,14 @@ use crate::{MathError, Result, json_string, to_json_string};
 pub struct Uint(BigUint);
 
 /// Go `UintOverflow`.
+fn parse_uint(data: &[u8]) -> Result<Uint> {
+    match bounded(data, Base::Auto) {
+        Ok(value) => check(value),
+        Err(MathError::IntOutOfRange) if data.starts_with(b"-") => Err(MathError::NegativeUint),
+        Err(e) => Err(e),
+    }
+}
+
 fn check(i: BigInt) -> Result<Uint> {
     let (sign, magnitude) = i.into_parts();
     if sign == Sign::Minus {
@@ -56,9 +64,7 @@ impl Uint {
     /// Parses a Go integer literal (Go `ParseUint`: `SetString(s, 0)` then
     /// the sign and 256-bit checks).
     pub fn parse(s: &str) -> Result<Self> {
-        let i = parse_go_big_int(s.as_bytes(), Base::Auto)
-            .ok_or_else(|| MathError::InvalidInt(s.to_owned()))?;
-        check(i)
+        parse_uint(s.as_bytes())
     }
 
     /// Borrows the underlying [`BigUint`].
@@ -158,9 +164,7 @@ impl Uint {
         if data.is_empty() {
             return Ok(Self::zero());
         }
-        let i = parse_go_big_int(data, Base::Auto)
-            .ok_or_else(|| MathError::InvalidInt(String::from_utf8_lossy(data).into_owned()))?;
-        check(i)
+        parse_uint(data)
     }
 
     /// JSON encoding (Go `MarshalJSON`).

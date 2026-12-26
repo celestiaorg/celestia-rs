@@ -880,3 +880,38 @@ fn reap_leftover_picks_best_offset() {
     let got = priorities_of(&pool, &pool.reap_max_bytes_max_gas(20, -1));
     assert_eq!(got, vec![40, 30]);
 }
+
+/// A repeated bad envelope skips decoding until the height changes.
+#[test]
+fn malformed_tx_cached_for_one_height() {
+    use celestia_core_proto::abci::{RequestCheckTx, ResponseCheckTx};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Invalid(AtomicUsize);
+    impl crate::proxy::AppConnMempool for Invalid {
+        fn check_tx(&self, _: RequestCheckTx) -> Result<ResponseCheckTx, String> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Err("bad encoding".into())
+        }
+
+        fn cache_check_tx_errors(&self) -> bool {
+            true
+        }
+
+        fn query_sequence(&self, _: &[u8]) -> Result<u64, String> {
+            Ok(0)
+        }
+    }
+    let app = Arc::new(Invalid(AtomicUsize::new(0)));
+    let pool = TxPool::new(MempoolConfig::default(), app.clone(), 0);
+    let check = || pool.check_tx(b"invalid", TxInfo::default());
+    assert!(check().is_err());
+    assert!(check().is_err());
+    assert_eq!(app.0.load(Ordering::Relaxed), 1);
+    let key = tx_key(b"invalid");
+    assert!(pool.was_recently_rejected(&key).0);
+    pool.lock().update(1, &[], &[], None, None).unwrap();
+    assert!(!pool.was_recently_rejected(&key).0);
+    assert!(check().is_err());
+    assert_eq!(app.0.load(Ordering::Relaxed), 2);
+}

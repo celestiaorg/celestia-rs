@@ -467,8 +467,8 @@ pub fn decode_for(app_version: u64, raw: &[u8]) -> sdk::Result<Tx> {
 ///
 /// Go accepts messages nested up to `unknownproto`'s recursion limit (e.g.
 /// ~5 000 levels of multisig `ModeInfo`), so the returned struct can be very
-/// deep: recursive `Clone`/`Drop`/`PartialEq` on it may need several MB of
-/// stack.
+/// deep. Nested modes drop iteratively, but recursive `Clone` or `PartialEq`
+/// on the returned transaction may need several MB of stack.
 pub fn decode(raw: &[u8]) -> sdk::Result<Tx> {
     with_stack(raw.len(), || decode_inner(raw))
 }

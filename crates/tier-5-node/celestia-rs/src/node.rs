@@ -60,6 +60,10 @@ impl AppAdapter {
 struct MempoolApp(Arc<Mutex<app::App>>);
 
 impl mempool::AppConnMempool for MempoolApp {
+    fn cache_check_tx_errors(&self) -> bool {
+        true
+    }
+
     fn check_tx(&self, req: abci::RequestCheckTx) -> Result<abci::ResponseCheckTx, String> {
         let mut app = self
             .0

@@ -75,7 +75,10 @@ pub fn consume_tx_size_gas(ctx: &mut Context<'_>, tx: &Tx, simulate: bool) -> R<
     let sigs = txview::signatures_v2(tx)?;
     let signers = txview::signers(tx)?;
     for (i, signer) in signers.iter().enumerate() {
-        if sigs.get(i).is_some_and(|s| !is_incomplete(s.data.as_ref())) {
+        if sigs
+            .get(i)
+            .is_some_and(|s| !txview::is_incomplete(s.data.as_ref()))
+        {
             continue;
         }
         let acc = x_auth::get_account(ctx, signer)?;
@@ -92,18 +95,6 @@ pub fn consume_tx_size_gas(ctx: &mut Context<'_>, tx: &Tx, simulate: bool) -> R<
         consume_gas_for_tx_size(ctx, bytes, params.tx_size_cost_per_byte)?;
     }
     Ok(())
-}
-
-/// `isIncompleteSignature`.
-fn is_incomplete(data: Option<&txview::SigData>) -> bool {
-    use txview::SigData;
-    match data {
-        None => true,
-        Some(SigData::Single { signature, .. }) => signature.is_empty(),
-        Some(SigData::Multi { signatures, .. }) => {
-            signatures.is_empty() || signatures.iter().any(|s| is_incomplete(s.as_ref()))
-        }
-    }
 }
 
 /// celestia `MsgExecDecorator` (CheckTx only): no `MsgExec` or

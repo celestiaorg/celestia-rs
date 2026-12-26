@@ -7,7 +7,7 @@ use sdk::tx::Tx;
 
 use crate::deps::AnteDeps;
 use crate::pubkey::PubKey;
-use crate::txview::{self, SigData};
+use crate::txview;
 use crate::{Fail, R, consume_gas, internal, is_recheck_tx};
 
 /// `appconsts.TxSizeCostPerByte`.
@@ -130,17 +130,6 @@ pub fn validate_memo(ctx: &mut Context<'_>, tx: &Tx) -> R<()> {
     Ok(())
 }
 
-/// `isIncompleteSignature`.
-fn is_incomplete(data: Option<&SigData>) -> bool {
-    match data {
-        None => true,
-        Some(SigData::Single { signature, .. }) => signature.is_empty(),
-        Some(SigData::Multi { signatures, .. }) => {
-            signatures.is_empty() || signatures.iter().any(|s| is_incomplete(s.as_ref()))
-        }
-    }
-}
-
 /// celestia `ConsumeTxSizeGasDecorator` (`app/ante/tx_size_gas.go`):
 /// `TxSizeCostPerByte` is the versioned constant, and in simulation each
 /// incomplete signature is charged as an amino `StdSignature` with the
@@ -151,7 +140,7 @@ pub fn consume_tx_size_gas(ctx: &mut Context<'_>, tx: &Tx, simulate: bool) -> R<
     if simulate {
         let sigs = txview::signatures_v2(tx)?;
         for sig in &sigs {
-            if !is_incomplete(sig.data.as_ref()) {
+            if !txview::is_incomplete(sig.data.as_ref()) {
                 continue;
             }
             let pk = sig.pub_key.clone().unwrap_or_else(PubKey::sim);
