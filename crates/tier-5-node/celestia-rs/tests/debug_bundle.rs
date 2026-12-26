@@ -365,6 +365,39 @@ fn untar(archive: &Path, into: &Path) {
     );
 }
 
+// Replacing an archive must not inherit its permissions or write through an alias.
+#[cfg(unix)]
+#[test]
+fn bundle_replaces_public_files_and_symlinks_privately() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    init_home(&home);
+    let mut opts = options(&home);
+    let archive = dir.path().join("reports/bundle.tar.gz");
+    opts.output = Some(archive.clone());
+    debug_bundle::create(&opts).unwrap();
+    std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let alias = dir.path().join("alias");
+    std::fs::hard_link(&archive, &alias).unwrap();
+    std::fs::write(&alias, b"original").unwrap();
+    debug_bundle::create(&opts).unwrap();
+    assert_eq!(std::fs::read(&alias).unwrap(), b"original");
+    assert_eq!(
+        std::fs::metadata(&archive).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    std::fs::remove_file(&archive).unwrap();
+    symlink(&alias, &archive).unwrap();
+    debug_bundle::create(&opts).unwrap();
+    assert!(!archive.is_symlink());
+    assert_eq!(std::fs::read(&alias).unwrap(), b"original");
+    assert_eq!(
+        std::fs::metadata(&archive).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
 #[test]
 fn cli_writes_a_tar_gz_that_tar_extracts() {
     let dir = tempfile::tempdir().unwrap();

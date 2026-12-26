@@ -484,6 +484,19 @@ mod tests {
     /// `leftBranchesAreEmpty` reads it, so the right proof is not left-most.
     #[test]
     fn non_membership_reads_the_go_backing_array_of_a_repeated_prefix() {
+        let varint = [&[0x78][..], &[0xff; 9], &[0x7f]].concat();
+        // Tag `(2 << 3) | 2` with a bit that gogoproto's `int32` drops.
+        let long_tag = [0x92, 0x80, 0x80, 0x80, 0x80, 0x01, 0x02, 1, 9];
+        let short_tag = [0x12, 0x02, 1, 9];
+        repeated_prefix_is_not_left_most(&short_tag, &[]);
+        repeated_prefix_is_not_left_most(&short_tag, &varint);
+        repeated_prefix_is_not_left_most(&short_tag, &[0x7b, 0x7c]);
+        repeated_prefix_is_not_left_most(&long_tag, &[]);
+    }
+
+    /// `first_prefix` is the encoded first `prefix` field; `unknown` is an
+    /// unknown field in the same `InnerOp`.
+    fn repeated_prefix_is_not_left_most(first_prefix: &[u8], unknown: &[u8]) {
         use prost::Message;
         use prost::encoding::bytes::encode as field;
         let mut s = spec(vec![1, 0], 1, 1, 1);
@@ -492,8 +505,7 @@ mod tests {
         }
         let r = leaf_hash("c");
         let root = sha(&[&[1u8][..], &r, &[7]].concat());
-        let mut op = Vec::new();
-        field(2, &vec![1u8, 9], &mut op);
+        let mut op = [first_prefix, unknown].concat();
         inner(vec![1], vec![7]).encode(&mut op).unwrap();
         let mut ex = exist("c", vec![]).encode_to_vec();
         field(4, &op, &mut ex);

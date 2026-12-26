@@ -45,6 +45,10 @@
   per-channel byte limit (`send_queue_capacity_bytes`); an empty queue
   still takes one message over the limit.
 
+- `MsgCreateClient` for a solo machine compares the public key value of the
+  client state and the consensus state as ibc-go does: an empty value and a
+  missing value are different.
+
 - After a node commits a block, the propagation reactor fills its
   incomplete copies of that block from the block store and answers the
   requests peers left waiting on them (#1027 item 8), as celestia-core
@@ -112,9 +116,9 @@
 
 ### Fixed
 
-- `MsgCreateClient` for a solo machine compares the public key value of the
-  client state and the consensus state as ibc-go does: an empty value and a
-  missing value are different.
+- IBC non-membership proofs split their wire fields with the same rules as
+  the proof decoder and gogoproto, so the check of the proof's neighbours
+  gives the same result as in Go for every encoding that decodes.
 
 - Block propagation gets a block from its original parts when the parity
   parts of the compact block do not decode to it, as celestia-core

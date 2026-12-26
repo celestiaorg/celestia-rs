@@ -23,6 +23,7 @@ pub mod jwe;
 use std::fmt;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -31,6 +32,7 @@ use celestia_proto::cosmos::crypto::keyring::v1::{Record, record};
 use celestia_proto::cosmos::crypto::secp256k1::{PrivKey, PubKey};
 use prost::Message as _;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 /// Keyring errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +129,14 @@ pub enum Prompt {
 
 /// Supplies passwords (stdin lines in the CLI, like Go's `input.GetPassword`).
 pub type PasswordSource = Box<dyn FnMut(Prompt) -> Result<String, Error>>;
+
+// Share one buffer between the cache and the current operation. Cloning
+// a handle does not copy the passphrase. The final drop wipes the buffer.
+type Password = Rc<Zeroizing<String>>;
+
+fn password_buffer(value: String) -> Password {
+    Rc::new(Zeroizing::new(value))
+}
 
 /// Kind of a stored key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -386,7 +396,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 pub struct Keyring {
     dir: PathBuf,
     backend: Backend,
-    password: Option<String>,
+    password: Option<Password>,
     source: Option<PasswordSource>,
 }
 
@@ -414,7 +424,7 @@ impl Keyring {
         Self {
             dir,
             backend,
-            password: (backend == Backend::Test).then(|| "test".to_owned()),
+            password: (backend == Backend::Test).then(|| password_buffer("test".to_owned())),
             source: None,
         }
     }
@@ -429,7 +439,7 @@ impl Keyring {
     /// Uses `password` for a `file` keyring (no prompt, no keyhash check).
     #[must_use]
     pub fn with_password(mut self, password: &str) -> Self {
-        self.password = Some(password.to_owned());
+        self.password = Some(password_buffer(password.to_owned()));
         self
     }
 
@@ -460,7 +470,7 @@ impl Keyring {
 
     /// `newRealPrompt`: the keyring passphrase, checked against (or
     /// stored as) the bcrypt `keyhash`.
-    fn password(&mut self) -> Result<String, Error> {
+    fn password(&mut self) -> Result<Password, Error> {
         if let Some(p) = &self.password {
             return Ok(p.clone());
         }
@@ -472,22 +482,23 @@ impl Keyring {
         let stored = std::fs::read(&keyhash_path).ok();
         for _ in 0..MAX_PASSPHRASE_ATTEMPTS {
             if let Some(hash) = &stored {
-                let pass = source(Prompt::Unlock)?;
+                let pass = password_buffer(source(Prompt::Unlock)?);
                 let hash = String::from_utf8_lossy(hash).trim().to_owned();
-                if bcrypt::verify(&pass, &hash).unwrap_or(false) {
+                if bcrypt::verify(pass.as_bytes(), &hash).unwrap_or(false) {
                     self.password = Some(pass.clone());
                     return Ok(pass);
                 }
                 continue;
             }
-            let pass = source(Prompt::New)?;
-            let again = source(Prompt::Confirm)?;
-            if pass != again {
+            let pass = password_buffer(source(Prompt::New)?);
+            let again = Zeroizing::new(source(Prompt::Confirm)?);
+            if pass.as_str() != again.as_str() {
                 continue;
             }
+            drop(again);
             // Go asks for cost 2, which golang.org/x/crypto/bcrypt raises to
             // its default cost 10.
-            let hash = bcrypt::hash_with_result(&pass, 10)
+            let hash = bcrypt::hash_with_result(pass.as_bytes(), 10)
                 .map_err(|e| Error::Crypto(e.to_string()))?
                 .format_for_version(bcrypt::Version::TwoA);
             write_private(&keyhash_path, hash.as_bytes())?;
@@ -677,6 +688,34 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A mismatched confirmation must be discarded. Repeated accesses then
+    // share the accepted buffer without prompting again or exposing it in Debug.
+    #[test]
+    fn password_cache_shares_only_the_confirmed_passphrase()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let home = tempfile::tempdir()?;
+        let mut answers = [
+            (Prompt::New, "rejected"),
+            (Prompt::Confirm, "mismatch"),
+            (Prompt::New, "accepted-passphrase"),
+            (Prompt::Confirm, "accepted-passphrase"),
+        ]
+        .into_iter();
+        let mut ring = Keyring::new(home.path(), Backend::File).with_password_source(Box::new(
+            move |prompt| {
+                let (expected, answer) = answers.next().ok_or(Error::WrongPassword)?;
+                assert_eq!(prompt, expected);
+                Ok(answer.to_owned())
+            },
+        ));
+        let first = ring.password()?;
+        assert_eq!(first.as_str(), "accepted-passphrase");
+        let next = ring.password()?;
+        assert!(Rc::ptr_eq(&first, &next));
+        assert!(!format!("{ring:?}").contains(first.as_str()));
+        Ok(())
+    }
 
     #[test]
     fn escape_roundtrip() {
