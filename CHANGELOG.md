@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- `install.sh` with a logged-in `gh`, and the macOS auto-updater, refused a
+  release whose commit has more than 100 checks, such as v0.8.1. They now ask
+  GitHub for the `ci-ok` check only.
+
 ## v0.8.1 (2026-12-26)
 
 ### Added

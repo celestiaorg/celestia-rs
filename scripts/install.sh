@@ -521,8 +521,8 @@ verify_release() {
     --jq ".workflow_runs[0] | select(.head_sha == \"$sha\" and .conclusion == \"success\") | .check_suite_id") ||
     err "cannot query release CI"
   case $suite in ''|*[!0-9]*) err "release lacks a successful CI run on main" ;; esac
-  checks=$(gh api "repos/$REPO/commits/$sha/check-runs?per_page=100" --jq "
-    (.total_count == (.check_runs | length)) and
+  # Only ci-ok: a release commit has more checks than fit on one page.
+  checks=$(gh api "repos/$REPO/commits/$sha/check-runs?check_name=ci-ok&per_page=100" --jq "
     any(.check_runs[]; .name == \"ci-ok\" and .check_suite.id == $suite and
       .app.slug == \"github-actions\" and .conclusion == \"success\")") ||
     err "cannot verify release checks"

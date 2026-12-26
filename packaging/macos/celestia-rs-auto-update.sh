@@ -292,12 +292,14 @@ green_ci() {
     [.workflow_runs[] | select(.event == "push" and .head_branch == "main" and
       .head_sha == $sha and .status == "completed" and .conclusion == "success") |
       .check_suite_id | numbers]' <<<"$runs") || die "incomplete main CI results for ${sha:0:7}"
-  runs=$(curl -fsS --connect-timeout 10 --max-time 30 "$api/commits/$sha/check-runs?per_page=100") ||
+  # Only ci-ok, which needs every other CI job: a release commit has more
+  # checks than fit on one page.
+  runs=$(curl -fsS --connect-timeout 10 --max-time 30 \
+    "$api/commits/$sha/check-runs?check_name=ci-ok&per_page=100") ||
     die "cannot query checks for ${sha:0:7}"
   jq -e '(.check_runs | type) == "array" and .total_count == (.check_runs | length)' \
     <<<"$runs" >/dev/null || die "incomplete check results for ${sha:0:7}"
   jq -e --arg sha "$sha" --argjson suites "$suites" '
-    all(.check_runs[]; .status == "completed" and (.conclusion | IN("success", "skipped", "neutral"))) and
     any(.check_runs[]; .name == "ci-ok" and .app.slug == "github-actions" and
       .head_sha == $sha and .conclusion == "success" and
       (.check_suite.id as $id | $suites | index($id) != null))' <<<"$runs" >/dev/null
@@ -332,7 +334,7 @@ if grep -qx "$SHA" "$STATE/bad-commits"; then
 fi
 
 if ! green_ci "$SHA"; then
-  log "skip ${SHA:0:7}: missing successful main push CI or some checks pending or failed"
+  log "skip ${SHA:0:7}: no successful CI run on main"
   return 0
 fi
 log "deploy $TAG (${SHA:0:7}) to: ${stale[*]}"

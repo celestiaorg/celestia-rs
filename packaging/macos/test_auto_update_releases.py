@@ -38,9 +38,16 @@ if tool == 'curl':
     if '/channels/' in url:
         f = r/'channels'/url.rsplit('/', 1)[1]
         if not f.exists(): sys.exit(22)
-        print(f.read_text())
+        # One write: the script's `head -n 1` closes the pipe after a line.
+        print(f.read_text(), end='')
     elif '/check-runs?' in url:
-        print((r/'checks.json').read_text())
+        checks = json.loads((r/'checks.json').read_text())
+        # A release commit has over 100 checks, more than one page.
+        if 'check_name=ci-ok' not in url:
+            other = dict(checks['check_runs'][0], name='other', status='completed', conclusion='success')
+            checks['check_runs'] = (checks['check_runs'] + [other]*108)[:100]
+            checks['total_count'] += 108
+        print(json.dumps(checks))
     elif '/actions/workflows/ci.yml/runs?' in url:
         print((r/'runs.json').read_text())
     elif url.endswith('/status'):

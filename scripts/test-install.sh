@@ -271,7 +271,10 @@ case "$1 $2" in
   "api "*/commits?sha=refs/tags/*) echo "${TEST_ATTESTED:-1}" ;;
   "api "*/compare/*) echo "${TEST_ANCESTOR:-$sha}" ;;
   "api "*/actions/workflows/ci.yml/runs*) echo "${TEST_CI:-1234}" ;;
-  "api "*/check-runs*) echo "${TEST_CHECKS:-true}" ;;
+  # A release commit has over 100 checks, more than one page: only a query
+  # for ci-ok itself is sure to find it.
+  "api "*/check-runs"?"*check_name=ci-ok*) echo "${TEST_CHECKS:-true}" ;;
+  "api "*/check-runs*) echo false ;;
   "attestation verify")
     [ "$3" != --help ] || exit "${TEST_OLD_GH:-0}"
     [ -f "$3" ] || exit 1
