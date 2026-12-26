@@ -1224,7 +1224,7 @@ dependencies = [
 
 [[package]]
 name = "celestia-rs"
-version = "0.1.0"
+version = "0.8.1"
 dependencies = [
  "abci-server",
  "anyhow",
