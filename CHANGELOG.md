@@ -112,10 +112,9 @@
 
 ### Fixed
 
-- While a node runs block sync or state sync, its consensus reactor drops
-  the `VoteSetMaj23` messages of peers, as it already does for proposals,
-  block parts and votes. Peers repeat these messages, so none is lost for
-  consensus.
+- IBC non-membership proofs split their wire fields with the same rules as
+  the proof decoder and gogoproto, so the check of the proof's neighbours
+  gives the same result as in Go for every encoding that decodes.
 
 - Block propagation gets a block from its original parts when the parity
   parts of the compact block do not decode to it, as celestia-core
@@ -123,6 +122,11 @@
   takes no more of them for that proposal, and requests the missing
   original parts. Before, the node kept the parity parts, requested
   nothing more, and did not get the block.
+
+- While a node runs block sync or state sync, its consensus reactor drops
+  the `VoteSetMaj23` messages of peers, as it already does for proposals,
+  block parts and votes. Peers repeat these messages, so none is lost for
+  consensus.
 
 ## v0.1.0 (2026-11-27)
 
