@@ -882,7 +882,7 @@ impl App {
     #[must_use]
     pub fn info(&self) -> ResponseInfo {
         ResponseInfo {
-            block_limits: msg_count::block_limits(self.app_version()),
+            block_limits: msg_count::block_limits(self.execution_version()),
             data: APPLICATION_NAME.into(),
             version: COMPATIBILITY_VERSION.into(),
             app_version: self.app_version(),
@@ -2075,6 +2075,18 @@ mod finalize_gas_tests {
         );
         assert_eq!(ctx.gas.consumed(), 0);
         assert!(ctx.tx_bytes.is_empty());
+    }
+
+    /// Info reports the limits of the running release. After a governance
+    /// upgrade to v12, `Version.App` in the state can still be older.
+    #[test]
+    fn info_reports_the_block_limits_of_the_running_release() {
+        let mut app = App::new();
+        app.execution_version = Some(12);
+        assert!(app.app_version() < 12);
+        assert_eq!(app.info().block_limits, msg_count::block_limits(12));
+        app.execution_version = Some(11);
+        assert_eq!(app.info().block_limits, None);
     }
 
     /// Usage goes to the mempool from v12, for txs that the limits count,
