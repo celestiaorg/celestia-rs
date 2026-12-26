@@ -10188,37 +10188,48 @@ const MAX_VALIDATORS_MAX: u32 = 1000;
 /// with a huge value runs the Go app out of memory, which leaves nothing to
 /// compare (#1130). A message within the bound keeps its exact bytes.
 fn bound_max_validators(msg: Any) -> Any {
+    bounded_max_validators(&msg).unwrap_or(msg)
+}
+
+/// The message to use in place of `msg`, or `None` when it is within the
+/// bound. Reads `msg` as Go does ([`txdecode::prost_compatible`]): prost
+/// refuses fields that Go skips. Go never runs a message it cannot decode,
+/// so such a message needs no bound.
+fn bounded_max_validators(msg: &Any) -> Option<Any> {
     use celestia_proto::cosmos::authz::v1beta1 as authz;
     use celestia_proto::cosmos::gov::v1 as gov;
     use celestia_proto::cosmos::staking::v1beta1 as staking;
     // Each level decodes a strictly shorter value, so the recursion ends.
-    let bound_all = |msgs: &mut Vec<Any>| {
-        let bounded: Vec<Any> = msgs.iter().cloned().map(bound_max_validators).collect();
-        let changed = bounded != *msgs;
-        *msgs = bounded;
+    let bound_all = |msgs: &mut [Any]| {
+        let mut changed = false;
+        for msg in msgs {
+            if let Some(bounded) = bounded_max_validators(msg) {
+                *msg = bounded;
+                changed = true;
+            }
+        }
         changed
     };
     if msg.type_url == staking::MsgUpdateParams::type_url() {
-        if let Ok(mut m) = staking::MsgUpdateParams::decode(msg.value.as_slice())
-            && let Some(p) = m.params.as_mut()
-            && p.max_validators > MAX_VALIDATORS_MAX
-        {
-            p.max_validators = MAX_VALIDATORS_MAX;
-            return Any::pack(&m);
+        let msg = txdecode::prost_compatible(msg)?;
+        let mut m = staking::MsgUpdateParams::decode(msg.value.as_slice()).ok()?;
+        let p = m.params.as_mut()?;
+        if p.max_validators <= MAX_VALIDATORS_MAX {
+            return None;
         }
+        p.max_validators = MAX_VALIDATORS_MAX;
+        Some(Any::pack(&m))
     } else if msg.type_url == gov::MsgSubmitProposal::type_url() {
-        if let Ok(mut m) = gov::MsgSubmitProposal::decode(msg.value.as_slice())
-            && bound_all(&mut m.messages)
-        {
-            return Any::pack(&m);
-        }
-    } else if msg.type_url == authz::MsgExec::type_url()
-        && let Ok(mut m) = authz::MsgExec::decode(msg.value.as_slice())
-        && bound_all(&mut m.msgs)
-    {
-        return Any::pack(&m);
+        let msg = txdecode::prost_compatible(msg)?;
+        let mut m = gov::MsgSubmitProposal::decode(msg.value.as_slice()).ok()?;
+        bound_all(&mut m.messages).then(|| Any::pack(&m))
+    } else if msg.type_url == authz::MsgExec::type_url() {
+        let msg = txdecode::prost_compatible(msg)?;
+        let mut m = authz::MsgExec::decode(msg.value.as_slice()).ok()?;
+        bound_all(&mut m.msgs).then(|| Any::pack(&m))
+    } else {
+        None
     }
-    msg
 }
 
 /// `DELIVER_GOVPASS`: gov-authority messages that set each module's
@@ -17913,6 +17924,10 @@ mod tests {
         use celestia_proto::cosmos::{
             authz::v1beta1 as authz, gov::v1 as gov, staking::v1beta1 as staking,
         };
+        // As Go reads it; Go never runs a message it cannot decode.
+        let Some(msg) = txdecode::prost_compatible(msg) else {
+            return 0;
+        };
         let value = msg.value.as_slice();
         let nested = match msg.type_url.as_str() {
             "/cosmos.staking.v1beta1.MsgUpdateParams" => {
@@ -17969,6 +17984,35 @@ mod tests {
             // An unknown field, which a decode and encode would drop.
             msg.value.extend_from_slice(&[0xf8, 0x7f, 0x01]);
             assert_eq!(bound_max_validators(msg.clone()), msg);
+        }
+    }
+
+    /// Go skips an unknown field with the largest field number, whose key
+    /// does not fit in a u32; prost refuses the whole message. The bound
+    /// must read the message as Go does, at every nesting level.
+    #[test]
+    fn max_validators_is_bounded_next_to_a_key_past_u32() {
+        // Field `i32::MAX`, varint 1.
+        const WIDE_KEY_FIELD: [u8; 6] = [0xf8, 0xff, 0xff, 0xff, 0x3f, 0x01];
+        for max in [1000, 1001, 1 << 31] {
+            let [mut update, _, _] = max_validators_msgs(max);
+            update.value.extend_from_slice(&WIDE_KEY_FIELD);
+            let mut proposal = Any::pack(&celestia_proto::cosmos::gov::v1::MsgSubmitProposal {
+                messages: vec![update.clone()],
+                ..Default::default()
+            });
+            proposal.value.extend_from_slice(&WIDE_KEY_FIELD);
+            let mut exec = Any::pack(&celestia_proto::cosmos::authz::v1beta1::MsgExec {
+                grantee: String::new(),
+                msgs: vec![proposal.clone()],
+            });
+            exec.value.extend_from_slice(&WIDE_KEY_FIELD);
+            for msg in [update, proposal, exec] {
+                assert_eq!(largest_max_validators(&msg), max);
+                let bounded = bound_max_validators(msg.clone());
+                assert_eq!(largest_max_validators(&bounded), max.min(1000));
+                assert_eq!(bounded == msg, max <= 1000, "{}", msg.type_url);
+            }
         }
     }
 
