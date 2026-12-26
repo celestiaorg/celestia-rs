@@ -614,6 +614,8 @@ fn run_node(opts: &StartOptions) -> anyhow::Result<()> {
             replayed = hs.n_blocks(),
             "handshake complete"
         );
+        exec.load_block_limits()
+            .map_err(|e| anyhow!("Info for the block limits: {e}"))?;
         state
     };
     if opts.stop_height > 0 && state.last_block_height >= opts.stop_height {
@@ -793,6 +795,11 @@ fn run_node(opts: &StartOptions) -> anyhow::Result<()> {
             };
             state = synced;
             state_synced = true;
+            // The app had no state to answer from before the snapshot. Block
+            // sync can hand over to consensus without applying a block.
+            if let Err(e) = cs.block_exec.load_block_limits() {
+                tracing::error!(error = %e, "failed to set the mempool block limits after state sync");
+            }
         }
         if let Some((_, reactors)) = &net
             && ((opts.block_sync && !only_validator_is_us) || state_synced)

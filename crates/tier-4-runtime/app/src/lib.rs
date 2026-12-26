@@ -882,6 +882,7 @@ impl App {
     #[must_use]
     pub fn info(&self) -> ResponseInfo {
         ResponseInfo {
+            block_limits: msg_count::block_limits(self.execution_version()),
             data: APPLICATION_NAME.into(),
             version: COMPATIBILITY_VERSION.into(),
             app_version: self.app_version(),
@@ -1135,6 +1136,7 @@ impl App {
         let app_hash = self.ms.working_hash()?.to_vec();
         self.finalize_header = Some(header);
         Ok(ResponseFinalizeBlock {
+            block_limits: msg_count::block_limits(execution_version),
             events,
             tx_results,
             validator_updates,
@@ -2073,6 +2075,68 @@ mod finalize_gas_tests {
         );
         assert_eq!(ctx.gas.consumed(), 0);
         assert!(ctx.tx_bytes.is_empty());
+    }
+
+    /// Info reports the limits of the running release. After a governance
+    /// upgrade to v12, `Version.App` in the state can still be older.
+    #[test]
+    fn info_reports_the_block_limits_of_the_running_release() {
+        let mut app = App::new();
+        app.execution_version = Some(12);
+        assert!(app.app_version() < 12);
+        assert_eq!(app.info().block_limits, msg_count::block_limits(12));
+        app.execution_version = Some(11);
+        assert_eq!(app.info().block_limits, None);
+    }
+
+    /// Usage goes to the mempool from v12, for txs that the limits count,
+    /// on the first check only (Go `CheckTx`).
+    #[test]
+    fn check_tx_reports_usage_from_v12() {
+        let usage = |version, r#type: abci::CheckTxType| {
+            let mut app = App::new();
+            app.execution_version = Some(version);
+            let header = Header {
+                chain_id: "test".into(),
+                height: 5,
+                ..Default::default()
+            };
+            app.check_header = header.clone();
+            let mut ctx = Context::new(&mut app.ms, header, ExecMode::Check);
+            ctx.consensus_params.version = Some(VersionParams { app: version });
+            let tx = signed_sends(&mut ctx, 2, 200_000);
+            x_blob::set_params(
+                &mut ctx,
+                &celestia_proto::celestia::blob::v1::Params {
+                    gas_per_blob_byte: 8,
+                    gov_max_square_size: 128,
+                },
+            )
+            .unwrap();
+            drop(ctx);
+            let response = app
+                .check_tx(&abci::RequestCheckTx {
+                    tx,
+                    r#type: r#type.into(),
+                })
+                .unwrap();
+            assert_eq!(response.code, 0, "{}", response.log);
+            response.usage
+        };
+        assert_eq!(usage(11, abci::CheckTxType::New), None);
+        assert_eq!(
+            usage(12, abci::CheckTxType::New),
+            Some(abci::TxUsage {
+                sdk_gas: 200_000,
+                sdk_messages: 2,
+                zk_proof_messages: 0,
+                ism_signatures: 0,
+            })
+        );
+        assert_eq!(
+            usage(12, abci::CheckTxType::Recheck),
+            Some(abci::TxUsage::default())
+        );
     }
 
     #[test]

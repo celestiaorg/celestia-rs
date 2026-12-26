@@ -441,7 +441,8 @@ pub fn exec_tx_result(r: &abci::ExecTxResult) -> J {
     ])
 }
 
-/// `ResponseCheckTx` (jsonpb).
+/// `ResponseCheckTx` (jsonpb). Like Go, it leaves out `usage`: older clients
+/// decode strictly and fail on a field they do not know.
 #[must_use]
 pub fn response_check_tx(r: &abci::ResponseCheckTx) -> J {
     J::obj([
@@ -457,6 +458,22 @@ pub fn response_check_tx(r: &abci::ResponseCheckTx) -> J {
         ("priority", J::i64s(r.priority)),
         ("sequence", J::u64s(r.sequence)),
     ])
+}
+
+/// `abci.BlockLimits` (cmtjson; `omitempty` fields).
+fn block_limits(l: &abci::BlockLimits) -> J {
+    let mut o = J::Obj(Vec::new());
+    for (name, limit) in [
+        ("max_sdk_gas", l.max_sdk_gas),
+        ("max_sdk_messages", l.max_sdk_messages),
+        ("max_zk_proof_messages", l.max_zk_proof_messages),
+        ("max_ism_signatures", l.max_ism_signatures),
+    ] {
+        if limit != 0 {
+            o.push(name, J::u64s(limit));
+        }
+    }
+    o
 }
 
 fn proof_ops(p: &pcrypto::ProofOps) -> J {
@@ -575,6 +592,9 @@ pub fn response_info(r: &abci::ResponseInfo) -> J {
         o.push("last_block_app_hash", J::b64(&r.last_block_app_hash));
     }
     o.push("timeout_info", timeout_info(r.timeout_info.as_ref()));
+    if let Some(l) = &r.block_limits {
+        o.push("block_limits", block_limits(l));
+    }
     o
 }
 
@@ -641,6 +661,9 @@ pub fn response_finalize_block(r: &abci::ResponseFinalizeBlock) -> J {
         o.push("app_hash", J::b64(&r.app_hash));
     }
     o.push("timeout_info", timeout_info(r.timeout_info.as_ref()));
+    if let Some(l) = &r.block_limits {
+        o.push("block_limits", block_limits(l));
+    }
     o
 }
 
@@ -793,6 +816,46 @@ mod tests {
             ),
             "{proto}"
         );
+    }
+
+    /// The JSON of a v11 app does not change; a v12 app adds `block_limits`.
+    #[test]
+    fn block_limits_are_encoded_only_when_the_app_reports_them() {
+        let limits = Some(abci::BlockLimits {
+            max_sdk_gas: 100_000_000,
+            max_sdk_messages: 300,
+            ..Default::default()
+        });
+        let want = r#""block_limits":{"max_sdk_gas":"100000000","max_sdk_messages":"300"}"#;
+        let info = |block_limits| {
+            let r = abci::ResponseInfo {
+                block_limits,
+                ..Default::default()
+            };
+            response_info(&r).encode()
+        };
+        let finalize = |block_limits| {
+            let r = abci::ResponseFinalizeBlock {
+                block_limits,
+                ..Default::default()
+            };
+            response_finalize_block(&r).encode()
+        };
+        assert!(info(limits).contains(want), "{}", info(limits));
+        assert!(finalize(limits).contains(want), "{}", finalize(limits));
+        assert!(!info(None).contains("block_limits"));
+        assert!(!finalize(None).contains("block_limits"));
+    }
+
+    /// Go leaves `usage` out of the JSON, so that older clients can decode it.
+    #[test]
+    fn response_check_tx_leaves_out_usage() {
+        let encoded = response_check_tx(&abci::ResponseCheckTx {
+            usage: Some(abci::TxUsage::default()),
+            ..Default::default()
+        })
+        .encode();
+        assert!(!encoded.contains("usage"), "{encoded}");
     }
 
     #[test]

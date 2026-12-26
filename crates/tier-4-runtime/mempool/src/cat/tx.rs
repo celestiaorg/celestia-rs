@@ -7,6 +7,8 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use celestia_core_proto::abci::TxUsage;
+
 use super::go_search;
 use crate::types::{CachedTx, TxKey};
 
@@ -29,6 +31,8 @@ pub struct WrappedTx {
     pub sequence: u64,
     /// Submitted through RPC.
     pub from_broadcast: bool,
+    /// App: what the tx uses of the per-block limits.
+    pub usage: TxUsage,
 }
 
 impl WrappedTx {
@@ -52,6 +56,7 @@ impl WrappedTx {
             sender,
             sequence,
             from_broadcast,
+            usage: TxUsage::default(),
         }
     }
 

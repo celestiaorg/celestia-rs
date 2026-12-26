@@ -41,6 +41,8 @@ pub(crate) struct TestApp {
     pub commit_delay: std::time::Duration,
     /// `min-retain-blocks`: Commit asks to keep this many blocks (0: all).
     pub retain_blocks: i64,
+    /// The per-block limits that Info and FinalizeBlock report.
+    pub block_limits: Option<abci::BlockLimits>,
 }
 
 impl TestApp {
@@ -54,6 +56,7 @@ impl TestApp {
             finalize_delay: std::time::Duration::ZERO,
             commit_delay: std::time::Duration::ZERO,
             retain_blocks: 0,
+            block_limits: None,
         }
     }
 }
@@ -85,6 +88,7 @@ impl AppConn for TestApp {
             last_block_height: d.height,
             last_block_app_hash: d.hash,
             app_version: 1,
+            block_limits: self.block_limits,
             ..Default::default()
         })
     }
@@ -158,6 +162,7 @@ impl AppConn for TestApp {
                 .map(|(_, u)| u.clone()),
             app_hash: hash,
             timeout_info: Some(timeouts()),
+            block_limits: self.block_limits,
             ..Default::default()
         })
     }
@@ -2580,4 +2585,36 @@ fn commit_info_must_line_up_with_the_validator_set() {
         err.starts_with("commit at height 1 has problems with vote extension data; err "),
         "{err}"
     );
+}
+
+/// The app's per-block limits reach the mempool from Info (at startup and
+/// after state sync) and from every FinalizeBlock.
+#[test]
+fn the_apps_block_limits_reach_the_mempool() {
+    let limits = abci::BlockLimits {
+        max_sdk_gas: 1,
+        max_sdk_messages: 2,
+        max_zk_proof_messages: 3,
+        max_ism_signatures: 4,
+    };
+    let unlimited = abci::BlockLimits::default();
+    let open = |block_limits| {
+        let mut app = TestApp::new(Arc::new(Mutex::new(AppDisk::default())));
+        app.block_limits = block_limits;
+        open_node(mem(), mem(), app, 4)
+    };
+
+    let mut node = open(Some(limits));
+    assert_eq!(node.pool.block_limits(), unlimited);
+    node.exec.load_block_limits().unwrap();
+    assert_eq!(node.pool.block_limits(), limits);
+    node.pool.set_block_limits(unlimited);
+    node.produce(Stop::Complete);
+    assert_eq!(node.pool.block_limits(), limits);
+
+    // An app version without limits clears them.
+    let mut node = open(None);
+    node.pool.set_block_limits(limits);
+    node.produce(Stop::Complete);
+    assert_eq!(node.pool.block_limits(), unlimited);
 }

@@ -14,4 +14,4 @@ Rust compares every app hash and the full available FinalizeBlock responses afte
 
 To reproduce, place `capture_test.go` in the `app` directory of each pinned Go checkout, and in the v12 checkout change its `celestia-app/v11` imports to `celestia-app/v12`. Set `CELESTIA_V12_CAPTURE` to the same empty absolute directory for both commands. In the v11 checkout, then in the v12 checkout, run `go test ./app -run '^TestCaptureV12Boundary$' -count=1`. Compare the output recording with the committed fixture. Each checkout's `go.mod` pins its toolchain. Run the Rust comparison with `cargo test --locked -p devnet-conformance --test v12_upgrade`.
 
-The recording also holds `block_limits` (field 7 of `ResponseFinalizeBlock`, new in celestia-core v0.43). celestia-rs does not have that field, so the comparison does not cover it.
+The comparison includes `block_limits` (field 7 of `ResponseFinalizeBlock`, new in celestia-core v0.43).

@@ -28,6 +28,12 @@
 
 ### Changed
 
+- From app version 12, CheckTx reports what a transaction uses of the
+  per-block limits, and Info and FinalizeBlock report the limits, as
+  celestia-app v12 does. The mempool passes over transactions that do not
+  fit the limits when it chooses transactions for a proposal, so they no
+  longer take the place of transactions that fit (PROTOCO-4303).
+
 - The p2p secret connection computes its X25519 secret and Merlin
   transcript with `crypto::x25519` and `crypto::merlin` instead of
   `x25519-dalek` 2 and `merlin` 3. The default node build no longer

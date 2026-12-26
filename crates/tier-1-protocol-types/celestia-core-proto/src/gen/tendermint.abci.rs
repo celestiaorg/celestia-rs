@@ -527,6 +527,8 @@ pub struct ResponseInfo {
     pub last_block_app_hash: ::prost::alloc::vec::Vec<u8>,
     #[prost(message, optional, tag = "6")]
     pub timeout_info: ::core::option::Option<TimeoutInfo>,
+    #[prost(message, optional, tag = "7")]
+    pub block_limits: ::core::option::Option<BlockLimits>,
 }
 impl ::prost::Name for ResponseInfo {
     const NAME: &'static str = "ResponseInfo";
@@ -614,6 +616,8 @@ pub struct ResponseCheckTx {
     pub priority: i64,
     #[prost(uint64, tag = "17")]
     pub sequence: u64,
+    #[prost(message, optional, tag = "18")]
+    pub usage: ::core::option::Option<TxUsage>,
 }
 impl ::prost::Name for ResponseCheckTx {
     const NAME: &'static str = "ResponseCheckTx";
@@ -968,6 +972,8 @@ pub struct ResponseFinalizeBlock {
     pub app_hash: ::prost::alloc::vec::Vec<u8>,
     #[prost(message, optional, tag = "6")]
     pub timeout_info: ::core::option::Option<TimeoutInfo>,
+    #[prost(message, optional, tag = "7")]
+    pub block_limits: ::core::option::Option<BlockLimits>,
 }
 impl ::prost::Name for ResponseFinalizeBlock {
     const NAME: &'static str = "ResponseFinalizeBlock";
@@ -1263,6 +1269,48 @@ impl ::prost::Name for TimeoutInfo {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/tendermint.abci.TimeoutInfo".into()
+    }
+}
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct BlockLimits {
+    #[prost(uint64, tag = "1")]
+    pub max_sdk_gas: u64,
+    #[prost(uint64, tag = "2")]
+    pub max_sdk_messages: u64,
+    #[prost(uint64, tag = "3")]
+    pub max_zk_proof_messages: u64,
+    #[prost(uint64, tag = "4")]
+    pub max_ism_signatures: u64,
+}
+impl ::prost::Name for BlockLimits {
+    const NAME: &'static str = "BlockLimits";
+    const PACKAGE: &'static str = "tendermint.abci";
+    fn full_name() -> ::prost::alloc::string::String {
+        "tendermint.abci.BlockLimits".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/tendermint.abci.BlockLimits".into()
+    }
+}
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct TxUsage {
+    #[prost(uint64, tag = "1")]
+    pub sdk_gas: u64,
+    #[prost(uint64, tag = "2")]
+    pub sdk_messages: u64,
+    #[prost(uint64, tag = "3")]
+    pub zk_proof_messages: u64,
+    #[prost(uint64, tag = "4")]
+    pub ism_signatures: u64,
+}
+impl ::prost::Name for TxUsage {
+    const NAME: &'static str = "TxUsage";
+    const PACKAGE: &'static str = "tendermint.abci";
+    fn full_name() -> ::prost::alloc::string::String {
+        "tendermint.abci.TxUsage".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/tendermint.abci.TxUsage".into()
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]

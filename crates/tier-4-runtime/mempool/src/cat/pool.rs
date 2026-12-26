@@ -11,9 +11,12 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::SystemTime;
 
-use celestia_core_proto::abci::{CheckTxType, ExecTxResult, RequestCheckTx, ResponseCheckTx};
+use celestia_core_proto::abci::{
+    BlockLimits, CheckTxType, ExecTxResult, RequestCheckTx, ResponseCheckTx,
+};
 use tokio::sync::Notify;
 
+use super::block_limits::ReapUsage;
 use super::seen::SeenTracker;
 use super::store::Store;
 use super::tx::{TxSet, WrappedTx, aggregate_priority_across_sets};
@@ -47,6 +50,9 @@ pub struct TxPool {
     /// Peers known to have txs; future-sequence SeenTx queue.
     pub(crate) seen_tracker: SeenTracker,
     pub(crate) store: Store,
+    /// The app's per-block limits, applied when reaping. Not in `state`:
+    /// the block executor sets them while it holds the pool lock.
+    block_limits: Mutex<BlockLimits>,
     broadcast_queue: Mutex<VecDeque<TxKey>>,
     broadcast_notify: Notify,
     height_signal: Arc<Notify>,
@@ -92,6 +98,7 @@ impl TxPool {
             }),
             seen_tracker: SeenTracker::new(),
             store: Store::new(),
+            block_limits: Mutex::new(BlockLimits::default()),
             broadcast_queue: Mutex::new(VecDeque::new()),
             broadcast_notify: Notify::new(),
             height_signal: Arc::new(Notify::new()),
@@ -333,7 +340,7 @@ impl TxPool {
             return Ok(rsp);
         }
 
-        let wtx = WrappedTx::new(
+        let mut wtx = WrappedTx::new(
             tx,
             st.height,
             rsp.gas_wanted,
@@ -342,6 +349,7 @@ impl TxPool {
             rsp.sequence,
             tx_info.from_broadcast,
         );
+        wtx.usage = rsp.usage.unwrap_or_default();
         if let Some(post) = st.post_check.clone()
             && let Err(e) = post(&wtx.tx, &rsp)
         {
@@ -379,9 +387,14 @@ impl TxPool {
 
     /// `ReapMaxBytesMaxGas`: whole signer sets, highest aggregated priority
     /// first; the first set that does not fit is broken down by
-    /// `determineLeftoverTxs`. Reaping does not remove txs.
+    /// `determineLeftoverTxs`. Reaping does not remove txs. When the app has
+    /// per-block limits (from v12), txs are chosen one by one instead.
     #[must_use]
     pub fn reap_max_bytes_max_gas(&self, max_bytes: i64, max_gas: i64) -> Vec<CachedTx> {
+        let limits = self.block_limits();
+        if limits != BlockLimits::default() {
+            return self.reap_within_block_limits(max_bytes, max_gas, limits);
+        }
         self.store.process_ordered_tx_sets(|sets| {
             let (mut total_gas, mut total_bytes) = (0i64, 0i64);
             let mut keep = Vec::new();
@@ -402,6 +415,57 @@ impl TxPool {
             }
             keep
         })
+    }
+
+    /// `ReapMaxBytesMaxGas` of celestia-core v0.43: from each signer set, the
+    /// longest prefix in sequence order that still fits. A tx that does not
+    /// fit counts towards no total, so it takes no other tx's place.
+    fn reap_within_block_limits(
+        &self,
+        max_bytes: i64,
+        max_gas: i64,
+        limits: BlockLimits,
+    ) -> Vec<CachedTx> {
+        self.store.process_ordered_tx_sets(|sets| {
+            let (mut total_gas, mut total_bytes) = (0i64, 0i64);
+            let mut usage = ReapUsage::new(limits);
+            let mut keep = Vec::new();
+            for set in sets {
+                for wtx in &set.txs {
+                    let bytes = total_bytes.wrapping_add(wtx.size());
+                    let gas = total_gas.wrapping_add(wtx.gas_wanted);
+                    if max_bytes >= 0 && bytes > max_bytes {
+                        break;
+                    }
+                    if max_gas >= 0 && gas > max_gas {
+                        break;
+                    }
+                    if !usage.add(&wtx.usage) {
+                        break;
+                    }
+                    (total_bytes, total_gas) = (bytes, gas);
+                    keep.push(wtx.tx.clone());
+                }
+            }
+            keep
+        })
+    }
+
+    /// `BlockLimits`: the app's per-block limits (zero: no limit).
+    #[must_use]
+    pub fn block_limits(&self) -> BlockLimits {
+        *self
+            .block_limits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// `SetBlockLimits`.
+    pub fn set_block_limits(&self, limits: BlockLimits) {
+        *self
+            .block_limits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = limits;
     }
 
     /// `ReapMaxTxs` (negative: all).
@@ -721,6 +785,10 @@ impl Mempool for TxPool {
 
     fn reap_max_txs(&self, max: i64) -> Vec<CachedTx> {
         TxPool::reap_max_txs(self, max)
+    }
+
+    fn set_block_limits(&self, limits: BlockLimits) {
+        TxPool::set_block_limits(self, limits);
     }
 
     fn lock(&self) -> Box<dyn MempoolLock + '_> {

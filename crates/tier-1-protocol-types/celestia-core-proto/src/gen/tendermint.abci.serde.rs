@@ -1,3 +1,165 @@
+impl serde::Serialize for BlockLimits {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if true {
+            len += 1;
+        }
+        if true {
+            len += 1;
+        }
+        if true {
+            len += 1;
+        }
+        if true {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("tendermint.abci.BlockLimits", len)?;
+        if true {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("max_sdk_gas", ToString::to_string(&self.max_sdk_gas).as_str())?;
+        }
+        if true {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("max_sdk_messages", ToString::to_string(&self.max_sdk_messages).as_str())?;
+        }
+        if true {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("max_zk_proof_messages", ToString::to_string(&self.max_zk_proof_messages).as_str())?;
+        }
+        if true {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("max_ism_signatures", ToString::to_string(&self.max_ism_signatures).as_str())?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for BlockLimits {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "max_sdk_gas",
+            "maxSdkGas",
+            "max_sdk_messages",
+            "maxSdkMessages",
+            "max_zk_proof_messages",
+            "maxZkProofMessages",
+            "max_ism_signatures",
+            "maxIsmSignatures",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            MaxSdkGas,
+            MaxSdkMessages,
+            MaxZkProofMessages,
+            MaxIsmSignatures,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "maxSdkGas" | "max_sdk_gas" => Ok(GeneratedField::MaxSdkGas),
+                            "maxSdkMessages" | "max_sdk_messages" => Ok(GeneratedField::MaxSdkMessages),
+                            "maxZkProofMessages" | "max_zk_proof_messages" => Ok(GeneratedField::MaxZkProofMessages),
+                            "maxIsmSignatures" | "max_ism_signatures" => Ok(GeneratedField::MaxIsmSignatures),
+                            _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = BlockLimits;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct tendermint.abci.BlockLimits")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<BlockLimits, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut max_sdk_gas__ = None;
+                let mut max_sdk_messages__ = None;
+                let mut max_zk_proof_messages__ = None;
+                let mut max_ism_signatures__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::MaxSdkGas => {
+                            if max_sdk_gas__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("maxSdkGas"));
+                            }
+                            max_sdk_gas__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::MaxSdkMessages => {
+                            if max_sdk_messages__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("maxSdkMessages"));
+                            }
+                            max_sdk_messages__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::MaxZkProofMessages => {
+                            if max_zk_proof_messages__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("maxZkProofMessages"));
+                            }
+                            max_zk_proof_messages__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::MaxIsmSignatures => {
+                            if max_ism_signatures__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("maxIsmSignatures"));
+                            }
+                            max_ism_signatures__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                    }
+                }
+                Ok(BlockLimits {
+                    max_sdk_gas: max_sdk_gas__.unwrap_or_default(),
+                    max_sdk_messages: max_sdk_messages__.unwrap_or_default(),
+                    max_zk_proof_messages: max_zk_proof_messages__.unwrap_or_default(),
+                    max_ism_signatures: max_ism_signatures__.unwrap_or_default(),
+                })
+            }
+        }
+        deserializer.deserialize_struct("tendermint.abci.BlockLimits", FIELDS, GeneratedVisitor)
+    }
+}
 impl serde::Serialize for CheckTxType {
     #[allow(deprecated)]
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
@@ -4633,6 +4795,9 @@ impl serde::Serialize for ResponseCheckTx {
         if true {
             len += 1;
         }
+        if true {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("tendermint.abci.ResponseCheckTx", len)?;
         if true {
             struct_ser.serialize_field("code", &self.code)?;
@@ -4679,6 +4844,9 @@ impl serde::Serialize for ResponseCheckTx {
             #[allow(clippy::needless_borrows_for_generic_args)]
             struct_ser.serialize_field("sequence", ToString::to_string(&self.sequence).as_str())?;
         }
+        if let Some(v) = self.usage.as_ref() {
+            struct_ser.serialize_field("usage", v)?;
+        }
         struct_ser.end()
     }
 }
@@ -4700,6 +4868,7 @@ impl<'de> serde::Deserialize<'de> for ResponseCheckTx {
             "address",
             "priority",
             "sequence",
+            "usage",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -4715,6 +4884,7 @@ impl<'de> serde::Deserialize<'de> for ResponseCheckTx {
             Address,
             Priority,
             Sequence,
+            Usage,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -4747,6 +4917,7 @@ impl<'de> serde::Deserialize<'de> for ResponseCheckTx {
                             "address" => Ok(GeneratedField::Address),
                             "priority" => Ok(GeneratedField::Priority),
                             "sequence" => Ok(GeneratedField::Sequence),
+                            "usage" => Ok(GeneratedField::Usage),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -4777,6 +4948,7 @@ impl<'de> serde::Deserialize<'de> for ResponseCheckTx {
                 let mut address__ = None;
                 let mut priority__ = None;
                 let mut sequence__ = None;
+                let mut usage__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::Code => {
@@ -4859,6 +5031,12 @@ impl<'de> serde::Deserialize<'de> for ResponseCheckTx {
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
+                        GeneratedField::Usage => {
+                            if usage__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("usage"));
+                            }
+                            usage__ = map_.next_value()?;
+                        }
                     }
                 }
                 Ok(ResponseCheckTx {
@@ -4873,6 +5051,7 @@ impl<'de> serde::Deserialize<'de> for ResponseCheckTx {
                     address: address__.unwrap_or_default(),
                     priority: priority__.unwrap_or_default(),
                     sequence: sequence__.unwrap_or_default(),
+                    usage: usage__,
                 })
             }
         }
@@ -5279,6 +5458,9 @@ impl serde::Serialize for ResponseFinalizeBlock {
         if true {
             len += 1;
         }
+        if true {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("tendermint.abci.ResponseFinalizeBlock", len)?;
         if true {
             struct_ser.serialize_field("events", &self.events)?;
@@ -5299,6 +5481,9 @@ impl serde::Serialize for ResponseFinalizeBlock {
         }
         if let Some(v) = self.timeout_info.as_ref() {
             struct_ser.serialize_field("timeout_info", v)?;
+        }
+        if let Some(v) = self.block_limits.as_ref() {
+            struct_ser.serialize_field("block_limits", v)?;
         }
         struct_ser.end()
     }
@@ -5321,6 +5506,8 @@ impl<'de> serde::Deserialize<'de> for ResponseFinalizeBlock {
             "appHash",
             "timeout_info",
             "timeoutInfo",
+            "block_limits",
+            "blockLimits",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -5331,6 +5518,7 @@ impl<'de> serde::Deserialize<'de> for ResponseFinalizeBlock {
             ConsensusParamUpdates,
             AppHash,
             TimeoutInfo,
+            BlockLimits,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -5358,6 +5546,7 @@ impl<'de> serde::Deserialize<'de> for ResponseFinalizeBlock {
                             "consensusParamUpdates" | "consensus_param_updates" => Ok(GeneratedField::ConsensusParamUpdates),
                             "appHash" | "app_hash" => Ok(GeneratedField::AppHash),
                             "timeoutInfo" | "timeout_info" => Ok(GeneratedField::TimeoutInfo),
+                            "blockLimits" | "block_limits" => Ok(GeneratedField::BlockLimits),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -5383,6 +5572,7 @@ impl<'de> serde::Deserialize<'de> for ResponseFinalizeBlock {
                 let mut consensus_param_updates__ = None;
                 let mut app_hash__ = None;
                 let mut timeout_info__ = None;
+                let mut block_limits__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::Events => {
@@ -5423,6 +5613,12 @@ impl<'de> serde::Deserialize<'de> for ResponseFinalizeBlock {
                             }
                             timeout_info__ = map_.next_value()?;
                         }
+                        GeneratedField::BlockLimits => {
+                            if block_limits__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("blockLimits"));
+                            }
+                            block_limits__ = map_.next_value()?;
+                        }
                     }
                 }
                 Ok(ResponseFinalizeBlock {
@@ -5432,6 +5628,7 @@ impl<'de> serde::Deserialize<'de> for ResponseFinalizeBlock {
                     consensus_param_updates: consensus_param_updates__,
                     app_hash: app_hash__.unwrap_or_default(),
                     timeout_info: timeout_info__,
+                    block_limits: block_limits__,
                 })
             }
         }
@@ -5535,6 +5732,9 @@ impl serde::Serialize for ResponseInfo {
         if true {
             len += 1;
         }
+        if true {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("tendermint.abci.ResponseInfo", len)?;
         if true {
             struct_ser.serialize_field("data", &self.data)?;
@@ -5560,6 +5760,9 @@ impl serde::Serialize for ResponseInfo {
         if let Some(v) = self.timeout_info.as_ref() {
             struct_ser.serialize_field("timeout_info", v)?;
         }
+        if let Some(v) = self.block_limits.as_ref() {
+            struct_ser.serialize_field("block_limits", v)?;
+        }
         struct_ser.end()
     }
 }
@@ -5580,6 +5783,8 @@ impl<'de> serde::Deserialize<'de> for ResponseInfo {
             "lastBlockAppHash",
             "timeout_info",
             "timeoutInfo",
+            "block_limits",
+            "blockLimits",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -5590,6 +5795,7 @@ impl<'de> serde::Deserialize<'de> for ResponseInfo {
             LastBlockHeight,
             LastBlockAppHash,
             TimeoutInfo,
+            BlockLimits,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -5617,6 +5823,7 @@ impl<'de> serde::Deserialize<'de> for ResponseInfo {
                             "lastBlockHeight" | "last_block_height" => Ok(GeneratedField::LastBlockHeight),
                             "lastBlockAppHash" | "last_block_app_hash" => Ok(GeneratedField::LastBlockAppHash),
                             "timeoutInfo" | "timeout_info" => Ok(GeneratedField::TimeoutInfo),
+                            "blockLimits" | "block_limits" => Ok(GeneratedField::BlockLimits),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -5642,6 +5849,7 @@ impl<'de> serde::Deserialize<'de> for ResponseInfo {
                 let mut last_block_height__ = None;
                 let mut last_block_app_hash__ = None;
                 let mut timeout_info__ = None;
+                let mut block_limits__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::Data => {
@@ -5686,6 +5894,12 @@ impl<'de> serde::Deserialize<'de> for ResponseInfo {
                             }
                             timeout_info__ = map_.next_value()?;
                         }
+                        GeneratedField::BlockLimits => {
+                            if block_limits__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("blockLimits"));
+                            }
+                            block_limits__ = map_.next_value()?;
+                        }
                     }
                 }
                 Ok(ResponseInfo {
@@ -5695,6 +5909,7 @@ impl<'de> serde::Deserialize<'de> for ResponseInfo {
                     last_block_height: last_block_height__.unwrap_or_default(),
                     last_block_app_hash: last_block_app_hash__.unwrap_or_default(),
                     timeout_info: timeout_info__,
+                    block_limits: block_limits__,
                 })
             }
         }
@@ -7586,6 +7801,168 @@ impl<'de> serde::Deserialize<'de> for TxResult {
             }
         }
         deserializer.deserialize_struct("tendermint.abci.TxResult", FIELDS, GeneratedVisitor)
+    }
+}
+impl serde::Serialize for TxUsage {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if true {
+            len += 1;
+        }
+        if true {
+            len += 1;
+        }
+        if true {
+            len += 1;
+        }
+        if true {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("tendermint.abci.TxUsage", len)?;
+        if true {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("sdk_gas", ToString::to_string(&self.sdk_gas).as_str())?;
+        }
+        if true {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("sdk_messages", ToString::to_string(&self.sdk_messages).as_str())?;
+        }
+        if true {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("zk_proof_messages", ToString::to_string(&self.zk_proof_messages).as_str())?;
+        }
+        if true {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("ism_signatures", ToString::to_string(&self.ism_signatures).as_str())?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for TxUsage {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "sdk_gas",
+            "sdkGas",
+            "sdk_messages",
+            "sdkMessages",
+            "zk_proof_messages",
+            "zkProofMessages",
+            "ism_signatures",
+            "ismSignatures",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            SdkGas,
+            SdkMessages,
+            ZkProofMessages,
+            IsmSignatures,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "sdkGas" | "sdk_gas" => Ok(GeneratedField::SdkGas),
+                            "sdkMessages" | "sdk_messages" => Ok(GeneratedField::SdkMessages),
+                            "zkProofMessages" | "zk_proof_messages" => Ok(GeneratedField::ZkProofMessages),
+                            "ismSignatures" | "ism_signatures" => Ok(GeneratedField::IsmSignatures),
+                            _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = TxUsage;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct tendermint.abci.TxUsage")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<TxUsage, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut sdk_gas__ = None;
+                let mut sdk_messages__ = None;
+                let mut zk_proof_messages__ = None;
+                let mut ism_signatures__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::SdkGas => {
+                            if sdk_gas__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("sdkGas"));
+                            }
+                            sdk_gas__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::SdkMessages => {
+                            if sdk_messages__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("sdkMessages"));
+                            }
+                            sdk_messages__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::ZkProofMessages => {
+                            if zk_proof_messages__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("zkProofMessages"));
+                            }
+                            zk_proof_messages__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::IsmSignatures => {
+                            if ism_signatures__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("ismSignatures"));
+                            }
+                            ism_signatures__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                    }
+                }
+                Ok(TxUsage {
+                    sdk_gas: sdk_gas__.unwrap_or_default(),
+                    sdk_messages: sdk_messages__.unwrap_or_default(),
+                    zk_proof_messages: zk_proof_messages__.unwrap_or_default(),
+                    ism_signatures: ism_signatures__.unwrap_or_default(),
+                })
+            }
+        }
+        deserializer.deserialize_struct("tendermint.abci.TxUsage", FIELDS, GeneratedVisitor)
     }
 }
 impl serde::Serialize for Validator {

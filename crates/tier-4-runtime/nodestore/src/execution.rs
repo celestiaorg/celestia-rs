@@ -619,6 +619,15 @@ impl BlockExecutor {
         self.app.as_mut()
     }
 
+    /// `setMempoolBlockLimits` (`node/setup.go`): asks the app for its
+    /// per-block limits, so that the first reap after a start or a state
+    /// sync applies them. Later, every FinalizeBlock refreshes them.
+    pub fn load_block_limits(&mut self) -> Result<()> {
+        let limits = self.app.info()?.block_limits;
+        self.mempool.set_block_limits(limits.unwrap_or_default());
+        Ok(())
+    }
+
     /// The mempool.
     #[must_use]
     pub fn mempool(&self) -> &std::sync::Arc<dyn Mempool> {
@@ -911,6 +920,8 @@ impl BlockExecutor {
                 Some(tx_post_check(state)),
             )
             .map_err(|e| Error::new(format!("mempool update: {e}")))?;
+        // Still locked, so that the next reap applies them.
+        mempool.set_block_limits(resp.block_limits.unwrap_or_default());
         drop(guard);
         Ok(res.retain_height)
     }

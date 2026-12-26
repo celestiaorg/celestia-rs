@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use celestia_core_proto::abci::{ExecTxResult, ResponseCheckTx};
+use celestia_core_proto::abci::{BlockLimits, ExecTxResult, ResponseCheckTx};
 use tokio::sync::Notify;
 
 use crate::errors::MempoolError;
@@ -237,7 +237,8 @@ pub trait Mempool: Send + Sync {
     /// `RemoveTxByKey`.
     fn remove_tx_by_key(&self, key: &TxKey) -> Result<(), MempoolError>;
 
-    /// `ReapMaxBytesMaxGas`: highest-priority txs fitting both limits
+    /// `ReapMaxBytesMaxGas`: highest-priority txs fitting both limits, and
+    /// the app's per-block limits ([`Mempool::set_block_limits`]),
     /// (negative: unlimited), grouped by signer in sequence order. Sizes are
     /// raw tx bytes (a PFB counts as its whole `BlobTx`). celestia-core's
     /// `CreateProposalBlock` reaps `maxDataBytes + maxDataBytes / 4` (-1
@@ -247,6 +248,11 @@ pub trait Mempool: Send + Sync {
 
     /// `ReapMaxTxs` (negative: all).
     fn reap_max_txs(&self, max: i64) -> Vec<CachedTx>;
+
+    /// `BlockLimitsSetter.SetBlockLimits`: the app's per-block limits, for
+    /// the next [`Mempool::reap_max_bytes_max_gas`]. A mempool that does not
+    /// apply them ignores the call.
+    fn set_block_limits(&self, _limits: BlockLimits) {}
 
     /// `Lock`: blocks new txs until the returned guard is dropped
     /// (`Unlock`).
