@@ -399,7 +399,12 @@ separate `fibre` process). Inside the node it would kill consensus too, so
 the embedded server adds a process-wide budget, `max_inflight_upload_bytes`
 (default 2 GiB). An upload reserves twice the length its gRPC frame
 declares before its body is read and keeps the reservation until its
-handler is done. An upload that does not fit is refused at once with
+handler is done. One IP can normally use half the connections and half
+the upload budget. The per-IP allowance accommodates at least two connections
+and one maximum-size message, subject to both global limits. The server
+allows 15 seconds of initial grace, then requires 1 MiB/s on average and
+closes an upload that stays idle for 15 seconds.
+An upload that does not fit is refused at once with
 `ResourceExhausted` (`fibre server upload memory limit reached`), counted
 as `fibre_server_upload_shard_rejected_total{reason="inflight_memory"}`;
 the client retries or uses the other validators. Downloads and health
