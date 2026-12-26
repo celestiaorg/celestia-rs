@@ -1368,15 +1368,35 @@ fn go_value(value: &gojson::Value, w: &mut String) {
 /// for very small and very large numbers.
 fn go_float(number: f64) -> String {
     let magnitude = number.abs();
-    if magnitude == 0.0 || (1e-6..1e21).contains(&magnitude) {
-        return number.to_string();
-    }
-    let text = format!("{number:e}");
-    if magnitude < 1.0 {
-        text
+    let shortest = format!("{number:e}");
+    let text = if magnitude == 0.0 || (1e-6..1e21).contains(&magnitude) {
+        number.to_string()
+    } else if magnitude < 1.0 {
+        shortest.clone()
     } else {
-        text.replace('e', "e+")
+        shortest.replace('e', "e+")
+    };
+    // If the number is halfway between two shortest forms, Go rounds to the
+    // even digit and Rust rounds up. A given precision rounds as Go does.
+    let mantissa = shortest.split('e').next().unwrap_or_default();
+    let digits = mantissa.bytes().filter(u8::is_ascii_digit).count();
+    let even = format!("{number:.*e}", digits.saturating_sub(1));
+    if even == shortest || even.parse() != Ok(number) {
+        return text;
     }
+    // Both forms have the same length and exponent: replace the digits only.
+    let mut even = even.chars().filter(char::is_ascii_digit).take(digits);
+    let mut started = false;
+    text.chars()
+        .map(|c| {
+            started |= matches!(c, '1'..='9');
+            if started && c.is_ascii_digit() {
+                even.next().unwrap_or(c)
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 /// Go `encoding/json` string encoding (HTML-safe escaping, `\b`/`\f`
@@ -1547,6 +1567,11 @@ mod tests {
             (
                 "[1e20,1e21,1.5e300,0.000001,1e-7,-2.5e-9,1e-400]",
                 "[100000000000000000000,1e+21,1.5e+300,0.000001,1e-7,-2.5e-9,0]",
+            ),
+            // The exact value is halfway between two shortest forms.
+            (
+                "[1000000000000000.25,-1344988459144.15625,5e-324]",
+                "[1000000000000000.2,-1344988459144.1562,5e-324]",
             ),
         ] {
             assert_eq!(encoded(json).as_deref(), Ok(expected));
