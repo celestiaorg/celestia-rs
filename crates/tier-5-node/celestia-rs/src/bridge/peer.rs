@@ -1,5 +1,6 @@
 //! Inbound go-header exchange and SHREX over negotiated libp2p streams.
 mod admin;
+mod admission;
 mod bandwidth;
 mod connections;
 mod negotiation;
@@ -15,6 +16,7 @@ mod flood;
 mod inbound;
 mod nat_pmp;
 mod network;
+mod pace;
 mod ping;
 mod protected;
 
@@ -31,6 +33,7 @@ use libp2p::{Multiaddr, Stream, SwarmBuilder, identity, swarm::SwarmEvent, tcp};
 use prost::Message;
 use tokio::sync::{Semaphore, oneshot};
 
+use self::admission::{Admission, Admissions};
 use super::{Bridge, Committed, HeaderWire, Server, index};
 
 struct PeerIdentity {
@@ -94,6 +97,7 @@ fn peer_identity_survives_restart_and_rejects_corruption() -> Result<()> {
 
 pub(crate) struct Serving {
     bridge: Arc<Bridge>,
+    large_responses: Semaphore,
     metrics: Option<Arc<crate::metrics::Metrics>>,
 }
 
@@ -111,34 +115,29 @@ impl Serving {
                 wallet: None,
                 waiters: Arc::new(Semaphore::new(32)),
                 index,
-                worker: Arc::new(Semaphore::new(2)),
+                worker: Arc::new(Semaphore::new(MAX_WORKERS)),
             }),
+            // Preserve the previous bound on resident square responses
+            // without keeping a reconstruction worker during network I/O.
+            large_responses: Semaphore::new(MAX_WORKERS),
             metrics,
         }
     }
 
     fn accept(
         self: &Arc<Self>,
-        admissions: &Arc<Semaphore>,
+        admissions: &mut Admissions,
         peer: libp2p::PeerId,
         inbound::Accepted { kind, mut stream }: inbound::Accepted,
     ) {
-        let Ok(admission) = admissions.clone().try_acquire_owned() else {
+        let Some(admission) = admissions.try_acquire(peer) else {
             self.record(kind, "busy");
             return;
         };
         let serving = self.clone();
         tokio::spawn(async move {
-            let _admission = admission;
-            let Ok(Ok(_worker)) =
-                tokio::time::timeout(TIMEOUT, serving.bridge.worker.acquire()).await
-            else {
-                serving.record(kind, "busy");
-                return;
-            };
-            let outcome = match serve(&serving.bridge, kind, &mut stream).await {
-                Ok(true) => "served",
-                Ok(false) => "not_found",
+            let outcome = match serving.serve(&admission, kind, &mut stream).await {
+                Ok(outcome) => outcome,
                 Err(error) => {
                     tracing::debug!(%peer, %error, "DA stream ended");
                     "error"
@@ -146,6 +145,40 @@ impl Serving {
             };
             serving.record(kind, outcome);
         });
+    }
+
+    async fn serve(
+        &self,
+        admission: &Admission,
+        kind: Kind,
+        stream: &mut Stream,
+    ) -> Result<&'static str> {
+        let request = tokio::time::timeout(TIMEOUT, Query::read(kind, stream)).await??;
+        let _responses = if matches!(kind, Kind::Eds | Kind::Range | Kind::Namespace) {
+            let permits = async {
+                let peer = admission.large_response().acquire().await?;
+                Ok::<_, tokio::sync::AcquireError>((peer, self.large_responses.acquire().await?))
+            };
+            let Ok(Ok(permits)) = tokio::time::timeout(TIMEOUT, permits).await else {
+                return Ok("busy");
+            };
+            Some(permits)
+        } else {
+            None
+        };
+        let bridge = self.bridge.clone();
+        let Ok(Ok(worker)) =
+            tokio::time::timeout(TIMEOUT, bridge.worker.clone().acquire_owned()).await
+        else {
+            return Ok("busy");
+        };
+        let reply = tokio::task::spawn_blocking(move || {
+            let _worker = worker;
+            request.prepare(&bridge)
+        })
+        .await??;
+        let found = reply.send(stream).await?;
+        Ok(if found { "served" } else { "not_found" })
     }
 
     fn record(&self, kind: Kind, outcome: &str) {
@@ -366,9 +399,7 @@ async fn run(
     let mut operations = admin::Operations::new(ping, connections);
     let mut announced = 0;
     let mut pending = tokio::task::JoinSet::new();
-    // A Go DAS worker opens a separate stream for each sample in a batch.
-    // Bound queued streams independently of concurrent square reconstruction.
-    let admissions = Arc::new(Semaphore::new(64));
+    let mut admissions = Admissions::new();
     loop {
         tokio::select! {
             addresses = pmp.changed() => pmp.apply(addresses, &peers, &mut swarm),
@@ -418,7 +449,7 @@ async fn run(
                     bail!("DA peer listener closed");
                 }
                 SwarmEvent::Behaviour(network::BehaviourEvent::Streams((peer, request))) => {
-                    serving.accept(&admissions, peer, request);
+                    serving.accept(&mut admissions, peer, request);
                 }
                 _ => {}
             },
@@ -459,6 +490,7 @@ struct HeaderResponse {
     status: i32,
 }
 
+const MAX_WORKERS: usize = 2;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 async fn read_frame(stream: &mut Stream) -> Result<Vec<u8>> {
@@ -478,106 +510,121 @@ async fn read_frame(stream: &mut Stream) -> Result<Vec<u8>> {
     bail!("invalid request length")
 }
 
-async fn write(stream: &mut Stream, bytes: &[u8]) -> Result<()> {
-    tokio::time::timeout(TIMEOUT, stream.write_all(bytes)).await??;
-    Ok(())
+enum Query {
+    Header(Request),
+    Shrex(Kind, i64, Vec<u8>),
 }
 
-async fn serve(bridge: &Arc<Bridge>, kind: Kind, stream: &mut Stream) -> Result<bool> {
-    let found;
-    match kind {
-        Kind::Header => {
-            let data = tokio::time::timeout(TIMEOUT, read_frame(stream)).await??;
-            let request = Request::decode(data.as_slice())?;
-            let bridge = bridge.clone();
-            let responses =
-                tokio::task::spawn_blocking(move || bridge.header_responses(request)).await??;
-            found = responses.iter().any(|r| r.status == 1);
-            for response in responses {
-                write(stream, &response.encode_length_delimited_to_vec()).await?;
+impl Query {
+    async fn read(kind: Kind, stream: &mut Stream) -> Result<Self> {
+        let extra = match kind {
+            Kind::Header => {
+                let data = read_frame(stream).await?;
+                return Ok(Self::Header(Request::decode(data.as_slice())?));
             }
-        }
-        Kind::Eds | Kind::Namespace | Kind::Row | Kind::Sample | Kind::Range => {
-            let extra = match kind {
-                Kind::Namespace => shares::NAMESPACE_SIZE,
-                Kind::Range => 8,
-                Kind::Row => 2,
-                Kind::Sample => 4,
-                _ => 0,
-            };
-            let mut id = vec![0; 8 + extra];
-            tokio::time::timeout(TIMEOUT, stream.read_exact(&mut id)).await??;
-            let height = i64::try_from(u64::from_be_bytes(id[..8].try_into()?))?;
-            ensure!(height > 0, "invalid block height");
-            let bridge = bridge.clone();
-            let data =
-                tokio::task::spawn_blocking(move || bridge.shrex_response(kind, height, &id))
-                    .await?;
-            let status = match &data {
-                Ok(Some(_)) => 1,
-                Ok(None) => 2,
-                Err(_) => 3,
-            };
-            write(stream, &[2, 8, status]).await?;
-            found = status == 1;
-            match data? {
-                Some(Payload::Range(block, from, end)) => {
-                    let width = block.eds.original_width();
-                    for row in from / width..=(end - 1) / width {
-                        let start = from.saturating_sub(row * width);
-                        let stop = (end - row * width).min(width);
-                        let block = block.clone();
-                        let frame = tokio::task::spawn_blocking(move || -> Result<_> {
-                            let shares = (start..stop)
-                                .map(|col| {
-                                    Ok(WireShare {
-                                        data: block.eds.share(row, col)?.to_vec(),
-                                    })
-                                })
-                                .collect::<Result<Vec<_>>>()?;
-                            let proof = if start == 0 && stop == width {
-                                None
-                            } else {
-                                Some(
-                                    app::inclusion_proof::row_range_proof(
-                                        &block.eds, &block.dah, row, start, stop,
-                                    )
-                                    .map_err(|e| anyhow::anyhow!("{}", e.log))?
-                                    .into(),
-                                )
-                            };
-                            Ok(Row { shares, proof }.encode_length_delimited_to_vec())
-                        })
-                        .await??;
-                        write(stream, &frame).await?;
-                    }
+            Kind::Namespace => shares::NAMESPACE_SIZE,
+            Kind::Range => 8,
+            Kind::Row => 2,
+            Kind::Sample => 4,
+            Kind::Eds => 0,
+        };
+        let mut id = vec![0; 8 + extra];
+        stream.read_exact(&mut id).await?;
+        let height = i64::try_from(u64::from_be_bytes(id[..8].try_into()?))?;
+        ensure!(height > 0, "invalid block height");
+        Ok(Self::Shrex(kind, height, id))
+    }
+
+    fn prepare(self, bridge: &Bridge) -> Result<Reply> {
+        Ok(match self {
+            Self::Header(request) => Reply::Header(bridge.header_responses(request)?),
+            Self::Shrex(kind, height, id) => Reply::Shrex(bridge.shrex_response(kind, height, &id)),
+        })
+    }
+}
+
+enum Reply {
+    Header(Vec<HeaderResponse>),
+    Shrex(Result<Option<Payload>>),
+}
+
+impl Reply {
+    async fn send(self, stream: &mut (impl futures::AsyncWrite + Unpin)) -> Result<bool> {
+        let mut stream = pace::Paced::new(stream);
+        let found = match self {
+            Self::Header(responses) => {
+                let found = responses.iter().any(|r| r.status == 1);
+                for response in responses {
+                    stream
+                        .write_all(&response.encode_length_delimited_to_vec())
+                        .await?;
                 }
-                Some(Payload::Frame(frame)) => write(stream, &frame).await?,
-                Some(Payload::Rows(rows)) => {
-                    for row in rows {
-                        write(stream, &row_wire(row)).await?;
-                    }
-                }
-                Some(Payload::Square(eds)) => {
-                    for row in 0..eds.original_width() {
-                        for col in 0..eds.original_width() {
-                            write(stream, eds.share(row, col)?).await?;
+                found
+            }
+            Self::Shrex(data) => {
+                let status = match &data {
+                    Ok(Some(_)) => 1,
+                    Ok(None) => 2,
+                    Err(_) => 3,
+                };
+                stream.write_all(&[2, 8, status]).await?;
+                match data? {
+                    Some(Payload::Frame(frame)) => stream.write_all(&frame).await?,
+                    Some(Payload::Rows(rows)) => {
+                        for row in rows {
+                            stream.write_all(&row).await?;
                         }
                     }
+                    Some(Payload::Square(eds)) => {
+                        for row in 0..eds.original_width() {
+                            for col in 0..eds.original_width() {
+                                stream.write_all(eds.share(row, col)?).await?;
+                            }
+                        }
+                    }
+                    None => {}
                 }
-                None => {}
+                status == 1
             }
-        }
+        };
+        stream.close().await?;
+        Ok(found)
     }
-    tokio::time::timeout(TIMEOUT, stream.close()).await??;
-    Ok(found)
 }
 
 enum Payload {
-    Range(Arc<Committed>, usize, usize),
     Frame(Vec<u8>),
-    Rows(Vec<app::inclusion_proof::NamespaceRow>),
+    Rows(Vec<Vec<u8>>),
     Square(square::ExtendedDataSquare),
+}
+
+// Compute each proof on a worker and release the reconstructed square
+// before waiting for the remote peer to receive the requested range.
+fn range_rows(block: &Committed, from: usize, end: usize) -> Result<Vec<Vec<u8>>> {
+    let width = block.eds.original_width();
+    let mut rows = Vec::new();
+    for row in from / width..=(end - 1) / width {
+        let start = from.saturating_sub(row * width);
+        let stop = (end - row * width).min(width);
+        let shares = (start..stop)
+            .map(|col| {
+                Ok(WireShare {
+                    data: block.eds.share(row, col)?.to_vec(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let proof = if start == 0 && stop == width {
+            None
+        } else {
+            Some(
+                app::inclusion_proof::row_range_proof(&block.eds, &block.dah, row, start, stop)
+                    .map_err(|e| anyhow::anyhow!("{}", e.log))?
+                    .into(),
+            )
+        };
+        rows.push(Row { shares, proof }.encode_length_delimited_to_vec());
+    }
+    Ok(rows)
 }
 
 impl Bridge {
@@ -592,7 +639,7 @@ impl Bridge {
                 let ns = shares::Namespace::from_slice(&id[8..])?;
                 let rows = app::inclusion_proof::namespace_rows(&block.eds, &block.dah, ns)
                     .map_err(|e| anyhow::anyhow!("{}", e.log))?;
-                Payload::Rows(rows)
+                Payload::Rows(rows.into_iter().map(row_wire).collect())
             }
             Kind::Range => {
                 let from = usize::try_from(u32::from_be_bytes(id[8..12].try_into()?))?;
@@ -606,7 +653,7 @@ impl Bridge {
                     first[..shares::NAMESPACE_SIZE] == last[..shares::NAMESPACE_SIZE],
                     "range spans namespaces"
                 );
-                Payload::Range(Arc::new(block), from, end)
+                Payload::Rows(range_rows(&block, from, end)?)
             }
             Kind::Row => {
                 let row = usize::from(u16::from_be_bytes(id[8..10].try_into()?));
@@ -743,5 +790,90 @@ impl From<celestia_proto::celestia::core::v1::proof::NmtProof> for Proof {
             leaf_hash: p.leaf_hash,
             ignore_max: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::Future as _;
+
+    use super::*;
+
+    // The write stage preserves the SHREX status and ordered row frames.
+    #[tokio::test]
+    async fn shrex_replies_keep_wire_order() -> Result<()> {
+        let mut stream = futures::io::Cursor::new(Vec::new());
+        let rows = Payload::Rows(vec![vec![1, 2], vec![3, 4]]);
+        assert!(Reply::Shrex(Ok(Some(rows))).send(&mut stream).await?);
+        assert_eq!(stream.into_inner(), [2, 8, 1, 1, 2, 3, 4]);
+        let mut stream = futures::io::Cursor::new(Vec::new());
+        assert!(!Reply::Shrex(Ok(None)).send(&mut stream).await?);
+        assert_eq!(stream.into_inner(), [2, 8, 2]);
+        Ok(())
+    }
+
+    /// Takes a second for every `rate` bytes.
+    struct SlowPeer {
+        rate: usize,
+        ready: std::pin::Pin<Box<tokio::time::Sleep>>,
+    }
+
+    impl SlowPeer {
+        fn new(rate: usize) -> Self {
+            Self {
+                rate,
+                ready: Box::pin(tokio::time::sleep(Duration::ZERO)),
+            }
+        }
+    }
+
+    impl futures::AsyncWrite for SlowPeer {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::task::ready!(self.ready.as_mut().poll(cx));
+            // At most a second's worth, so that a write makes progress.
+            let written = buf.len().min(self.rate);
+            let busy = Duration::from_nanos((written * 1_000_000_000 / self.rate) as u64);
+            self.ready
+                .as_mut()
+                .reset(tokio::time::Instant::now() + busy);
+            std::task::Poll::Ready(Ok(written))
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_close(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    // A square of 64 MiB at 2 MiB/s takes 32 s. A peer that is slower than
+    // the minimum rate or stops reading must not keep its permits.
+    #[tokio::test(start_paused = true)]
+    async fn large_replies_last_as_long_as_the_peer_keeps_up() -> Result<()> {
+        let rows = || Reply::Shrex(Ok(Some(Payload::Rows(vec![vec![0; 1 << 18]; 256]))));
+        let start = tokio::time::Instant::now();
+        assert!(rows().send(&mut SlowPeer::new(2 << 20)).await?);
+        assert!(start.elapsed() > 2 * TIMEOUT);
+
+        let start = tokio::time::Instant::now();
+        assert!(rows().send(&mut SlowPeer::new(1 << 19)).await.is_err());
+        assert!(start.elapsed() < 3 * TIMEOUT);
+
+        let start = tokio::time::Instant::now();
+        assert!(rows().send(&mut SlowPeer::new(1)).await.is_err());
+        assert!(start.elapsed() <= TIMEOUT + Duration::from_secs(1));
+        Ok(())
     }
 }

@@ -284,12 +284,21 @@ fn validate_pfb_has_enough_gas(msgs: &[Any], tx_gas: u64, counts_signer: bool) -
     Ok(())
 }
 
+/// The gas that a tx has left to pay for its blobs. Simulation is without
+/// limit in Go. Its local budget bounds execution and is not the tx's gas.
+pub(crate) fn blob_gas(ctx: &Context<'_>) -> u64 {
+    if ctx.mode == ExecMode::Simulate {
+        return u64::MAX;
+    }
+    ctx.gas.remaining().unwrap_or(u64::MAX)
+}
+
 /// `MinGasPFBDecorator`.
 pub fn min_gas_pfb(ctx: &mut Context<'_>, tx: &Tx) -> R<()> {
     if is_recheck_tx(ctx.mode) || ctx.height() == 0 {
         return Ok(());
     }
-    let remaining = ctx.gas.remaining().unwrap_or(u64::MAX);
+    let remaining = blob_gas(ctx);
     let counts_signer = ctx.release().blob_shares_count_signer();
     validate_pfb_has_enough_gas(tx.msgs(), remaining, counts_signer)
 }

@@ -399,7 +399,14 @@ separate `fibre` process). Inside the node it would kill consensus too, so
 the embedded server adds a process-wide budget, `max_inflight_upload_bytes`
 (default 2 GiB). An upload reserves twice the length its gRPC frame
 declares before its body is read and keeps the reservation until its
-handler is done. An upload that does not fit is refused at once with
+handler is done. One IP can normally use half the connections and half
+the upload budget. The per-IP allowance accommodates at least two connections
+and one maximum-size message, subject to both global limits. Further
+connections from the IP wait for a slot, up to four for each slot, and the
+server closes any beyond that. The server
+allows 15 seconds of initial grace, then requires 1 MiB/s on average and
+closes an upload that stays idle for 15 seconds.
+An upload that does not fit is refused at once with
 `ResourceExhausted` (`fibre server upload memory limit reached`), counted
 as `fibre_server_upload_shard_rejected_total{reason="inflight_memory"}`;
 the client retries or uses the other validators. Downloads and health
@@ -711,6 +718,17 @@ migration procedure before starting the new setup.
 Only 26656 needs to be reachable from the internet (and 7980 on a
 validator that serves Fibre); keep the others on localhost or behind a
 firewall.
+
+Both gRPC listeners apply `[rpc] grpc_max_open_connections` independently.
+Each defaults to 900 connections. A value of zero disables that listener's
+connection cap. A stalled gRPC block stream has 30 seconds to make progress.
+The transaction and block indexers stop scanning after 10 seconds.
+
+Simulation needs the live check state. If the app is busy the server
+returns `simulation busy` and clients should retry with backoff. Gas for
+a simulation is capped at the smaller of 100 million and the positive
+block gas limit. Without a positive block limit the cap is 100 million.
+These limits apply to queries only.
 
 ## 7. Pruning and disk
 

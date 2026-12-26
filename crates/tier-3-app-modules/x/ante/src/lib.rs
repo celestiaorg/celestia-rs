@@ -180,8 +180,14 @@ pub struct AnteError {
     pub zero_ctx: bool,
 }
 
-fn limit_of(meter: &kvstore::GasMeter) -> u64 {
-    meter.limit().unwrap_or(u64::MAX)
+// Simulation uses a local execution budget but still reports Go's
+// unlimited GasWanted on the wire.
+fn gas_wanted(meter: &kvstore::GasMeter, simulate: bool) -> u64 {
+    if simulate {
+        u64::MAX
+    } else {
+        meter.limit().unwrap_or(u64::MAX)
+    }
 }
 
 /// Runs the celestia-app v10 ante handler (`NewAnteHandler`) on `tx`.
@@ -312,7 +318,7 @@ fn run_ante_with<D: AnteDeps>(
             ctx.write(cp);
             Ok(AnteOutcome {
                 priority,
-                gas_wanted: limit_of(&ctx.gas),
+                gas_wanted: gas_wanted(&ctx.gas, simulate),
             })
         }
         Err(fail) => {
@@ -353,7 +359,7 @@ fn run_ante_with<D: AnteDeps>(
             match fail {
                 Fail::Err(error) => Err(AnteError {
                     error,
-                    gas_wanted: limit_of(&ctx.gas),
+                    gas_wanted: gas_wanted(&ctx.gas, simulate),
                     panicked: false,
                     zero_ctx: false,
                 }),
@@ -361,7 +367,7 @@ fn run_ante_with<D: AnteDeps>(
                     ctx.gas = original_meter;
                     Err(AnteError {
                         error,
-                        gas_wanted: limit_of(&ctx.gas),
+                        gas_wanted: gas_wanted(&ctx.gas, simulate),
                         panicked: false,
                         zero_ctx: true,
                     })

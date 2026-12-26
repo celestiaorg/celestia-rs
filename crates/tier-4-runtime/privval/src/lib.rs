@@ -119,6 +119,12 @@ impl fmt::Debug for FilePvKey {
 }
 
 impl FilePvKey {
+    fn generate() -> Result<Self> {
+        let mut seed = [0u8; 32];
+        getrandom::getrandom(&mut seed).map_err(|e| Error::new(e.to_string()))?;
+        Self::from_priv_key(crypto::ed25519::private_key_from_seed(&seed))
+    }
+
     /// Builds the key from a 64-byte `seed || public key` private key.
     pub fn from_priv_key(priv_key: crypto::ed25519::PrivateKeyBytes) -> Result<Self> {
         let pub_key = crypto::ed25519::public_key_from_private_key(&priv_key)
@@ -356,6 +362,15 @@ impl LastSignState {
 /// A failure after rename may leave the new file published; it must still
 /// be reported, since durability has not been established.
 pub fn write_file_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    publish(path, data, Publication::Replace)
+}
+
+enum Publication {
+    Initial,
+    Replace,
+}
+
+fn publish(path: &Path, data: &[u8], mode: Publication) -> Result<()> {
     let io = |e: std::io::Error| Error::new(format!("{}: {e}", path.display()));
     let dir = path
         .parent()
@@ -378,7 +393,11 @@ pub fn write_file_atomic(path: &Path, data: &[u8]) -> Result<()> {
         .map_err(io)?;
     file.write_all(data).map_err(io)?;
     file.as_file().sync_all().map_err(io)?;
-    let published_file = file.persist(path).map_err(|error| io(error.error))?;
+    let published_file = match mode {
+        Publication::Initial => file.persist_noclobber(path),
+        Publication::Replace => file.persist(path),
+    }
+    .map_err(|error| io(error.error))?;
     // std's sync_all uses F_FULLFSYNC on Apple, which is for regular
     // files. Use fsync for directory metadata, and propagate every error.
     sync_directory(&directory).map_err(io)?;
@@ -435,11 +454,8 @@ impl FilePv {
 
     /// `GenFilePV`: a fresh random key (not saved).
     pub fn generate(key_path: impl AsRef<Path>, state_path: impl AsRef<Path>) -> Result<Self> {
-        let mut seed = [0u8; 32];
-        getrandom::getrandom(&mut seed).map_err(|e| Error::new(e.to_string()))?;
-        let key = FilePvKey::from_priv_key(crypto::ed25519::private_key_from_seed(&seed))?;
         Ok(Self::new(
-            key,
+            FilePvKey::generate()?,
             Some(key_path.as_ref().to_path_buf()),
             Some(state_path.as_ref().to_path_buf()),
         ))
@@ -492,13 +508,38 @@ impl FilePv {
         key_path: impl AsRef<Path>,
         state_path: impl AsRef<Path>,
     ) -> Result<Self> {
-        if key_path.as_ref().exists() {
-            Self::load(key_path, state_path)
-        } else {
-            let pv = Self::generate(key_path, state_path)?;
-            pv.save()?;
-            Ok(pv)
+        Self::load_or_generate_with(key_path.as_ref(), state_path.as_ref(), FilePvKey::generate)
+    }
+
+    /// Load a complete pair or initialize an empty home with a caller-supplied key source.
+    /// Refuse incomplete pairs even during mnemonic recovery.
+    pub fn load_or_generate_with(
+        key_path: &Path,
+        state_path: &Path,
+        generate_key: impl FnOnce() -> Result<FilePvKey>,
+    ) -> Result<Self> {
+        for path in [key_path, state_path] {
+            // A dangling link is an existing entry, never a request to initialize.
+            match fs::symlink_metadata(path) {
+                Ok(_) => return Self::load(key_path, state_path),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(Error::new(format!("{}: {e}", path.display()))),
+            }
         }
+        let pv = Self::new(
+            generate_key()?,
+            Some(key_path.to_owned()),
+            Some(state_path.to_owned()),
+        );
+        // Only the creator of the key may publish initial state. Never replace
+        // state that appeared meanwhile, or roll back a partial pair on error.
+        publish(key_path, pv.key.to_json().as_bytes(), Publication::Initial)?;
+        publish(
+            state_path,
+            pv.last_sign_state.to_json().as_bytes(),
+            Publication::Initial,
+        )?;
+        Ok(pv)
     }
 
     /// `GetAddress`.

@@ -544,6 +544,7 @@ mod tests {
         assert_eq!(decoded.tx.unwrap().body.unwrap().memo, "second");
     }
 
+    /// A simulation observes pending sequences and leaves the check state intact.
     #[test]
     fn simulate_uses_pending_sequence_without_mutating_check_state() {
         let mut app = App::new();
@@ -596,7 +597,8 @@ mod tests {
                 "expected a sequence mismatch for sequence {sequence}"
             );
         }
-        let (_, result) = simulate(&mut app, &simulate_send(6));
+        let (gas, result) = simulate(&mut app, &simulate_send(6));
+        assert_eq!(gas.gas_wanted, u64::MAX);
         assert!(result.is_ok(), "{result:?}");
         let mut ctx = Context::new(&mut app.ms, sdk::Header::default(), ExecMode::Check);
         let account = x_auth::get_account(&mut ctx, &SIGNER).unwrap().unwrap();

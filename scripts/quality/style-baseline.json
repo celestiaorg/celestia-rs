@@ -113,7 +113,6 @@
     "crates/tier-4-runtime/mempool/src/cat/requests.rs": 1,
     "crates/tier-4-runtime/mempool/src/cat/seen.rs": 1,
     "crates/tier-4-runtime/mempool/tests/p2p.rs": 1,
-    "crates/tier-4-runtime/p2p/src/key.rs": 2,
     "crates/tier-4-runtime/p2p/src/mconnection.rs": 10,
     "crates/tier-4-runtime/p2p/src/peer.rs": 1,
     "crates/tier-4-runtime/p2p/src/pex/addrbook.rs": 4,

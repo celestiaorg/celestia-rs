@@ -124,6 +124,9 @@ pub struct ServerConfig {
     /// default: available parallelism, Go's `GOMAXPROCS`).
     pub upload_verify_workers: i64,
     /// Cap on concurrent connections (`max_connections`, default 16).
+    /// A single IP can use half the slots, with room for at least two
+    /// connections when the global cap permits it. Further connections from
+    /// the IP wait, up to four for each of its slots.
     pub max_connections: i64,
     /// Cap on concurrent streams per connection (`max_concurrent_streams`,
     /// default 13).
@@ -133,7 +136,10 @@ pub struct ServerConfig {
     /// upload reserves twice the length its gRPC frame declares (receive
     /// buffer plus decoded copy) before its body is read, and keeps the
     /// reservation until its handler finishes; uploads that do not fit are
-    /// refused with `ResourceExhausted`.
+    /// refused with `ResourceExhausted`. Each IP can use half the budget,
+    /// or enough for one maximum-sized upload if that is larger. Upload
+    /// bodies must sustain 1 MiB/s after a 15 second grace period and
+    /// cannot stall for more than 15 seconds.
     pub max_inflight_upload_bytes: i64,
     /// The `[health]` table.
     pub health: HealthConfig,

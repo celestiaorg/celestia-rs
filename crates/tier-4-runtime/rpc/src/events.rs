@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use ctypes::proto::abci;
+use ctypes::proto::rpc::grpc::SubscribeNewHeightsResponse;
 use ctypes::{Block, BlockId, Commit, Data, Evidence, Header, Validator, ValidatorSet, Vote};
 use tokio::sync::{mpsc, oneshot};
 
@@ -327,9 +328,14 @@ pub struct Subscription {
     pub cancelled: oneshot::Receiver<String>,
 }
 
+enum Delivery {
+    Full(mpsc::Sender<Message>),
+    Heights(mpsc::Sender<SubscribeNewHeightsResponse>),
+}
+
 struct Sub {
     query: Query,
-    tx: mpsc::Sender<Message>,
+    tx: Delivery,
     cancel: Option<oneshot::Sender<String>>,
 }
 
@@ -365,29 +371,50 @@ impl EventBus {
         query: Query,
         cap: usize,
     ) -> Result<Subscription, String> {
-        let key = query.to_go_string();
-        let mut subs = self.lock();
-        let list = subs.entry(client.to_owned()).or_default();
-        if list.iter().any(|(k, _)| *k == key) {
-            if list.is_empty() {
-                subs.remove(client);
-            }
-            return Err("already subscribed".into());
-        }
         let (tx, rx) = mpsc::channel(cap.max(1));
         let (ctx, crx) = oneshot::channel();
-        list.push((
-            key,
+        self.register(
+            client,
             Sub {
                 query,
-                tx,
+                tx: Delivery::Full(tx),
                 cancel: Some(ctx),
             },
-        ));
+        )?;
         Ok(Subscription {
             out: rx,
             cancelled: crx,
         })
+    }
+
+    // Project before enqueueing so an unpolled gRPC stream never pins a block
+    // or its execution results. Match Go's backlog of 50 small notifications.
+    pub(crate) fn subscribe_heights(
+        &self,
+        client: &str,
+    ) -> Result<mpsc::Receiver<SubscribeNewHeightsResponse>, String> {
+        let query = Query::new("tm.event='NewBlock'")?;
+        let (tx, rx) = mpsc::channel(50);
+        self.register(
+            client,
+            Sub {
+                query,
+                tx: Delivery::Heights(tx),
+                cancel: None,
+            },
+        )?;
+        Ok(rx)
+    }
+
+    fn register(&self, client: &str, sub: Sub) -> Result<(), String> {
+        let key = sub.query.to_go_string();
+        let mut subs = self.lock();
+        let list = subs.entry(client.to_owned()).or_default();
+        if list.iter().any(|(k, _)| *k == key) {
+            return Err("already subscribed".into());
+        }
+        list.push((key, sub));
+        Ok(())
     }
 
     /// `Unsubscribe`.
@@ -451,7 +478,26 @@ impl EventBus {
                 if !sub.query.matches(&msg.events) {
                     return true;
                 }
-                match sub.tx.try_send(msg.clone()) {
+                let tx = match &sub.tx {
+                    Delivery::Full(tx) => tx,
+                    Delivery::Heights(tx) => {
+                        let EventData::NewBlock {
+                            block, block_id, ..
+                        } = msg.data.as_ref()
+                        else {
+                            return true;
+                        };
+                        return tx
+                            .try_send(SubscribeNewHeightsResponse {
+                                height: block.header.height,
+                                hash: block_id.hash.clone(),
+                                time: Some(block.header.time.to_proto()),
+                                catching_up: false,
+                            })
+                            .is_ok();
+                    }
+                };
+                match tx.try_send(msg.clone()) {
                     Ok(()) => true,
                     Err(mpsc::error::TrySendError::Full(_)) => {
                         if let Some(c) = sub.cancel.take() {

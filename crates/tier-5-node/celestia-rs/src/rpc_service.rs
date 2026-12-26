@@ -1056,8 +1056,9 @@ impl Rpc {
             let limits = self.settings.app_grpc_limits;
             let router = rpc::grpc::block_router_with_limits(self.env.clone(), limits)
                 .merge(api_server::grpc_router_with_limits(abci.clone(), limits));
+            let limit = self.env.config.grpc_max_open_connections;
             rt.spawn(async move {
-                if let Err(e) = axum::serve(listener, router).await {
+                if let Err(e) = rpc::grpc::serve_router(listener, router, limit).await {
                     tracing::error!(error = %e, "app gRPC server failed");
                 }
             });

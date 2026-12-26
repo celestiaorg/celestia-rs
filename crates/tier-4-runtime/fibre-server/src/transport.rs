@@ -18,12 +18,15 @@
 //! - Graceful stop: GOAWAY on every connection and wait for in-flight
 //!   requests; the caller forces the rest closed after its deadline.
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
+use std::net::IpAddr;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use celestia_proto::celestia::fibre::v1::{
@@ -36,7 +39,7 @@ use hyper::body::Incoming;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -59,6 +62,14 @@ pub const HEALTH_SERVICE: &str = "grpc.health.v1.Health";
 
 /// Health requests contain at most a service name.
 const HEALTH_REQUEST_BYTES_MAX: usize = 1024;
+
+/// Permit a short pause and require 1 MiB/s on average after that grace.
+const UPLOAD_GRACE: Duration = Duration::from_secs(15);
+const UPLOAD_BYTES_PER_SECOND: usize = 1 << 20;
+
+/// Sockets that may wait for each connection slot of an IP. Go leaves them
+/// in the listen backlog. Here that would hold up every other IP too.
+const WAITING_PER_CONNECTION: usize = 4;
 
 /// Transport settings derived from the configuration.
 #[derive(Debug, Clone, Copy)]
@@ -110,6 +121,90 @@ fn is_temporary(e: &std::io::Error) -> bool {
     ) || matches!(e.raw_os_error(), Some(23 | 24 | 105 | 12))
 }
 
+/// All connections from one IP share these limits, including requests
+/// still being served when a connection closes.
+struct PeerBudget {
+    connections: Arc<Semaphore>,
+    /// Accepted sockets that wait for one of `connections`.
+    waiting: Arc<Semaphore>,
+    uploads: Arc<Semaphore>,
+}
+
+#[derive(Default)]
+struct PeerBudgets(HashMap<IpAddr, Weak<PeerBudget>>);
+
+impl PeerBudgets {
+    fn admit(
+        &mut self,
+        ip: IpAddr,
+        opts: TransportOptions,
+        upload_bytes: usize,
+    ) -> Option<Arc<PeerBudget>> {
+        let ip = ip.to_canonical();
+        if let Some(budget) = self.0.get(&ip).and_then(Weak::upgrade) {
+            return Some(budget);
+        }
+        self.0.retain(|_, peer| peer.strong_count() > 0);
+        if self.0.len() >= opts.max_connections {
+            return None;
+        }
+        // Leave half the slots and bytes for other clients. Even a
+        // small server must fit a maximum upload and a second channel
+        // for health checks, subject to the global limits.
+        let connections = (opts.max_connections / 2).max(2);
+        let uploads = (upload_bytes / 2).max(2 * opts.max_message_size);
+        let budget = Arc::new(PeerBudget {
+            connections: Arc::new(Semaphore::new(connections)),
+            waiting: Arc::new(Semaphore::new(WAITING_PER_CONNECTION * connections)),
+            uploads: Arc::new(Semaphore::new(uploads.min(Semaphore::MAX_PERMITS))),
+        });
+        self.0.insert(ip, Arc::downgrade(&budget));
+        Some(budget)
+    }
+}
+
+/// An accepted socket.
+struct Arrival {
+    tcp: tokio::net::TcpStream,
+    peer: std::net::SocketAddr,
+    budget: Arc<PeerBudget>,
+}
+
+/// Sends `arrival` to the accept loop with the next free slot of its IP.
+async fn wait_for_slot(
+    arrival: Arrival,
+    waiting: OwnedSemaphorePermit,
+    ready: mpsc::Sender<(Arrival, OwnedSemaphorePermit)>,
+    shutdown: CancellationToken,
+) {
+    let _waiting = waiting;
+    let slot = tokio::select! {
+        () = shutdown.cancelled() => return,
+        slot = Arc::clone(&arrival.budget.connections).acquire_owned() => slot,
+    };
+    let Ok(slot) = slot else { return };
+    if ready.send((arrival, slot)).await.is_err() {
+        tracing::debug!("the server stopped before a waiting connection started");
+    }
+}
+
+/// Accepts a socket. Retries temporary errors with grpc-go's backoff.
+async fn accept(
+    listener: &TcpListener,
+) -> std::io::Result<(tokio::net::TcpStream, std::net::SocketAddr)> {
+    let mut backoff = Duration::from_millis(5);
+    loop {
+        match listener.accept().await {
+            Err(e) if is_temporary(&e) => {
+                tracing::warn!(error = %e, retry_in = ?backoff, "accept failed; retrying");
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(Duration::from_secs(1));
+            }
+            accepted => return accepted,
+        }
+    }
+}
+
 /// Serves until `shutdown` (Ok) or a fatal accept error (Err).
 pub(crate) async fn serve(
     listener: TcpListener,
@@ -122,7 +217,26 @@ pub(crate) async fn serve(
 ) -> std::io::Result<()> {
     let acceptor = TlsAcceptor::from(tls);
     let slots = Arc::new(Semaphore::new(opts.max_connections));
-    let mut backoff = Duration::ZERO;
+    let upload_bytes = inner.upload_memory.available_permits();
+    let mut budgets = PeerBudgets::default();
+    let start = |permit: OwnedSemaphorePermit, arrival: Arrival, slot: OwnedSemaphorePermit| {
+        let _ = arrival.tcp.set_nodelay(true);
+        let conn = Connection {
+            budget: arrival.budget,
+            inner: Arc::clone(&inner),
+            acceptor: acceptor.clone(),
+            opts,
+            shutdown: shutdown.clone(),
+            force: force.clone(),
+        };
+        connections.spawn(async move {
+            let _permits = (permit, slot);
+            conn.run(arrival.tcp, arrival.peer).await;
+        });
+    };
+    // This loop holds a global slot while it waits for a socket. So it must
+    // also start the sockets that waited, or they could wait for that slot.
+    let (ready, mut waited) = mpsc::channel(opts.max_connections);
     loop {
         let permit = tokio::select! {
             () = shutdown.cancelled() => return Ok(()),
@@ -131,43 +245,31 @@ pub(crate) async fn serve(
                 Err(_) => return Ok(()),
             },
         };
-        let accepted = tokio::select! {
+        let (tcp, peer) = tokio::select! {
             () = shutdown.cancelled() => return Ok(()),
-            a = listener.accept() => a,
-        };
-        let (tcp, peer) = match accepted {
-            Ok(a) => {
-                backoff = Duration::ZERO;
-                a
-            }
-            Err(e) if is_temporary(&e) => {
-                backoff = if backoff.is_zero() {
-                    Duration::from_millis(5)
-                } else {
-                    (backoff * 2).min(Duration::from_secs(1))
-                };
-                tracing::warn!(error = %e, retry_in = ?backoff, "accept failed; retrying");
-                tokio::time::sleep(backoff).await;
+            Some((arrival, slot)) = waited.recv() => {
+                start(permit, arrival, slot);
                 continue;
             }
-            Err(e) => return Err(e),
+            accepted = accept(&listener) => accepted?,
         };
-        let _ = tcp.set_nodelay(true);
-        let conn = Connection {
-            inner: Arc::clone(&inner),
-            acceptor: acceptor.clone(),
-            opts,
-            shutdown: shutdown.clone(),
-            force: force.clone(),
+        let Some(budget) = budgets.admit(peer.ip(), opts, upload_bytes) else {
+            continue;
         };
-        connections.spawn(async move {
-            let _permit = permit;
-            conn.run(tcp, peer).await;
-        });
+        let own = Arc::clone(&budget.connections).try_acquire_owned();
+        let waiting = Arc::clone(&budget.waiting);
+        let arrival = Arrival { tcp, peer, budget };
+        if let Ok(slot) = own {
+            start(permit, arrival, slot);
+        } else if let Ok(waiting) = waiting.try_acquire_owned() {
+            let (ready, shutdown) = (ready.clone(), shutdown.clone());
+            connections.spawn(wait_for_slot(arrival, waiting, ready, shutdown));
+        }
     }
 }
 
 struct Connection {
+    budget: Arc<PeerBudget>,
     inner: Arc<Inner>,
     acceptor: TlsAcceptor,
     opts: TransportOptions,
@@ -255,6 +357,7 @@ impl Connection {
             idle_since: Mutex::new(Some(Instant::now())),
         });
         let router = Router {
+            budget: self.budget,
             inner: Arc::clone(&self.inner),
             activity: Arc::clone(&activity),
             max_message_size: self.opts.max_message_size,
@@ -353,28 +456,82 @@ fn grpc_timeout(headers: &http::HeaderMap) -> Option<Duration> {
     })
 }
 
-/// An upload request body with the frames already read for its gRPC
+/// Stop an idle or slow upload while tonic is receiving its unary body.
+/// Only received bytes extend the deadline. The handler runs independently.
+struct UploadDeadline {
+    start: tokio::time::Instant,
+    timer: Pin<Box<tokio::time::Sleep>>,
+    received: usize,
+    limit: usize,
+}
+
+impl UploadDeadline {
+    fn new(declared: usize) -> Self {
+        let start = tokio::time::Instant::now();
+        Self {
+            start,
+            timer: Box::pin(tokio::time::sleep_until(start + UPLOAD_GRACE)),
+            received: 0,
+            limit: 5 + declared,
+        }
+    }
+
+    fn received(&mut self, bytes: usize) -> Result<(), Status> {
+        self.received = self.received.saturating_add(bytes);
+        if self.received > self.limit {
+            // Tonic also drains subsequent messages before a unary call.
+            // Only the first message has a reservation.
+            return Err(Status::invalid_argument("expected one upload message"));
+        }
+        let progress = Duration::from_secs((self.received / UPLOAD_BYTES_PER_SECOND) as u64);
+        let deadline = self.start + UPLOAD_GRACE + progress;
+        let idle = tokio::time::Instant::now() + UPLOAD_GRACE;
+        self.timer.as_mut().reset(deadline.min(idle));
+        Ok(())
+    }
+}
+
+/// A request body with the frames already read for its gRPC
 /// length prefix put back in front.
 struct PrefixedBody {
     read: std::collections::VecDeque<http_body::Frame<bytes::Bytes>>,
     rest: Option<Incoming>,
+    upload: Option<UploadDeadline>,
 }
 
 impl http_body::Body for PrefixedBody {
     type Data = bytes::Bytes;
-    type Error = hyper::Error;
+    type Error = Status;
 
     fn poll_frame(
         mut self: Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<Result<http_body::Frame<bytes::Bytes>, hyper::Error>>> {
-        if let Some(f) = self.read.pop_front() {
-            return std::task::Poll::Ready(Some(Ok(f)));
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<bytes::Bytes>, Status>>> {
+        if let Some(upload) = &mut self.upload
+            && upload.timer.as_mut().poll(cx).is_ready()
+        {
+            return Poll::Ready(Some(Err(Status::deadline_exceeded(
+                "upload body timed out",
+            ))));
         }
-        match self.rest.as_mut() {
-            Some(rest) => Pin::new(rest).poll_frame(cx),
-            None => std::task::Poll::Ready(None),
+        let frame = if let Some(frame) = self.read.pop_front() {
+            frame
+        } else if let Some(rest) = self.rest.as_mut() {
+            match std::task::ready!(Pin::new(rest).poll_frame(cx)) {
+                Some(Ok(frame)) => frame,
+                Some(Err(err)) => return Poll::Ready(Some(Err(Status::from_error(Box::new(err))))),
+                None => return Poll::Ready(None),
+            }
+        } else {
+            return Poll::Ready(None);
+        };
+        if let Some(upload) = &mut self.upload
+            && let Some(data) = frame.data_ref()
+            && !data.is_empty()
+        {
+            upload.received(data.len())?;
         }
+        Poll::Ready(Some(Ok(frame)))
     }
 
     fn is_end_stream(&self) -> bool {
@@ -388,7 +545,7 @@ impl http_body::Body for PrefixedBody {
 
 /// An upload's reservation under `max_inflight_upload_bytes`.
 struct MemoryReservation {
-    _permit: tokio::sync::OwnedSemaphorePermit,
+    _permits: (OwnedSemaphorePermit, OwnedSemaphorePermit),
     bytes: i64,
     metrics: Arc<crate::metrics::ServerMetrics>,
 }
@@ -418,6 +575,9 @@ async fn request_prefix(
             Some(Err(e)) => return Err(Status::internal(e.to_string())),
             Some(Ok(frame)) => {
                 if let Some(data) = frame.data_ref() {
+                    if data.is_empty() {
+                        continue;
+                    }
                     let take = (5 - prefix.len()).min(data.len());
                     prefix.extend_from_slice(&data[..take]);
                     read.push_back(frame);
@@ -434,7 +594,14 @@ async fn request_prefix(
         .and_then(|bytes| bytes.try_into().ok())
         .map(|bytes| u32::from_be_bytes(bytes) as usize);
     Ok((
-        Request::from_parts(parts, PrefixedBody { read, rest }),
+        Request::from_parts(
+            parts,
+            PrefixedBody {
+                read,
+                rest,
+                upload: None,
+            },
+        ),
         declared,
     ))
 }
@@ -450,16 +617,26 @@ async fn request_prefix(
 /// tonic, which refuses it with grpc-go's message.
 async fn admit_upload(
     inner: &Inner,
+    budget: &PeerBudget,
     max_message_size: usize,
     req: Request<Incoming>,
 ) -> Result<(Request<PrefixedBody>, Option<MemoryReservation>), Status> {
-    let (req, declared) = request_prefix(req).await?;
+    let (mut req, declared) = tokio::time::timeout(UPLOAD_GRACE, request_prefix(req))
+        .await
+        .map_err(|_| Status::deadline_exceeded("upload prefix timed out"))??;
     let Some(declared) = declared.filter(|&len| len <= max_message_size) else {
         return Ok((req, None));
     };
     let bytes = 2 * declared;
     let permits = u32::try_from(bytes.max(1)).unwrap_or(u32::MAX);
-    let Ok(permit) = Arc::clone(&inner.upload_memory).try_acquire_many_owned(permits) else {
+    let reserved = Arc::clone(&budget.uploads)
+        .try_acquire_many_owned(permits)
+        .and_then(|peer| {
+            Arc::clone(&inner.upload_memory)
+                .try_acquire_many_owned(permits)
+                .map(|global| (peer, global))
+        });
+    let Ok(reserved) = reserved else {
         inner
             .metrics
             .reject(crate::metrics::RejectReason::InflightMemory);
@@ -473,10 +650,11 @@ async fn admit_upload(
     };
     let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
     inner.metrics.add_upload_memory(bytes);
+    req.body_mut().upload = Some(UploadDeadline::new(declared));
     Ok((
         req,
         Some(MemoryReservation {
-            _permit: permit,
+            _permits: reserved,
             bytes,
             metrics: Arc::clone(&inner.metrics),
         }),
@@ -485,6 +663,7 @@ async fn admit_upload(
 
 #[derive(Clone)]
 struct Router {
+    budget: Arc<PeerBudget>,
     inner: Arc<Inner>,
     activity: Arc<Activity>,
     max_message_size: usize,
@@ -591,7 +770,8 @@ impl Router {
         let resp = match path.as_str() {
             "/celestia.fibre.v1.Fibre/UploadShard" => 'upload: {
                 let (req, _reservation) =
-                    match admit_upload(&self.inner, self.max_message_size, req).await {
+                    match admit_upload(&self.inner, &self.budget, self.max_message_size, req).await
+                    {
                         Ok(admitted) => admitted,
                         Err(status) => break 'upload status.into_http(),
                     };
@@ -686,6 +866,61 @@ fn unknown_method(path: &str) -> Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Per-IP slots and upload capacity survive opening a second connection.
+    #[test]
+    fn peer_limits_span_connections_and_release_idle_entries() {
+        use std::net::Ipv4Addr;
+        let opts = TransportOptions {
+            max_connections: 4,
+            max_message_size: 40,
+            ..TransportOptions::from_config(&ServerConfig::default())
+        };
+        let mut budgets = PeerBudgets::default();
+        let ip = Ipv4Addr::LOCALHOST;
+        let first = budgets.admit(ip.into(), opts, 200).expect("first");
+        let second = budgets
+            .admit(ip.to_ipv6_mapped().into(), opts, 200)
+            .expect("second");
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(first.connections.available_permits(), 2);
+        assert_eq!(first.waiting.available_permits(), 8);
+        assert_eq!(first.uploads.available_permits(), 100);
+        drop((first, second));
+        let other = Ipv4Addr::new(127, 0, 0, 2);
+        let budget = budgets.admit(other.into(), opts, 100).expect("new peer");
+        assert_eq!(budget.uploads.available_permits(), 80);
+        assert_eq!(budgets.0.len(), 1);
+    }
+
+    // Check the body deadline with Tokio's clock and no socket.
+    #[tokio::test(start_paused = true)]
+    async fn upload_deadline_counts_progress_and_caps_idle_time() {
+        use http_body_util::BodyExt as _;
+        let mut body = PrefixedBody {
+            read: std::collections::VecDeque::new(),
+            rest: None,
+            upload: Some(UploadDeadline::new(100 * UPLOAD_BYTES_PER_SECOND)),
+        };
+        tokio::time::advance(UPLOAD_GRACE.checked_sub(Duration::from_secs(1)).unwrap()).await;
+        let upload = body.upload.as_mut().expect("deadline");
+        upload.received(5).expect("prefix");
+        // Tiny fragments do not reset the full grace period.
+        tokio::time::advance(Duration::from_secs(2)).await;
+        let err = body.frame().await.expect("timeout").expect_err("deadline");
+        assert_eq!(err.code(), tonic::Code::DeadlineExceeded);
+
+        let mut upload = UploadDeadline::new(100 * UPLOAD_BYTES_PER_SECOND);
+        tokio::time::advance(Duration::from_secs(3)).await;
+        upload
+            .received(30 * UPLOAD_BYTES_PER_SECOND)
+            .expect("progress");
+        assert_eq!(
+            upload.timer.deadline(),
+            tokio::time::Instant::now() + UPLOAD_GRACE
+        );
+        assert!(upload.received(80 * UPLOAD_BYTES_PER_SECOND).is_err());
+    }
 
     #[test]
     fn unknown_methods() {

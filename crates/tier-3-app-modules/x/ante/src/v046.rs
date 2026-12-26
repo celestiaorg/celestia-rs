@@ -127,7 +127,7 @@ pub fn min_gas_pfb(ctx: &mut Context<'_>, tx: &Tx) -> R<()> {
     if is_recheck_tx(ctx.mode) {
         return Ok(());
     }
-    let tx_gas = ctx.gas.remaining().unwrap_or(u64::MAX);
+    let tx_gas = crate::celestia::blob_gas(ctx);
     let mut gas_per_byte: u64 = 0;
     for m in tx.msgs() {
         if m.type_url != PFB_TYPE_URL {
