@@ -772,6 +772,14 @@ impl Reactor {
                     vote_type,
                     block_id,
                 } => {
+                    // Go answers a claim here, without `peerMsgQueue`. This
+                    // reactor leaves it to the state machine, which takes no
+                    // input while the node syncs: a claim kept until then
+                    // would hold its place in the queue. The peer repeats
+                    // its claims (`queryMaj23Routine`).
+                    if self.wait_sync() {
+                        return Ok(());
+                    }
                     if self.snapshot().rs.height != height {
                         return Ok(());
                     }

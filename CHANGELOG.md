@@ -131,6 +131,11 @@
   original parts. Before, the node kept the parity parts, requested
   nothing more, and did not get the block.
 
+- While a node runs block sync or state sync, its consensus reactor drops
+  the `VoteSetMaj23` messages of peers, as it already does for proposals,
+  block parts and votes. Peers repeat these messages, so none is lost for
+  consensus.
+
 ## v0.1.0 (2026-11-27)
 
 ### Added
