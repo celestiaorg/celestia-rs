@@ -826,7 +826,7 @@ mod tests {
             std::task::ready!(self.ready.as_mut().poll(cx));
             // At most a second's worth, so that a write makes progress.
             let written = buf.len().min(self.rate);
-            let busy = Duration::from_secs_f64(written as f64 / self.rate as f64);
+            let busy = Duration::from_nanos((written * 1_000_000_000 / self.rate) as u64);
             self.ready
                 .as_mut()
                 .reset(tokio::time::Instant::now() + busy);
