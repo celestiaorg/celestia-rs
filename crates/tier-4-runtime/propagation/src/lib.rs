@@ -5,7 +5,9 @@
 //! - The proposer erasure-codes its block part set (2x, [`erasure`]),
 //!   signs a [`types::CompactBlock`] (proposal, parity root, every part's
 //!   leaf hash, tx locations) and gives each peer a share of the parity
-//!   parts to announce (`HaveParts`).
+//!   parts to announce (`HaveParts`). It also pushes the parts that hold
+//!   bytes no mempool has ([`uncovered_parts`]); any other part that a node
+//!   did not ask for is dropped.
 //! - Peers verify the compact block against the round's proposer, forward
 //!   it, recover the parts whose txs are already in their mempool, request
 //!   (`WantParts`) announced parts within a per-peer concurrency limit,
@@ -37,10 +39,12 @@ pub mod peer_state;
 pub mod reactor;
 pub mod request_budget;
 pub mod types;
+pub mod uncovered_parts;
 
 pub use reactor::{Config, Reactor};
 pub use request_budget::{SILENT_PEERS_TOLERATED, request_limits};
 pub use types::{CompactBlock, TxMetaData};
+pub use uncovered_parts::{PUSHED_PARTS_MAX, uncovered_parts};
 
 /// `DataChannel`: compact blocks, haves and recovery parts.
 pub const DATA_CHANNEL: u8 = 0x50;

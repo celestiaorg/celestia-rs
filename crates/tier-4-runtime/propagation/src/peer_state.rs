@@ -6,10 +6,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ctypes::BitArray;
+use ctypes::{BLOCK_PART_SIZE_BYTES, BitArray};
 
 use crate::PeerStateEditor;
 use crate::types::CompactBlock;
+use crate::uncovered_parts::uncovered_parts;
 
 /// `MaxUnverifiedProposals`.
 pub const MAX_UNVERIFIED_PROPOSALS: usize = 24;
@@ -48,6 +49,15 @@ pub struct PartState {
     pub requests: BitArray,
     /// When requests were last added (`requestedAt`).
     pub requested_at: Option<Instant>,
+    /// Every part we have asked this peer for (`everRequested`). Unlike
+    /// `requests` it is never cleared, so a reply that arrives after its
+    /// request expired still counts as requested.
+    ever_requested: BitArray,
+    /// The parts the peer may still send unrequested (`pushAllowance`):
+    /// granted once, when the peer sends the compact block. At most
+    /// [`crate::PUSHED_PARTS_MAX`].
+    push_allowance: Vec<u32>,
+    push_granted: bool,
 }
 
 impl PartState {
@@ -57,6 +67,9 @@ impl PartState {
             wants: BitArray::new(size),
             requests: BitArray::new(size),
             requested_at: None,
+            ever_requested: BitArray::new(size),
+            push_allowance: Vec::new(),
+            push_granted: false,
         }
     }
 }
@@ -324,7 +337,82 @@ impl PeerState {
         if let Some(s) = self.initialize(height, round, requests.size()) {
             s.requests.add(requests);
             s.requested_at = Some(Instant::now());
+            s.ever_requested.add(requests);
         }
+    }
+
+    /// `RequestParts`: sends the want `msg` on `channel` and records its
+    /// parts as requested. A part that arrives without a recorded request
+    /// is dropped, so nothing is sent (`false`) when the caps refuse the
+    /// state. Go records first and undoes that when the send fails; here
+    /// the caller's lock keeps the reply waiting until this returns.
+    pub fn request_parts(
+        &mut self,
+        height: i64,
+        round: i32,
+        parts: &BitArray,
+        channel: u8,
+        msg: Vec<u8>,
+    ) -> bool {
+        if parts.is_nil() {
+            tracing::error!("peer state requests is nil or empty");
+            return false;
+        }
+        if self.initialize(height, round, parts.size()).is_none() {
+            return false;
+        }
+        if !self.peer.try_send(channel, msg) {
+            return false;
+        }
+        self.add_requests(height, round, parts);
+        true
+    }
+
+    /// Test hook, see [`crate::Reactor::expect_part`].
+    pub(crate) fn expect_part(&mut self, height: i64, round: i32, size: usize, index: u32) -> bool {
+        let Some(s) = self.initialize(height, round, size) else {
+            return false;
+        };
+        s.ever_requested.set(index as usize, true);
+        true
+    }
+
+    /// `Requested`: whether the part was ever requested from the peer,
+    /// also when that request has expired.
+    #[must_use]
+    pub fn requested(&self, height: i64, round: i32, index: u32) -> bool {
+        self.part_state(height, round)
+            .is_some_and(|s| s.ever_requested.get(index as usize))
+    }
+
+    /// `GrantPushAllowance`: lets the peer that sent `cb` push the parts no
+    /// mempool can rebuild. Only the first grant counts, so sending the
+    /// compact block again does not refill it.
+    pub fn grant_push_allowance(&mut self, cb: &CompactBlock) {
+        let total = cb.proposal.block_id.part_set_header.total;
+        let (height, round) = (cb.proposal.height, cb.proposal.round);
+        let Some(s) = self.initialize(height, round, total as usize * 2) else {
+            return;
+        };
+        if s.push_granted {
+            return;
+        }
+        s.push_granted = true;
+        s.push_allowance = uncovered_parts(&cb.blobs, total, BLOCK_PART_SIZE_BYTES, cb.last_len)
+            .unwrap_or_default();
+    }
+
+    /// `ConsumePushAllowance`: whether the peer may push this part
+    /// unrequested. Each part can be pushed once.
+    pub fn consume_push_allowance(&mut self, height: i64, round: i32, index: u32) -> bool {
+        let Some(s) = self.part_state_mut(height, round) else {
+            return false;
+        };
+        let Some(at) = s.push_allowance.iter().position(|i| *i == index) else {
+            return false;
+        };
+        s.push_allowance.remove(at);
+        true
     }
 
     /// `ExpireRequests` (celestia-core v0.43): forgets the requests made

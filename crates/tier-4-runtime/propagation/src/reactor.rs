@@ -28,6 +28,7 @@ use crate::types::{
     CombinedPartSet, CompactBlock, HaveParts, Message, PartMetaData, RecoveryPart, UnmarshalledTx,
     WantParts, txs_to_parts,
 };
+use crate::uncovered_parts::{advertised_original_parts, uncovered_parts};
 use crate::{
     COMPACT_BLOCK_UID, DATA_CHANNEL, EditorHandle, Mempool, NoOpEditor, Output, OutputSink,
     PEER_STATE_EDITOR_KEY, Propagator, TxMetaData, WANT_CHANNEL, concurrent_request_limit,
@@ -79,6 +80,15 @@ struct ProposalData {
     catchup: bool,
     /// Whether this proposal has already been handed to consensus.
     forwarded: bool,
+}
+
+/// Why a part from a peer is accepted ([`State::admit_part`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Admitted {
+    /// This node asked the peer for it, or it is this node's own.
+    Requested,
+    /// The peer sent the compact block and pushed the part.
+    Pushed,
 }
 
 #[derive(Default)]
@@ -312,6 +322,22 @@ impl State {
             }
         }
         out
+    }
+
+    /// `admitPart`: how a part from `peer` may be processed: this node
+    /// asked for it, or the peer sent the compact block and may push it.
+    /// `None` drops the part. The peer stays connected, because an honest
+    /// proposer can end up here when its compact block arrives late.
+    fn admit_part(&mut self, peer: NodeId, part: &RecoveryPart) -> Option<Admitted> {
+        let Some(p) = self.peers.get_mut(&peer) else {
+            // Our own part.
+            return Some(Admitted::Requested);
+        };
+        if p.requested(part.height, part.round, part.index) {
+            return Some(Admitted::Requested);
+        }
+        p.consume_push_allowance(part.height, part.round, part.index)
+            .then_some(Admitted::Pushed)
     }
 
     /// `ResetRequestCounts`.
@@ -588,26 +614,31 @@ impl Reactor {
                 p.consensus_peer_state.set_has_proposal(&cb.proposal);
             }
         }
-        if !added {
+        // The peer that sent the compact block may push the parts no
+        // mempool can rebuild.
+        if let Some(p) = st.peers.get_mut(&peer) {
+            p.grant_push_allowance(&cb);
+        }
+        // The proposer sends the compact block itself, followed by the
+        // parts it pushes (`propose_block`).
+        if !added || proposer {
             return;
         }
-        if !proposer {
-            let recovered = self.recover_parts_from_mempool(st, &cb);
-            let mut delivered = true;
-            for part in recovered.parts {
-                if self.stopped.load(Ordering::SeqCst) {
-                    delivered = false;
-                    break;
-                }
-                self.emit(Output::Part {
-                    height: cb.proposal.height,
-                    round: cb.proposal.round,
-                    part,
-                });
+        let recovered = self.recover_parts_from_mempool(st, &cb);
+        let mut delivered = true;
+        for part in recovered.parts {
+            if self.stopped.load(Ordering::SeqCst) {
+                delivered = false;
+                break;
             }
-            if delivered && let Some((haves, total)) = recovered.haves {
-                st.broadcast_haves(&haves, self.self_id, total);
-            }
+            self.emit(Output::Part {
+                height: cb.proposal.height,
+                round: cb.proposal.round,
+                part,
+            });
+        }
+        if delivered && let Some((haves, total)) = recovered.haves {
+            st.broadcast_haves(&haves, self.self_id, total);
         }
         Self::broadcast_compact_block(st, &cb, peer);
     }
@@ -1051,14 +1082,11 @@ impl Reactor {
         let Some(ps) = st.peers.get_mut(&peer) else {
             return;
         };
-        if !ps
-            .peer
-            .try_send(WANT_CHANNEL, wrap(&Message::WantParts(want.clone())))
-        {
+        let msg = wrap(&Message::WantParts(want.clone()));
+        if !ps.request_parts(want.height, want.round, &want.parts, WANT_CHANNEL, msg) {
             tracing::error!(%peer, height = want.height, round = want.round, "failed to send part state");
             return;
         }
-        ps.add_requests(want.height, want.round, &want.parts);
         #[expect(clippy::cast_possible_wrap, reason = "a bit count fits in i64")]
         let count = want.parts.count() as i64;
         ps.concurrent_reqs += count;
@@ -1272,6 +1300,15 @@ impl Reactor {
         if !pd.block.takes_part(part.index as usize) {
             return;
         }
+        // Checked after the drops above, so that a dropped part does not
+        // use up the peer's push allowance.
+        let Some(admitted) = st.admit_part(peer, part) else {
+            tracing::debug!(%peer, height, round, part = part.index, "dropping unrequested part");
+            return;
+        };
+        let Some(pd) = st.cached_mut(height, round) else {
+            return;
+        };
         let proof = match pd.compact_block.get_proof(part.index) {
             Some(p) => p,
             None => match &part.proof {
@@ -1291,6 +1328,7 @@ impl Reactor {
             }
         };
         let original_total = pd.block.original().total();
+        let total = pd.block.total() as usize;
         let relevant = st.relevant(height, round);
         if let Some(p) = st.peers.get_mut(&peer)
             && relevant
@@ -1300,6 +1338,20 @@ impl Reactor {
         if !added {
             Self::process_requests(&mut st, peer);
             return;
+        }
+        // Tell the other peers about a pushed part, so they can ask for
+        // it. For a requested part, the want already did
+        // (`send_wants_then_broadcast_haves`).
+        if admitted == Admitted::Pushed {
+            let haves = HaveParts {
+                height,
+                round,
+                parts: vec![PartMetaData {
+                    index: part.index,
+                    hash: proof.leaf_hash.clone(),
+                }],
+            };
+            st.broadcast_haves(&haves, peer, total);
         }
         if part.index < original_total {
             self.emit(Output::Part {
@@ -1475,7 +1527,6 @@ impl Reactor {
                 // since, #986). Old requests expire, so the parts are
                 // asked of this peer again.
                 peer.expire_requests(height, round, REQUEST_TIMEOUT);
-                let peer = &*peer;
                 let mut mc = missing.clone();
                 if let Some(reqs) = peer.requests(height, round) {
                     mc = mc.sub(reqs);
@@ -1494,21 +1545,17 @@ impl Reactor {
                     prove: true,
                     missing_parts_count: missing_count,
                 };
-                if !peer
-                    .peer
-                    .try_send(WANT_CHANNEL, wrap(&Message::WantParts(want)))
-                {
+                let msg = wrap(&Message::WantParts(want));
+                if !peer.request_parts(height, round, &mc, WANT_CHANNEL, msg) {
                     tracing::error!(peer = %id, height, round, "failed to send want part");
                     continue;
                 }
                 tracing::debug!(peer = %id, height, round, parts = %mc, "catchup request");
+                // The count includes this peer's request, hence `>`.
                 for idx in mc.true_indices() {
-                    if st.count_requests(height, round, idx).len() >= req_limit(total) {
+                    if st.count_requests(height, round, idx).len() > req_limit(total) {
                         missing.set(idx, false);
                     }
-                }
-                if let Some(peer) = st.peers.get_mut(id) {
-                    peer.add_requests(height, round, &mc);
                 }
             }
         }
@@ -1535,11 +1582,45 @@ impl Reactor {
             }
             tracing::info!(height = h, round = r, peer = %id, "applying cached proposal from catchup");
             if self.handle_cached_compact_block(&mut st, &cb) {
+                self.grant_push_to_cached_senders(&mut st, &cb);
                 if let Some(p) = st.peers.get_mut(&id) {
                     p.delete_unverified_proposal(h);
                 }
                 drop(st);
                 return;
+            }
+        }
+    }
+
+    /// `grantPushToCachedSenders`: lets every peer whose own cached compact
+    /// block is valid and matches the applied one push its parts. Cached
+    /// entries are unverified, so a matching block ID is not enough.
+    fn grant_push_to_cached_senders(&self, st: &mut State, applied: &Arc<CompactBlock>) {
+        let ids: Vec<NodeId> = st.peers.keys().copied().collect();
+        for id in ids {
+            let Some(cached) = st
+                .peers
+                .get(&id)
+                .and_then(|p| p.unverified_proposal(applied.proposal.height))
+            else {
+                continue;
+            };
+            if cached.proposal.round != applied.proposal.round
+                || cached.proposal.block_id != applied.proposal.block_id
+            {
+                continue;
+            }
+            if !Arc::ptr_eq(&cached, applied) {
+                if self.validate_compact_block(st, &cached).is_err() {
+                    continue;
+                }
+                // The signature does not cover the part hashes.
+                if cached.proofs().is_err() {
+                    continue;
+                }
+            }
+            if let Some(p) = st.peers.get_mut(&id) {
+                p.grant_push_allowance(applied);
             }
         }
     }
@@ -1757,21 +1838,34 @@ impl Propagator for Reactor {
         };
         pd.block.set_proposal_data(parts.clone(), parity.clone());
         let total = pd.block.total() as usize;
-        let mut initial = vec![PartMetaData {
-            index: 0,
-            hash: parts
-                .get_part(0)
-                .map(|p| p.proof.leaf_hash)
-                .unwrap_or_default(),
-        }];
-        if parts.total() > 1
-            && let Some(last) = parts.get_part(parts.total() as usize - 1)
-        {
-            initial.push(PartMetaData {
-                index: last.index,
-                hash: last.proof.leaf_hash,
-            });
-        }
+        // The parts no mempool can rebuild (header, evidence, last commit).
+        let uncovered =
+            uncovered_parts(&cb.blobs, parts.total(), BLOCK_PART_SIZE_BYTES, cb.last_len);
+        let pushed: Vec<(u32, Vec<u8>)> = uncovered
+            .iter()
+            .flatten()
+            .filter_map(|i| parts.get_part(*i as usize))
+            .map(|part| {
+                let msg = Message::RecoveryPart(RecoveryPart {
+                    height: h,
+                    round: r,
+                    index: part.index,
+                    data: part.bytes,
+                    proof: Some(part.proof),
+                });
+                (part.index, wrap(&msg))
+            })
+            .collect();
+        let initial: Vec<PartMetaData> =
+            advertised_original_parts(uncovered.as_deref(), parts.total())
+                .into_iter()
+                .filter_map(|i| parts.get_part(i as usize))
+                .map(|part| PartMetaData {
+                    index: part.index,
+                    hash: part.proof.leaf_hash,
+                })
+                .collect();
+        let cb_msg = wrap(&Message::CompactBlock(Box::new((*cb).clone())));
         let parity_bits = BitArray::from_fn(parity.total() as usize, |i| parity.has_part(i));
         let ids: Vec<NodeId> = st.peers.keys().copied().collect();
         let chunks = chunk_parts(&parity_bits, ids.len(), 1);
@@ -1779,6 +1873,19 @@ impl Propagator for Reactor {
             let Some(peer) = st.peers.get_mut(id) else {
                 continue;
             };
+            // The compact block goes first: it is what lets the peer accept
+            // the pushed parts.
+            if !peer.peer.try_send(DATA_CHANNEL, cb_msg.clone()) {
+                tracing::debug!(peer = %id, "failed to send proposal to peer");
+                continue;
+            }
+            // The pushed parts go before the haves, so the peer holds them
+            // when it reads the haves and does not ask for them.
+            for (part, msg) in &pushed {
+                if !peer.peer.try_send(DATA_CHANNEL, msg.clone()) {
+                    tracing::error!(peer = %id, height = h, round = r, part, "failed to push part");
+                }
+            }
             let mut meta = initial.clone();
             #[expect(
                 clippy::cast_possible_truncation,
@@ -2119,6 +2226,20 @@ impl Reactor {
             };
             Self::clear_wants(&mut st, &rp, &part.proof);
         }
+    }
+
+    /// Test hook: lets `peer` answer with this part of a cached proposal,
+    /// as if it was asked for the part and the request then expired.
+    /// `false` when the proposal is not cached or the peer is unknown.
+    #[doc(hidden)]
+    pub fn expect_part(&self, peer: &NodeId, height: i64, round: i32, index: u32) -> bool {
+        let mut st = lock(&self.state);
+        let Some(total) = st.cached(height, round).map(|pd| pd.block.total()) else {
+            return false;
+        };
+        st.peers
+            .get_mut(peer)
+            .is_some_and(|p| p.expect_part(height, round, total as usize, index))
     }
 
     /// Whether a cached proposal is marked for catch-up.
