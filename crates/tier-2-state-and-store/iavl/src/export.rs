@@ -97,9 +97,17 @@ impl Iterator for Exporter {
 pub struct Importer {
     ndb: Option<Arc<NodeDb>>,
     version: Version,
-    stack: Vec<Link>,
+    stack: Vec<Subtree>,
     nonces: HashMap<Version, u32>,
     batch: WriteBatch,
+}
+
+// Keep authenticated leaf bounds even when the node batch has been flushed.
+#[derive(Debug)]
+struct Subtree {
+    link: Link,
+    min: Arc<[u8]>,
+    max: Arc<[u8]>,
 }
 
 const IMPORT_FLUSH_OPS: usize = 50_000;
@@ -125,6 +133,26 @@ impl Importer {
         })
     }
 
+    fn take_children(&mut self, height: i8, key: &[u8]) -> Result<(Subtree, Subtree)> {
+        let n = self.stack.len();
+        if n < 2
+            || self.stack[n - 1].link.height() >= height
+            || self.stack[n - 2].link.height() >= height
+        {
+            return Err(Error::MalformedNode(
+                "inner node without two lower children",
+            ));
+        }
+        // A separator may lie in a gap after deletion. Its comparison
+        // must still direct every retained leaf to its own subtree.
+        if self.stack[n - 2].max.as_ref() >= key || key > self.stack[n - 1].min.as_ref() {
+            return Err(Error::MalformedNode("invalid inner separator"));
+        }
+        let right = self.stack.pop().ok_or(Error::MalformedNode("stack"))?;
+        let left = self.stack.pop().ok_or(Error::MalformedNode("stack"))?;
+        Ok((left, right))
+    }
+
     /// Adds the next node of the post-order stream.
     pub fn add(&mut self, node: ExportNode) -> Result<()> {
         if node.version > self.version || node.version <= 0 {
@@ -133,10 +161,18 @@ impl Importer {
             });
         }
         let version = node.version;
-        let (bytes, saved, height, size, hash) = if node.height == 0 {
+        let (bytes, saved, height, size, hash, min, max) = if node.height == 0 {
             if node.key.is_empty() {
                 return Err(Error::EmptyKey);
             }
+            if self
+                .stack
+                .last()
+                .is_some_and(|left| left.max.as_ref() >= node.key.as_slice())
+            {
+                return Err(Error::MalformedNode("unordered leaves"));
+            }
+            let key: Arc<[u8]> = Arc::from(node.key.as_slice());
             let hash = leaf_hash(version, &node.key, &node.value);
             let bytes = self
                 .ndb
@@ -149,19 +185,15 @@ impl Importer {
                 version,
                 hash: Some(hash),
             });
-            (bytes, saved, 0, 1, hash)
+            (bytes, saved, 0, 1, hash, Arc::clone(&key), key)
         } else {
-            let n = self.stack.len();
-            if n < 2
-                || self.stack[n - 1].height() >= node.height
-                || self.stack[n - 2].height() >= node.height
-            {
-                return Err(Error::MalformedNode(
-                    "inner node without two lower children",
-                ));
-            }
-            let right = self.stack.pop().ok_or(Error::MalformedNode("stack"))?;
-            let left = self.stack.pop().ok_or(Error::MalformedNode("stack"))?;
+            let (left_tree, right_tree) = self.take_children(node.height, &node.key)?;
+            let Subtree {
+                link: left, min, ..
+            } = left_tree;
+            let Subtree {
+                link: right, max, ..
+            } = right_tree;
             let size = left.size() + right.size();
             let hash = inner_hash(
                 i64::from(node.height),
@@ -191,7 +223,7 @@ impl Importer {
                 version,
                 hash: Some(hash),
             });
-            (bytes, saved, node.height, size, hash)
+            (bytes, saved, node.height, size, hash, min, max)
         };
         let link = match (&self.ndb, bytes) {
             (Some(ndb), Some(bytes)) => {
@@ -217,7 +249,7 @@ impl Importer {
             (None, None) => Link::mem(saved),
             _ => return Err(Error::Corrupt("mixed import links")),
         };
-        self.stack.push(link);
+        self.stack.push(Subtree { link, min, max });
         Ok(())
     }
 
@@ -227,7 +259,7 @@ impl Importer {
         if self.stack.len() > 1 {
             return Err(Error::MalformedNode("import stream left several roots"));
         }
-        let root = self.stack.pop();
+        let root = self.stack.pop().map(|tree| tree.link);
         if let Some(ndb) = &self.ndb {
             let root_ref = match &root {
                 Some(Link::Stored(r, _)) => Some(*r),
@@ -238,5 +270,51 @@ impl Importer {
             batch.put(ndb.root_key(self.version), encode_root(root_ref.as_ref()));
         }
         Ok(Tree::from_import(self.ndb, self.version, root))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(key: u8, height: i8) -> ExportNode {
+        ExportNode {
+            key: vec![key],
+            height,
+            version: 1,
+            value: Vec::new(),
+        }
+    }
+
+    // A gap and the right minimum route correctly. Neither outside boundary does.
+    #[test]
+    fn import_checks_separator_against_leaf_bounds() -> Result<()> {
+        for separator in [2, 3, 4, 5] {
+            let mut importer = Importer::new(None, 1)?;
+            for item in [node(1, 0), node(2, 0), node(2, 1), node(4, 0)] {
+                importer.add(item)?;
+            }
+            let result = importer.add(node(separator, 2));
+            if matches!(separator, 3 | 4) {
+                result?;
+            } else {
+                assert!(matches!(result, Err(Error::MalformedNode(_))));
+            }
+        }
+        Ok(())
+    }
+
+    // Leaf order is strict across adjacent subtrees, including duplicate keys.
+    #[test]
+    fn import_requires_increasing_leaves() -> Result<()> {
+        for key in [1, 2] {
+            let mut importer = Importer::new(None, 1)?;
+            importer.add(node(2, 0))?;
+            assert!(matches!(
+                importer.add(node(key, 0)),
+                Err(Error::MalformedNode(_))
+            ));
+        }
+        Ok(())
     }
 }

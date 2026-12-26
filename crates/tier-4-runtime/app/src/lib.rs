@@ -360,6 +360,52 @@ fn timeout_info_at(version: u64) -> TimeoutInfo {
     }
 }
 
+/// An ABCI snapshot read handle with no borrow of the app.
+#[derive(Debug)]
+pub struct SnapshotReader {
+    snapshots: Option<snapshots::Reader>,
+}
+
+impl SnapshotReader {
+    /// `ListSnapshots`.
+    #[must_use]
+    pub fn list_snapshots(&self) -> abci::ResponseListSnapshots {
+        let snapshots = self
+            .snapshots
+            .as_ref()
+            .and_then(|m| m.list().ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| abci::Snapshot {
+                metadata: s.metadata_bytes(),
+                height: s.height,
+                format: s.format,
+                chunks: s.chunks,
+                hash: s.hash,
+            })
+            .collect();
+        abci::ResponseListSnapshots { snapshots }
+    }
+
+    /// `LoadSnapshotChunk`.
+    #[must_use]
+    pub fn load_snapshot_chunk(
+        &self,
+        req: &abci::RequestLoadSnapshotChunk,
+    ) -> abci::ResponseLoadSnapshotChunk {
+        let chunk = self
+            .snapshots
+            .as_ref()
+            .and_then(|m| {
+                m.load_chunk(req.height, req.format, req.chunk)
+                    .ok()
+                    .flatten()
+            })
+            .unwrap_or_default();
+        abci::ResponseLoadSnapshotChunk { chunk }
+    }
+}
+
 impl App {
     /// Creates an app with all v10 stores mounted.
     ///
@@ -1262,24 +1308,19 @@ impl App {
         }
     }
 
+    /// Capture the snapshot directory under the app lock. Callers can
+    /// then release the lock before listing snapshots or reading chunks.
+    #[must_use]
+    pub fn snapshot_reader(&self) -> SnapshotReader {
+        SnapshotReader {
+            snapshots: self.snapshots.as_ref().map(snapshots::Manager::reader),
+        }
+    }
+
     /// `ListSnapshots`.
     #[must_use]
     pub fn list_snapshots(&self) -> abci::ResponseListSnapshots {
-        let snapshots = self
-            .snapshots
-            .as_ref()
-            .and_then(|m| m.list().ok())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|s| abci::Snapshot {
-                metadata: s.metadata_bytes(),
-                height: s.height,
-                format: s.format,
-                chunks: s.chunks,
-                hash: s.hash,
-            })
-            .collect();
-        abci::ResponseListSnapshots { snapshots }
+        self.snapshot_reader().list_snapshots()
     }
 
     /// `LoadSnapshotChunk`.
@@ -1288,16 +1329,7 @@ impl App {
         &self,
         req: &abci::RequestLoadSnapshotChunk,
     ) -> abci::ResponseLoadSnapshotChunk {
-        let chunk = self
-            .snapshots
-            .as_ref()
-            .and_then(|m| {
-                m.load_chunk(req.height, req.format, req.chunk)
-                    .ok()
-                    .flatten()
-            })
-            .unwrap_or_default();
-        abci::ResponseLoadSnapshotChunk { chunk }
+        self.snapshot_reader().load_snapshot_chunk(req)
     }
 
     /// `OfferSnapshot`.
@@ -2544,6 +2576,30 @@ mod node_options_tests {
                 assert_eq!(reopened.check_header.time.seconds, -62_135_596_800);
             }
         }
+    }
+
+    /// A snapshot read does not borrow the app or require the consensus lock.
+    #[test]
+    fn detached_snapshot_reads_published_files() {
+        let home = tempfile::tempdir().unwrap();
+        let mut source = App::open(home.path()).unwrap();
+        source.ms.flush().unwrap();
+        source.ms.commit().unwrap();
+        let manager = source.snapshot_manager().unwrap();
+        let snapshot = manager.create(source.ms.root(), 1).unwrap();
+        let expected = manager
+            .load_chunk(snapshot.height, snapshot.format, 0)
+            .unwrap()
+            .unwrap();
+        let reader = source.snapshot_reader();
+        drop(source);
+        assert_eq!(reader.list_snapshots().snapshots.len(), 1);
+        let chunk = reader.load_snapshot_chunk(&abci::RequestLoadSnapshotChunk {
+            height: snapshot.height,
+            format: snapshot.format,
+            chunk: 0,
+        });
+        assert_eq!(chunk.chunk, expected);
     }
 
     #[test]
