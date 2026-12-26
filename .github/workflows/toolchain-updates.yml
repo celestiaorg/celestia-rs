@@ -54,7 +54,7 @@ jobs:
             echo "- Stable Rust $latest is out; \`rust-toolchain.toml\` pins $pinned. Bump \`channel\` and fix any new lints in the same pull request." >> "$body"
           fi
           if (( fuzz_days > MAX_FUZZ_DAYS )); then
-            echo "- \`FUZZ_TOOLCHAIN\` in \`.github/workflows/nightly.yml\` is \`$fuzz\`, $fuzz_days days old. Move it to a recent nightly once cargo-fuzz builds on it (see #1112 for why it is pinned)." >> "$body"
+            echo "- \`FUZZ_TOOLCHAIN\` in \`.github/workflows/nightly.yml\` is \`$fuzz\`, $fuzz_days days old. Move it to a recent nightly once cargo-fuzz builds on it (see #1113 for why it is pinned)." >> "$body"
           fi
 
           open=$(gh issue list --label "$LABEL" --state open --json number --jq '.[0].number // empty')
