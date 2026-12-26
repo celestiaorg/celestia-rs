@@ -197,6 +197,20 @@ fn the_budget_must_fit_one_maximum_upload() {
     cfg.validate().unwrap();
 }
 
+/// A TLS connection from the local address `from`.
+async fn tls_from(
+    t: &TestServer,
+    from: &str,
+) -> std::io::Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
+    let socket = tokio::net::TcpSocket::new_v4()?;
+    socket.bind(from.parse().unwrap())?;
+    let tcp = socket.connect(t.server.listen_address()).await?;
+    let name = rustls::pki_types::ServerName::try_from("celestia-fibre").unwrap();
+    tls_connector(t.fixture.validator_key(), CHAIN_ID)
+        .connect(name, tcp)
+        .await
+}
+
 /// An IP that holds all of its slots gets the next one when it closes a
 /// connection, as with Go's `LimitListener`. Meanwhile other IPs connect.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -209,12 +223,7 @@ async fn connections_past_the_ip_limit_wait_for_a_slot() {
     let early = tokio::time::timeout(Duration::from_millis(300), &mut third).await;
     assert!(early.is_err(), "the IP has only two slots");
 
-    let socket = tokio::net::TcpSocket::new_v4().unwrap();
-    socket.bind("127.0.0.2:0".parse().unwrap()).unwrap();
-    let other = socket.connect(t.server.listen_address()).await.unwrap();
-    let connector = tls_connector(t.fixture.validator_key(), CHAIN_ID);
-    let name = rustls::pki_types::ServerName::try_from("celestia-fibre").unwrap();
-    let other = connector.connect(name, other);
+    let other = tls_from(&t, "127.0.0.2:0");
     tokio::time::timeout(Duration::from_secs(5), other)
         .await
         .expect("the other IP is not held up")
@@ -224,4 +233,25 @@ async fn connections_past_the_ip_limit_wait_for_a_slot() {
     tokio::time::timeout(Duration::from_secs(5), third)
         .await
         .expect("served after a connection closed");
+}
+
+/// The server has no free slot and one IP waits. The slot that this IP
+/// frees must reach it even if no other client connects.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_waiting_connection_gets_the_last_slot_of_a_full_server() {
+    let t = start_with(|cfg, _| cfg.max_connections = 4).await;
+    let first = h2(&t).await;
+    let _second = h2(&t).await;
+    let mut third = std::pin::pin!(h2(&t));
+    let early = tokio::time::timeout(Duration::from_millis(300), &mut third).await;
+    assert!(early.is_err(), "the IP has only two slots");
+    let _others = (
+        tls_from(&t, "127.0.0.2:0").await.unwrap(),
+        tls_from(&t, "127.0.0.2:0").await.unwrap(),
+    );
+
+    drop(first);
+    tokio::time::timeout(Duration::from_secs(5), third)
+        .await
+        .expect("served without another arrival");
 }

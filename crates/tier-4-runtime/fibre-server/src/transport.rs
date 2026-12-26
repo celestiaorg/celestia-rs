@@ -39,7 +39,7 @@ use hyper::body::Incoming;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::net::TcpListener;
-use tokio::sync::{AcquireError, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -163,6 +163,14 @@ impl PeerBudgets {
     }
 }
 
+/// An accepted socket that has one of its IP's slots.
+struct Arrival {
+    tcp: tokio::net::TcpStream,
+    peer: std::net::SocketAddr,
+    budget: Arc<PeerBudget>,
+    slot: OwnedSemaphorePermit,
+}
+
 /// Serves until `shutdown` (Ok) or a fatal accept error (Err).
 pub(crate) async fn serve(
     listener: TcpListener,
@@ -178,6 +186,24 @@ pub(crate) async fn serve(
     let upload_bytes = inner.upload_memory.available_permits();
     let mut budgets = PeerBudgets::default();
     let mut backoff = Duration::ZERO;
+    let start = |permit: OwnedSemaphorePermit, arrival: Arrival| {
+        let _ = arrival.tcp.set_nodelay(true);
+        let conn = Connection {
+            budget: arrival.budget,
+            inner: Arc::clone(&inner),
+            acceptor: acceptor.clone(),
+            opts,
+            shutdown: shutdown.clone(),
+            force: force.clone(),
+        };
+        connections.spawn(async move {
+            let _permits = (permit, arrival.slot);
+            conn.run(arrival.tcp, arrival.peer).await;
+        });
+    };
+    // This loop holds a global slot while it waits for a socket. So it must
+    // also start the sockets that waited, or they could wait for that slot.
+    let (ready, mut waited) = mpsc::channel::<Arrival>(opts.max_connections);
     loop {
         let permit = tokio::select! {
             () = shutdown.cancelled() => return Ok(()),
@@ -188,6 +214,10 @@ pub(crate) async fn serve(
         };
         let accepted = tokio::select! {
             () = shutdown.cancelled() => return Ok(()),
+            Some(arrival) = waited.recv() => {
+                start(permit, arrival);
+                continue;
+            }
             a = listener.accept() => a,
         };
         let (tcp, peer) = match accepted {
@@ -210,44 +240,38 @@ pub(crate) async fn serve(
         let Some(budget) = budgets.admit(peer.ip(), opts, upload_bytes) else {
             continue;
         };
-        let admitted = if let Ok(slot) = Arc::clone(&budget.connections).try_acquire_owned() {
-            Ok((permit, slot))
-        } else if let Ok(waiting) = Arc::clone(&budget.waiting).try_acquire_owned() {
-            // The global slot is for an IP that can use it now.
-            drop(permit);
-            Err((waiting, Arc::clone(&slots), Arc::clone(&budget.connections)))
-        } else {
+        if let Ok(slot) = Arc::clone(&budget.connections).try_acquire_owned() {
+            let arrival = Arrival {
+                tcp,
+                peer,
+                budget,
+                slot,
+            };
+            start(permit, arrival);
+            continue;
+        }
+        let Ok(waiting) = Arc::clone(&budget.waiting).try_acquire_owned() else {
             continue;
         };
-        let _ = tcp.set_nodelay(true);
-        let conn = Connection {
-            budget,
-            inner: Arc::clone(&inner),
-            acceptor: acceptor.clone(),
-            opts,
-            shutdown: shutdown.clone(),
-            force: force.clone(),
-        };
+        let ready = ready.clone();
+        let shutdown = shutdown.clone();
         connections.spawn(async move {
-            let _permits = match admitted {
-                Ok(permits) => permits,
-                Err((_waiting, global, own)) => {
-                    // The IP's slot comes first, so that a waiting socket
-                    // never holds a global slot it cannot use.
-                    let permits = async {
-                        let slot = own.acquire_owned().await?;
-                        Ok::<_, AcquireError>((global.acquire_owned().await?, slot))
-                    };
-                    tokio::select! {
-                        () = conn.shutdown.cancelled() => return,
-                        permits = permits => match permits {
-                            Ok(permits) => permits,
-                            Err(_) => return,
-                        },
-                    }
-                }
+            let _waiting = waiting;
+            let arrive = async {
+                let slot = Arc::clone(&budget.connections).acquire_owned().await.ok()?;
+                let arrival = Arrival {
+                    tcp,
+                    peer,
+                    budget,
+                    slot,
+                };
+                // An error means that the server stopped.
+                ready.send(arrival).await.ok()
             };
-            conn.run(tcp, peer).await;
+            tokio::select! {
+                () = shutdown.cancelled() => {}
+                _ = arrive => {}
+            }
         });
     }
 }
