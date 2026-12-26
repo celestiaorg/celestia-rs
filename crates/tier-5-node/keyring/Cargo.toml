@@ -19,6 +19,8 @@ argon2 = "0.5"
 base64 = "0.23"
 bcrypt = "0.15"
 bip39 = "2"
+# Wipe passphrases and temporary private key buffers on drop.
+zeroize = "1"
 celestia-proto = { path = "../../tier-1-protocol-types/celestia-proto" }
 chacha20poly1305 = "0.10"
 crypto = { path = "../../tier-0-primitives/crypto" }

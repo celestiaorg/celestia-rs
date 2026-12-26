@@ -106,7 +106,11 @@ pub fn read_stdin_line() -> Option<String> {
     let mut line = String::new();
     match std::io::stdin().lock().read_line(&mut line) {
         Ok(0) | Err(_) => None,
-        Ok(_) => Some(line.trim_end_matches(['\r', '\n']).to_owned()),
+        Ok(_) => {
+            // Keep the original buffer so password prompts can wipe it on drop.
+            line.truncate(line.trim_end_matches(['\r', '\n']).len());
+            Some(line)
+        }
     }
 }
 
