@@ -100,23 +100,14 @@ pub fn apply_network_peers(home: &Path, net: &Network) -> anyhow::Result<()> {
 fn validator_files(home: &Path, mnemonic: Option<&str>) -> anyhow::Result<()> {
     let key = home.join("config").join("priv_validator_key.json");
     let state = home.join("data").join("priv_validator_state.json");
-    if key.exists() || state.exists() {
-        privval::FilePv::load(&key, &state)
-            .map_err(|e| anyhow!("privval: {e}; refusing to reset signing state"))?;
-        return Ok(());
-    }
-    let pv = match mnemonic {
-        Some(m) => {
+    match mnemonic {
+        Some(m) => privval::FilePv::load_or_generate_with(&key, &state, || {
             let seed = hash::sha256(m.as_bytes());
-            let k =
-                privval::FilePvKey::from_priv_key(crypto::ed25519::private_key_from_seed(&seed))
-                    .map_err(|e| anyhow!("{e}"))?;
-            privval::FilePv::new(k, Some(key.clone()), Some(state.clone()))
-        }
-        None => privval::FilePv::generate(&key, &state).map_err(|e| anyhow!("{e}"))?,
-    };
-    pv.save().map_err(|e| anyhow!("{e}"))?;
-    restrict(&key)?;
+            privval::FilePvKey::from_priv_key(crypto::ed25519::private_key_from_seed(&seed))
+        }),
+        None => privval::FilePv::load_or_generate(&key, &state),
+    }
+    .map_err(|e| anyhow!("privval: {e}; refusing to reset signing state"))?;
     Ok(())
 }
 
