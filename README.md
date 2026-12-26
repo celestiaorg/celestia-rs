@@ -13,15 +13,16 @@ RPC nodes, full nodes and validators is still open.
 ## Install
 
 Install the release recommended for your network on Linux or Apple silicon macOS.
-Choose `mainnet`, `mocha` or `corto`.
+Choose `mainnet`, `mocha` or `corto`. Use a trusted checkout and an authenticated
+[GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) with artifact verification support.
 
 ```sh
-curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/celestiaorg/celestia-rs/main/scripts/install.sh | sh -s -- --channel mainnet
+sh scripts/install.sh --channel mainnet
 ```
 
 Run the command again to update. New daily releases land on Corto first.
 After 24 hours on Corto, a release becomes eligible for Mocha. After another
-24 hours on Mocha, it becomes eligible for Mainnet. [Release channels](docs/releasing.md#automatic-releases-and-release-channels)
+24 hours on Mocha, a maintainer can request Mainnet approval. [Release channels](docs/releasing.md#automatic-releases-and-release-channels)
 
 <a id="architecture"></a>
 

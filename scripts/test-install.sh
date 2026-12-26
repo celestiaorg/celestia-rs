@@ -261,9 +261,27 @@ base=http://127.0.0.1:$(head -n 1 "$work/port")
 
 # Fake GitHub CLIs: one logged in (token "secret"), one logged out.
 mkdir -p "$work/gh-in" "$work/gh-out"
-# shellcheck disable=SC2016 # expanded by the fake gh
-printf '#!/bin/sh\n[ "$1 $2" = "auth token" ] && echo secret\n' >"$work/gh-in/gh"
-printf '#!/bin/sh\necho "not logged in" >&2\nexit 1\n' >"$work/gh-out/gh"
+cat >"$work/gh-in/gh" <<'EOF'
+#!/bin/sh
+set -eu
+sha=0123456789012345678901234567890123456789
+case "$1 $2" in
+  "auth token") case "$0" in */gh-in/gh) echo secret ;; *) exit 1 ;; esac ;;
+  "api "*/commits/refs/tags/*) echo "$sha" ;;
+  "api "*/compare/*) echo "${TEST_ANCESTOR:-$sha}" ;;
+  "api "*/actions/workflows/ci.yml/runs*) echo "${TEST_CI:-1234}" ;;
+  "api "*/check-runs*) echo "${TEST_CHECKS:-true}" ;;
+  "attestation verify")
+    [ -f "$3" ] || exit 1
+    [ "$4" = --repo ] || exit 1
+    repo=$5
+    shift 5
+    [ "$*" = "--deny-self-hosted-runners --signer-workflow $repo/.github/workflows/release.yml --source-ref refs/heads/main --source-digest $sha" ] || exit 1
+    [ "${TEST_ATTEST:-ok}" = ok ] ;;
+  *) exit 1 ;;
+esac
+EOF
+cp "$work/gh-in/gh" "$work/gh-out/gh"
 chmod 755 "$work/gh-in/gh" "$work/gh-out/gh"
 
 # --- helpers -----------------------------------------------------------------
@@ -300,6 +318,14 @@ receipt() { cut -d' ' -f1 "$h/.celestia-rs/.install-receipt" 2>/dev/null || true
 has_out() { grep -qF -- "$1" "$work/out"; }
 
 # --- scenarios ---------------------------------------------------------------
+
+for gate in TEST_ANCESTOR TEST_CI TEST_CHECKS TEST_ATTEST; do
+  t="installer refuses an unverified release ($gate)"
+  new_home "$gate"
+  if ! (export "$gate=failed"; run mock/stable) && [ ! -e "$h/.celestia-rs/bin/celestia-rs" ]; then
+    pass "$t"
+  else fail "$t"; fi
+done
 
 t="fresh install picks the latest stable release"
 new_home fresh
