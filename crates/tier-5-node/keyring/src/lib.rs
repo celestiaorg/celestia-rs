@@ -244,18 +244,23 @@ impl KeyRecord {
         })
     }
 
-    fn to_record(&self) -> Record {
-        let item = match (self.kind, self.secret) {
-            (KeyKind::Local, Some(s)) => record::Item::Local(record::Local {
-                priv_key: Some(Any::pack(&PrivKey { key: s.to_vec() })),
-            }),
+    fn to_record(&self) -> PlainRecord {
+        let item = match (self.kind, &self.secret) {
+            (KeyKind::Local, Some(s)) => {
+                let mut key = PrivKey { key: s.to_vec() };
+                let packed = Any::pack(&key);
+                zeroize::Zeroize::zeroize(&mut key.key);
+                record::Item::Local(record::Local {
+                    priv_key: Some(packed),
+                })
+            }
             _ => record::Item::Offline(record::Offline {}),
         };
-        Record {
+        PlainRecord(Record {
             name: self.name.clone(),
             pub_key: Some(self.pubkey_any()),
             item: Some(item),
-        }
+        })
     }
 
     fn from_record(r: &Record) -> Result<Self, Error> {
@@ -287,8 +292,9 @@ impl KeyRecord {
                         any.type_url
                     )));
                 };
-                let s: [u8; 32] = k
-                    .key
+                let bytes = Zeroizing::new(k.key);
+                let s: [u8; 32] = bytes
+                    .as_slice()
                     .try_into()
                     .map_err(|_| Error::Corrupt("private key length".into()))?;
                 (KeyKind::Local, Some(s))
@@ -306,13 +312,39 @@ impl KeyRecord {
     }
 }
 
+// The protobuf owns a separate copy of the packed private key. Guard that
+// allocation during both encoding and decoding, including validation errors.
+struct PlainRecord(Record);
+
+impl PlainRecord {
+    fn encode_to_vec(self) -> Vec<u8> {
+        self.0.encode_to_vec()
+    }
+}
+
+impl zeroize::Zeroize for PlainRecord {
+    fn zeroize(&mut self) {
+        if let Some(record::Item::Local(local)) = &mut self.0.item
+            && let Some(key) = &mut local.priv_key
+        {
+            key.value.zeroize();
+        }
+    }
+}
+
+impl Drop for PlainRecord {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(self);
+    }
+}
+
 /// `keyring.Item` as the file backend stores it (JSON, Go field names).
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Item {
     #[serde(rename = "Key")]
     key: String,
     #[serde(rename = "Data", with = "b64")]
-    data: Vec<u8>,
+    data: Zeroizing<Vec<u8>>,
     #[serde(rename = "Label", default)]
     label: String,
     #[serde(rename = "Description", default)]
@@ -326,13 +358,20 @@ struct Item {
 mod b64 {
     use base64::Engine as _;
     use serde::{Deserialize as _, Deserializer, Serializer};
+    use zeroize::Zeroizing;
 
     pub(super) fn serialize<S: Serializer>(v: &[u8], s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&super::B64.encode(v))
+        s.serialize_str(&Zeroizing::new(super::B64.encode(v)))
     }
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
-        let s = Option::<String>::deserialize(d)?.unwrap_or_default();
-        super::B64.decode(s).map_err(serde::de::Error::custom)
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Zeroizing<Vec<u8>>, D::Error> {
+        let s = Zeroizing::new(Option::<String>::deserialize(d)?.unwrap_or_default());
+        let mut data = Zeroizing::new(Vec::new());
+        super::B64
+            .decode_vec(s.as_bytes(), &mut data)
+            .map_err(serde::de::Error::custom)?;
+        Ok(data)
     }
 }
 
@@ -523,22 +562,24 @@ impl Keyring {
         self.dir.join(escape(key))
     }
 
-    fn get_item(&mut self, key: &str) -> Result<Option<Vec<u8>>, Error> {
+    fn get_item(&mut self, key: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Error> {
         let path = self.item_path(key);
         let Some(token) = optional_read(std::fs::read_to_string(&path))? else {
             return Ok(None);
         };
         let password = self.password()?;
-        let payload = jwe::decrypt(&token, &password).map_err(|e| match e {
+        let payload = Zeroizing::new(jwe::decrypt(&token, &password).map_err(|e| match e {
             Error::Decrypt(_) => Error::WrongPassword,
             other => other,
-        })?;
+        })?);
         let item: Item =
             serde_json::from_slice(&payload).map_err(|e| Error::Corrupt(format!("{key}: {e}")))?;
         Ok(Some(item.data))
     }
 
     fn set_item(&mut self, key: &str, data: Vec<u8>) -> Result<(), Error> {
+        const FIXED_FIELDS_BYTES: usize = 128;
+        let data = Zeroizing::new(data);
         self.ensure_dir()?;
         let password = self.password()?;
         let item = Item {
@@ -549,7 +590,14 @@ impl Keyring {
             keychain_not_trust_application: false,
             keychain_not_synchronizable: false,
         };
-        let json = serde_json::to_vec(&item).map_err(|e| Error::Corrupt(e.to_string()))?;
+        // Reserve before writing Data so growing the JSON buffer cannot free an
+        // unwiped copy. Only Key (at most six bytes per escaped byte) and Data vary.
+        let capacity = base64::encoded_len(item.data.len(), true)
+            .and_then(|n| n.checked_add(FIXED_FIELDS_BYTES))
+            .and_then(|n| n.checked_add(key.len().checked_mul(6)?))
+            .ok_or_else(|| Error::Corrupt("keyring item too large".into()))?;
+        let mut json = Zeroizing::new(Vec::with_capacity(capacity));
+        serde_json::to_writer(&mut *json, &item).map_err(|e| Error::Corrupt(e.to_string()))?;
         let token = jwe::encrypt(&json, &password, &go_time_now())?;
         let path = self.item_path(key);
         // Only the address index is replaceable. Named records always
@@ -596,12 +644,13 @@ impl Keyring {
         let data = self
             .get_item(&key)?
             .ok_or_else(|| Error::NotFound(name.to_owned()))?;
-        let rec = Record::decode(data.as_slice()).map_err(|e| {
+        let mut rec = PlainRecord(Record::default());
+        rec.0.merge(data.as_slice()).map_err(|e| {
             Error::Unsupported(format!(
                 "{name}: not a protobuf keyring record (legacy amino keyrings must be migrated by celestia-appd first): {e}"
             ))
         })?;
-        KeyRecord::from_record(&rec)
+        KeyRecord::from_record(&rec.0)
     }
 
     /// The key with account address `address`.
@@ -741,5 +790,31 @@ mod tests {
     fn civil_dates() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(20_740), (2026, 10, 14));
+    }
+
+    // The packed Any owns private bytes even after the source key has been cleared.
+    #[test]
+    fn wiping_record_clears_the_packed_local_key() -> Result<(), Error> {
+        let mut record = KeyRecord::from_secret("alice", [7; 32])?.to_record();
+        let packed = |record: &PlainRecord| match &record.0.item {
+            Some(record::Item::Local(local)) => local.priv_key.as_ref().map(|key| key.value.len()),
+            _ => None,
+        };
+        assert!(packed(&record).is_some_and(|len| len > 0));
+        zeroize::Zeroize::zeroize(&mut record);
+        assert_eq!(packed(&record), Some(0));
+        Ok(())
+    }
+
+    // Data remains standard, padded base64, with null accepted as Go's nil byte slice.
+    #[test]
+    fn guarded_item_data_keeps_go_encoding() -> Result<(), serde_json::Error> {
+        let item: Item = serde_json::from_str(r#"{"Key":"k","Data":"+/8="}"#)?;
+        assert_eq!(item.data.as_slice(), &[251, 255]);
+        assert_eq!(serde_json::to_value(&item)?["Data"], "+/8=");
+        let empty: Item = serde_json::from_str(r#"{"Key":"k","Data":null}"#)?;
+        assert!(empty.data.is_empty());
+        assert!(serde_json::from_str::<Item>(r#"{"Key":"k","Data":"AA==!"}"#).is_err());
+        Ok(())
     }
 }
