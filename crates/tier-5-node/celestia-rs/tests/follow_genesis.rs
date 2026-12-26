@@ -130,18 +130,36 @@ fn make_chain(home: &Path, first: i64) {
         r#"{"height":"0","round":0,"step":0}"#,
     )
     .unwrap();
-    let options = node::StartOptions::new(
-        home.to_path_buf(),
-        first + 5,
-        consensus::ConsensusConfig::default(),
-    );
     let inbox = home.join("data/tx-inbox");
     std::fs::create_dir_all(&inbox).unwrap();
     for entry in std::fs::read_dir(fixture.parent().unwrap().join("txs")).unwrap() {
         let entry = entry.unwrap();
         std::fs::copy(entry.path(), inbox.join(entry.file_name())).unwrap();
     }
+    run_chain(home, first + 5);
+}
+
+/// Runs the chain in `home` until it has block `stop_height`.
+fn run_chain(home: &Path, stop_height: i64) {
+    let options = node::StartOptions::new(
+        home.to_path_buf(),
+        stop_height,
+        consensus::ConsensusConfig::default(),
+    );
     node::start(&options).unwrap();
+}
+
+/// The first height whose block has transactions. The node takes them from
+/// its inbox after block 1, so they are in block 2, or later on a busy
+/// machine (#1170).
+fn first_height_with_txs(source: &Path) -> i64 {
+    let (blocks, _) = node::open_stores(source).unwrap();
+    (blocks.base()..=blocks.height())
+        .find(|height| {
+            let block = blocks.load_block(*height).unwrap().unwrap();
+            !block.data.txs.is_empty()
+        })
+        .unwrap()
 }
 
 fn options(source: &Path, home: &Path, server: &Server, stop: i64) -> FollowOptions {
@@ -236,36 +254,44 @@ fn genesis_follower_authenticates_first_commit_and_resumes_without_keys() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("source");
     make_chain(&source, 1);
+    let stop = first_height_with_txs(&source);
+    // The follower runs to `stop + 1` and needs the two blocks after it.
+    run_chain(&source, stop + 3);
     let server = Server::new(&source, false);
     let home = temp.path().join("follower");
-    let mut opts = options(&source, &home, &server, 2);
+    let mut opts = options(&source, &home, &server, stop);
     let receipt_config = follow::FollowReceiptOptions {
         path: temp.path().join("first.jsonl"),
         candidate_commit: "1".repeat(40),
     };
     let first = follow::follow_with_receipts(&opts, &receipt_config).unwrap();
-    assert_eq!((first.first, first.last, first.blocks), (1, 2, 2));
+    assert_eq!((first.first, first.last), (1, stop));
+    assert_eq!(first.blocks, u64::try_from(stop).unwrap());
     assert!(first.txs > 0, "receipt test needs finalized transactions");
-    check_receipts(&receipt_config.path, &[1, 2], "complete");
+    let followed: Vec<i64> = (1..=stop).collect();
+    check_receipts(&receipt_config.path, &followed, "complete");
     let original = std::fs::read(&receipt_config.path).unwrap();
     assert!(follow::follow_with_receipts(&opts, &receipt_config).is_err());
     assert_eq!(std::fs::read(&receipt_config.path).unwrap(), original);
-    opts.stop_height = 3;
+    opts.stop_height = stop + 1;
     let resume_config = follow::FollowReceiptOptions {
         path: temp.path().join("resume.jsonl"),
         candidate_commit: "1".repeat(40),
     };
     let resumed = follow::follow_with_receipts(&opts, &resume_config).unwrap();
-    check_receipts(&resume_config.path, &[3], "complete");
+    check_receipts(&resume_config.path, &[stop + 1], "complete");
     let resumed_rows = receipt_rows(&resume_config.path);
     assert_eq!(
         resumed_rows
             .iter()
             .find(|r| r["event"] == "anchor_verified")
             .unwrap()["data"]["height"],
-        2
+        stop
     );
-    assert_eq!((resumed.first, resumed.last, resumed.blocks), (3, 3, 1));
+    assert_eq!(
+        (resumed.first, resumed.last, resumed.blocks),
+        (stop + 1, stop + 1, 1)
+    );
     assert!(!home.join("config/priv_validator_key.json").exists());
     assert!(!home.join("data/priv_validator_state.json").exists());
     let forged = Server::new(&source, true);
