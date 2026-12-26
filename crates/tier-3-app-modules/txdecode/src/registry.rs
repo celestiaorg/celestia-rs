@@ -95,19 +95,39 @@ pub fn added_in_v10(type_url: &str) -> bool {
         || type_url.starts_with("/hyperlane.warp.v1.MsgCreateNativeSyntheticToken")
 }
 
+/// A message that the program registered, which no Celestia release has.
+fn extension_message(type_url: &[u8]) -> Option<(&'static MessageInfo, u32)> {
+    let extension = celestia_proto::extension::extension()?;
+    let type_url = std::str::from_utf8(type_url).ok()?;
+    let message = extension.message(type_url.strip_prefix('/')?)?;
+    let interfaces = if extension.is_msg(type_url) {
+        iface::MSG
+    } else {
+        0
+    };
+    Some((message, interfaces))
+}
+
 /// `interfaceRegistry.Resolve`: the message type registered under a type URL.
 pub(crate) fn resolve(type_url: &[u8]) -> Option<&'static MessageInfo> {
     if crate::v1() {
         return lookup(type_url).and_then(|(_, name, _)| crate::v1::message(name));
     }
-    lookup(type_url).and_then(|(_, name, _)| celestia_proto::wire_table::message(name))
+    match lookup(type_url) {
+        Some((_, name, _)) => celestia_proto::wire_table::message(name),
+        None => extension_message(type_url).map(|(message, _)| message),
+    }
 }
 
 /// The implementation of `iface` registered under `type_url`, if any.
 pub(crate) fn resolve_impl(type_url: &[u8], iface: u32) -> Option<&'static MessageInfo> {
-    lookup(type_url)
-        .filter(|(_, _, bits)| bits & iface != 0)
-        .and_then(|(_, name, _)| crate::gogo::info(name).ok())
+    match lookup(type_url) {
+        Some((_, name, bits)) if bits & iface != 0 => crate::gogo::info(name).ok(),
+        Some(_) => None,
+        None => extension_message(type_url)
+            .filter(|(_, bits)| bits & iface != 0)
+            .map(|(message, _)| message),
+    }
 }
 
 /// Whether `iface` has any registered implementation (`interfaceImpls`

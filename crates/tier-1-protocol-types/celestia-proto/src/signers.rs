@@ -12,6 +12,16 @@ pub enum Signer {
 
 include!("gen/signers.rs");
 
+/// Signers of the message named by `type_url` (per its
+/// `cosmos.msg.v1.signer` option). `None` for messages without one.
+pub fn get_signers(
+    type_url: &str,
+    bytes: &[u8],
+) -> Option<Result<Vec<Signer>, prost::DecodeError>> {
+    get_builtin_signers(type_url, bytes)
+        .or_else(|| crate::extension::extension()?.signers(type_url, bytes))
+}
+
 /// protobuf-go `protowire.ConsumeVarint`: at most 10 bytes, the 10th at
 /// most 1 (gogoproto accepts any 10th byte).
 fn strict_varint(b: &mut &[u8]) -> Option<u64> {
@@ -241,6 +251,10 @@ pub fn unpack_check(type_url: &str, value: &[u8]) -> Result<(), String> {
     } else if PROTOV2_TYPES.binary_search(&type_url).is_ok() {
         pulsar_check(type_url.trim_start_matches('/'), value, 0)
             .map_err(|e| format!("cannot unmarshal msg {type_url}: {e}"))?;
+    } else if let Some(checked) =
+        crate::extension::extension().and_then(|extension| extension.check(type_url, value))
+    {
+        checked.map_err(|e| format!("cannot unmarshal msg {type_url}: {e}"))?;
     }
     Ok(())
 }

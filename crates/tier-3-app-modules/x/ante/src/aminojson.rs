@@ -913,7 +913,13 @@ impl Encoder {
                     }
                     return Ok(Some(()));
                 }
-                "inline_json" => return Err("inline_json encoding is not supported".into()),
+                "inline_json" => {
+                    let Value::Bytes(json) = v else {
+                        return Err(format!("unsupported type {v:?}"));
+                    };
+                    inline_json(json, w)?;
+                    return Ok(Some(()));
+                }
                 _ => {}
             }
         }
@@ -1303,6 +1309,96 @@ fn varint_len(mut v: u64) -> usize {
     n
 }
 
+/// `cosmosInlineJSON`: decodes the JSON into an `interface{}` and encodes it
+/// again, which sorts keys and rounds numbers to a `float64`.
+fn inline_json(json: &[u8], w: &mut String) -> Res<()> {
+    let invalid = || "could not normalize JSON: invalid JSON bytes".to_owned();
+    let parsed = gojson::parse(json).map_err(|_| invalid())?;
+    // Go's `strconv.ParseFloat` fails for what is out of range.
+    let in_range = |value: &gojson::Value| match &value.kind {
+        gojson::Kind::Number(number) => number.parse().is_ok_and(f64::is_finite),
+        _ => true,
+    };
+    if !parsed.all(in_range) {
+        return Err(invalid());
+    }
+    gojson::on_large_stack(json.len(), || go_value(&parsed, w));
+    Ok(())
+}
+
+/// `json.Marshal` of what `json.Unmarshal` makes of the value.
+fn go_value(value: &gojson::Value, w: &mut String) {
+    let string = |w: &mut String, s: &str| json_string(w, &gostr::from_go_bytes(s.as_bytes()));
+    match &value.kind {
+        gojson::Kind::Null => w.push_str("null"),
+        gojson::Kind::Bool(b) => w.push_str(if *b { "true" } else { "false" }),
+        gojson::Kind::Number(number) => w.push_str(&go_float(number.parse().unwrap_or_default())),
+        gojson::Kind::String(s) => string(w, s),
+        gojson::Kind::Array(values) => {
+            w.push('[');
+            for (i, value) in values.iter().enumerate() {
+                if i > 0 {
+                    w.push(',');
+                }
+                go_value(value, w);
+            }
+            w.push(']');
+        }
+        gojson::Kind::Object(members) => {
+            // The last of equal keys wins.
+            let sorted: std::collections::BTreeMap<_, _> = members
+                .iter()
+                .map(|(key, value)| (key.as_str(), value))
+                .collect();
+            w.push('{');
+            for (i, (key, value)) in sorted.into_iter().enumerate() {
+                if i > 0 {
+                    w.push(',');
+                }
+                string(w, key);
+                w.push(':');
+                go_value(value, w);
+            }
+            w.push('}');
+        }
+    }
+}
+
+/// `encoding/json`'s `floatEncoder`: the shortest digits, with an exponent
+/// for very small and very large numbers.
+fn go_float(number: f64) -> String {
+    let magnitude = number.abs();
+    let shortest = format!("{number:e}");
+    let text = if magnitude == 0.0 || (1e-6..1e21).contains(&magnitude) {
+        number.to_string()
+    } else if magnitude < 1.0 {
+        shortest.clone()
+    } else {
+        shortest.replace('e', "e+")
+    };
+    // If the number is halfway between two shortest forms, Go rounds to the
+    // even digit and Rust rounds up. A given precision rounds as Go does.
+    let mantissa = shortest.split('e').next().unwrap_or_default();
+    let digits = mantissa.bytes().filter(u8::is_ascii_digit).count();
+    let even = format!("{number:.*e}", digits.saturating_sub(1));
+    if even == shortest || even.parse() != Ok(number) {
+        return text;
+    }
+    // Both forms have the same length and exponent: replace the digits only.
+    let mut even = even.chars().filter(char::is_ascii_digit).take(digits);
+    let mut started = false;
+    text.chars()
+        .map(|c| {
+            started |= matches!(c, '1'..='9');
+            if started && c.is_ascii_digit() {
+                even.next().unwrap_or(c)
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 /// Go `encoding/json` string encoding (HTML-safe escaping, `\b`/`\f`
 /// short escapes as of Go 1.22) of the Go string `s` (Go form): each
 /// invalid UTF-8 byte is written as `�`. `w` is a Go form.
@@ -1448,5 +1544,49 @@ mod tests {
         )
         .unwrap_or_else(|e| unreachable!("{e}"));
         assert!(w.contains("\"from_address\":\"x\\ufffd\""), "{w}");
+    }
+
+    /// Expected values are Go's: `json.Marshal` of `json.Unmarshal`.
+    #[test]
+    fn inline_json_as_go_encodes_it() {
+        let encoded = |json: &str| {
+            let mut w = String::new();
+            inline_json(json.as_bytes(), &mut w).map(|()| w)
+        };
+        for (json, expected) in [
+            (
+                r#" { "b" : [ 1 , true , null ] , "a" : "<&>" } "#,
+                r#"{"a":"\u003c\u0026\u003e","b":[1,true,null]}"#,
+            ),
+            (r#"{"a":1,"a":{"c":1,"b":2}}"#, r#"{"a":{"b":2,"c":1}}"#),
+            (r#""\u00e9\ud800""#, "\"\u{e9}\u{fffd}\""),
+            (
+                "[1.0,1.50,-0,1e3,12345678901234567890]",
+                "[1,1.5,-0,1000,12345678901234567000]",
+            ),
+            (
+                "[1e20,1e21,1.5e300,0.000001,1e-7,-2.5e-9,1e-400]",
+                "[100000000000000000000,1e+21,1.5e+300,0.000001,1e-7,-2.5e-9,0]",
+            ),
+            // The exact value is halfway between two shortest forms.
+            (
+                "[1000000000000000.25,-1344988459144.15625,5e-324]",
+                "[1000000000000000.2,-1344988459144.1562,5e-324]",
+            ),
+        ] {
+            assert_eq!(encoded(json).as_deref(), Ok(expected));
+        }
+        for json in ["", "{", "{} {}", "1e400", "[[-1e400]]", "nil"] {
+            assert!(encoded(json).is_err(), "{json}");
+        }
+        // Takes time in proportion to the size, not to a power of the depth.
+        let depth = gojson::MAX_NESTING_DEPTH;
+        let deep = [
+            r#"{"a":"#.repeat(depth - 1),
+            "{}".into(),
+            "}".repeat(depth - 1),
+        ]
+        .concat();
+        assert_eq!(encoded(&deep).as_deref(), Ok(deep.as_str()));
     }
 }

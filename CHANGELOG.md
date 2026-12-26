@@ -19,6 +19,13 @@
   programs that run another chain with the module crates. The default is
   still `celestia`.
 
+- `celestia_proto::extension::register` adds the messages of another chain,
+  from its compiled `.proto` files. Transactions with them are decoded,
+  their signers found and their amino JSON sign bytes made as for
+  Celestia's messages. The amino JSON encoder also supports `inline_json`,
+  which CosmWasm messages use. Nothing changes if no messages are
+  registered.
+
 ### Changed
 
 - The p2p secret connection computes its X25519 secret and Merlin
@@ -132,6 +139,9 @@
 - IBC non-membership proofs split their wire fields with the same rules as
   the proof decoder and gogoproto, so the check of the proof's neighbours
   gives the same result as in Go for every encoding that decodes.
+
+- Bank balances that were last written before cosmos-sdk v0.46, as a whole
+  `Coin`, are read as in Go. Celestia has none, but older chains do.
 
 - Block propagation gets a block from its original parts when the parity
   parts of the compact block do not decode to it, as celestia-core

@@ -113,9 +113,15 @@ const fn f(
 
 include!("gen/wire_table.rs");
 
-/// Looks up a message by full name (no leading dot).
+/// Looks up a message by full name (no leading dot), also among those of
+/// [`crate::extension`].
 #[must_use]
 pub fn message(name: &str) -> Option<&'static MessageInfo> {
+    builtin(name).or_else(|| crate::extension::extension()?.message(name))
+}
+
+/// Looks up one of Celestia's messages.
+pub(crate) fn builtin(name: &str) -> Option<&'static MessageInfo> {
     MESSAGES
         .binary_search_by(|m| m.name.cmp(name))
         .ok()
