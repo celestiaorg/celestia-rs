@@ -112,6 +112,10 @@
 
 ### Fixed
 
+- IBC non-membership proofs split their wire fields with the same rules as
+  the proof decoder and gogoproto, so the check of the proof's neighbours
+  gives the same result as in Go for every encoding that decodes.
+
 - The ante handler gives the same result for a multisig signature on every
   thread. Results and gas do not change.
 

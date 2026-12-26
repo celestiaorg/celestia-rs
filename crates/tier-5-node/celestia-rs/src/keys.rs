@@ -8,6 +8,7 @@ use std::path::Path;
 use anyhow::{Context as _, anyhow, bail};
 use keyring::{Backend, KeyRecord, Keyring, Prompt};
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 use crate::util;
 
@@ -39,7 +40,7 @@ pub fn open(home: &Path, keyring_dir: Option<&Path>, backend: Backend) -> Keyrin
     let base = keyring_dir.unwrap_or(home);
     let kr = Keyring::new(base, backend);
     if let Ok(p) = std::env::var("CELESTIA_RS_KEYRING_PASSPHRASE") {
-        return kr.with_password(&p);
+        return kr.with_password(&Zeroizing::new(p));
     }
     kr.with_password_source(Box::new(|p: Prompt| {
         let msg = match p {
@@ -150,11 +151,11 @@ pub fn add(kr: &mut Keyring, o: &AddOptions) -> anyhow::Result<()> {
         .clone()
         .unwrap_or_else(|| keyring::hd::hd_path(keyring::hd::COIN_TYPE, o.account, o.index));
     let (mnemonic, show) = if o.recover {
-        let m = util::prompt("> Enter your bip39 mnemonic")?;
+        let m = Zeroizing::new(util::prompt_password("> Enter your bip39 mnemonic")?);
         keyring::hd::validate_mnemonic(&m).map_err(|_| anyhow!("invalid mnemonic"))?;
         (m, false)
     } else {
-        (keyring::hd::new_mnemonic(), !o.no_backup)
+        (Zeroizing::new(keyring::hd::new_mnemonic()), !o.no_backup)
     };
     let k = kr
         .add_mnemonic(&o.name, &mnemonic, "", &path)
@@ -165,6 +166,7 @@ pub fn add(kr: &mut Keyring, o: &AddOptions) -> anyhow::Result<()> {
     } else {
         util::out(yaml_records(&[key_output(&k, ACC_PREFIX, None)]));
         if show {
+            let mnemonic = mnemonic.as_str();
             util::err(format!(
                 "\n**Important** write this mnemonic phrase in a safe place.\nIt is the only way to recover your account if you ever forget your password.\n\n{mnemonic}\n"
             ));
@@ -249,7 +251,9 @@ pub fn export(kr: &mut Keyring, name: &str, unarmored_hex: bool) -> anyhow::Resu
         util::out(hex::encode(s));
         return Ok(());
     }
-    let pass = util::prompt_password("Enter passphrase to encrypt the exported key:")?;
+    let pass = Zeroizing::new(util::prompt_password(
+        "Enter passphrase to encrypt the exported key:",
+    )?);
     let armor = kr.export_armor(name, &pass).map_err(|e| anyhow!("{e}"))?;
     util::out(armor);
     Ok(())
@@ -259,7 +263,9 @@ pub fn export(kr: &mut Keyring, name: &str, unarmored_hex: bool) -> anyhow::Resu
 pub fn import(kr: &mut Keyring, name: &str, file: &Path) -> anyhow::Result<()> {
     let armor =
         std::fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?;
-    let pass = util::prompt_password("Enter passphrase to decrypt your key:")?;
+    let pass = Zeroizing::new(util::prompt_password(
+        "Enter passphrase to decrypt your key:",
+    )?);
     kr.import_armor(name, &armor, &pass)
         .map_err(|e| anyhow!("{e}"))?;
     Ok(())

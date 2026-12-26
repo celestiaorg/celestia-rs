@@ -9,6 +9,7 @@ use std::time::Duration;
 use celestia_core_proto::tendermint::{abci, statesync as pb};
 use ctypes::Commit;
 use p2p::{ChannelDescriptor, Envelope, Peer, WeakSwitch};
+use prost::Message as _;
 
 use crate::chunks::Chunk;
 use crate::conn::AppConn;
@@ -24,9 +25,8 @@ use crate::syncer::{Config, SyncError, Syncer};
 /// `ReactorIncomingMessageQueueSize`.
 pub const REACTOR_INCOMING_MESSAGE_QUEUE_SIZE: usize = 100;
 
-/// A p2p peer as a [`PeerHandle`]. Sends from inside the runtime are
-/// spawned (Go's blocking `Send`); from other threads they block on the
-/// runtime.
+/// A p2p peer as a [`PeerHandle`]. Runtime callbacks cannot block for
+/// queue space. A refused request is retried by the syncer.
 pub struct P2pPeer {
     peer: Arc<Peer>,
     rt: Option<tokio::runtime::Handle>,
@@ -46,12 +46,8 @@ impl PeerHandle for P2pPeer {
     }
 
     fn send(&self, ch: u8, msg: Vec<u8>) -> bool {
-        if let Ok(h) = tokio::runtime::Handle::try_current() {
-            let peer = Arc::clone(&self.peer);
-            h.spawn(async move {
-                peer.send(ch, msg).await;
-            });
-            return true;
+        if tokio::runtime::Handle::try_current().is_ok() {
+            return self.peer.try_send(ch, msg);
         }
         match &self.rt {
             Some(rt) => rt.block_on(self.peer.send(ch, msg)),
@@ -226,31 +222,79 @@ impl Reactor {
         }
     }
 
+    fn chunk_reply(&self, m: pb::ChunkRequest, room: usize) -> Option<Vec<u8>> {
+        // Leave enough room for the largest chunk before touching the app.
+        if room < CHUNK_MSG_SIZE {
+            return None;
+        }
+        let req = abci::RequestLoadSnapshotChunk {
+            height: m.height,
+            format: m.format,
+            chunk: m.index,
+        };
+        let resp = match self.conn.load_snapshot_chunk(req) {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!(height = m.height, chunk = m.index, err = %e, "Failed to load chunk");
+                return None;
+            }
+        };
+        // Move the chunk into the wire envelope. Msg::encode borrows its
+        // input and would clone the entire payload before serialization.
+        let reply = pb::Message {
+            sum: Some(pb::message::Sum::ChunkResponse(pb::ChunkResponse {
+                height: m.height,
+                format: m.format,
+                index: m.index,
+                missing: resp.chunk.is_empty(),
+                chunk: resp.chunk,
+            })),
+        };
+        Some(reply.encode_to_vec())
+    }
+
+    // Reserve the last advertisement's slot and key before listing any
+    // snapshots. This suppresses repeated batches while still allowing
+    // simultaneous discovery requests in both directions.
+    fn snapshot_reply(&self, src: &Peer, room: usize) -> Option<Vec<u8>> {
+        if room < SNAPSHOT_MSG_SIZE {
+            return None;
+        }
+        let mut snapshots = match self.recent_snapshots(RECENT_SNAPSHOTS) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!(err = %e, "Failed to fetch snapshots");
+                return None;
+            }
+        };
+        let advertise = |s: Snapshot| {
+            tracing::debug!(height = s.height, format = s.format, peer = %src.id(), "Advertising snapshot");
+            Msg::SnapshotsResponse(pb::SnapshotsResponse {
+                height: s.height,
+                format: s.format,
+                chunks: s.chunks,
+                hash: s.hash,
+                metadata: s.metadata,
+            })
+            .encode()
+        };
+        let last = snapshots.pop()?;
+        for s in snapshots {
+            if !src.try_send(SNAPSHOT_CHANNEL, advertise(s)) {
+                return None;
+            }
+        }
+        Some(advertise(last))
+    }
+
     fn handle(&self, env: &Envelope, msg: Msg) {
         let src = &env.src;
         match (env.channel_id, msg) {
             (SNAPSHOT_CHANNEL, Msg::SnapshotsRequest) => {
-                let snapshots = match self.recent_snapshots(RECENT_SNAPSHOTS) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        tracing::error!(err = %e, "Failed to fetch snapshots");
-                        return;
-                    }
-                };
-                let peer = self.peer_ref(src);
-                for s in snapshots {
-                    tracing::debug!(height = s.height, format = s.format, peer = %src.id(), "Advertising snapshot");
-                    peer.send(
-                        SNAPSHOT_CHANNEL,
-                        Msg::SnapshotsResponse(pb::SnapshotsResponse {
-                            height: s.height,
-                            format: s.format,
-                            chunks: s.chunks,
-                            hash: s.hash,
-                            metadata: s.metadata,
-                        })
-                        .encode(),
-                    );
+                if !src.try_reply(SNAPSHOT_CHANNEL, b"snapshots", |room| {
+                    self.snapshot_reply(src, room)
+                }) {
+                    tracing::debug!(peer = %src.id(), "Snapshot replies not queued");
                 }
             }
             (SNAPSHOT_CHANNEL, Msg::SnapshotsResponse(m)) => {
@@ -272,32 +316,10 @@ impl Reactor {
                 );
             }
             (CHUNK_CHANNEL, Msg::ChunkRequest(m)) => {
-                tracing::debug!(height = m.height, format = m.format, chunk = m.index, peer = %src.id(), "Received chunk request");
-                let resp = match self
-                    .conn
-                    .load_snapshot_chunk(abci::RequestLoadSnapshotChunk {
-                        height: m.height,
-                        format: m.format,
-                        chunk: m.index,
-                    }) {
-                    Ok(r) => r,
-                    Err(e) => {
-                        tracing::error!(height = m.height, chunk = m.index, err = %e, "Failed to load chunk");
-                        return;
-                    }
-                };
-                let missing = resp.chunk.is_empty();
-                self.peer_ref(src).send(
-                    CHUNK_CHANNEL,
-                    Msg::ChunkResponse(pb::ChunkResponse {
-                        height: m.height,
-                        format: m.format,
-                        index: m.index,
-                        chunk: resp.chunk,
-                        missing,
-                    })
-                    .encode(),
-                );
+                let key = Msg::ChunkRequest(m).encode();
+                if !src.try_reply(CHUNK_CHANNEL, &key, |room| self.chunk_reply(m, room)) {
+                    tracing::debug!(height = m.height, chunk = m.index, peer = %src.id(), "Chunk reply not queued");
+                }
             }
             (CHUNK_CHANNEL, Msg::ChunkResponse(m)) => {
                 let Some(syncer) = self.current_syncer() else {
@@ -328,12 +350,15 @@ impl p2p::Reactor for Reactor {
     fn channels(&self) -> Vec<ChannelDescriptor> {
         vec![
             ChannelDescriptor {
-                send_queue_capacity: 10,
+                // The batch plus a concurrent outbound discovery request.
+                send_queue_capacity: RECENT_SNAPSHOTS + 1,
+                send_queue_capacity_bytes: (RECENT_SNAPSHOTS + 1) * SNAPSHOT_MSG_SIZE,
                 recv_message_capacity: SNAPSHOT_MSG_SIZE,
                 ..ChannelDescriptor::new(SNAPSHOT_CHANNEL, 5)
             },
             ChannelDescriptor {
                 send_queue_capacity: 10,
+                send_queue_capacity_bytes: 2 * CHUNK_MSG_SIZE,
                 recv_message_capacity: CHUNK_MSG_SIZE,
                 ..ChannelDescriptor::new(CHUNK_CHANNEL, 3)
             },
@@ -392,5 +417,57 @@ impl p2p::Reactor for Reactor {
 
     fn queue_size(&self) -> usize {
         REACTOR_INCOMING_MESSAGE_QUEUE_SIZE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct ChunkApp(AtomicBool);
+
+    impl abci_server::Application for ChunkApp {
+        fn handle(&self, req: abci::request::Value) -> abci::response::Value {
+            assert!(matches!(req, abci::request::Value::LoadSnapshotChunk(_)));
+            self.0.store(true, Ordering::SeqCst);
+            abci::response::Value::LoadSnapshotChunk(abci::ResponseLoadSnapshotChunk {
+                chunk: vec![1, 2, 3],
+            })
+        }
+    }
+
+    /// A peer with insufficient room must not cause a snapshot disk read.
+    #[test]
+    fn chunk_load_waits_for_space() {
+        let app = Arc::new(ChunkApp::default());
+        let conn = Arc::new(crate::InProcessConn(app.clone()));
+        let reactor = Reactor::new(Config::default(), conn);
+        let channels = p2p::Reactor::channels(&reactor);
+        assert_eq!(channels[0].send_queue_capacity, RECENT_SNAPSHOTS + 1);
+        assert_eq!(
+            channels[0].send_queue_capacity_bytes,
+            (RECENT_SNAPSHOTS + 1) * SNAPSHOT_MSG_SIZE
+        );
+        assert_eq!(channels[1].send_queue_capacity_bytes, 2 * CHUNK_MSG_SIZE);
+        let req = pb::ChunkRequest {
+            height: 4,
+            format: 1,
+            index: 0,
+        };
+        assert!(reactor.chunk_reply(req, CHUNK_MSG_SIZE - 1).is_none());
+        assert!(!app.0.load(Ordering::SeqCst));
+        let expected = Msg::ChunkResponse(pb::ChunkResponse {
+            height: 4,
+            format: 1,
+            index: 0,
+            missing: false,
+            chunk: vec![1, 2, 3],
+        });
+        assert_eq!(
+            reactor.chunk_reply(req, CHUNK_MSG_SIZE),
+            Some(expected.encode())
+        );
+        assert!(app.0.load(Ordering::SeqCst));
     }
 }
