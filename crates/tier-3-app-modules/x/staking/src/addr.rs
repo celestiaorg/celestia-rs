@@ -5,12 +5,8 @@ use celestia_proto::celestia_core_proto::tendermint::crypto::{PublicKey, public_
 use celestia_proto::cosmos::crypto::{ed25519, secp256k1};
 use prost::{Message, Name};
 use sdk::Result;
+use sdk::address::prefixes;
 use sdk::error::sdk as errs;
-
-/// Validator operator address prefix.
-pub const VALOPER_PREFIX: &str = "celestiavaloper";
-/// Validator consensus address prefix.
-pub const VALCONS_PREFIX: &str = "celestiavalcons";
 
 fn encode(prefix: &str, addr: &[u8]) -> Result<String> {
     encoding::bech32::encode(prefix, addr).map_err(|e| errs::invalid_address(e.to_string()))
@@ -48,12 +44,12 @@ fn decode(prefix: &str, s: &str) -> Result<Vec<u8>> {
 
 /// Validator operator address to bech32.
 pub fn val_to_string(addr: &[u8]) -> Result<String> {
-    encode(VALOPER_PREFIX, addr)
+    encode(prefixes().valoper, addr)
 }
 
 /// Bech32 validator operator address to bytes.
 pub fn val_from_string(s: &str) -> Result<Vec<u8>> {
-    crate::memo::operator(s, |s| decode(VALOPER_PREFIX, s))
+    crate::memo::operator(s, |s| decode(prefixes().valoper, s))
 }
 
 /// Account address to bech32.
@@ -63,17 +59,17 @@ pub fn acc_to_string(addr: &[u8]) -> Result<String> {
 
 /// Bech32 account address to bytes.
 pub fn acc_from_string(s: &str) -> Result<Vec<u8>> {
-    decode(x_auth::BECH32_PREFIX, s)
+    decode(prefixes().acc, s)
 }
 
 /// Consensus address to bech32.
 pub fn cons_to_string(addr: &[u8]) -> Result<String> {
-    encode(VALCONS_PREFIX, addr)
+    encode(prefixes().valcons, addr)
 }
 
 /// Bech32 consensus address to bytes.
 pub fn cons_from_string(s: &str) -> Result<Vec<u8>> {
-    decode(VALCONS_PREFIX, s)
+    decode(prefixes().valcons, s)
 }
 
 /// `pk.Type()` and `pk.Address()` of a registered public key type the

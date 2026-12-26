@@ -163,7 +163,7 @@ pub fn get_receiver(channel: &str, original_sender: &str) -> String {
     let sender = format!("{channel}/{original_sender}");
     pre.extend_from_slice(&gostr::to_go_bytes(&sender));
     let h = hash::sha256(&pre);
-    sdk::address::to_bech32(sdk::address::ACC_PREFIX, &h[..20])
+    sdk::address::to_bech32(sdk::address::prefixes().acc, &h[..20])
 }
 
 /// `getDenomForThisChain`.
@@ -473,7 +473,7 @@ fn write_ack_for_forwarded_packet(
                 plain(format!(
                     "cannot send coins from the {} module to the escrow account {}: {}",
                     x_transfer::MODULE_NAME,
-                    sdk::address::to_bech32(sdk::address::ACC_PREFIX, &refund_escrow),
+                    sdk::address::to_bech32(sdk::address::prefixes().acc, &refund_escrow),
                     e.log
                 ))
             })?;

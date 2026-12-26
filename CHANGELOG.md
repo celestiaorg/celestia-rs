@@ -15,6 +15,10 @@
   blocks, signs compact blocks and survives a signer restart. Use it for a
   Celestia validator instead of cosmos/kms v0.1.0, which cannot propose.
 
+- `sdk::address::set_prefixes` sets a process's bech32 prefixes, for
+  programs that run another chain with the module crates. The default is
+  still `celestia`.
+
 ### Changed
 
 - The p2p secret connection computes its X25519 secret and Merlin

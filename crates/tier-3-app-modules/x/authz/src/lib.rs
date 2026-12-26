@@ -140,7 +140,7 @@ pub fn get_grant(ctx: &mut Context<'_>, key: &[u8]) -> Result<Option<Grant>> {
 }
 
 fn bech32(addr: &[u8]) -> String {
-    sdk::address::to_bech32(sdk::address::ACC_PREFIX, addr)
+    sdk::address::to_bech32(sdk::address::prefixes().acc, addr)
 }
 
 fn emit_typed<T: prost::Name + serde::Serialize>(ctx: &mut Context<'_>, ev: &T) {

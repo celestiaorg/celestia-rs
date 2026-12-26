@@ -96,7 +96,7 @@ fn parse_queue_key(key: &[u8]) -> (Vec<u8>, Vec<u8>) {
 }
 
 fn bech32(addr: &[u8]) -> String {
-    sdk::address::to_bech32(sdk::address::ACC_PREFIX, addr)
+    sdk::address::to_bech32(sdk::address::prefixes().acc, addr)
 }
 
 /// `getGrant` (`ErrNotFound` when absent).

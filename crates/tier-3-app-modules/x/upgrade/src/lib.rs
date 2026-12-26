@@ -318,7 +318,7 @@ pub fn pre_block(
 /// The gov module account (the upgrade authority).
 fn authority() -> Result<String> {
     Ok(sdk::address::to_bech32(
-        sdk::address::ACC_PREFIX,
+        sdk::address::prefixes().acc,
         &sdk::address::module_address("gov"),
     ))
 }
