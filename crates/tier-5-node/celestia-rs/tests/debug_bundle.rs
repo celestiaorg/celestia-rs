@@ -189,6 +189,57 @@ keyring-backend = "test"
     assert!(out.contains("<redacted>"));
 }
 
+// libpq accepts multiple forms, and secrets can be nested or commented out.
+#[test]
+fn database_credentials_and_nested_secrets_are_redacted() {
+    let src = r#"# password = "hidden-a"
+psql-conn = "host=db user=cel password=hidden-b dbname=x"
+psql_conn = "postgresql://db/x?user=cel&password=hidden-c"
+PSQL = "dbname=hidden-d"
+db = { password = "hidden-e", host = "db" }
+rpc = ["https://rpc.example/v1/hidden-f", "https://rpc.example?key=hidden-g"]
+extra = [{ "api-key" = "hidden-h" }]
+status = "ok" # old password: hidden-i
+legacy = "host=db password=hidden-j"
+"#;
+    let out = debug_bundle::redact_toml(src);
+    assert!(!out.contains("hidden-"));
+    let table = out.parse::<toml::Table>().unwrap();
+    assert_eq!(table["psql-conn"].as_str(), Some("<redacted>"));
+    assert_eq!(table["psql_conn"].as_str(), Some("<redacted>"));
+    assert_eq!(table["db"]["host"].as_str(), Some("db"));
+    assert_eq!(table["status"].as_str(), Some("ok"));
+}
+
+// TOML keys are data too. Omit whole entries so URLs that share a host
+// cannot collide when redacted, and nested table names cannot leak.
+#[test]
+fn credential_bearing_keys_are_omitted_at_every_depth() {
+    let src = r#"
+"https://user:hidden-a@rpc.example" = "private-a"
+"https://rpc.example/hidden-b" = "private-b"
+peers = [{ "password=hidden-c" = 1, safe = "kept" }]
+[servers."https://user:hidden-d@rpc.example"]
+description = "private-d"
+[servers.local]
+port = 26657
+"#;
+    let out = debug_bundle::redact_toml(src);
+    assert!(!out.contains("hidden-"));
+    assert!(!out.contains("private-"));
+    let table = out.parse::<toml::Table>().unwrap();
+    assert_eq!(table["peers"][0]["safe"].as_str(), Some("kept"));
+    assert_eq!(table["servers"]["local"]["port"].as_integer(), Some(26657));
+}
+
+// Neither the source nor TOML diagnostics are safe to include on failure.
+#[test]
+fn invalid_config_is_omitted() {
+    let out = debug_bundle::redact_toml("psql-conn = 'password=hidden");
+    assert!(!out.contains("hidden"));
+    assert!(out.contains("omitted"));
+}
+
 #[test]
 fn multiline_secret_values_are_redacted_whole() {
     let src = r#"password = """

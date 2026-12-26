@@ -58,8 +58,8 @@ const RPC_METHODS: [&str; 5] = [
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The notice printed after the bundle is written.
-pub const NOTICE: &str = "The bundle holds your node config (secrets redacted), peer addresses, \
-    node state and logs, but no private keys. Review it before you share it publicly.";
+pub const NOTICE: &str = "The bundle includes filtered config, peer addresses, node state and logs. \
+    Review it for sensitive information before sharing.";
 
 /// What to collect and where to write it.
 #[derive(Debug, Clone)]
@@ -514,7 +514,7 @@ fn genesis_summary(path: &Path) -> anyhow::Result<Value> {
 }
 
 /// Words that mark a config key's value as secret.
-const SECRET_WORDS: [&str; 9] = [
+const SECRET_WORDS: [&str; 10] = [
     "token",
     "secret",
     "password",
@@ -524,122 +524,117 @@ const SECRET_WORDS: [&str; 9] = [
     "apikey",
     "api_key",
     "credential",
+    "psql",
 ];
 
-/// The config text with the values of secret-looking keys
-/// ([`SECRET_WORDS`]) and the credentials of URLs (`user:pass@`)
-/// replaced by `<redacted>`. Comments and layout stay.
+const REDACTED: &str = "<redacted>";
+const OMITTED_CONFIG: &str = "# Config omitted because it could not be safely redacted.\n";
+
+fn secret_name(name: &str) -> bool {
+    let normalized = name.to_ascii_lowercase().replace('-', "_");
+    SECRET_WORDS.iter().any(|word| normalized.contains(word))
+}
+
+/// Redact parsed values, including inline tables, arrays and multiline strings.
+/// Keep simple introductory comments. Omit other comments and malformed input
+/// because either may contain credentials, including in parser diagnostics.
 #[must_use]
 pub fn redact_toml(src: &str) -> String {
-    let mut out = String::with_capacity(src.len());
-    // The open value of a redacted key that continues on later lines.
-    let mut open: Option<Open> = None;
-    for line in src.split_inclusive('\n') {
-        let (body, eol) = match line.strip_suffix('\n') {
-            Some(b) => (b, "\n"),
-            None => (line, ""),
-        };
-        if let Some(o) = open.take() {
-            // A continuation line of a redacted value: drop it.
-            open = o.feed(body);
-            continue;
-        }
-        let trimmed = body.trim_start();
-        if !trimmed.starts_with('#')
-            && let Some((key, value)) = body.split_once('=')
+    let Ok(mut table) = src.parse::<toml::Table>() else {
+        return OMITTED_CONFIG.into();
+    };
+    redact_table(&mut table);
+    let Ok(config) = toml::to_string(&table) else {
+        return OMITTED_CONFIG.into();
+    };
+    let mut out = String::new();
+    for line in src.lines() {
+        if !line.trim_start().starts_with('#')
+            || line.contains(['=', ':', '@'])
+            || secret_name(line)
         {
-            let k = key.trim().trim_matches(['"', '\'']).to_ascii_lowercase();
-            let k = k.replace('-', "_");
-            if SECRET_WORDS.iter().any(|w| k.contains(w)) {
-                out.push_str(key.trim_end());
-                out.push_str(" = \"<redacted>\"");
-                out.push_str(eol);
-                open = Open::start(value.trim_start());
-                continue;
-            }
+            break;
         }
-        out.push_str(&redact_url_credentials(body));
-        out.push_str(eol);
+        out.push_str(line);
+        out.push('\n');
     }
+    out.push_str(&config);
     out
 }
 
-/// A TOML value that does not end on its first line.
-#[derive(Debug, Clone, Copy)]
-enum Open {
-    /// A `"""` or `'''` string, until the delimiter.
-    String(&'static str),
-    /// An array or inline table, until its brackets balance.
-    Brackets(i64),
+fn redact_table(table: &mut toml::Table) {
+    table.retain(|key, value| {
+        // Quoted keys and table headers can contain credentials themselves.
+        // Omit the entry to avoid collisions between redacted key names.
+        if key.contains("://")
+            || key.contains('@')
+            || (key.contains(['=', ':']) && secret_name(key))
+        {
+            return false;
+        }
+        if secret_name(key) {
+            // Redact the whole connection string regardless of libpq syntax.
+            *value = toml::Value::String(REDACTED.into());
+        } else {
+            redact_value(value);
+        }
+        true
+    });
 }
 
-impl Open {
-    /// The open state after the first line of `value`, if any.
-    fn start(value: &str) -> Option<Self> {
-        for delim in ["\"\"\"", "'''"] {
-            if let Some(rest) = value.strip_prefix(delim) {
-                return (!rest.contains(delim)).then_some(Self::String(delim));
+fn redact_value(value: &mut toml::Value) {
+    match value {
+        toml::Value::Table(table) => redact_table(table),
+        toml::Value::Array(items) => {
+            for item in items {
+                redact_value(item);
             }
         }
-        if value.starts_with(['[', '{']) {
-            return Self::Brackets(0).feed(value);
-        }
-        None
-    }
-
-    /// The state after `line`; `None` once the value has ended.
-    fn feed(self, line: &str) -> Option<Self> {
-        match self {
-            Self::String(delim) => (!line.contains(delim)).then_some(self),
-            Self::Brackets(mut depth) => {
-                let mut quote: Option<char> = None;
-                let mut escaped = false;
-                for c in line.chars() {
-                    match quote {
-                        Some(q) => {
-                            if escaped {
-                                escaped = false;
-                            } else if c == '\\' && q == '"' {
-                                escaped = true;
-                            } else if c == q {
-                                quote = None;
-                            }
-                        }
-                        None => match c {
-                            '"' | '\'' => quote = Some(c),
-                            '[' | '{' => depth += 1,
-                            ']' | '}' => depth -= 1,
-                            '#' => break,
-                            _ => {}
-                        },
-                    }
-                }
-                (depth > 0).then_some(Self::Brackets(depth))
+        toml::Value::String(text) => {
+            if text.contains(['=', ':']) && secret_name(text) {
+                *text = REDACTED.into();
+            } else if text.contains("://") {
+                *text = redact_urls(text);
             }
         }
+        _ => {}
     }
 }
 
-/// Replaces `user:pass@` after each `://` with `<redacted>@`.
-fn redact_url_credentials(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(i) = rest.find("://") {
-        let (head, tail) = rest.split_at(i + 3);
-        out.push_str(head);
-        let end = tail
-            .find(['/', '"', '\'', ',', ' ', '\t'])
-            .unwrap_or(tail.len());
-        let authority = &tail[..end];
-        if let Some(at) = authority.rfind('@') {
-            out.push_str("<redacted>");
-            out.push_str(&authority[at..]);
+// Retain only the scheme and endpoint of each URL in a server list. API
+// credentials can also appear in paths, query parameters and fragments.
+fn redact_urls(text: &str) -> String {
+    let mut out = String::new();
+    for url in text.split(',') {
+        let Some((scheme, rest)) = url.trim().split_once("://") else {
+            return REDACTED.into();
+        };
+        if !scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        {
+            return REDACTED.into();
+        }
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let authority = &rest[..end];
+        if authority.contains(char::is_whitespace) {
+            return REDACTED.into();
+        }
+        if !out.is_empty() {
+            out.push(',');
+        }
+        out.push_str(scheme);
+        out.push_str("://");
+        if let Some((_, host)) = authority.rsplit_once('@') {
+            out.push_str("<redacted>@");
+            out.push_str(host);
         } else {
             out.push_str(authority);
         }
-        rest = &tail[end..];
+        if end < rest.len() {
+            out.push_str("/<redacted>");
+        }
     }
-    out.push_str(rest);
     out
 }
 

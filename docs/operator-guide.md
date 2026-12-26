@@ -874,13 +874,18 @@ and allow exactly the four `launchctl` commands for this job
 
 ```sh
 mkdir -p ~/.celestia-rs/bin && install -m 755 target/dist/celestia-rs ~/.celestia-rs/bin/celestia-rs
+(
+set -eu
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
 sed -e "s|__USER__|$(id -un)|g" -e "s|__NODE_HOME__|$NODE_HOME|g" \
     -e "s|<string>/usr/local/bin/celestia-rs</string>|<string>$HOME/.celestia-rs/bin/celestia-rs</string>|" \
-  packaging/macos/org.celestia.celestia-rs.plist > /tmp/org.celestia.celestia-rs.plist
-sudo install -m 644 -o root -g wheel /tmp/org.celestia.celestia-rs.plist /Library/LaunchDaemons/org.celestia.celestia-rs.plist
-sed "s|__USER__|$(id -un)|g" packaging/macos/celestia-rs.sudoers > /tmp/celestia-rs.sudoers
-sudo visudo -cf /tmp/celestia-rs.sudoers && \
-  sudo install -m 440 -o root -g wheel /tmp/celestia-rs.sudoers /etc/sudoers.d/celestia-rs
+  packaging/macos/org.celestia.celestia-rs.plist > "$stage/org.celestia.celestia-rs.plist"
+sudo install -m 644 -o root -g wheel "$stage/org.celestia.celestia-rs.plist" /Library/LaunchDaemons/org.celestia.celestia-rs.plist
+sed "s|__USER__|$(id -un)|g" packaging/macos/celestia-rs.sudoers > "$stage/celestia-rs.sudoers"
+sudo visudo -cf "$stage/celestia-rs.sudoers" && \
+  sudo install -m 440 -o root -g wheel "$stage/celestia-rs.sudoers" /etc/sudoers.d/celestia-rs
+)
 sudo ln -sf ~/.celestia-rs/bin/celestia-rs /usr/local/bin/celestia-rs   # the CLI = the node's binary
 ```
 
