@@ -490,6 +490,7 @@ pub fn checkpoint_digest(
 }
 
 fn decode_validators(validators: &[String]) -> std::result::Result<Vec<[u8; 20]>, String> {
+    let mut seen = std::collections::HashSet::new();
     let mut out: Vec<[u8; 20]> = Vec::with_capacity(validators.len());
     for v in validators {
         let raw = decode_eth_hex(v).map_err(|_| format!("invalid validator address: {v}"))?;
@@ -498,7 +499,7 @@ fn decode_validators(validators: &[String]) -> std::result::Result<Vec<[u8; 20]>
         }
         let mut a = [0u8; 20];
         a.copy_from_slice(&raw);
-        if out.contains(&a) {
+        if !seen.insert(a) {
             return Err(format!("duplicate validator address: {v}"));
         }
         out.push(a);
@@ -583,16 +584,15 @@ pub fn validate_new_multisig_v1_1(
     {
         return Err("validator addresses are not sorted correctly in ascending order".into());
     }
-    let mut seen: Vec<&str> = Vec::with_capacity(validators.len());
+    let mut seen = std::collections::HashSet::new();
     for v in validators {
         let raw = decode_eth_hex(v).map_err(|_| format!("invalid validator address: {v}"))?;
         if raw.len() != 20 {
             return Err("invalid validator address: must be 20 bytes".into());
         }
-        if seen.contains(&v.as_str()) {
+        if !seen.insert(v.as_str()) {
             return Err(format!("duplicate validator address: {v}"));
         }
-        seen.push(v);
     }
     Ok(())
 }
@@ -1030,4 +1030,20 @@ pub fn export_genesis(ctx: &mut Context<'_>) -> Result<pb::GenesisState> {
         isms,
         validator_storage_locations: locations,
     })
+}
+
+#[cfg(test)]
+mod validator_tests {
+    use super::*;
+
+    /// Legacy ISMs compare the original text. New ISMs compare decoded addresses.
+    #[test]
+    fn duplicate_identity_follows_the_release() {
+        let aliases = ["AB".repeat(20), "ab".repeat(20)];
+        assert!(validate_new_multisig_v1_1(&aliases, 1).is_ok());
+        let msg = format!("duplicate validator address: {}", aliases[1]);
+        assert_eq!(validate_new_multisig(&aliases, 1).unwrap_err(), msg);
+        let same = [aliases[1].clone(), aliases[1].clone()];
+        assert_eq!(validate_new_multisig_v1_1(&same, 1).unwrap_err(), msg);
+    }
 }

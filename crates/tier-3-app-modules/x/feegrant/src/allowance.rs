@@ -197,8 +197,11 @@ impl Allowance {
                 let basic = a.basic.clone().unwrap_or_default();
                 if !basic.spend_limit.is_empty() {
                     let bsl = coins(&basic.spend_limit)?;
+                    // Both limits have strictly increasing denoms and positive
+                    // amounts. Consume each basic coin at most once.
+                    let mut remaining = bsl.iter();
                     let subset = psl.0.len() <= bsl.0.len()
-                        && psl.iter().all(|c| !bsl.amount_of(&c.denom).is_zero());
+                        && psl.iter().all(|c| remaining.any(|b| b.denom == c.denom));
                     if !subset {
                         return Err(sdkerr::invalid_coins(
                             "period spend limit has different currency than basic spend limit",
@@ -292,12 +295,15 @@ impl Allowance {
                 Ok(left.is_empty())
             }
             Self::AllowedMsg(inner, allowed) => {
-                for _ in allowed.iter() {
+                let mut types = std::collections::HashSet::new();
+                for name in allowed.iter() {
+                    // Go charges every entry, including duplicates.
                     consume(ctx).map_err(err)?;
+                    types.insert(name.as_str());
                 }
                 for m in msgs {
                     consume(ctx).map_err(err)?;
-                    if !allowed.contains(&m.type_url) {
+                    if !types.contains(m.type_url.as_str()) {
                         return Err((
                             false,
                             errors::message_not_allowed()
@@ -358,6 +364,43 @@ mod tests {
         }
     }
 
+    /// A period may skip basic denoms but cannot introduce a new one.
+    #[test]
+    fn periodic_limit_checks_noncontiguous_subset() {
+        let allowance = |second| {
+            Allowance::Periodic(PeriodicAllowance {
+                basic: Some(BasicAllowance {
+                    spend_limit: vec![c("aaa", "1"), c("ccc", "3"), c("eee", "5")],
+                    expiration: None,
+                }),
+                period_spend_limit: vec![c("aaa", "1"), c(second, "1")],
+                ..Default::default()
+            })
+        };
+        assert!(allowance("eee").validate_basic().is_ok());
+        let err = allowance("ddd").validate_basic().unwrap_err();
+        assert!(err.log.contains("different currency"));
+    }
+
+    /// Duplicate entries still consume gas. Stop at the first disallowed message.
+    #[test]
+    fn duplicate_types_keep_go_gas_charges() {
+        let mut store = sdk::MultiStore::new();
+        let mut ctx = Context::new(&mut store, sdk::Header::default(), sdk::ExecMode::Check);
+        let mut grant = Allowance::AllowedMsg(
+            Box::new(Allowance::Basic(BasicAllowance::default())),
+            vec!["/one".into(), "/one".into(), "/two".into()],
+        );
+        let msgs = ["/two", "/absent", "/one"].map(|name| Any {
+            type_url: name.into(),
+            value: Vec::new(),
+        });
+        let (_, result) = grant.accept(&mut ctx, &Coins::default(), &msgs);
+        assert!(result.unwrap_err().log.contains("message does not exist"));
+        assert_eq!(ctx.gas.consumed(), 5 * MSG_CHECK_GAS);
+    }
+
+    /// Keep Go's order of denom checks and amount errors.
     #[test]
     fn nil_spend_limit_amount_panics_like_go() {
         // Coins.IsValid reaches IsPositive on the nil amount: panic.

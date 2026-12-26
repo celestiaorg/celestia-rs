@@ -376,12 +376,39 @@ fn key_for_comparison(spec: &ProofSpec, key: &[u8]) -> R<Vec<u8>> {
     Ok(do_hash_or_noop(leaf.prehash_key, key).unwrap_or_default())
 }
 
+// Go uses the first position of each branch. Keep malformed entries
+// inert until the matching lookup so early success and errors stay ordered.
+struct Branches<'a> {
+    spec: &'a InnerSpec,
+    positions: Vec<usize>,
+}
+
+impl<'a> Branches<'a> {
+    fn new(spec: &'a InnerSpec) -> Self {
+        let mut positions = vec![usize::MAX; spec.child_order.len()];
+        for (index, &value) in spec.child_order.iter().enumerate().rev() {
+            if let Ok(branch) = usize::try_from(value)
+                && let Some(slot) = positions.get_mut(branch)
+            {
+                *slot = index;
+            }
+        }
+        Self { spec, positions }
+    }
+}
+
 /// `getPosition`.
-fn get_position(order: &[i32], branch: i32) -> R<i64> {
+fn get_position(branches: &Branches<'_>, branch: i32) -> R<i64> {
+    let order = &branches.spec.child_order;
     if branch < 0 || i64::from(branch) >= ilen(order) {
         return Err(Fail::Panic(format!("invalid branch: {branch}")));
     }
-    match order.iter().position(|&b| b == branch) {
+    match usize::try_from(branch)
+        .ok()
+        .and_then(|i| branches.positions.get(i))
+        .copied()
+        .filter(|&i| i != usize::MAX)
+    {
         Some(i) => Ok(i64::try_from(i).unwrap_or(i64::MAX)),
         None => Err(Fail::Panic(format!(
             "branch {branch} not found in order [{}]",
@@ -395,8 +422,9 @@ fn get_position(order: &[i32], branch: i32) -> R<i64> {
 }
 
 /// `getPadding`: `(minPrefix, maxPrefix, suffix)`.
-fn get_padding(spec: &InnerSpec, branch: i32) -> R<(i64, i64, i64)> {
-    let idx = get_position(&spec.child_order, branch)?;
+fn get_padding(branches: &Branches<'_>, branch: i32) -> R<(i64, i64, i64)> {
+    let spec = branches.spec;
+    let idx = get_position(branches, branch)?;
     let cs = i64::from(spec.child_size);
     let prefix = idx.wrapping_mul(cs);
     let min_prefix = prefix.wrapping_add(i64::from(spec.min_prefix_length));
@@ -412,10 +440,10 @@ fn has_padding(op: &InnerOp, min_prefix: i64, max_prefix: i64, suffix: i64) -> b
 }
 
 /// `orderFromPadding` (`None` is its error).
-fn order_from_padding(spec: &InnerSpec, op: &InnerOp) -> R<Option<i32>> {
-    let max_branch = go_i32(ilen(&spec.child_order));
+fn order_from_padding(branches: &Branches<'_>, op: &InnerOp) -> R<Option<i32>> {
+    let max_branch = go_i32(ilen(&branches.spec.child_order));
     for branch in 0..max_branch {
-        let (minp, maxp, suffix) = get_padding(spec, branch)?;
+        let (minp, maxp, suffix) = get_padding(branches, branch)?;
         if has_padding(op, minp, maxp, suffix) {
             return Ok(Some(branch));
         }
@@ -514,9 +542,10 @@ fn steps<'a>(path: &'a [InnerOp], raw: &[OpBacking]) -> Vec<Step<'a>> {
 }
 
 /// `leftBranchesAreEmpty`.
-fn left_branches_are_empty(spec: &InnerSpec, step: &Step<'_>) -> R<bool> {
+fn left_branches_are_empty(branches: &Branches<'_>, step: &Step<'_>) -> R<bool> {
+    let spec = branches.spec;
     let op = step.op;
-    let Some(idx) = order_from_padding(spec, op)? else {
+    let Some(idx) = order_from_padding(branches, op)? else {
         return Ok(false);
     };
     let left = i64::from(idx);
@@ -529,7 +558,7 @@ fn left_branches_are_empty(spec: &InnerSpec, step: &Step<'_>) -> R<bool> {
         return Ok(false);
     }
     for i in 0..left {
-        let pos = get_position(&spec.child_order, go_i32(i))?;
+        let pos = get_position(branches, go_i32(i))?;
         let from = actual.wrapping_add(pos.wrapping_mul(cs));
         if spec.empty_child != go_slice(&step.prefix, from, from.wrapping_add(cs))? {
             return Ok(false);
@@ -539,9 +568,10 @@ fn left_branches_are_empty(spec: &InnerSpec, step: &Step<'_>) -> R<bool> {
 }
 
 /// `rightBranchesAreEmpty`.
-fn right_branches_are_empty(spec: &InnerSpec, step: &Step<'_>) -> R<bool> {
+fn right_branches_are_empty(branches: &Branches<'_>, step: &Step<'_>) -> R<bool> {
+    let spec = branches.spec;
     let op = step.op;
-    let Some(idx) = order_from_padding(spec, op)? else {
+    let Some(idx) = order_from_padding(branches, op)? else {
         return Ok(false);
     };
     let right = ilen(&spec.child_order) - 1 - i64::from(idx);
@@ -553,7 +583,7 @@ fn right_branches_are_empty(spec: &InnerSpec, step: &Step<'_>) -> R<bool> {
         return Ok(false);
     }
     for i in 0..right {
-        let pos = get_position(&spec.child_order, go_i32(i))?;
+        let pos = get_position(branches, go_i32(i))?;
         let from = pos.wrapping_mul(cs);
         if spec.empty_child != go_slice(&step.suffix, from, from.wrapping_add(cs))? {
             return Ok(false);
@@ -563,10 +593,10 @@ fn right_branches_are_empty(spec: &InnerSpec, step: &Step<'_>) -> R<bool> {
 }
 
 /// `IsLeftMost`.
-fn is_left_most(spec: &InnerSpec, path: &[Step<'_>]) -> R<bool> {
-    let (minp, maxp, suffix) = get_padding(spec, 0)?;
+fn is_left_most(branches: &Branches<'_>, path: &[Step<'_>]) -> R<bool> {
+    let (minp, maxp, suffix) = get_padding(branches, 0)?;
     for step in path {
-        if !has_padding(step.op, minp, maxp, suffix) && !left_branches_are_empty(spec, step)? {
+        if !has_padding(step.op, minp, maxp, suffix) && !left_branches_are_empty(branches, step)? {
             return Ok(false);
         }
     }
@@ -574,11 +604,11 @@ fn is_left_most(spec: &InnerSpec, path: &[Step<'_>]) -> R<bool> {
 }
 
 /// `IsRightMost`.
-fn is_right_most(spec: &InnerSpec, path: &[Step<'_>]) -> R<bool> {
-    let last = go_i32(ilen(&spec.child_order) - 1);
-    let (minp, maxp, suffix) = get_padding(spec, last)?;
+fn is_right_most(branches: &Branches<'_>, path: &[Step<'_>]) -> R<bool> {
+    let last = go_i32(ilen(&branches.spec.child_order) - 1);
+    let (minp, maxp, suffix) = get_padding(branches, last)?;
     for step in path {
-        if !has_padding(step.op, minp, maxp, suffix) && !right_branches_are_empty(spec, step)? {
+        if !has_padding(step.op, minp, maxp, suffix) && !right_branches_are_empty(branches, step)? {
             return Ok(false);
         }
     }
@@ -596,25 +626,25 @@ fn pop<'s, 'a>(path: &'s [Step<'a>]) -> R<(&'s [Step<'a>], &'s Step<'a>)> {
 }
 
 /// `isLeftStep`.
-fn is_left_step(spec: &InnerSpec, left: &InnerOp, right: &InnerOp) -> R<bool> {
+fn is_left_step(branches: &Branches<'_>, left: &InnerOp, right: &InnerOp) -> R<bool> {
     let no_spacing = || Fail::Panic("cannot find any valid spacing for this node".into());
-    let l = order_from_padding(spec, left)?.ok_or_else(no_spacing)?;
-    let r = order_from_padding(spec, right)?.ok_or_else(no_spacing)?;
+    let l = order_from_padding(branches, left)?.ok_or_else(no_spacing)?;
+    let r = order_from_padding(branches, right)?.ok_or_else(no_spacing)?;
     Ok(r == l.wrapping_add(1))
 }
 
 /// `IsLeftNeighbor`.
-fn is_left_neighbor(spec: &InnerSpec, left: &[Step<'_>], right: &[Step<'_>]) -> R<bool> {
+fn is_left_neighbor(branches: &Branches<'_>, left: &[Step<'_>], right: &[Step<'_>]) -> R<bool> {
     let (mut left, mut top_left) = pop(left)?;
     let (mut right, mut top_right) = pop(right)?;
     while top_left.op.prefix == top_right.op.prefix && top_left.op.suffix == top_right.op.suffix {
         (left, top_left) = pop(left)?;
         (right, top_right) = pop(right)?;
     }
-    if !is_left_step(spec, top_left.op, top_right.op)? {
+    if !is_left_step(branches, top_left.op, top_right.op)? {
         return Ok(false);
     }
-    Ok(is_right_most(spec, left)? && is_left_most(spec, right)?)
+    Ok(is_right_most(branches, left)? && is_left_most(branches, right)?)
 }
 
 /// `NonExistenceProof.Verify`.
@@ -652,20 +682,21 @@ fn non_existence_verify(
     let Some(inner) = &spec.inner_spec else {
         return nil_deref();
     };
+    let branches = Branches::new(inner);
     match (&p.left, &p.right) {
         (None, Some(r)) => {
-            if !is_left_most(inner, &steps(&r.path, &raw.right))? {
+            if !is_left_most(&branches, &steps(&r.path, &raw.right))? {
                 return fail("left proof missing, right proof must be left-most");
             }
         }
         (Some(l), None) => {
-            if !is_right_most(inner, &steps(&l.path, &raw.left))? {
+            if !is_right_most(&branches, &steps(&l.path, &raw.left))? {
                 return fail("right proof missing, left proof must be right-most");
             }
         }
         (Some(l), Some(r)) => {
             if !is_left_neighbor(
-                inner,
+                &branches,
                 &steps(&l.path, &raw.left),
                 &steps(&r.path, &raw.right),
             )? {
@@ -839,6 +870,20 @@ pub(crate) fn nonexist_backing(merkle_proof: &[u8]) -> NonexistBacking {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The inverse lookup preserves Go's first match and missing-branch errors.
+    #[test]
+    fn order_uses_first_position() {
+        let spec = InnerSpec {
+            child_order: vec![2, 0, 2],
+            ..Default::default()
+        };
+        let branches = Branches::new(&spec);
+        assert_eq!(get_position(&branches, 2).unwrap(), 0);
+        assert_eq!(get_position(&branches, 0).unwrap(), 1);
+        assert!(matches!(get_position(&branches, 1), Err(Fail::Panic(_))));
+        assert!(matches!(get_position(&branches, 3), Err(Fail::Panic(_))));
+    }
 
     /// `append(b[:0], data...)`: a shorter value keeps the old tail; a longer
     /// one grows the array (`nextslicecap`, `roundupsize`) with a zero tail.
