@@ -298,6 +298,9 @@ mod tests {
         let k = NodeKey::from_seed(&[7; 32]);
         let back = NodeKey::from_json(k.to_json().as_bytes()).unwrap();
         assert_eq!(back.id(), k.id());
+        // The seed, then the public key.
+        assert_eq!(k.private_key()[..32], [7; 32]);
+        assert_eq!(k.private_key()[32..], k.public_key());
     }
 
     /// A node key file that cannot be used is an error with the reason.
