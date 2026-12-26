@@ -293,6 +293,8 @@ struct CountingPv {
     live: Arc<std::sync::atomic::AtomicBool>,
     /// The fault log of this boot's [`FaultyWal`], if it has one.
     wal_log: Option<Arc<Mutex<WalFaultLog>>>,
+    /// A height whose precommit the signer refuses, on this boot only.
+    refuse_precommit_at: Option<i64>,
 }
 
 impl CountingPv {
@@ -318,6 +320,14 @@ impl privval::PrivValidator for CountingPv {
             if log.unflushed {
                 log.votes_signed_while_unflushed += 1;
             }
+        }
+        if vote.r#type == ctypes::vote::PRECOMMIT_TYPE
+            && Some(vote.height) == self.refuse_precommit_at
+        {
+            // As Horcrux answers when its raft leader has just stopped.
+            return self.count(Err(privval::Error(
+                "remote signer error 0: rpc error: code = Unavailable".into(),
+            )));
         }
         let r = self.inner.sign_vote(chain_id, vote);
         self.count(r)
@@ -531,6 +541,9 @@ struct Scenario {
     /// `double_sign_check_height` of every node (0 = off). A node whose
     /// start this check refuses stays down.
     double_sign_check_height: i64,
+    /// (node, height): on the node's first boot, its signer answers the
+    /// precommits at `height` with an error.
+    refuse_precommit: Option<(usize, i64)>,
 }
 
 #[derive(Default)]
@@ -753,6 +766,11 @@ impl Sim {
             refusals: node.disks.refusals.clone(),
             live: live.clone(),
             wal_log: wal_log.clone(),
+            refuse_precommit_at: self
+                .sc
+                .refuse_precommit
+                .filter(|(n, _)| *n == i && node.boots == 0)
+                .map(|(_, height)| height),
         };
         let interrupted = std::mem::take(&mut self.nodes[i].stop_next_boot);
         let clock = SimClock {
@@ -1431,6 +1449,58 @@ fn single_validator() {
     };
     let o = Sim::new(sc).run();
     assert_live(&o, 10, &[0]);
+}
+
+/// A signer that answers a vote request with an error (Horcrux does while
+/// its raft leader is gone, #1126) costs a validator that one vote: the
+/// others commit the height, and it signs again at the next one.
+#[test]
+fn a_vote_the_signer_refused_does_not_stop_later_votes() {
+    let sc = Scenario {
+        n: 4,
+        seed: 1,
+        duration_s: 120,
+        target_height: 8,
+        max_delay_ms: 30,
+        refuse_precommit: Some((0, 4)),
+        ..Scenario::default()
+    };
+    let o = Sim::new(sc).run();
+    assert_live(&o, 8, &[0, 1, 2, 3]);
+    assert_eq!(o.sign_refusals, 1);
+    let address = pub_key(&seed_for(0)).address().clone();
+    let precommitted = |height: i64| {
+        o.signed_keys
+            .iter()
+            .any(|k| k.0 == address && k.1 == height && k.3 == ctypes::vote::PRECOMMIT_TYPE)
+    };
+    assert!(precommitted(3));
+    assert!(!precommitted(4));
+    assert!(precommitted(5));
+}
+
+/// The same error stops a chain with one validator, as in Go: neither
+/// asks for the vote again, and a round ends only with +2/3 of the
+/// precommits. A restart asks again and the chain goes on.
+#[test]
+fn a_lone_validator_needs_a_restart_after_a_refused_precommit() {
+    let sc = Scenario {
+        n: 1,
+        seed: 1,
+        duration_s: 60,
+        target_height: 8,
+        refuse_precommit: Some((0, 4)),
+        ..Scenario::default()
+    };
+    let o = Sim::new(sc.clone()).run();
+    assert_eq!(o.heights, vec![3]);
+    assert_eq!(o.sign_refusals, 1);
+    let o = Sim::new(Scenario {
+        crashes: vec![(0, 40, 1)],
+        ..sc
+    })
+    .run();
+    assert_live(&o, 8, &[0]);
 }
 
 #[test]
