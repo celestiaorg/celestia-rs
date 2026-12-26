@@ -687,8 +687,16 @@ the node's RPC `/status` response under `validator_info`.
 
 If the signer disconnects while the node waits for a signature, the node
 waits for the signer to come back, as Go does: up to 50 tries 100 ms apart,
-each waiting up to 3 s for a new connection. A quick signer restart or a
-Horcrux leader change then delays the signature but does not lose it.
+each waiting up to 3 s for a new connection. A quick signer restart then
+delays the signature but does not lose it.
+
+An error that the signer answers is not retried, as in Go. When a Horcrux
+raft leader stops, the other cosigners can answer with an error until they
+elect a new leader (about 1 s). The validator then logs `failed signing
+vote`, misses that vote and signs the next one. Run `horcrux elect` to move
+the leadership away before you stop the leader. On a chain with one
+validator (a devnet), a missed vote stops the chain until you restart the
+node.
 
 `conformance/remote-signers/` tests these signers end to end against
 celestia-rs (tmkms with softsign and YubiHSM, Celestia's tmkms with vote

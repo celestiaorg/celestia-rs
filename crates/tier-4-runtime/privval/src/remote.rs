@@ -26,10 +26,10 @@ const PING_INTERVAL: Duration = Duration::from_secs(2);
 const RESPONSE_BYTES_MAX: usize = 10 * 1024; // celestia-core signer endpoint limit
 
 /// How consensus requests ride out a signer that is away for a moment (a
-/// tmkms restart, a Horcrux leader change), as celestia-core does: its node
-/// wraps the signer client in `RetrySignerClient` (50 tries, 100 ms
-/// apart), and each try waits up to `timeoutAccept` (3 s) for the signer
-/// to connect again. Errors the signer reports are never retried.
+/// tmkms restart), as celestia-core does: its node wraps the signer client
+/// in `RetrySignerClient` (50 tries, 100 ms apart), and each try waits up
+/// to `timeoutAccept` (3 s) for the signer to connect again. Errors the
+/// signer reports are never retried.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Retry {
     /// Tries per request, the first one included.

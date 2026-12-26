@@ -23,8 +23,8 @@
 #   tmkms-celestia          Celestia tmkms v0.14.0-celestia, softsign, Unix
 #                           socket, v0.34 protocol, vote extensions on
 #   horcrux                 Horcrux v3.3.3-celestia, 2-of-3 threshold cluster,
-#                           TCP, vote extensions on; one cosigner is stopped
-#                           for part of the run
+#                           TCP, vote extensions on; one follower cosigner is
+#                           stopped for part of the run
 #   cosmos-kms              cosmos/kms, file backend, TCP (see README: it has
 #                           no SignRawBytes, so the validator cannot propose)
 #   celestia-kms            celestiaorg/kms (cosmos/kms plus SignRawBytes),
@@ -204,6 +204,15 @@ path = \"$S/consensus.key\""
     done
     start_cosigner() { "$HX" start --home "$S/cosigner_$1" >> "$W/signer-$1.log" 2>&1 & SIGNER_PIDS+=($!); }
     start_signer() { for i in 1 2 3; do start_cosigner $i; done; }
+    raft_leader() { # prints the leader's shard ID; fails without one in 30 s
+      local i id
+      for i in $(seq 1 30); do
+        id=$(timeout 5 "$HX" leader --home "$S/cosigner_1" 2>/dev/null | sed -n 's/^Current leader: \([1-3]\)$/\1/p')
+        [ -n "$id" ] && { echo "$id"; return 0; }
+        sleep 1
+      done
+      return 1
+    }
     ;;
   cosmos-kms|celestia-kms)
     KMS=$BIN/$SCENARIO
@@ -226,6 +235,13 @@ EOF
 esac
 stop_signer() {
   local p
+  if [ "$SCENARIO" = horcrux ]; then
+    # All at once. A cosigner that outlives the leader answers the node's
+    # request with an error, and a lone validator never gets over a vote its
+    # signer refused (README, "Signer restarts"). A lost connection is
+    # retried.
+    kill -9 "${SIGNER_PIDS[@]}" 2>/dev/null || true
+  fi
   for p in "${SIGNER_PIDS[@]}"; do stop_pid "$p"; done
   SIGNER_PIDS=()
 }
@@ -253,14 +269,20 @@ else
   [ "$VAL_KEY" = "$PUBKEY" ] || FAIL+=("/status validator key $VAL_KEY, want $PUBKEY")
 
   if [ "$SCENARIO" = horcrux ]; then
-    # Threshold signing goes on with 2 of 3 cosigners.
-    stop_pid "${SIGNER_PIDS[2]}"
-    unset 'SIGNER_PIDS[2]'
+    # Threshold signing goes on with 2 of 3 cosigners. Stop a follower: when
+    # the raft leader stops, Horcrux answers requests with an error until
+    # the others elect a new one, and that stops a lone validator for good
+    # (README, "Signer restarts").
+    LEADER=$(raft_leader) || { echo "Horcrux has no raft leader" >&2; exit 1; }
+    FOLLOWER=$((LEADER % 3 + 1))
+    echo "== Horcrux leader: cosigner $LEADER; stopping cosigner $FOLLOWER"
+    stop_pid "${SIGNER_PIDS[FOLLOWER - 1]}"
+    unset "SIGNER_PIDS[FOLLOWER - 1]"
     H=$(height)
     wait_height $((H + 3)) 60 || FAIL+=("chain stopped with 2 of 3 Horcrux cosigners")
-    start_cosigner 3
+    start_cosigner "$FOLLOWER"
     H=$(height)
-    wait_height $((H + 2)) 60 || FAIL+=("chain stopped after cosigner 3 rejoined")
+    wait_height $((H + 2)) 60 || FAIL+=("chain stopped after cosigner $FOLLOWER rejoined")
   fi
 
   # Signer restart: the chain stops, then goes on with the same key.
