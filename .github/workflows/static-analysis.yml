@@ -63,4 +63,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo install --locked kani-verifier --version 0.68.0
       - run: cargo kani setup
+      # Kani reads the metadata of the whole workspace, which clones the git
+      # dependencies. GitHub sometimes refuses a clone for longer than cargo's
+      # own retries last, so fetch first, with a longer wait between attempts.
+      - name: Fetch dependencies (with retries)
+        run: |
+          for n in 1 2 3 4 5; do
+            cargo fetch --locked && exit 0
+            echo "cargo fetch failed (attempt $n); retrying in $((n * 15))s"
+            sleep $((n * 15))
+          done
+          exit 1
       - run: cargo kani -p shares --output-format terse
