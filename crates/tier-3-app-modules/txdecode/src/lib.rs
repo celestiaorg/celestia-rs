@@ -34,7 +34,7 @@ mod convert;
 mod custom;
 mod go_types;
 mod gogo;
-pub use gogo::count_cosmos_tx_entries;
+pub use gogo::{WireField, count_cosmos_tx_entries, wire_fields};
 mod jsonpb;
 pub mod protowire;
 mod registry;

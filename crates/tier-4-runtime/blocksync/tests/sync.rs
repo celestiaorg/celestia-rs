@@ -432,6 +432,36 @@ fn chain(n_blocks: i64, vote_ext_height: i64) -> (GenesisDoc, Node, Vec<Key>) {
     chain_with(n_blocks, vote_ext_height, TestApp::default())
 }
 
+/// The block reactor asks for admission by height and skips loading a
+/// block when the peer has insufficient byte capacity.
+#[test]
+fn block_replies_honor_the_queue_budget() {
+    struct NearlyFull;
+    impl Network for NearlyFull {
+        fn try_send(&self, _: &str, _: Vec<u8>) -> bool {
+            panic!("blocks must go through reply admission");
+        }
+        fn try_reply(
+            &self,
+            _: &str,
+            height: i64,
+            build: &dyn Fn(usize) -> Option<Vec<u8>>,
+        ) -> bool {
+            assert_eq!(height, 1);
+            assert!(build(1).is_none());
+            build(usize::MAX).is_some()
+        }
+        fn broadcast(&self, _: Vec<u8>) {}
+        fn stop_peer_for_error(&self, _: &str, _: &str) {}
+    }
+    let (_, server, _) = chain(1, 0);
+    let reactor = reactor_for(&server, "server", &Arc::new(Net::default()));
+    let channel = &p2p::Reactor::channels(&*reactor)[0];
+    assert_eq!(channel.send_queue_capacity_bytes, 32 * 1024 * 1024);
+    reactor.set_network(Arc::new(NearlyFull));
+    assert!(reactor.respond_to_peer(1, "client"));
+}
+
 fn chain_with(n_blocks: i64, vote_ext_height: i64, app: TestApp) -> (GenesisDoc, Node, Vec<Key>) {
     let g = genesis(4, vote_ext_height);
     let keys: Vec<Key> = (0..4).map(key).collect();
