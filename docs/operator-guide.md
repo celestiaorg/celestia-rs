@@ -48,6 +48,13 @@ SHA-256, keeps the binary it replaces as `celestia-rs.prev`, and swaps the
 new one in with a rename, so a running node keeps its binary until you
 restart it. `sh -s -- --help` lists the options.
 
+If the [GitHub CLI](https://cli.github.com) is installed and logged in, the
+installer also verifies the build provenance: the release workflow built
+the archive from a commit on `main` that passed CI. A failed check stops the
+install. Without `gh`, the installer checks only the SHA-256 and says so. To
+refuse anything that is not verified, pass `sh -s -- --require-provenance`;
+releases from before builds were attested then do not install.
+
 **Download** by hand instead. Each archive has a `.sha256` next to it and
 the release carries `SHA256SUMS`:
 
@@ -918,8 +925,8 @@ Verified on the Mocha validator 2026-10-16.
 `packaging/macos/celestia-rs-auto-update.sh` deploys to each node the
 release its network's channel names (`mocha`, `mainnet`; see "Automatic
 releases and release channels" in [releasing.md](releasing.md)), once every
-CI check on its commit is green. Unreleased commits on `main` are never
-deployed. It fetches the exact release tag,
+CI check on its commit is green. The tag must point to a commit on `main`
+with a successful `ci.yml` push run and a matching `ci-ok` check. It fetches the exact release tag,
 resolves its commit and builds that source with locked dependencies in
 `~/.celestia-rs/src`. The binary must report both the release version and
 commit before it is swapped in for the Mocha node first. It
@@ -2042,15 +2049,10 @@ interval can go back to 1500.
 
 ## 12. Mainnet validator (M14)
 
-Mainnet (`celestia`) runs app version **9** (celestia-app v9.0.8, ADR
-0004); celestia-rs executes v9 blocks at parity (followed over HTTPS with
-every app hash matching, `docs/milestones-completed.md` S3) and v10 blocks, and performs
-the v9→v10 upgrade inside `Commit` like Go's multiplexer
-(`devnet-conformance` `v9-upgrade`). So the same binary runs a mainnet
-validator before and after the v10 upgrade, and no binary swap is needed
-at the upgrade height; when mainnet's validators signal v10 (`tx signal
-signal 10`) and `try-upgrade` schedules it, sign the signal from your
-operator key like everyone else and keep the node running.
+Check the app version in a recent committed Mainnet (`celestia`) block
+before using version-specific instructions. The v9 execution and v9→v10
+upgrade results in ADR 0004 and
+`docs/milestones-completed.md` S3 describe historical compatibility.
 
 The procedure is section 11 with:
 

@@ -8,6 +8,7 @@
 #   ... | sh -s -- --version v0.1.0     # a specific release
 #   ... | sh -s -- --prerelease         # newest release, pre-releases included
 #   ... | sh -s -- --channel mainnet    # the release a network's channel names
+#   ... | sh -s -- --require-provenance # fail unless the build is verified
 #   ... | sh -s -- --no-modify-path     # leave shell profiles alone
 #   ... | sh -s -- --uninstall          # remove the binary and the PATH lines
 #
@@ -17,13 +18,16 @@
 # own env files there, and never removes the directory.
 #
 # Every archive is checked against the release's SHA-256 checksum before it
-# is unpacked. The binary is swapped in with a rename, so a node already
-# running keeps its old binary until it restarts.
+# is unpacked. With a logged-in GitHub CLI (gh) it must also have been built
+# by the release workflow from a commit on main that passed CI. The binary
+# is swapped in with a rename, so a node already running keeps its old
+# binary until it restarts.
 #
 # Environment:
 #   CELESTIA_RS_HOME     install root (default ~/.celestia-rs)
 #   CELESTIA_RS_VERSION  same as --version
 #   CELESTIA_RS_CHANNEL  same as --channel
+#   CELESTIA_RS_REQUIRE_PROVENANCE=1  same as --require-provenance
 #   GITHUB_TOKEN         a GitHub token (or GH_TOKEN): needed while the repo is
 #                        private, and lifts the API rate limit. Without one,
 #                        a logged-in `gh` CLI's token is used if needed.
@@ -60,6 +64,7 @@ usage() {
 celestia-rs installer
 
 Installs the latest celestia-rs release, or updates an existing install.
+With a logged-in GitHub CLI (gh), it also verifies where the release was built.
 
 USAGE:
     install.sh [OPTIONS]
@@ -69,6 +74,8 @@ OPTIONS:
     -c, --channel <NAME>  Install the release a channel recommends (corto,
                           mocha, mainnet); re-run to follow the channel
         --prerelease      Allow pre-releases when picking the latest release
+        --require-provenance
+                          Fail if the build provenance cannot be verified
         --no-modify-path  Don't add the install directory to PATH in shell profiles
         --uninstall       Remove the installed binary and the PATH setup
     -h, --help            Print this help
@@ -84,6 +91,7 @@ main() {
   tried_gh=0
   libc_note=""
   prerelease=0
+  require_provenance=${CELESTIA_RS_REQUIRE_PROVENANCE:-0}
   modify_path=1
   uninstall=0
   while [ $# -gt 0 ]; do
@@ -101,6 +109,7 @@ main() {
         ;;
       --channel=*) channel=${1#--channel=} ;;
       --prerelease) prerelease=1 ;;
+      --require-provenance) require_provenance=1 ;;
       --no-modify-path) modify_path=0 ;;
       --uninstall) uninstall=1 ;;
       -h | --help)
@@ -146,6 +155,9 @@ main() {
     *) version=v$version ;;
   esac
 
+  printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' ||
+    err "invalid release tag"
+  case $version in *[!0-9A-Za-z.-]*) err "invalid release tag" ;; esac
   current=$(installed_tag)
   if [ "$current" = "$version" ]; then
     say "celestia-rs $version is already installed at $bin_dir/celestia-rs"
@@ -471,6 +483,57 @@ fetch_assets() {
   done
 }
 
+# skip_provenance REASON: go on with the SHA-256 check only, if allowed.
+skip_provenance() {
+  [ "$require_provenance" != 1 ] || err "cannot verify provenance: $1"
+  say "provenance not checked: $1"
+}
+
+# Tie the exact archive bytes to the release workflow at the tagged
+# commit on main. Require CI for that commit even for a manually chosen tag.
+# Only gh can do this, and only with a login, so it is optional. But once it
+# can be checked, a failure is never ignored.
+verify_release() {
+  if ! has gh || ! gh auth token >/dev/null 2>&1; then
+    skip_provenance "it needs the GitHub CLI, logged in (gh auth login)"
+    return
+  fi
+  if ! gh attestation verify --help >/dev/null 2>&1; then
+    skip_provenance "this gh has no 'gh attestation verify'; update it"
+    return
+  fi
+  # Releases are attested since the commit that added this file. Look at the
+  # tag's history, not for an attestation: one that is missing is an error.
+  attested=$(gh api "repos/$REPO/commits?sha=refs/tags/$1&path=.github/scripts/verify-release-ci.sh&per_page=1" --jq 'length') ||
+    err "cannot read the history of $1"
+  if [ "$attested" = 0 ]; then
+    skip_provenance "$1 was released before builds were attested"
+    return
+  fi
+  sha=$(gh api "repos/$REPO/commits/refs/tags/$1" --jq '.sha') ||
+    err "cannot resolve release tag (check gh authentication)"
+  case $sha in *[!0-9a-f]*) err "invalid release commit" ;; esac
+  [ "${#sha}" = 40 ] || err "invalid release commit"
+  ancestor=$(gh api "repos/$REPO/compare/$sha...main" --jq '.merge_base_commit.sha') ||
+    err "cannot verify release ancestry"
+  [ "$ancestor" = "$sha" ] || err "release commit is not on main"
+  suite=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$sha&per_page=1" \
+    --jq ".workflow_runs[0] | select(.head_sha == \"$sha\" and .conclusion == \"success\") | .check_suite_id") ||
+    err "cannot query release CI"
+  case $suite in ''|*[!0-9]*) err "release lacks a successful CI run on main" ;; esac
+  checks=$(gh api "repos/$REPO/commits/$sha/check-runs?per_page=100" --jq "
+    (.total_count == (.check_runs | length)) and
+    any(.check_runs[]; .name == \"ci-ok\" and .check_suite.id == $suite and
+      .app.slug == \"github-actions\" and .conclusion == \"success\")") ||
+    err "cannot verify release checks"
+  [ "$checks" = true ] || err "release checks incomplete or failed"
+  gh attestation verify "$2" --repo "$REPO" --deny-self-hosted-runners \
+    --signer-workflow "$REPO/.github/workflows/release.yml" \
+    --source-ref refs/heads/main --source-digest "$sha" ||
+    err "release provenance verification failed"
+  say "verified provenance: built by the release workflow from $sha"
+}
+
 # install_release TAG TARGET
 install_release() {
   name=celestia-rs-$1-$2
@@ -491,6 +554,7 @@ Is $1 a release with a $2 build? If the repository is private, set GITHUB_TOKEN
     err "checksum mismatch for $name.tar.gz: expected $want, got $got"
   fi
   say "verified SHA-256 $got"
+  verify_release "$1" "$tmp/$name.tar.gz"
 
   tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
   [ -f "$tmp/$name/celestia-rs" ] || err "$name.tar.gz has no $name/celestia-rs"

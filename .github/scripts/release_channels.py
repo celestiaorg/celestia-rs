@@ -100,8 +100,10 @@ def set_tag(state, name, tag, now, by):
 
 
 def position(r):
-    if isinstance(r.get("position"), int):
-        return r["position"]
+    if "position" in r:
+        # The workflow sends null when the tag cannot be placed on main.
+        # Never infer eligibility from the spelling of an excluded tag.
+        return r["position"] if type(r["position"]) is int else None
     m = MAIN_POSITION.search(r.get("tag_name") or "")
     return int(m.group(1)) if m else None
 

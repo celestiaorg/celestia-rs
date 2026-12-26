@@ -13,7 +13,7 @@ the binary is versioned.
 Versions are plain semver, `v<major>.<minor>.<patch>`, with no release
 candidates:
 
-- **Daily releases**, of the newest `main` commit that passed `ci`. No one
+- **Daily releases**, of the `main` tip once it passes `ci`. No one
   cuts them. Their version comes from the commits since the last release
   (see "Version numbers" below): `v0.1.0`, `v0.1.1`, ... and `v0.2.0` after
   a breaking change.
@@ -51,7 +51,7 @@ soak on the network before it.
 
 ```mermaid
 flowchart LR
-  main["main<br/>(newest commit that passed ci)"] -->|daily, 14:00 UTC| rel["next patch<br/>v0.1.N"]
+  main["main<br/>(tip with passing CI)"] -->|daily, 14:00 UTC| rel["next patch<br/>v0.1.N"]
   rel -->|0 h| corto
   corto -->|24 h in corto| mocha
   mocha -->|24 h in mocha| mainnet
@@ -59,11 +59,16 @@ flowchart LR
 ```
 
 **Automatic releases.** Every day at 14:00 UTC, `release.yml` takes the
-newest `main` commit whose `ci` push run passed and, if no release has it
+tip of `main` at workflow start, waits up to 90 minutes for its CI and, if
+it passed and no release has it
 yet, tags it with the next version (see "Version numbers"; with no
 release yet, the crate version's `<major>.<minor>.<patch>`: crate
 `0.1.0-rc.9` gives `v0.1.0`). A re-run of a failed daily run resumes the
-same tag. It builds, smoke-tests and publishes the archives. The
+same tag. If CI fails, or a newer merge cancels it, there is no release that
+day and the next daily run takes the new tip. The
+workflow builds, smoke-tests and [attests](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
+the archives before publication. The release commit must match the workflow
+SHA so the provenance identifies the source that was actually built. The
 release's title is its tag. No release is marked GitHub's "Latest" when
 published: **release channels** marks the `mainnet` channel's release
 Latest, so `github.com/<repo>/releases/latest` and `install.sh` without
@@ -93,10 +98,17 @@ soak time, is not yanked, and is not newer than what the source runs now.
 published: automatic builds run in parallel and can publish out of order.
 It never moves a channel backwards. `main` is linear, so a release that
 entered `mocha` 24 hours ago has run there, inside every later release, for
-24 hours; frequent merges do not starve `mainnet`. The state is on the
+24 hours; frequent merges do not starve `mainnet`. No one has to approve a
+promotion. Every changed pointer and every pin, forced or not, requires a
+commit on `main` with a successful `ci.yml` push run. The state is on the
 `release-channels` branch: `channels.json` (tags, history, frozen channels,
 yanked releases) and `channels/<name>`, one file holding the tag. Each
 change is a commit signed by GitHub, so the branch is the audit log.
+
+**Provenance.** The attestation proves which commit and workflow built an
+archive. `install.sh` verifies it when the GitHub CLI is logged in, and
+otherwise checks only the SHA-256. `--require-provenance` makes it
+mandatory. **install** (`install.yml`) requires it for each new release.
 
 **Following a channel.**
 
@@ -105,8 +117,8 @@ change is a commit signed by GitHub, so the branch is the audit log.
   to follow.
 - Linux, unattended: `packaging/linux/celestia-rs-auto-update.{sh,service,timer}`.
   Once a day, at a random time in a 6-hour window so that operators do not
-  restart together, it installs the channel's release with that release's
-  own installer, restarts `celestia-rs`, waits until the node is caught up
+  restart together, it runs the host's own copy of `scripts/install.sh`, restarts
+  `celestia-rs`, waits until the node is caught up
   and advancing, and rolls back to `celestia-rs.prev` if not. Installation
   steps are in the `.service` file.
 - The Mac validator host: `packaging/macos/celestia-rs-auto-update.sh` puts
@@ -133,7 +145,7 @@ because a channel never takes a release newer than its source runs. Nodes
 pick up a pin at their next daily pass, so after a pin, tell operators to
 run the updater or installer at once if the fix is urgent.
 
-**Limits.** Soak time is the only automatic promotion gate. The workflow
+**Limits.** CI, ancestry and soak checks do not measure network health. The workflow
 cannot see node health, so watch the networks and yank or freeze when they
 look wrong. A consensus-breaking release (a new app version) still needs a
 coordinated upgrade height: freeze `mainnet` before it reaches the channel
@@ -236,8 +248,7 @@ then open a PR with the result.
 - A merge to main that touches the crate's `Cargo.toml` without changing
   its version releases nothing; nor does a version that is already tagged
   on another commit.
-- A `v*` tag pushed by hand still releases, but only if it matches the
-  crate version at that commit; otherwise the run fails and says so.
+- Hand-pushed tags do not trigger the release workflow.
 - Re-running a failed release run (same commit, tag already made by it)
   retries the build and publish.
 - The release is created as a draft, the archives attached, and only then
@@ -248,10 +259,13 @@ then open a PR with the result.
 
 ## Repository settings
 
-- The **release channels** workflow creates the `release-channels` branch
-  on its first run. Do not protect it with rules that block GitHub
-  Actions from committing to it; do restrict who else may push.
+The release and channel workflows use the default `GITHUB_TOKEN`, only on
+`main`, and need no secrets.
 
+- Keep **immutable releases** on.
+- The **release channels** workflow creates the `release-channels` branch
+  on its first run. Do not protect it, or `v*` tags, with rules that block
+  GitHub Actions from writing; do restrict who else may push.
 - **Settings → Actions → General → Workflow permissions:** allow GitHub
   Actions to create pull requests (for `prepare release`).
 - Optional **`RELEASE_TOKEN`** secret, a fine-grained token or GitHub App
