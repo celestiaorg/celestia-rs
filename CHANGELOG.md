@@ -126,6 +126,7 @@
 - IBC non-membership proofs split their wire fields with the same rules as
   the proof decoder and gogoproto, so the check of the proof's neighbours
   gives the same result as in Go for every encoding that decodes.
+
 - Bank balances that were last written before cosmos-sdk v0.46, as a whole
   `Coin`, are read as in Go. Celestia has none, but older chains do.
 
