@@ -72,8 +72,6 @@ def check_policy(policy):
             raise ValueError(f"invalid or duplicate channel name: {name}")
         if source not in known:
             raise ValueError(f"{name}: source {source} must be '{RELEASES}' or an earlier channel")
-        if not isinstance(c.get("manual", False), bool):
-            raise ValueError(f"{name}: manual must be a boolean")
         if not isinstance(c["soak_hours"], (int, float)) or c["soak_hours"] < 0:
             raise ValueError(f"{name}: soak_hours must be a number >= 0")
         known.add(name)
@@ -137,7 +135,7 @@ def promote(state, policy, releases, now):
     changes = []
     for c in policy["channels"]:
         name, source = c["name"], c["source"]
-        if c.get("manual", False) or name in state["frozen"]:
+        if name in state["frozen"]:
             continue
         cutoff = now_t - timedelta(hours=c["soak_hours"])
         if source == RELEASES:

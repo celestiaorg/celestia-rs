@@ -35,31 +35,45 @@ defaults or a claim that the current machine still has the same setup.
 
 ## 1. Build or download
 
-**Install a tagged release.** Use a trusted copy of the installer from
-a reviewed checkout and an authenticated [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify)
-with attestation support. The account needs read access to the repository,
-check runs, Actions runs and attestations.
+**Install** (tagged releases) with the installer from the README:
 
 ```sh
-gh auth status
-sh scripts/install.sh --channel mainnet
+curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/celestiaorg/celestia-rs/main/scripts/install.sh | sh
 ```
 
-Choose the channel that matches the node's network. The installer checks
-the tag's ancestry on `main`, CI, SHA-256 and the archive's build provenance
-before extraction. Releases without attestations fail verification. To use
-an older version, build a reviewed commit from source.
+It puts the binary at `~/.celestia-rs/bin/celestia-rs` (the path section 8
+uses) and adds that directory to `PATH`. Re-run it to update, or pass
+`sh -s -- --version <tag>` to pin or roll back. It verifies the archive's
+SHA-256, keeps the binary it replaces as `celestia-rs.prev`, and swaps the
+new one in with a rename, so a running node keeps its binary until you
+restart it. `sh -s -- --help` lists the options.
 
-The installer writes `~/.celestia-rs/bin/celestia-rs` and adds that directory
-to `PATH`. It preserves the previous binary as `celestia-rs.prev` and installs
-the replacement with a rename. Restart the node to switch versions.
-Run `sh scripts/install.sh --help` for pinning and rollback options.
+If the [GitHub CLI](https://cli.github.com) is installed and logged in, the
+installer also verifies the build provenance: the release workflow built
+the archive from a commit on `main` that passed CI. A failed check stops the
+install. Without `gh`, the installer checks only the SHA-256 and says so. To
+refuse anything that is not verified, pass `sh -s -- --require-provenance`;
+releases from before builds were attested then do not install.
 
-For unattended Linux upgrades, install the trusted local installer as root
-at `/usr/local/libexec/celestia-rs-install.sh`. Configure read-only GitHub CLI
-access for the updater service account. Follow the setup instructions in
-[`celestia-rs-auto-update.service`](../packaging/linux/celestia-rs-auto-update.service).
-Update the host's installer separately when its verification policy changes.
+**Download** by hand instead. Each archive has a `.sha256` next to it and
+the release carries `SHA256SUMS`:
+
+```sh
+V=v0.1.0                 # the tag to install
+T=aarch64-apple-darwin   # or x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
+curl -fLO https://github.com/celestiaorg/celestia-rs/releases/download/$V/celestia-rs-$V-$T.tar.gz
+curl -fLO https://github.com/celestiaorg/celestia-rs/releases/download/$V/celestia-rs-$V-$T.tar.gz.sha256
+shasum -a 256 -c celestia-rs-$V-$T.tar.gz.sha256
+tar -xzf celestia-rs-$V-$T.tar.gz
+sudo install -m 755 celestia-rs-$V-$T/celestia-rs /usr/local/bin/celestia-rs
+celestia-rs version --long
+```
+
+The archive also holds `packaging/` (launchd plist, systemd unit,
+`check-apphash.sh`). The macOS binary is ad-hoc signed by the linker
+(required on Apple silicon); `gh` and `curl` do not set the quarantine
+attribute, so Gatekeeper does not interfere (after a browser download:
+`xattr -d com.apple.quarantine celestia-rs`).
 
 **Build from source:**
 

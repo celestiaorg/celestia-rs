@@ -3,10 +3,12 @@
 # Started by celestia-rs-auto-update.timer.
 #
 # From a trusted checkout, install both root-owned scripts. Update the
-# installer separately when verification requirements change. Install gh
-# with attestation support and authenticate it as root with read-only access.
+# installer separately when verification requirements change.
 #
-#   sudo -H gh auth status
+# Optional: with the GitHub CLI logged in as root (sudo -H gh auth status;
+# read-only access is enough), the installer also verifies build provenance.
+# Set CELESTIA_RS_REQUIRE_PROVENANCE=1 below to refuse updates without it.
+#
 #   sudo install -D -o root -g root -m 0755 scripts/install.sh /usr/local/libexec/celestia-rs-install.sh
 #   sudo install -o root -g root -m 0755 packaging/linux/celestia-rs-auto-update.sh /usr/local/bin/
 #   sudo cp packaging/linux/celestia-rs-auto-update.{service,timer} /etc/systemd/system/

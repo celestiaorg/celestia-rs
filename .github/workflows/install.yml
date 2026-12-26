@@ -1,12 +1,13 @@
 name: install
 
-# Tests scripts/install.sh, the release installer in the README.
+# Tests scripts/install.sh, the one-line installer in the README.
 #
 # - mock: scripts/test-install.sh against a mock GitHub on localhost, across
 #   macOS and Linux runners, Linux distros (glibc and musl) and shells.
 # - live: the real installer against the real GitHub releases, then runs the
 #   installed binary. After every release build, weekly, and on PRs that
-#   touch the installer. Requires a release from the attesting workflow.
+#   touch the installer. Skipped while the repo has no release.
+# - provenance: installs the newest release and requires its attestation.
 
 on:
   pull_request:
@@ -31,9 +32,6 @@ on:
 
 permissions:
   contents: read
-  attestations: read
-  actions: read
-  checks: read
 
 # Cancel superseded runs on the same PR. Pushes to branches get a unique group
 # (run_id), so post-merge runs are never cancelled.
@@ -122,39 +120,26 @@ jobs:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.check.outputs.tag }}
+      has_release: ${{ steps.check.outputs.has_release }}
     steps:
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          set -euo pipefail
-          # Test the new build before mainnet promotion. During rollout the
-          # default release still points at an archive without provenance.
-          tag=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
-          if [[ -z "$tag" ]]; then
+          if [ -n "$(gh release list --limit 1 --json tagName --jq '.[].tagName')" ]; then
+            echo has_release=true >>"$GITHUB_OUTPUT"
+          else
             echo "::notice::no releases yet; skipping the live install"
-            exit 0
+            echo has_release=false >>"$GITHUB_OUTPUT"
           fi
-          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
-          # Check history, not attestation availability. A missing attestation
-          # on a release after the transition must fail the install job.
-          changes=$(gh api "repos/$GH_REPO/commits?sha=refs/tags/$tag&path=.github/scripts/verify-release-ci.sh&per_page=1" --jq 'length')
-          if [[ "$changes" == 0 ]]; then
-            echo "::notice::$tag predates release verification; skipping the live install"
-            exit 0
-          fi
-          [[ "$changes" == 1 ]]
-          echo "tag=$tag" >>"$GITHUB_OUTPUT"
 
   live:
     needs: live-check
-    if: needs.live-check.outputs.tag != ''
-    env:
-      CELESTIA_RS_VERSION: ${{ needs.live-check.outputs.tag }}
+    if: needs.live-check.outputs.has_release == 'true'
     name: live (${{ matrix.os }}${{ matrix.image && format(', {0}', matrix.image) || '' }})
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.image }}
     strategy:
       fail-fast: false
       matrix:
@@ -162,25 +147,32 @@ jobs:
           - { os: macos-15 }
           - { os: ubuntu-22.04 }
           - { os: ubuntu-24.04-arm }
-          # Verify on the host with gh. Exercise the same binary in
-          # minimal containers without giving them a token.
-          - { os: ubuntu-latest, image: "debian:12-slim" }
-          - { os: ubuntu-latest, image: "ubuntu:22.04" }
-          - { os: ubuntu-latest, image: "fedora:latest" }
-          - { os: ubuntu-latest, image: "amazonlinux:2023" }
+          # Minimal images: the binary's runtime libraries must be there.
+          - { os: ubuntu-latest, image: "debian:12-slim", setup: "apt-get update && apt-get install -y --no-install-recommends curl ca-certificates" }
+          - { os: ubuntu-latest, image: "ubuntu:22.04", setup: "apt-get update && apt-get install -y --no-install-recommends curl ca-certificates" }
+          - { os: ubuntu-latest, image: "fedora:latest", setup: "dnf install -y tar gzip" }
+          - { os: ubuntu-latest, image: "amazonlinux:2023", setup: "dnf install -y tar gzip" }
     steps:
+      # Before checkout, which needs tar (not in amazonlinux).
+      - if: matrix.setup
+        run: ${{ matrix.setup }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify and install the release
+      # Anonymous, like a user. PRs test their own copy of the installer;
+      # everything else runs the README's command, which fetches the script
+      # from main.
+      - name: Install (README command)
+        shell: sh
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: sh scripts/install.sh
-      - name: Check the runtime libraries in a minimal image
-        if: matrix.image
+          PR: ${{ github.event_name == 'pull_request' }}
         run: |
-          docker run --rm --network none --mount "type=bind,source=$HOME/.celestia-rs/bin/celestia-rs,target=/celestia-rs,readonly" \
-            "${{ matrix.image }}" /celestia-rs version --long
+          set -eu
+          if [ "$PR" = true ]; then
+            sh scripts/install.sh
+          else
+            curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/install.sh | sh
+          fi
       - name: Run the installed binary
         shell: sh
         run: |
@@ -197,3 +189,37 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: sh scripts/install.sh 2>&1 | tee out && grep -q "already installed" out
+
+  # `live` installs like most users, without a GitHub login. This checks the
+  # newest release's attestation, before the channels move it to mainnet.
+  provenance:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the newest release with verified provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
+          if [[ -z $tag ]]; then
+            echo "::notice::no releases yet; nothing to verify"
+            exit 0
+          fi
+          # Check history, not whether there is an attestation: one that is
+          # missing on a later release must fail.
+          attested=$(gh api "repos/$GH_REPO/commits?sha=refs/tags/$tag&path=.github/scripts/verify-release-ci.sh&per_page=1" --jq length)
+          if [[ $attested == 0 ]]; then
+            echo "::notice::$tag was released before builds were attested; nothing to verify"
+            exit 0
+          fi
+          sh scripts/install.sh --version "$tag" --require-provenance

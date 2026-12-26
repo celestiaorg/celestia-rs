@@ -1,12 +1,12 @@
 name: release channels
 
-# Moves corto and mocha forward automatically as releases
+# Moves the release channels (corto, mocha, mainnet) forward as releases
 # soak, by the policy in .github/release-channels.json, and records them on
 # the `release-channels` branch. Nodes follow a channel with
 # `scripts/install.sh --channel <name>` or the auto-updaters. See
 # docs/releasing.md.
 #
-# - Hourly: promote testnets. Mainnet pins need approval.
+# - Hourly: promote.
 # - Actions → release channels → Run workflow: promote now, or freeze /
 #   unfreeze a channel, yank / unyank a release, or pin a channel to a
 #   release (rollback; also freezes it). A pin, like a promotion, needs the
@@ -39,6 +39,7 @@ on:
     paths:
       - .github/scripts/release_channels.py
       - .github/scripts/verify-release-ci.sh
+      - .github/scripts/test_verify_release_ci.py
       - .github/scripts/test_release_channels.py
       - .github/release-channels.json
       - .github/workflows/release-channels.yml
@@ -47,6 +48,7 @@ on:
     paths:
       - .github/scripts/release_channels.py
       - .github/scripts/verify-release-ci.sh
+      - .github/scripts/test_verify_release_ci.py
       - .github/scripts/test_release_channels.py
       - .github/release-channels.json
       - .github/workflows/release-channels.yml
@@ -66,13 +68,13 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 .github/scripts/test_release_channels.py -v
+      - run: python3 .github/scripts/test_verify_release_ci.py -v
       - name: The policy is valid
         run: |
           python3 -c 'import json, sys; sys.path.insert(0, ".github/scripts"); import release_channels as rc; rc.check_policy(json.load(open(".github/release-channels.json")))'
 
   channels:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-    environment: ${{ inputs.action == 'pin' && inputs.channel == 'mainnet' && 'mainnet' || 'testnets' }}
     runs-on: ubuntu-latest
     # One writer at a time; the signed-commit helper also rejects a commit
     # whose base moved.
@@ -80,29 +82,23 @@ jobs:
       group: release-channels
       cancel-in-progress: false
     permissions:
-      contents: read
+      contents: write
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Require a configured mainnet approval environment
-        if: inputs.action == 'pin' && inputs.channel == 'mainnet'
-        env:
-          ENABLED: ${{ secrets.MAINNET_PROMOTION_ENABLED }}
-        run: test "$ENABLED" = true
       - name: Check out the channel state
         env:
           GH_TOKEN: ${{ github.token }}
-          CHANNEL_TOKEN: ${{ secrets.CHANNEL_UPDATE_TOKEN }}
         run: |
           set -euo pipefail
           repo_git() { git -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"; }
           if ! repo_git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
             # First run: start the branch at main's head. Its files are
             # never read; only channels.json and channels/ are.
-            GH_TOKEN=${CHANNEL_TOKEN:?configure CHANNEL_UPDATE_TOKEN} gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$(git rev-parse HEAD)" >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$(git rev-parse HEAD)" >/dev/null
             echo "::notice::created branch $BRANCH"
           fi
           repo_git clone --quiet --depth 1 --branch "$BRANCH" "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/release-channel-state"
@@ -153,7 +149,6 @@ jobs:
             if [[ $ACTION != pin || $CHANNEL != "$channel" ]]; then
               old=$(git -C "$state" show "HEAD:channels/$channel" 2>/dev/null || true)
               [[ "$old" != "$(cat "$file")" ]] || continue
-              [[ $channel != mainnet ]] || exit 1
             fi
             tag=$(cat "$file")
             sha=$(git rev-parse --verify "refs/tags/$tag^{commit}")
@@ -175,7 +170,7 @@ jobs:
       - name: Commit
         working-directory: ${{ runner.temp }}/release-channel-state
         env:
-          GH_TOKEN: ${{ secrets.CHANNEL_UPDATE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git add -A channels.json channels
@@ -187,12 +182,11 @@ jobs:
           # Signed by GitHub, like the release PR's commit.
           python3 "$GITHUB_WORKSPACE/.github/scripts/commit-signed-changes.py" "$BRANCH" "${message:0:250}"
       - name: Mark the mainnet release Latest
-        if: inputs.action == 'pin' && inputs.channel == 'mainnet'
         # github.com/<repo>/releases/latest and `install.sh` without
         # --channel then give the release mainnet runs (release.yml marks
         # no release Latest itself).
         env:
-          GH_TOKEN: ${{ secrets.CHANNEL_UPDATE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [ -f "$RUNNER_TEMP/release-channel-state/channels/mainnet" ] || exit 0

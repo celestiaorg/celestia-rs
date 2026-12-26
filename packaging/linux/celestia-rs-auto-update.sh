@@ -10,8 +10,9 @@
 #   1. Read the channel's tag. Stop if the node already runs it, or a
 #      deploy of it was rolled back here before.
 #   2. Run the trusted, locally installed scripts/install.sh. It verifies
-#      CI and provenance before staging the binary under $STATE. Check
-#      that the staged binary reports the release.
+#      the archive's SHA-256, and its provenance if gh is logged in, before
+#      staging the binary under $STATE. Check that the staged binary
+#      reports the release.
 #   3. Keep the running binary as $BIN.prev, swap the new one in
 #      atomically and restart $SERVICE.
 #   4. Wait until the node is caught up and has advanced MIN_BLOCKS

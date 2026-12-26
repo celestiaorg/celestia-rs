@@ -54,16 +54,18 @@ flowchart LR
   main["main<br/>(tip with passing CI)"] -->|daily, 14:00 UTC| rel["next patch<br/>v0.1.N"]
   rel -->|0 h| corto
   corto -->|24 h in corto| mocha
-  mocha -->|24 h in mocha and approval| mainnet
+  mocha -->|24 h in mocha| mainnet
   corto & mocha & mainnet -.->|daily| nodes[auto-updaters<br/>install.sh --channel]
 ```
 
 **Automatic releases.** Every day at 14:00 UTC, `release.yml` takes the
-tip of `main` at workflow start and, if CI passed and no release has it
+tip of `main` at workflow start, waits up to 90 minutes for its CI and, if
+it passed and no release has it
 yet, tags it with the next version (see "Version numbers"; with no
 release yet, the crate version's `<major>.<minor>.<patch>`: crate
 `0.1.0-rc.9` gives `v0.1.0`). A re-run of a failed daily run resumes the
-same tag. If CI is still pending, retry the run after it passes. The
+same tag. If CI fails, or a newer merge cancels it, there is no release that
+day and the next daily run takes the new tip. The
 workflow builds, smoke-tests and [attests](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
 the archives before publication. The release commit must match the workflow
 SHA so the provenance identifies the source that was actually built. The
@@ -89,21 +91,24 @@ has a source and a soak time:
 | `mocha` | `corto` | 24 h |
 | `mainnet` | `mocha` | 24 h |
 
-Every hour, **release channels** (`release-channels.yml`) moves Corto and
-Mocha to the newest release that has been in its source for at least the
+Every hour, **release channels** (`release-channels.yml`) moves each
+channel to the newest release that has been in its source for at least the
 soak time, is not yanked, and is not newer than what the source runs now.
 "Newest" means latest on `main` (the commit's position), not latest
 published: automatic builds run in parallel and can publish out of order.
 It never moves a channel backwards. `main` is linear, so a release that
 entered `mocha` 24 hours ago has run there, inside every later release, for
-24 hours. Mainnet is manual. After the soak, dispatch **pin** for `mainnet`
-with the exact tag, then have an independent reviewer approve the protected
-deployment. Only a mainnet pin updates Latest. Every changed pointer and
-every pin requires ancestry on `main` and a successful `ci.yml` push for its
-commit, including a forced pin. The state is on the
+24 hours; frequent merges do not starve `mainnet`. No one has to approve a
+promotion. Every changed pointer and every pin, forced or not, requires a
+commit on `main` with a successful `ci.yml` push run. The state is on the
 `release-channels` branch: `channels.json` (tags, history, frozen channels,
 yanked releases) and `channels/<name>`, one file holding the tag. Each
 change is a commit signed by GitHub, so the branch is the audit log.
+
+**Provenance.** The attestation proves which commit and workflow built an
+archive. `install.sh` verifies it when the GitHub CLI is logged in, and
+otherwise checks only the SHA-256. `--require-provenance` makes it
+mandatory. **install** (`install.yml`) requires it for each new release.
 
 **Following a channel.**
 
@@ -112,7 +117,8 @@ change is a commit signed by GitHub, so the branch is the audit log.
   to follow.
 - Linux, unattended: `packaging/linux/celestia-rs-auto-update.{sh,service,timer}`.
   Once a day, at a random time in a 6-hour window so that operators do not
-  restart together, it runs the host's trusted installer with an authenticated GitHub CLI, restarts `celestia-rs`, waits until the node is caught up
+  restart together, it runs the host's own copy of `scripts/install.sh`, restarts
+  `celestia-rs`, waits until the node is caught up
   and advancing, and rolls back to `celestia-rs.prev` if not. Installation
   steps are in the `.service` file.
 - The Mac validator host: `packaging/macos/celestia-rs-auto-update.sh` puts
@@ -253,32 +259,13 @@ then open a PR with the result.
 
 ## Repository settings
 
-Provision these controls **before** switching on releases. They are
-repository settings outside the checkout.
+The release and channel workflows use the default `GITHUB_TOKEN`, only on
+`main`, and need no secrets.
 
-- Protect `main` with the merge queue, required CI and an independent review
-  for changes to workflows, release scripts, packaging, signing and crypto.
-  Dismiss stale approvals and require approval after the last push.
-- Use separate release identities with repository-scoped contents write.
-  Restrict creation of `v*` tags to the tag identity and prohibit updates
-  and deletions. Restrict creation and updates of `release-channels` to the
-  channel identity. Block force pushes and deletions. Keep immutable
-  releases enabled. Limit bypass to the identity needed for each operation.
-- Allow deployments from the protected `main` branch only. In the
-  `release-tags` environment set `RELEASE_TAG_TOKEN` for the tag identity.
-  In `testnets` and `mainnet` set `CHANNEL_UPDATE_TOKEN` for the channel
-  identity. Scope these credentials to the environments and rotate them.
-  The default workflow token has read access for tag and channel operations.
-- Configure required reviewers for the `mainnet` environment and prevent
-  self-review and administrative bypass. Only then set the environment
-  secret `MAINNET_PROMOTION_ENABLED` to `true`. A missing value blocks
-  mainnet pins. Verify that a pending deployment cannot change the channel.
-- Install a trusted copy of `scripts/install.sh` on each updating host.
-  Require a GitHub CLI that supports `gh attestation verify` with
-  `--source-digest`, `--source-ref` and `--signer-workflow`. The installer
-  rejects historical archives without matching provenance. Keep a known-good
-  binary available for rollback during rollout.
-
+- Keep **immutable releases** on.
+- The **release channels** workflow creates the `release-channels` branch
+  on its first run. Do not protect it, or `v*` tags, with rules that block
+  GitHub Actions from writing; do restrict who else may push.
 - **Settings → Actions → General → Workflow permissions:** allow GitHub
   Actions to create pull requests (for `prepare release`).
 - Optional **`RELEASE_TOKEN`** secret, a fine-grained token or GitHub App

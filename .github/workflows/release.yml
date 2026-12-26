@@ -8,9 +8,11 @@ name: release
 #
 # - Push to main that changes that version (the merged release PR from
 #   prepare-release.yml): tag the commit v<version>, then build and publish.
-#   Only the protected release identity pushes tags.
+#   The tag is pushed with GITHUB_TOKEN, which starts no workflows, so the
+#   build runs here rather than on the tag push. Tags pushed by hand release
+#   nothing.
 # - Daily at 14:00 UTC: an automatic release of the main tip
-#   if its ci push run passed, if it is not released yet. Its version comes
+#   once its ci push run passes, if it is not released yet. Its version comes
 #   from the conventional commits since the last release
 #   (.github/scripts/release_version.py): before 1.0 a breaking change
 #   bumps the minor version, anything else the patch; its notes group the
@@ -44,10 +46,9 @@ permissions:
 jobs:
   plan:
     if: github.ref == 'refs/heads/main'
-    environment: release-tags
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       actions: read
     outputs:
       version: ${{ steps.plan.outputs.version }}
@@ -66,7 +67,6 @@ jobs:
       - id: plan
         env:
           BEFORE: ${{ github.event.before }}
-          TAG_TOKEN: ${{ secrets.RELEASE_TAG_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -93,15 +93,15 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git tag -a "$1" -m "celestia-rs $1" "$sha"
-            GH_TOKEN=${TAG_TOKEN:?configure RELEASE_TAG_TOKEN in release-tags} repo_git push origin "refs/tags/$1"
+            repo_git push origin "refs/tags/$1"
             echo "::notice::tagged $sha as $1"
             release=true
           }
           case "$GITHUB_EVENT_NAME/$GITHUB_REF_TYPE" in
             schedule/*)
               # Provenance binds to the triggering SHA. Never sign a
-              # different checkout while waiting for the main tip's CI.
-              bash .github/scripts/verify-release-ci.sh "$sha"
+              # different checkout; wait for the main tip's CI instead.
+              bash .github/scripts/verify-release-ci.sh "$sha" 90
               version=$(crate_version <"$MANIFEST")
               previous=$(git show "HEAD^:$MANIFEST" 2>/dev/null | crate_version || true)
               released=$(git tag --points-at "$sha" 'v*' | head -n 1)
@@ -301,7 +301,8 @@ jobs:
           set -euo pipefail
           [[ "$SHA" == "$GITHUB_SHA" ]]
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)" == "$SHA" ]]
-          bash .github/scripts/verify-release-ci.sh "$SHA"
+          # A version bump builds while its CI still runs.
+          bash .github/scripts/verify-release-ci.sh "$SHA" 90
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
