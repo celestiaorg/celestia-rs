@@ -182,6 +182,9 @@ fn tables_agree_with_the_generated_ones() {
         };
         fields.iter().map(row).collect()
     }
+    // `signing::pool` ends registration for the whole process, and the other
+    // tests here can run after this one.
+    register("").unwrap();
     let pool = DescriptorPool::decode(compile("").unwrap().as_slice()).unwrap();
     let mut compared = 0;
     for pool in [&pool, x_ante::signing::pool()] {
