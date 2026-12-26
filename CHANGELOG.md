@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.8.1 (2026-12-26)
+
 ### Added
 
 - Deterministic simulation testing (`crates/dst`, `docs/dst.md`): seeded
