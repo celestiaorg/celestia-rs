@@ -106,7 +106,11 @@ pub fn read_stdin_line() -> Option<String> {
     let mut line = String::new();
     match std::io::stdin().lock().read_line(&mut line) {
         Ok(0) | Err(_) => None,
-        Ok(_) => Some(line.trim_end_matches(['\r', '\n']).to_owned()),
+        Ok(_) => {
+            // Keep the original buffer so password prompts can wipe it on drop.
+            line.truncate(line.trim_end_matches(['\r', '\n']).len());
+            Some(line)
+        }
     }
 }
 
@@ -125,7 +129,12 @@ pub fn prompt(msg: &str) -> anyhow::Result<String> {
 /// off when stdin is a TTY (`term.ReadPassword`), else a piped line.
 pub fn prompt_password(msg: &str) -> anyhow::Result<String> {
     #[cfg(unix)]
-    let _echo = EchoOff::new(std::io::stdin());
+    let _echo = EchoOff::new(std::io::stdin())
+        .map_err(|e| anyhow::anyhow!("cannot disable terminal echo: {e}"))?;
+    #[cfg(not(unix))]
+    if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        anyhow::bail!("cannot disable terminal echo on this platform; use piped input");
+    }
     prompt(msg)
 }
 
@@ -139,17 +148,19 @@ pub struct EchoOff<Fd: std::os::fd::AsFd> {
 
 #[cfg(unix)]
 impl<Fd: std::os::fd::AsFd> EchoOff<Fd> {
-    /// Disables `ECHO` on `fd` if it is a terminal.
-    pub fn new(fd: Fd) -> Option<Self> {
-        use rustix::termios::{LocalModes, OptionalActions, isatty, tcgetattr, tcsetattr};
-        if !isatty(&fd) {
-            return None;
-        }
-        let saved = tcgetattr(&fd).ok()?;
+    /// Only a non-terminal may proceed without an echo guard.
+    pub fn new(fd: Fd) -> std::io::Result<Option<Self>> {
+        use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+        // isatty collapses terminal I/O failures into the same result as a pipe.
+        let saved = match tcgetattr(&fd) {
+            Ok(saved) => saved,
+            Err(rustix::io::Errno::NOTTY) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
         let mut quiet = saved.clone();
         quiet.local_modes.remove(LocalModes::ECHO);
-        tcsetattr(&fd, OptionalActions::Flush, &quiet).ok()?;
-        Some(Self { fd, saved })
+        tcsetattr(&fd, OptionalActions::Flush, &quiet)?;
+        Ok(Some(Self { fd, saved }))
     }
 }
 
@@ -224,7 +235,7 @@ mod tests {
     fn echo_off_on_a_terminal_until_dropped() {
         let (_ctl, tty) = pty();
         assert!(echo_on(&tty));
-        let guard = EchoOff::new(&tty);
+        let guard = EchoOff::new(&tty).unwrap();
         assert!(guard.is_some());
         assert!(!echo_on(&tty), "echo must be off while the guard lives");
         drop(guard);
@@ -235,6 +246,15 @@ mod tests {
     #[cfg(unix)]
     fn echo_off_skips_piped_input() {
         let f = tempfile::tempfile().unwrap();
-        assert!(EchoOff::new(&f).is_none());
+        assert!(EchoOff::new(&f).unwrap().is_none());
+    }
+
+    // Linux reports EIO on a disconnected terminal. That must not permit an echoed prompt.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn disconnected_terminal_rejects_secret_input() {
+        let (ctl, tty) = pty();
+        drop(ctl);
+        assert!(EchoOff::new(&tty).is_err());
     }
 }

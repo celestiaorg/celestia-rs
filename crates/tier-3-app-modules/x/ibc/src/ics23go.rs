@@ -14,6 +14,7 @@ use ics23::{
     CommitmentProof, ExistenceProof, HostFunctionsManager, InnerOp, InnerSpec, LeafOp,
     NonExistenceProof, ProofSpec,
 };
+use txdecode::wire_fields;
 
 /// How a Go call ended other than normally.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -778,45 +779,10 @@ fn go_append_reset(b: &mut Vec<u8>, data: &[u8]) {
     }
 }
 
-/// A field number and its length-delimited payload (`None` for other wire
-/// types).
-type Field<'a> = (u64, Option<&'a [u8]>);
-
-/// The fields of a protobuf message; `None` if the wire is malformed.
-fn fields(mut data: &[u8]) -> Option<Vec<Field<'_>>> {
-    let mut out = Vec::new();
-    while !data.is_empty() {
-        let key = prost::encoding::decode_varint(&mut data).ok()?;
-        let payload = match key & 7 {
-            0 => {
-                prost::encoding::decode_varint(&mut data).ok()?;
-                None
-            }
-            1 => {
-                data = data.get(8..)?;
-                None
-            }
-            2 => {
-                let n = usize::try_from(prost::encoding::decode_varint(&mut data).ok()?).ok()?;
-                let (p, rest) = (data.get(..n)?, data.get(n..)?);
-                data = rest;
-                Some(p)
-            }
-            5 => {
-                data = data.get(4..)?;
-                None
-            }
-            _ => return None,
-        };
-        out.push((key >> 3, payload));
-    }
-    Some(out)
-}
-
 /// `InnerOp.Unmarshal` into a fresh `InnerOp`.
 fn inner_op_backing(data: &[u8]) -> Option<OpBacking> {
     let mut b = OpBacking::default();
-    for (n, p) in fields(data)? {
+    for (n, p) in wire_fields(data)? {
         match (n, p) {
             (2, Some(p)) => go_append_reset(&mut b.prefix, p),
             (3, Some(p)) => go_append_reset(&mut b.suffix, p),
@@ -829,7 +795,7 @@ fn inner_op_backing(data: &[u8]) -> Option<OpBacking> {
 /// `ExistenceProof.Unmarshal` merging into the existing one: each `Path`
 /// entry is appended fresh.
 fn existence_backing(data: &[u8], path: &mut Vec<OpBacking>) -> Option<()> {
-    for (n, p) in fields(data)? {
+    for (n, p) in wire_fields(data)? {
         if let (4, Some(p)) = (n, p) {
             path.push(inner_op_backing(p)?);
         }
@@ -840,16 +806,17 @@ fn existence_backing(data: &[u8], path: &mut Vec<OpBacking>) -> Option<()> {
 /// The [`NonexistBacking`] of an encoded `MerkleProof`: gogoproto decodes a
 /// repeated `bytes` field with `append(m.X[:0], …)`, so an earlier, longer
 /// value stays past the length; `Left` and `Right` merge when repeated.
-/// Default (fresh arrays) when `Proofs[0]` is not a nonexist proof or the
-/// wire does not parse.
+/// Default (fresh arrays) when `Proofs[0]` is not a nonexist proof. The
+/// fields are split as the decoder of the proof splits them, so a proof that
+/// decoded also parses here.
 pub(crate) fn nonexist_backing(merkle_proof: &[u8]) -> NonexistBacking {
     let run = || -> Option<NonexistBacking> {
-        let first = fields(merkle_proof)?
+        let first = wire_fields(merkle_proof)?
             .into_iter()
             .find_map(|(n, p)| (n == 1).then_some(p).flatten())?;
         // The last oneof field wins, decoded fresh.
         let mut nonexist = None;
-        for (n, p) in fields(first)? {
+        for (n, p) in wire_fields(first)? {
             match n {
                 2 => nonexist = p,
                 1 | 3 | 4 => nonexist = None,
@@ -857,7 +824,7 @@ pub(crate) fn nonexist_backing(merkle_proof: &[u8]) -> NonexistBacking {
             }
         }
         let mut out = NonexistBacking::default();
-        for (n, p) in fields(nonexist?)? {
+        for (n, p) in wire_fields(nonexist?)? {
             match (n, p) {
                 (2, Some(p)) => existence_backing(p, &mut out.left)?,
                 (3, Some(p)) => existence_backing(p, &mut out.right)?,

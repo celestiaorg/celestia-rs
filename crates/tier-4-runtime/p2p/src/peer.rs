@@ -146,6 +146,26 @@ impl Peer {
         self.mconn.try_send(ch, msg)
     }
 
+    /// Whether this key is already being built, queued or sent on the channel.
+    #[must_use]
+    pub fn reply_pending(&self, ch: u8, key: &[u8]) -> bool {
+        self.mconn.reply_pending(ch, key)
+    }
+
+    /// Queue one reply for this channel and request key. A duplicate
+    /// cannot trigger another build until the previous reply leaves the
+    /// queue. The builder receives the current byte budget, or `usize::MAX`
+    /// when the queue is empty and may take a single oversized message.
+    #[must_use]
+    pub fn try_reply(
+        &self,
+        ch: u8,
+        key: &[u8],
+        build: impl FnOnce(usize) -> Option<Vec<u8>>,
+    ) -> bool {
+        self.node_info.has_channel(ch) && self.mconn.try_reply(ch, key, build)
+    }
+
     /// Encode and send a protobuf message.
     pub async fn send_msg<M: prost::Message>(&self, ch: u8, msg: &M) -> bool {
         self.send(ch, msg.encode_to_vec()).await

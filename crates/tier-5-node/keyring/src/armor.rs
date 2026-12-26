@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use chacha20poly1305::aead::{Aead as _, KeyInit as _};
+use zeroize::Zeroizing;
 
 use crate::Error;
 
@@ -117,7 +118,7 @@ pub fn encrypt_secp256k1(secret: &[u8; 32], passphrase: &str) -> Result<String, 
     let mut salt = [0u8; 16];
     getrandom::fill(&mut salt).map_err(|e| Error::Crypto(e.to_string()))?;
     let key = argon2_key(passphrase, &salt)?;
-    let mut plain = SECP256K1_PRIV_PREFIX.to_vec();
+    let mut plain = Zeroizing::new(SECP256K1_PRIV_PREFIX.to_vec());
     plain.push(32);
     plain.extend_from_slice(secret);
     let aead = chacha20poly1305::ChaCha20Poly1305::new(&key);
@@ -162,8 +163,10 @@ pub fn decrypt_secp256k1(armor: &str, passphrase: &str) -> Result<[u8; 32], Erro
         Some("argon2") => {
             let key = argon2_key(passphrase, &salt)?;
             let aead = chacha20poly1305::ChaCha20Poly1305::new(&key);
-            aead.decrypt(&chacha20poly1305::Nonce::default(), data.as_slice())
-                .map_err(|_| Error::WrongPassword)?
+            Zeroizing::new(
+                aead.decrypt(&chacha20poly1305::Nonce::default(), data.as_slice())
+                    .map_err(|_| Error::WrongPassword)?,
+            )
         }
         Some(other) => {
             return Err(Error::Armor(format!(

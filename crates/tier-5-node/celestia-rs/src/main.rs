@@ -1196,7 +1196,7 @@ async fn dispatch(cli: Cli, home: PathBuf) -> anyhow::Result<()> {
         } => {
             let network = network.as_deref().map(networks::by_name).transpose()?;
             let recover_mnemonic = if recover {
-                Some(util::prompt("Enter your bip39 mnemonic")?)
+                Some(util::prompt_password("Enter your bip39 mnemonic")?)
             } else {
                 None
             };
