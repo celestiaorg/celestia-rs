@@ -74,6 +74,9 @@
   node accepts that block's parts again. These are ordinary peer-message
   records, which every build reads.
 
+- Module queries decode their request as gogoproto does. The error text of a
+  request that does not decode is Go's.
+
 - A validator keeps its consensus lock across a restart (#1028), as
   celestia-core v0.43.2 does. The consensus WAL gets a new record type,
   `LockInfo`, written after each precommit that locks, relocks or unlocks,

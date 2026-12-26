@@ -115,20 +115,18 @@ pub fn decode_error(e: &prost::DecodeError) -> QueryError {
     QueryError::Decode(s)
 }
 
-/// A request's `Unmarshal`. When prost rejects the bytes, the error is the
-/// one gogoproto's generated `Unmarshal` returns for them (txdecode's port,
-/// with Go's texts): a gov proposal's ICA `MsgModuleQuerySafe` stores it as
-/// `failed_reason` (#902). Prost's description remains only for a type the
-/// port does not know or bytes it accepts.
+/// A request's `Unmarshal`: prost decodes the struct that gogoproto's
+/// generated `Unmarshal` (txdecode's port) gives, and a failure is the error
+/// it returns, with Go's text: a gov proposal's ICA `MsgModuleQuerySafe`
+/// stores it as `failed_reason` (#902). prost alone decodes only a type the
+/// port does not know.
 pub fn decode_request<Req: Message + Name + Default>(data: &[u8]) -> Result<Req, QueryError> {
-    Req::decode(data).map_err(
-        |e| match txdecode::gogo_unmarshal(&Req::full_name(), data) {
-            Err(go) if !go.starts_with("failed to retrieve the message of type") => {
-                QueryError::Decode(go)
-            }
-            _ => decode_error(&e),
-        },
-    )
+    let decode = |bytes: &[u8]| Req::decode(bytes).map_err(|e| decode_error(&e));
+    match txdecode::gogo_unmarshal(&Req::full_name(), data) {
+        Ok(canonical) => decode(&canonical),
+        Err(go) if go.starts_with("failed to retrieve the message of type") => decode(data),
+        Err(go) => Err(QueryError::Decode(go)),
+    }
 }
 
 /// The module query router (every service `RegisterServices` registers).
@@ -176,5 +174,21 @@ mod decode_tests {
             decode_request::<celestia_proto::cosmos::bank::v1beta1::QueryBalanceRequest>(&data)
                 .unwrap_err();
         assert_eq!(err.to_string(), "unexpected EOF");
+    }
+
+    /// gogoproto keeps the low 64 bits of a 10-byte varint, in unknown and
+    /// known fields, where prost fails.
+    #[test]
+    fn requests_decode_as_gogoproto_does() {
+        use celestia_proto::cosmos::bank::v1beta1::{QueryAllBalancesRequest, QueryParamsRequest};
+        const VARINT_MAX: [u8; 10] = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f];
+
+        let unknown = [&[0x08][..], &VARINT_MAX].concat();
+        decode_request::<QueryParamsRequest>(&unknown).unwrap();
+
+        // PageRequest.limit (3) in QueryAllBalancesRequest.pagination (2).
+        let known = [&[0x12, 0x0b, 0x18][..], &VARINT_MAX].concat();
+        let request = decode_request::<QueryAllBalancesRequest>(&known).unwrap();
+        assert_eq!(request.pagination.unwrap().limit, u64::MAX);
     }
 }
