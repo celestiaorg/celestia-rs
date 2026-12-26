@@ -313,3 +313,6 @@ gov 12 0 17393 DELIVER_SCRIPT_AT=1 DELIVER_SCRIPT=crates/fuzz-diff/fixtures/hype
 # #1105: a gov-set signed_blocks_window near i64::MAX overflowed the
 # slashing liveness check in BeginBlock (Go int64 wraps).
 consensus 300 8 112003 DELIVER_IBC=1 FUZZ_RUST_STORE=backend DELIVER_GOVPASS=1 DELIVER_GOV_REQUIRE=/ibc.applications.interchain_accounts.host.v1.MsgUpdateParams
+# #1130: a byte mutation set a proposal's staking max_validators to 2^31; Go
+# allocates that many validators in BeginBlock and ran out of memory.
+ibc-edge 300 8 119041 DELIVER_IBC=1 DELIVER_RECHECK=1 FUZZ_RUST_STORE=backend DELIVER_GOVPASS=1 DELIVER_GOV_REQUIRE=/ibc.applications.interchain_accounts.host.v1.MsgUpdateParams
