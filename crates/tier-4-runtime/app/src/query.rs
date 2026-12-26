@@ -6,11 +6,9 @@
 //! it routes the request, checks the height and takes a read-only view of
 //! the committed version together with a pin that keeps pruning away from
 //! it ([`App::prepare_query`], [`App::prepare_grpc_query`]). The second
-//! runs the handler on that view without the lock, so a long query never
-//! delays block execution or CheckTx (Go serves queries concurrently on
-//! versioned cache multistores as well). Only handlers that need the app
-//! itself stay under the lock: `Simulate` (it branches the check state,
-//! which has no committed version) and the node service's `Config`.
+//! runs the handler on that view without the lock. The node service's
+//! `Config` and `Simulate` need the live app. Simulation branches pending
+//! check state under a gas budget and refuses to queue behind a busy app.
 
 use celestia_proto::celestia_core_proto::abci::{RequestQuery, ResponseQuery};
 use celestia_proto::celestia_core_proto::tendermint::crypto::{ProofOp, ProofOps};
@@ -983,6 +981,25 @@ fn encode_bytes_field(out: &mut Vec<u8>, field: u32, bytes: &[u8]) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppLockPoisoned;
 
+// Simulation needs live, pending check state. Never queue simulations
+// behind consensus or another simulation on the shared app mutex.
+fn query_lock<'a>(
+    app: &'a std::sync::Mutex<App>,
+    path: &str,
+) -> Result<Option<std::sync::MutexGuard<'a, App>>, AppLockPoisoned> {
+    let mut parts = query_path_parts(path);
+    if path == "/cosmos.tx.v1beta1.Service/Simulate"
+        || (parts.next() == Some("app") && parts.next() == Some("simulate"))
+    {
+        return match app.try_lock() {
+            Ok(guard) => Ok(Some(guard)),
+            Err(std::sync::TryLockError::WouldBlock) => Ok(None),
+            Err(std::sync::TryLockError::Poisoned(_)) => Err(AppLockPoisoned),
+        };
+    }
+    app.lock().map(Some).map_err(|_| AppLockPoisoned)
+}
+
 /// ABCI `Query` on a shared app, including Go's nil response
 /// ([`App::query_response`]): the lock is held only to prepare the query;
 /// the handler runs without it.
@@ -990,7 +1007,13 @@ pub fn query_response(
     app: &std::sync::Mutex<App>,
     req: &RequestQuery,
 ) -> Result<Option<ResponseQuery>, AppLockPoisoned> {
-    let prepared = app.lock().map_err(|_| AppLockPoisoned)?.prepare_query(req);
+    let Some(mut app) = query_lock(app, &req.path)? else {
+        return Ok(Some(query_result(&errs::invalid_request(
+            "simulation busy",
+        ))));
+    };
+    let prepared = app.prepare_query(req);
+    drop(app);
     Ok(prepared.finish(&req.data))
 }
 
@@ -1032,13 +1055,15 @@ impl AbciApp {
         if let Some(r) = crate::node_services::grpc_query(self, path, data, height) {
             return r;
         }
-        match self.with_app(|a| a.prepare_grpc_query(path, data, height)) {
-            Some(prepared) => prepared.finish(data),
-            None => Err(GrpcQueryError::Handler(grpc_query::QueryError::Status(
-                grpc_query::Code::Internal,
-                "app lock poisoned".into(),
-            ))),
-        }
+        let status = |code, msg: &str| {
+            GrpcQueryError::Handler(grpc_query::QueryError::Status(code, msg.to_owned()))
+        };
+        let mut app = query_lock(&self.inner, path)
+            .map_err(|_| status(grpc_query::Code::Internal, "app lock poisoned"))?
+            .ok_or_else(|| status(grpc_query::Code::ResourceExhausted, "simulation busy"))?;
+        let prepared = app.prepare_grpc_query(path, data, height);
+        drop(app);
+        prepared.finish(data)
     }
 }
 
@@ -1346,6 +1371,29 @@ mod tests {
                     .unwrap();
             assert_eq!(out.amino_json.matches("cosmos-sdk/MsgExec").count(), execs);
         }
+    }
+
+    /// Both query transports reject a simulation while the check state is busy.
+    #[test]
+    fn simulation_does_not_queue() {
+        let app = AbciApp::new(App::new());
+        let _busy = app.inner.lock().unwrap();
+        let grpc = "/cosmos.tx.v1beta1.Service/Simulate";
+        for path in ["/app/simulate", "app/simulate", grpc] {
+            let req = RequestQuery {
+                path: path.into(),
+                ..Default::default()
+            };
+            let rsp = query(&app.inner, &req).unwrap();
+            assert!(rsp.log.contains("simulation busy"));
+        }
+        assert!(matches!(
+            app.grpc_query(grpc, &[], 0),
+            Err(GrpcQueryError::Handler(grpc_query::QueryError::Status(
+                grpc_query::Code::ResourceExhausted,
+                _
+            )))
+        ));
     }
 
     /// Simulate reads and branches the check state, which only exists on

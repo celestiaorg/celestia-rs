@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering as AtOrd};
+use std::time::{Duration, Instant};
 
 use ctypes::proto::abci;
 use kvdb::{KvBackend, WriteBatch};
@@ -28,11 +29,36 @@ fn kv_err(e: kvdb::Error) -> String {
     e.to_string()
 }
 
-fn iterate_prefix(db: &dyn KvBackend, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, String> {
-    db.prefix_range(prefix, false)
-        .map_err(kv_err)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(kv_err)
+// Limit sparse searches too: a result cap alone does not stop a scan with
+// no matches. Share the deadline across all conditions of one query.
+const SEARCH_SCAN_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct PrefixScan {
+    iter: Option<kvdb::KvIter>,
+    deadline: Instant,
+}
+
+impl Iterator for PrefixScan {
+    type Item = Result<kvdb::KvPair, String>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if Instant::now() >= self.deadline {
+            drop(self.iter.take()?);
+            return Some(Err(ERR_TOO_MANY_RESULTS.into()));
+        }
+        self.iter.as_mut()?.next().map(|item| item.map_err(kv_err))
+    }
+}
+
+fn iterate_prefix(
+    db: &dyn KvBackend,
+    prefix: &[u8],
+    info: &HeightInfo,
+) -> Result<PrefixScan, String> {
+    Ok(PrefixScan {
+        iter: Some(db.prefix_range(prefix, false).map_err(kv_err)?),
+        deadline: info.scan_deadline,
+    })
 }
 
 // --- query ranges (`state/indexer/query_range.go`) -------------------------
@@ -169,8 +195,9 @@ fn check_bounds(r: &QueryRange, v: &Dec) -> Result<bool, String> {
     Ok(true)
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 struct HeightInfo {
+    scan_deadline: Instant,
     height_range: QueryRange,
     height: i64,
     height_eq_idx: Option<usize>,
@@ -185,7 +212,10 @@ fn dedup_height(conds: &[Condition], key: &str) -> (Vec<Condition>, HeightInfo, 
     let mut info = HeightInfo {
         only_height_eq: true,
         only_height_range: true,
-        ..HeightInfo::default()
+        scan_deadline: Instant::now() + SEARCH_SCAN_TIMEOUT,
+        height_range: QueryRange::default(),
+        height: 0,
+        height_eq_idx: None,
     };
     let mut height_range_exists = false;
     let mut found = false;
@@ -506,22 +536,16 @@ impl TxIndexer {
         }
         let mut tmp = HashMap::new();
         match c.op {
-            Token::Eq => {
-                for (k, v) in iterate_prefix(self.db.as_ref(), start)? {
-                    let Ok(h) = extract_height_from_key(&k) else {
-                        continue;
-                    };
-                    if !check_height_conditions(info, h).unwrap_or(false) {
-                        continue;
-                    }
-                    self.set_tmp_hashes(&mut tmp, &k, &v, &filtered, first_run);
-                    if limit_reached(tmp.len(), self.max_search_results) {
-                        return Err(ERR_TOO_MANY_RESULTS.into());
-                    }
-                }
-            }
-            Token::Exists => {
-                for (k, v) in iterate_prefix(self.db.as_ref(), &start_key(&[&c.tag]))? {
+            Token::Eq | Token::Exists => {
+                let prefix;
+                let key = if c.op == Token::Eq {
+                    start
+                } else {
+                    prefix = start_key(&[&c.tag]);
+                    &prefix
+                };
+                for item in iterate_prefix(self.db.as_ref(), key, info)? {
+                    let (k, v) = item?;
                     let Ok(h) = extract_height_from_key(&k) else {
                         continue;
                     };
@@ -535,7 +559,8 @@ impl TxIndexer {
                 }
             }
             Token::Contains => {
-                for (k, v) in iterate_prefix(self.db.as_ref(), &start_key(&[&c.tag]))? {
+                for item in iterate_prefix(self.db.as_ref(), &start_key(&[&c.tag]), info)? {
+                    let (k, v) = item?;
                     if !is_tag_key(&k) {
                         continue;
                     }
@@ -570,7 +595,8 @@ impl TxIndexer {
             return Ok(filtered);
         }
         let mut tmp = HashMap::new();
-        for (k, v) in iterate_prefix(self.db.as_ref(), start)? {
+        for item in iterate_prefix(self.db.as_ref(), start, info)? {
+            let (k, v) = item?;
             if !is_tag_key(&k) {
                 continue;
             }
@@ -1035,11 +1061,8 @@ impl BlockIndexer {
         self
     }
 
-    fn iter(&self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, String> {
-        Ok(iterate_prefix(self.db.as_ref(), &prefixed(prefix))?
-            .into_iter()
-            .map(|(k, v)| (k[BLOCK_PREFIX.len()..].to_vec(), v))
-            .collect())
+    fn iter(&self, prefix: &[u8], info: &HeightInfo) -> Result<PrefixScan, String> {
+        iterate_prefix(self.db.as_ref(), &prefixed(prefix), info)
     }
 
     /// `Has`.
@@ -1125,15 +1148,17 @@ impl BlockIndexer {
         let mut prefix = Vec::new();
         oc_string(&mut prefix, r.key.as_bytes());
         let mut tmp = HashMap::new();
-        for (k, v) in self.iter(&prefix)? {
+        for item in self.iter(&prefix, info)? {
+            let (key, v) = item?;
+            let k = &key[BLOCK_PREFIX.len()..];
             let value = if r.key == BLOCK_HEIGHT_KEY {
                 // `parseValueFromPrimaryKey`.
-                match oc_parse_string(&k).and_then(|(_, rest)| oc_parse_int64(rest)) {
+                match oc_parse_string(k).and_then(|(_, rest)| oc_parse_int64(rest)) {
                     Some((h, rest)) if rest.is_empty() => h.to_string(),
                     _ => continue,
                 }
             } else {
-                match parse_event_key(&k) {
+                match parse_event_key(k) {
                     Some((_, v, _, _)) => String::from_utf8_lossy(&v).into_owned(),
                     None => continue,
                 }
@@ -1143,7 +1168,7 @@ impl BlockIndexer {
                     continue;
                 };
                 if r.key != BLOCK_HEIGHT_KEY {
-                    let Some((_, _, h, _)) = parse_event_key(&k) else {
+                    let Some((_, _, h, _)) = parse_event_key(k) else {
                         continue;
                     };
                     if !check_height_conditions(info, h).unwrap_or(false) {
@@ -1151,7 +1176,7 @@ impl BlockIndexer {
                     }
                 }
                 if check_bounds(r, &num).unwrap_or(false) {
-                    Self::set_tmp(&mut tmp, &k, &v, &filtered, first_run);
+                    Self::set_tmp(&mut tmp, k, &v, &filtered, first_run);
                 }
             }
             if limit_reached(tmp.len(), self.max_search_results) {
@@ -1175,45 +1200,37 @@ impl BlockIndexer {
         let mut prefix = Vec::new();
         oc_string(&mut prefix, c.tag.as_bytes());
         match c.op {
-            Token::Eq => {
-                oc_string(&mut prefix, c.value().as_bytes());
-                for (k, v) in self.iter(&prefix)? {
-                    let Some((_, _, h, _)) = parse_event_key(&k) else {
-                        continue;
-                    };
-                    if !check_height_conditions(info, h).unwrap_or(false) {
-                        continue;
-                    }
-                    Self::set_tmp(&mut tmp, &k, &v, &filtered, first_run);
-                    if limit_reached(tmp.len(), self.max_search_results) {
-                        return Err(ERR_TOO_MANY_RESULTS.into());
-                    }
+            Token::Eq | Token::Exists => {
+                if c.op == Token::Eq {
+                    oc_string(&mut prefix, c.value().as_bytes());
                 }
-            }
-            Token::Exists => {
-                for (k, v) in self.iter(&prefix)? {
-                    let Some((_, _, h, _)) = parse_event_key(&k) else {
+                for item in self.iter(&prefix, info)? {
+                    let (key, v) = item?;
+                    let k = &key[BLOCK_PREFIX.len()..];
+                    let Some((_, _, h, _)) = parse_event_key(k) else {
                         continue;
                     };
                     if !check_height_conditions(info, h).unwrap_or(false) {
                         continue;
                     }
-                    Self::set_tmp(&mut tmp, &k, &v, &filtered, first_run);
+                    Self::set_tmp(&mut tmp, k, &v, &filtered, first_run);
                     if limit_reached(tmp.len(), self.max_search_results) {
                         return Err(ERR_TOO_MANY_RESULTS.into());
                     }
                 }
             }
             Token::Contains => {
-                for (k, v) in self.iter(&prefix)? {
-                    let Some((_, value, h, _)) = parse_event_key(&k) else {
+                for item in self.iter(&prefix, info)? {
+                    let (key, v) = item?;
+                    let k = &key[BLOCK_PREFIX.len()..];
+                    let Some((_, value, h, _)) = parse_event_key(k) else {
                         continue;
                     };
                     if String::from_utf8_lossy(&value).contains(c.value()) {
                         if !check_height_conditions(info, h).unwrap_or(false) {
                             continue;
                         }
-                        Self::set_tmp(&mut tmp, &k, &v, &filtered, first_run);
+                        Self::set_tmp(&mut tmp, k, &v, &filtered, first_run);
                     }
                     if limit_reached(tmp.len(), self.max_search_results) {
                         return Err(ERR_TOO_MANY_RESULTS.into());
@@ -1321,6 +1338,83 @@ mod tests {
             r#type: "event".into(),
             attributes,
         }
+    }
+
+    #[derive(Debug, Default)]
+    struct CountReads {
+        db: kvdb::MemBackend,
+        reads: Arc<AtomicI64>,
+    }
+
+    impl KvBackend for CountReads {
+        fn get(&self, key: &[u8]) -> kvdb::Result<Option<Vec<u8>>> {
+            self.db.get(key)
+        }
+
+        fn range(
+            &self,
+            start: Option<&[u8]>,
+            end: Option<&[u8]>,
+            reverse: bool,
+        ) -> kvdb::Result<kvdb::KvIter> {
+            let reads = Arc::clone(&self.reads);
+            let iter = self.db.range(start, end, reverse)?;
+            Ok(Box::new(iter.inspect(move |_| {
+                reads.fetch_add(1, AtOrd::Relaxed);
+            })))
+        }
+
+        fn write(&self, batch: WriteBatch) -> kvdb::Result<()> {
+            self.db.write(batch)
+        }
+
+        fn sync(&self) -> kvdb::Result<()> {
+            self.db.sync()
+        }
+    }
+
+    // Both indexers abandon the range immediately after the first excess result.
+    #[test]
+    fn result_cap_stops_prefix_iteration() {
+        let db = Arc::new(CountReads::default());
+        let tx = TxIndexer::new(db.clone()).with_max_search_results(2);
+        let blocks = BlockIndexer::new(db.clone()).with_max_search_results(2);
+        for height in 1..=8 {
+            let event = indexed_event(height);
+            blocks.index(height, std::slice::from_ref(&event)).unwrap();
+            tx.add_batch(&[abci::TxResult {
+                height,
+                tx: height.to_be_bytes().to_vec(),
+                result: Some(abci::ExecTxResult {
+                    events: vec![event],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }])
+            .unwrap();
+        }
+        for q in ["event.z_broad EXISTS", "event.z_broad > 0"] {
+            let q = Query::new(q).unwrap();
+            db.reads.store(0, AtOrd::Relaxed);
+            assert_eq!(
+                tx.search_paged(&q, "asc", 0, 10).unwrap_err(),
+                ERR_TOO_MANY_RESULTS
+            );
+            assert_eq!(db.reads.swap(0, AtOrd::Relaxed), 3);
+            assert_eq!(blocks.search(&q).unwrap_err(), ERR_TOO_MANY_RESULTS);
+            assert_eq!(db.reads.load(AtOrd::Relaxed), 3);
+        }
+    }
+
+    // A sparse scan stops on its shared deadline, even before another match.
+    #[test]
+    fn prefix_scan_obeys_expired_deadline() {
+        let db = CountReads::default();
+        let (_, mut info, _) = dedup_height(&[], BLOCK_HEIGHT_KEY);
+        info.scan_deadline = Instant::now();
+        let mut scan = iterate_prefix(&db, b"", &info).unwrap();
+        assert_eq!(scan.next().unwrap().unwrap_err(), ERR_TOO_MANY_RESULTS);
+        assert!(scan.next().is_none());
     }
 
     #[test]

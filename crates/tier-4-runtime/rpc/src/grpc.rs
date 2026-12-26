@@ -8,6 +8,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::State;
@@ -20,8 +21,8 @@ use prost::Message as _;
 use tonic::codec::{Codec, DecodeBuf, Decoder, EncodeBuf, Encoder};
 use tonic::{Code, Status};
 
-use crate::env::{Environment, Route};
-use crate::query::Query;
+use crate::env::{Environment, HeavyGuard, Route};
+use crate::server::write_timeout::{self, WriteTimeout};
 
 /// Per-message gRPC request and response limits.
 pub use grpc_transport::Limits as GrpcLimits;
@@ -125,18 +126,31 @@ const HEAVY_ROUTE: Route = Route {
     heavy: true,
 };
 
-fn block_parts_stream(
-    env: &Environment,
+struct BlockParts {
+    env: Arc<Environment>,
     height: i64,
-    by_hash: Option<&[u8]>,
+    by_hash: Option<Vec<u8>>,
     prove: bool,
-) -> Result<Vec<Vec<u8>>, Status> {
+    next: u32,
+    total: u32,
+    commit: Option<ptypes::Commit>,
+    validator_set: Option<ptypes::ValidatorSet>,
+    _permit: HeavyGuard,
+}
+
+fn block_parts_stream(
+    env: Arc<Environment>,
+    height: i64,
+    by_hash: Option<Vec<u8>>,
+    prove: bool,
+    permit: HeavyGuard,
+) -> Result<BoxStream, Status> {
     let bs = &env.block_store;
-    let what = |what: &str| match by_hash {
+    let what = |what: &str| match by_hash.as_deref() {
         Some(h) => format!("{what} for block hash {}", go_bytes_d(h)),
         None => format!("{what} for height {height}"),
     };
-    let meta = match by_hash {
+    let meta = match by_hash.as_deref() {
         Some(h) => bs.load_block_meta_by_hash(h),
         None => bs.load_block_meta(height),
     }
@@ -145,13 +159,13 @@ fn block_parts_stream(
         return Err(unknown(what("nil block meta")));
     };
     let h = meta.header.height;
-    let commit = match by_hash {
+    let commit = match by_hash.as_deref() {
         Some(_) => bs.load_block_commit(h),
         None => bs.load_seen_commit(h),
     }
     .map_err(|e| unknown(e.to_string()))?;
     let Some(commit) = commit else {
-        return Err(unknown(match by_hash {
+        return Err(unknown(match by_hash.as_deref() {
             Some(_) => what("nil commit"),
             None => what("nil block commit"),
         }));
@@ -161,45 +175,79 @@ fn block_parts_stream(
         .load_validators(h)
         .map_err(|e| unknown(e.to_string()))?;
     let pvals = vals.to_proto().map_err(|e| unknown(e.to_string()))?;
-    let pcommit = commit.to_proto();
-    let total = meta.block_id.part_set_header.total;
-    let mut out = Vec::new();
-    for i in 0..total {
-        let part = bs
+    Ok(BlockParts {
+        env,
+        height: h,
+        by_hash,
+        prove,
+        next: 0,
+        total: meta.block_id.part_set_header.total,
+        commit: Some(commit.to_proto()),
+        validator_set: Some(pvals),
+        _permit: permit,
+    }
+    .stream())
+}
+
+impl BlockParts {
+    // Each poll that needs another part moves the admission into the read
+    // job and back. Cancellation cannot release a slot during a disk read.
+    fn stream(self) -> BoxStream {
+        Box::pin(futures_util::stream::try_unfold(
+            self,
+            |mut parts| async move {
+                if parts.next == parts.total {
+                    return Ok(None);
+                }
+                tokio::task::spawn_blocking(move || {
+                    let bytes = parts.read_next()?;
+                    Ok(Some((bytes, parts)))
+                })
+                .await
+                .map_err(|e| Status::internal(e.to_string()))?
+            },
+        ))
+    }
+
+    fn read_next(&mut self) -> Result<Vec<u8>, Status> {
+        let i = self.next;
+        let h = self.height;
+        let part = self
+            .env
+            .block_store
             .load_block_part(h, i as usize)
             .map_err(|e| unknown(e.to_string()))?;
         let Some(part) = part else {
-            return Err(unknown(match by_hash {
+            return Err(unknown(match &self.by_hash {
                 Some(hash) => format!("nil block part {i} for block hash {}", go_bytes_d(hash)),
                 None => format!("nil block part {i} for height {h}"),
             }));
         };
         let mut pp = part.to_proto();
-        if !prove {
+        if !self.prove {
             pp.proof = Some(ctypes::proto::crypto::Proof::default());
         }
-        let first = i == 0;
-        let is_last = i + 1 == total;
-        let bytes = if by_hash.is_some() {
+        self.next += 1;
+        let is_last = self.next == self.total;
+        let bytes = if self.by_hash.is_some() {
             pg::BlockByHashResponse {
                 block_part: Some(pp),
-                commit: first.then(|| pcommit.clone()),
-                validator_set: first.then(|| pvals.clone()),
+                commit: self.commit.take(),
+                validator_set: self.validator_set.take(),
                 is_last,
             }
             .encode_to_vec()
         } else {
             pg::BlockByHeightResponse {
                 block_part: Some(pp),
-                commit: first.then(|| pcommit.clone()),
-                validator_set: first.then(|| pvals.clone()),
+                commit: self.commit.take(),
+                validator_set: self.validator_set.take(),
                 is_last,
             }
             .encode_to_vec()
         };
-        out.push(bytes);
+        Ok(bytes)
     }
-    Ok(out)
 }
 
 /// Runs a unary method.
@@ -318,8 +366,7 @@ fn subscribe_new_heights(env: &Arc<Environment>) -> Result<BoxStream, Status> {
         "block-api-subscription-{}",
         SUB_SEQ.fetch_add(1, Ordering::SeqCst)
     );
-    let q = Query::new("tm.event='NewBlock'").map_err(unknown)?;
-    let sub = env.event_bus.subscribe(&client, q, 500).map_err(unknown)?;
+    let sub = env.event_bus.subscribe_heights(&client).map_err(unknown)?;
     let guard = HeightSubscription {
         bus: Arc::clone(&env.event_bus),
         client,
@@ -327,17 +374,8 @@ fn subscribe_new_heights(env: &Arc<Environment>) -> Result<BoxStream, Status> {
     let env = Arc::clone(env);
     let stream =
         futures_util::stream::unfold((sub, env, guard), |(mut sub, env, guard)| async move {
-            let m = sub.out.recv().await?;
-            let crate::events::EventData::NewBlock { block, .. } = m.data.as_ref() else {
-                return Some((Err(Status::internal("unexpected event")), (sub, env, guard)));
-            };
-            let mut b = (**block).clone();
-            let resp = pg::SubscribeNewHeightsResponse {
-                height: b.header.height,
-                hash: b.hash().unwrap_or_default(),
-                time: Some(b.header.time.to_proto()),
-                catching_up: env.node.is_catching_up(),
-            };
+            let mut resp = sub.recv().await?;
+            resp.catching_up = env.node.is_catching_up();
             Some((Ok(resp.encode_to_vec()), (sub, env, guard)))
         });
     Ok(Box::pin(stream))
@@ -428,13 +466,13 @@ impl tonic::server::ServerStreamingService<Vec<u8>> for StreamSvc {
             if path == "/tendermint.rpc.grpc.BlockAPI/SubscribeNewHeights" {
                 return stream_response(subscribe_new_heights(&env)?, max_send).await;
             }
-            let items = tokio::task::spawn_blocking(move || -> Result<Vec<Vec<u8>>, Status> {
-                let _g = env
-                    .try_acquire(&HEAVY_ROUTE)
-                    .ok_or_else(|| Status::resource_exhausted(crate::env::ERR_HEAVY_LIMIT))?;
+            let permit = env
+                .try_acquire(&HEAVY_ROUTE)
+                .ok_or_else(|| Status::resource_exhausted(crate::env::ERR_HEAVY_LIMIT))?;
+            let stream = tokio::task::spawn_blocking(move || {
                 if path == "/tendermint.rpc.grpc.BlockAPI/BlockByHash" {
                     let r: pg::BlockByHashRequest = decode(&data)?;
-                    block_parts_stream(&env, 0, Some(&r.hash), r.prove)
+                    block_parts_stream(env, 0, Some(r.hash), r.prove, permit)
                 } else {
                     let r: pg::BlockByHeightRequest = decode(&data)?;
                     let h = if r.height == 0 {
@@ -442,16 +480,16 @@ impl tonic::server::ServerStreamingService<Vec<u8>> for StreamSvc {
                     } else {
                         r.height
                     };
-                    block_parts_stream(&env, h, None, r.prove)
+                    block_parts_stream(env, h, None, r.prove, permit)
                 }
             })
             .await
-            .map_err(|e| Status::internal(e.to_string()))?;
-            // Go sends the parts it has before failing; an error before the
-            // first part is the call's status.
-            let items = items?;
-            let s: BoxStream = Box::pin(futures_util::stream::iter(items.into_iter().map(Ok)));
-            stream_response(s, max_send).await
+            .map_err(|e| Status::internal(e.to_string()))??;
+            let (progress, monitor) = tokio::sync::watch::channel(());
+            let stream = stream.inspect(move |_| progress.send_replace(()));
+            let mut response = stream_response(Box::pin(stream), max_send).await?;
+            response.extensions_mut().insert(monitor);
+            Ok(response)
         })
     }
 }
@@ -557,7 +595,6 @@ pub async fn serve(
     env: Arc<Environment>,
 ) -> std::io::Result<()> {
     let limit = env.config.grpc_max_open_connections;
-    let sem = (limit > 0).then(|| Arc::new(tokio::sync::Semaphore::new(limit)));
     let app = router(env)
         .merge(grpc_reflection::router(grpc_reflection::Profile::Core))
         .fallback(|req: Request<Body>| async move {
@@ -571,6 +608,16 @@ pub async fn serve(
             let status = Status::unimplemented(format!("unknown service {svc}"));
             status.into_http().map(Body::new)
         });
+    serve_router(listener, app, limit).await
+}
+
+/// Serve the standalone or SDK gRPC router with the same connection bounds.
+pub async fn serve_router(
+    listener: tokio::net::TcpListener,
+    app: axum::Router,
+    limit: usize,
+) -> std::io::Result<()> {
+    let sem = (limit > 0).then(|| Arc::new(tokio::sync::Semaphore::new(limit)));
     loop {
         // Acquire before accepting, like netutil.LimitListener. Waiting TCP
         // connections remain in the kernel backlog until capacity is released.
@@ -584,16 +631,30 @@ pub async fn serve(
             None => None,
         };
         let (stream, remote) = listener.accept().await?;
-        let service = hyper_util::service::TowerToHyperService::new(app.clone());
+        let timeout = Duration::from_secs(30);
+        let stream = WriteTimeout::new(stream, timeout);
+        let (routes, expired) = write_timeout::monitor(app.clone(), timeout);
+        let service = hyper_util::service::TowerToHyperService::new(routes);
         tokio::spawn(async move {
             let _permit = permit;
-            let builder =
+            let mut builder =
                 hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
-            if let Err(error) = builder
-                .serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(stream), service)
-                .await
-            {
-                tracing::debug!(%error, %remote, "core gRPC connection closed");
+            builder
+                .http1()
+                .timer(hyper_util::rt::TokioTimer::new())
+                .header_read_timeout(timeout);
+            builder
+                .http2()
+                .timer(hyper_util::rt::TokioTimer::new())
+                .keep_alive_interval(timeout)
+                .keep_alive_timeout(Duration::from_secs(10));
+            let conn = builder
+                .serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(stream), service);
+            tokio::select! {
+                result = conn => if let Err(error) = result {
+                    tracing::debug!(%error, %remote, "gRPC connection closed");
+                },
+                () = expired.notified() => tracing::debug!(%remote, "gRPC response timed out"),
             }
         });
     }
@@ -709,12 +770,72 @@ mod tests {
 mod subscription_tests {
     use super::*;
 
+    // Failure to poll a block stream keeps its admission slot, and no part
+    // is read until the consumer asks for it.
+    #[tokio::test]
+    async fn unpolled_part_stream_holds_admission() {
+        let mut env = crate::server::broadcast_tests::environment(
+            Ok(ctypes::proto::abci::ResponseCheckTx::default()),
+            1_000,
+        );
+        Arc::get_mut(&mut env)
+            .unwrap()
+            .config
+            .max_concurrent_heavy_requests = 1;
+        let mut stream = BlockParts {
+            env: Arc::clone(&env),
+            height: 1,
+            by_hash: None,
+            prove: false,
+            next: 0,
+            total: 1,
+            commit: None,
+            validator_set: None,
+            _permit: env.try_acquire(&HEAVY_ROUTE).unwrap(),
+        }
+        .stream();
+        assert!(env.try_acquire(&HEAVY_ROUTE).is_none());
+        let error = stream.next().await.unwrap().unwrap_err();
+        assert_eq!(error.message(), "nil block part 0 for height 1");
+        assert!(env.try_acquire(&HEAVY_ROUTE).is_some());
+    }
+
+    // An idle subscriber retains at most 50 compact height notifications.
+    #[tokio::test]
+    async fn slow_height_stream_is_removed_after_fifty_heights() {
+        let env = crate::server::broadcast_tests::environment(
+            Ok(ctypes::proto::abci::ResponseCheckTx::default()),
+            1_000,
+        );
+        let mut stream = subscribe_new_heights(&env).unwrap();
+        for height in 1..=51 {
+            assert_eq!(env.event_bus.num_clients(), 1);
+            let mut block = ctypes::Block::default();
+            block.header.height = height;
+            let block_id = ctypes::BlockId {
+                hash: vec![42; 32],
+                ..Default::default()
+            };
+            env.event_bus.publish_new_block(
+                block,
+                block_id,
+                ctypes::proto::abci::ResponseFinalizeBlock::default(),
+            );
+        }
+        assert_eq!(env.event_bus.num_clients(), 0);
+        for height in 1..=50 {
+            let bytes = stream.next().await.unwrap().unwrap();
+            let msg = pg::SubscribeNewHeightsResponse::decode(bytes.as_slice()).unwrap();
+            assert_eq!(msg.height, height);
+            assert_eq!(msg.hash, vec![42; 32]);
+        }
+        assert!(stream.next().await.is_none());
+    }
+
     #[test]
     fn dropping_stream_guard_cleans_up_without_another_event() {
         let bus = Arc::new(crate::events::EventBus::new());
-        let sub = bus
-            .subscribe("grpc-height", Query::new("tm.event='NewBlock'").unwrap(), 1)
-            .unwrap();
+        let sub = bus.subscribe_heights("grpc-height").unwrap();
         let guard = HeightSubscription {
             bus: Arc::clone(&bus),
             client: "grpc-height".into(),

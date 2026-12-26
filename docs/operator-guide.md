@@ -719,6 +719,17 @@ Only 26656 needs to be reachable from the internet (and 7980 on a
 validator that serves Fibre); keep the others on localhost or behind a
 firewall.
 
+Both gRPC listeners apply `[rpc] grpc_max_open_connections` independently.
+Each defaults to 900 connections. A value of zero disables that listener's
+connection cap. A stalled gRPC block stream has 30 seconds to make progress.
+The transaction and block indexers stop scanning after 10 seconds.
+
+Simulation needs the live check state. If the app is busy the server
+returns `simulation busy` and clients should retry with backoff. Gas for
+a simulation is capped at the smaller of 100 million and the positive
+block gas limit. Without a positive block limit the cap is 100 million.
+These limits apply to queries only.
+
 ## 7. Pruning and disk
 
 | setting | default | notes |
