@@ -25,8 +25,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 socket2 = "0.6"
+tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "macros", "sync", "time", "fs"] }
 tracing = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+# Directory metadata needs fsync even on Apple, where sync_all uses F_FULLFSYNC.
+rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util", "macros", "rt-multi-thread"] }
