@@ -283,8 +283,32 @@ async fn pair() -> Pair {
 }
 
 impl Pair {
+    /// Sends `msg`. A part of a proposal the node holds goes as an answer
+    /// to an earlier want; see [`Self::push`] for a part nobody asked for.
     async fn send(&self, ch: u8, msg: &Message) {
+        if let Message::RecoveryPart(part) = msg {
+            self.reactor.expect_part(
+                &self.peer_switch.node_id(),
+                part.height,
+                part.round,
+                part.index,
+            );
+        }
         assert!(self.to_node.send(ch, msg.encode()).await);
+    }
+
+    /// Sends a compact block and waits until the node holds its proposal,
+    /// so that the node can ask for parts of it.
+    async fn send_block_and_wait(&self, cb: &CompactBlock) {
+        self.send_block(cb).await;
+        let (height, round) = (cb.proposal.height, cb.proposal.round);
+        wait_for(|| self.reactor.cached_parts(height, round).is_some()).await;
+    }
+
+    /// Sends a part that the node did not ask for.
+    async fn push(&self, part: RecoveryPart) {
+        let msg = Message::RecoveryPart(part).encode();
+        assert!(self.to_node.send(DATA_CHANNEL, msg).await);
     }
 
     async fn send_block(&self, cb: &CompactBlock) {
@@ -339,7 +363,7 @@ impl Pair {
 async fn a_signed_compact_block_and_its_parts_reach_consensus() {
     let p = pair().await;
     let cb = compact_block(|_| {});
-    p.send_block(&cb).await;
+    p.send_block_and_wait(&cb).await;
     p.send_block(&cb).await;
     p.send(DATA_CHANNEL, &Message::RecoveryPart(recovery_part(0)))
         .await;
@@ -529,7 +553,7 @@ async fn part_hashes_that_do_not_match_the_roots_disconnect_the_sender() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn parts_that_do_not_match_the_compact_block_are_dropped() {
     let p = pair().await;
-    p.send_block(&compact_block(|_| {})).await;
+    p.send_block_and_wait(&compact_block(|_| {})).await;
     let mut forged = recovery_part(1);
     forged.data[100] ^= 1;
     // The data of another part of the same size.
@@ -1184,7 +1208,7 @@ async fn parity_parts_that_do_not_encode_the_block_give_no_block_data() {
         }
     });
     let p = pair().await;
-    p.send_block(&cb).await;
+    p.send_block_and_wait(&cb).await;
     p.send(DATA_CHANNEL, &Message::RecoveryPart(recovery_part(0)))
         .await;
     for i in [0, 1, 3] {
@@ -1310,7 +1334,7 @@ async fn a_failed_decode_falls_back_to_the_original_parts() {
     let (original, _, _) = block();
     let (cb, wrong_parity) = compact_block_with_wrong_parity(HEIGHT);
     let p = pair().await;
-    p.send_block(&cb).await;
+    p.send_block_and_wait(&cb).await;
     for i in 0..PARTS {
         p.send(DATA_CHANNEL, &wrong_parity_part(HEIGHT, &wrong_parity, i))
             .await;
@@ -1414,7 +1438,7 @@ async fn the_catch_up_retry_after_a_failed_decode_asks_for_the_original_parts() 
     let p = pair().await;
     p.reactor
         .set_consensus_state(AT, ROUND, &pub_key(&proposer()));
-    p.send_block(&cb).await;
+    p.send_block_and_wait(&cb).await;
     p.send(
         DATA_CHANNEL,
         &Message::RecoveryPart(RecoveryPart {
@@ -2673,6 +2697,7 @@ async fn a_peer_whose_parts_came_from_elsewhere_is_asked_for_the_next_proposal()
     // Another peer sends the whole block.
     let (sw, _other, to_node) = p.add_hostile(3).await;
     for index in 0..PARTS {
+        assert!(p.reactor.expect_part(&sw.node_id(), HEIGHT, ROUND, index));
         assert!(
             to_node
                 .send(
@@ -2973,6 +2998,10 @@ async fn simulate(seed: u64, cfg: SimConfig) -> SimResult {
         });
     }
 
+    // The retry ticker runs since the reactor was created. On a busy
+    // machine the connections above take about as long as its period, and
+    // it then fires during the first height. A commit restarts it.
+    reactor.prune(9);
     let mut out = SimResult::default();
     for (step, has_round_one) in round_one_heights(seed, cfg.heights).into_iter().enumerate() {
         let height = 10 + i64::try_from(step).unwrap();
@@ -3072,4 +3101,185 @@ async fn every_height_completes_with_silent_and_slow_peers() {
         let r = simulate(seed, cfg).await;
         eprintln!("silent/slow seed {seed}: {r:?}");
     }
+}
+
+/// A compact block with a transaction that covers parts 1 and 2 of 4, so
+/// parts 0 and 3 hold bytes no mempool has.
+fn compact_block_with_two_uncovered_parts(change: impl FnOnce(&mut CompactBlock)) -> CompactBlock {
+    compact_block(|cb| {
+        cb.blobs = vec![uncovering_blob()];
+        change(cb);
+    })
+}
+
+fn uncovering_blob() -> TxMetaData {
+    TxMetaData {
+        hash: vec![9; 32],
+        start: BLOCK_PART_SIZE_BYTES - 10,
+        end: 3 * BLOCK_PART_SIZE_BYTES + 10,
+    }
+}
+
+/// #1027 item 15 (celestia-core `TestUnrequestedParts`): the peer that
+/// sent the compact block may push the parts no mempool can rebuild, each
+/// once. Any other part that the node did not ask for is dropped, and the
+/// peer stays connected. The other peers learn about a pushed part.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_sender_of_a_compact_block_may_push_only_the_uncovered_parts() {
+    let p = pair().await;
+    let (other_switch, other, other_to_node) = p.add_hostile(3).await;
+    let cb = compact_block_with_two_uncovered_parts(|_| {});
+    p.send_block(&cb).await;
+    wait_for(|| p.proposals().len() == 1).await;
+
+    // A peer that sent no compact block may push nothing.
+    let from_other = Message::RecoveryPart(recovery_part(0)).encode();
+    assert!(other_to_node.send(DATA_CHANNEL, from_other).await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(p.parts().is_empty());
+
+    // A covered part, then the two uncovered ones.
+    for index in [1, 0, 3] {
+        p.push(recovery_part(index)).await;
+    }
+    wait_for(|| p.parts() == vec![0, 3]).await;
+    let announced = || -> Vec<u32> {
+        let got = other.got.lock().unwrap();
+        got.iter()
+            .filter_map(|(_, m)| match m {
+                Message::HaveParts(h) => Some(h.parts.iter().map(|part| part.index)),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    };
+    wait_for(|| announced() == vec![0, 3]).await;
+
+    // The compact block again does not let the peer push more.
+    p.send_block(&cb).await;
+    p.push(recovery_part(2)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(p.parts(), vec![0, 3]);
+    assert_eq!(p.node.peers().len(), 2, "no peer is disconnected");
+    other_switch.stop();
+    p.stop();
+}
+
+/// A block with more uncovered parts than a proposer pushes gives no
+/// allowance at all, and neither does a commit without a compact block.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unrequested_parts_are_dropped_without_an_allowance() {
+    let p = pair().await;
+    // No transactions: all four parts are uncovered.
+    p.send_block(&compact_block(|_| {})).await;
+    wait_for(|| p.proposals().len() == 1).await;
+    for index in 0..PARTS {
+        p.push(recovery_part(index)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(p.parts().is_empty());
+    p.stop();
+
+    let p = pair().await;
+    let (original, _, _) = block();
+    p.reactor.add_commitment(HEIGHT, ROUND, &original.header());
+    let mut proven = recovery_part(0);
+    proven.proof = Some(original.get_part(0).unwrap().proof);
+    p.push(proven.clone()).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(p.parts().is_empty());
+    // The same part as an answer to a want is taken.
+    p.send(DATA_CHANNEL, &Message::RecoveryPart(proven)).await;
+    wait_for(|| p.parts() == vec![0]).await;
+    p.stop();
+}
+
+/// `TestCachedCompactBlockGrantsPushAllowance`: a compact block that
+/// arrived before its round lets its sender push once it is applied. A
+/// peer that sent the same block ID with a bad signature may not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cached_compact_block_lets_only_its_honest_senders_push() {
+    let p = pair().await;
+    let (forger_switch, _, forger_to_node) = p.add_hostile(3).await;
+    let later = compact_block_with_two_uncovered_parts(|cb| cb.proposal.round = ROUND + 1);
+    let mut forged = later.clone();
+    forged.signature = vec![7; 64];
+    p.send_block(&later).await;
+    let forged = Message::CompactBlock(Box::new(forged)).encode();
+    assert!(forger_to_node.send(DATA_CHANNEL, forged).await);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    p.reactor
+        .set_consensus_state(HEIGHT, ROUND + 1, &pub_key(&proposer()));
+    wait_for(|| p.proposals().len() == 1).await;
+
+    let part_at = |index| recovery_part_at(HEIGHT, ROUND + 1, index);
+    let by_forger = Message::RecoveryPart(part_at(0)).encode();
+    assert!(forger_to_node.send(DATA_CHANNEL, by_forger).await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(p.parts().is_empty());
+    p.push(part_at(0)).await;
+    wait_for(|| p.parts() == vec![0]).await;
+    forger_switch.stop();
+    p.stop();
+}
+
+/// What a peer gets when the node proposes the test block with `blobs`.
+async fn messages_of_a_proposal(blobs: Vec<TxMetaData>) -> Vec<Message> {
+    let (original, _, _) = block();
+    let mut proposal = compact_block(|_| {}).proposal;
+    proposal.signature = sign(&proposer(), &proposal.sign_bytes(CHAIN_ID).unwrap());
+    let p = pair().await;
+    p.reactor
+        .propose_block(&proposal, &original, blobs, &Signer(proposer()))
+        .unwrap();
+    wait_for(|| {
+        let got = p.hostile.got.lock().unwrap();
+        got.iter().any(|(_, m)| matches!(m, Message::HaveParts(_)))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    p.stop();
+    p.take_received().into_iter().map(|(_, m)| m).collect()
+}
+
+/// `TestProposePushesUncoveredParts`: the proposer sends the compact
+/// block, then the uncovered parts with their proofs, then its haves, so
+/// a peer takes the parts and does not ask for them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_proposer_pushes_the_uncovered_parts_before_its_haves() {
+    let (original, _, _) = block();
+    let got = messages_of_a_proposal(vec![uncovering_blob()]).await;
+    assert_eq!(got.len(), 4, "{got:?}");
+    assert!(matches!(got[0], Message::CompactBlock(_)));
+    for (msg, index) in got[1..3].iter().zip([0_u32, 3]) {
+        let Message::RecoveryPart(part) = msg else {
+            panic!("{msg:?}");
+        };
+        let want = original.get_part(index as usize).unwrap();
+        assert_eq!(part.index, index);
+        assert_eq!(part.data, want.bytes);
+        assert_eq!(part.proof.as_ref(), Some(&want.proof));
+    }
+    let Message::HaveParts(haves) = &got[3] else {
+        panic!("{:?}", got[3]);
+    };
+    let indexes: Vec<u32> = haves.parts.iter().map(|m| m.index).collect();
+    assert_eq!(indexes, vec![0, 3, 4, 5, 6, 7]);
+}
+
+/// `TestProposeAdvertisesFirstAndLastWhenNothingIsPushed`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_proposer_that_pushes_nothing_announces_the_first_and_last_part() {
+    // A gap between two transactions.
+    let mut second = uncovering_blob();
+    second.start = second.end + 5;
+    second.end = second.start + 5;
+    let got = messages_of_a_proposal(vec![uncovering_blob(), second]).await;
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(matches!(got[0], Message::CompactBlock(_)));
+    let Message::HaveParts(haves) = &got[1] else {
+        panic!("{:?}", got[1]);
+    };
+    let indexes: Vec<u32> = haves.parts.iter().map(|m| m.index).collect();
+    assert_eq!(indexes, vec![0, 3, 4, 5, 6, 7]);
 }

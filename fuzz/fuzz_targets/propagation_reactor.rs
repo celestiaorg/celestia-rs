@@ -606,6 +606,10 @@ fn run(data: &[u8]) {
                     6 => part.proof = Some(entry(b ^ 1).parts[0].proof.clone()),
                     _ => {}
                 }
+                // Half of them as an answer to a want, the others unasked.
+                if b & 0x80 == 0 {
+                    reactor.expect_part(&net.peers[peer].id(), part.height, part.round, part.index);
+                }
                 receive(peer, DATA_CHANNEL, Message::RecoveryPart(part).encode());
             }
             // Bytes on one of the channels.
@@ -692,7 +696,8 @@ fn run(data: &[u8]) {
                     }
                 }
             },
-            // A peer sends every part of a block, with proofs.
+            // A peer that was asked for every part of a block sends them,
+            // with proofs.
             _ => {
                 let order = usize::from(c);
                 for k in 0..e.parts.len() {
@@ -710,6 +715,7 @@ fn run(data: &[u8]) {
                         data: honest.bytes.clone(),
                         proof: Some(honest.proof.clone()),
                     };
+                    reactor.expect_part(&net.peers[peer].id(), e.height, e.round, part.index);
                     receive(peer, DATA_CHANNEL, Message::RecoveryPart(part).encode());
                 }
                 model.check(&outputs);
