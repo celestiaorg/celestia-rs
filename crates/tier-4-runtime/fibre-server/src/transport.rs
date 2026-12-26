@@ -163,12 +163,46 @@ impl PeerBudgets {
     }
 }
 
-/// An accepted socket that has one of its IP's slots.
+/// An accepted socket.
 struct Arrival {
     tcp: tokio::net::TcpStream,
     peer: std::net::SocketAddr,
     budget: Arc<PeerBudget>,
-    slot: OwnedSemaphorePermit,
+}
+
+/// Sends `arrival` to the accept loop with the next free slot of its IP.
+async fn wait_for_slot(
+    arrival: Arrival,
+    waiting: OwnedSemaphorePermit,
+    ready: mpsc::Sender<(Arrival, OwnedSemaphorePermit)>,
+    shutdown: CancellationToken,
+) {
+    let _waiting = waiting;
+    let slot = tokio::select! {
+        () = shutdown.cancelled() => return,
+        slot = Arc::clone(&arrival.budget.connections).acquire_owned() => slot,
+    };
+    let Ok(slot) = slot else { return };
+    if ready.send((arrival, slot)).await.is_err() {
+        tracing::debug!("the server stopped before a waiting connection started");
+    }
+}
+
+/// Accepts a socket. Retries temporary errors with grpc-go's backoff.
+async fn accept(
+    listener: &TcpListener,
+) -> std::io::Result<(tokio::net::TcpStream, std::net::SocketAddr)> {
+    let mut backoff = Duration::from_millis(5);
+    loop {
+        match listener.accept().await {
+            Err(e) if is_temporary(&e) => {
+                tracing::warn!(error = %e, retry_in = ?backoff, "accept failed; retrying");
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(Duration::from_secs(1));
+            }
+            accepted => return accepted,
+        }
+    }
 }
 
 /// Serves until `shutdown` (Ok) or a fatal accept error (Err).
@@ -185,8 +219,7 @@ pub(crate) async fn serve(
     let slots = Arc::new(Semaphore::new(opts.max_connections));
     let upload_bytes = inner.upload_memory.available_permits();
     let mut budgets = PeerBudgets::default();
-    let mut backoff = Duration::ZERO;
-    let start = |permit: OwnedSemaphorePermit, arrival: Arrival| {
+    let start = |permit: OwnedSemaphorePermit, arrival: Arrival, slot: OwnedSemaphorePermit| {
         let _ = arrival.tcp.set_nodelay(true);
         let conn = Connection {
             budget: arrival.budget,
@@ -197,13 +230,13 @@ pub(crate) async fn serve(
             force: force.clone(),
         };
         connections.spawn(async move {
-            let _permits = (permit, arrival.slot);
+            let _permits = (permit, slot);
             conn.run(arrival.tcp, arrival.peer).await;
         });
     };
     // This loop holds a global slot while it waits for a socket. So it must
     // also start the sockets that waited, or they could wait for that slot.
-    let (ready, mut waited) = mpsc::channel::<Arrival>(opts.max_connections);
+    let (ready, mut waited) = mpsc::channel(opts.max_connections);
     loop {
         let permit = tokio::select! {
             () = shutdown.cancelled() => return Ok(()),
@@ -212,67 +245,26 @@ pub(crate) async fn serve(
                 Err(_) => return Ok(()),
             },
         };
-        let accepted = tokio::select! {
+        let (tcp, peer) = tokio::select! {
             () = shutdown.cancelled() => return Ok(()),
-            Some(arrival) = waited.recv() => {
-                start(permit, arrival);
+            Some((arrival, slot)) = waited.recv() => {
+                start(permit, arrival, slot);
                 continue;
             }
-            a = listener.accept() => a,
-        };
-        let (tcp, peer) = match accepted {
-            Ok(a) => {
-                backoff = Duration::ZERO;
-                a
-            }
-            Err(e) if is_temporary(&e) => {
-                backoff = if backoff.is_zero() {
-                    Duration::from_millis(5)
-                } else {
-                    (backoff * 2).min(Duration::from_secs(1))
-                };
-                tracing::warn!(error = %e, retry_in = ?backoff, "accept failed; retrying");
-                tokio::time::sleep(backoff).await;
-                continue;
-            }
-            Err(e) => return Err(e),
+            accepted = accept(&listener) => accepted?,
         };
         let Some(budget) = budgets.admit(peer.ip(), opts, upload_bytes) else {
             continue;
         };
-        if let Ok(slot) = Arc::clone(&budget.connections).try_acquire_owned() {
-            let arrival = Arrival {
-                tcp,
-                peer,
-                budget,
-                slot,
-            };
-            start(permit, arrival);
-            continue;
+        let own = Arc::clone(&budget.connections).try_acquire_owned();
+        let waiting = Arc::clone(&budget.waiting);
+        let arrival = Arrival { tcp, peer, budget };
+        if let Ok(slot) = own {
+            start(permit, arrival, slot);
+        } else if let Ok(waiting) = waiting.try_acquire_owned() {
+            let (ready, shutdown) = (ready.clone(), shutdown.clone());
+            connections.spawn(wait_for_slot(arrival, waiting, ready, shutdown));
         }
-        let Ok(waiting) = Arc::clone(&budget.waiting).try_acquire_owned() else {
-            continue;
-        };
-        let ready = ready.clone();
-        let shutdown = shutdown.clone();
-        connections.spawn(async move {
-            let _waiting = waiting;
-            let arrive = async {
-                let slot = Arc::clone(&budget.connections).acquire_owned().await.ok()?;
-                let arrival = Arrival {
-                    tcp,
-                    peer,
-                    budget,
-                    slot,
-                };
-                // An error means that the server stopped.
-                ready.send(arrival).await.ok()
-            };
-            tokio::select! {
-                () = shutdown.cancelled() => {}
-                _ = arrive => {}
-            }
-        });
     }
 }
 
