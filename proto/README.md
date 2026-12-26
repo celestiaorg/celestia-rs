@@ -26,6 +26,11 @@ Local edits are marked `celestia-rs:` in the source:
 
 - Core ABCI and state `TimeoutInfo` include field 9, `dynamic_timeout_commit`, from celestia-core v0.43.0-rc1.
 
+- `tendermint/abci/types.proto`: `BlockLimits`, `TxUsage`, `ResponseCheckTx`
+  field 18, and field 7 of `ResponseInfo` and `ResponseFinalizeBlock`, from
+  celestia-core v0.43.3. `ResponseCheckTx` fields 19 (`cosigners`) and 20
+  (`execution_group`) are not included.
+
 - `tendermint/crypto/keys.proto`: `PublicKey` field 4, `mldsa65` (ML-DSA-65
   consensus keys), from CometBFT v0.40 / v0.38.26. celestia-core does not have
   it yet. `cargo xtask gen-proto` leaves it out of the app-side schemas

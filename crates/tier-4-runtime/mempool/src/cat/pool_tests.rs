@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use celestia_core_proto::abci::ExecTxResult;
+use celestia_core_proto::abci::{BlockLimits, ExecTxResult, TxUsage};
 use celestia_core_proto::tendermint::types::{Blob, BlobTx, IndexWrapper};
 use prost::Message as _;
 
@@ -914,4 +914,146 @@ fn malformed_tx_cached_for_one_height() {
     assert!(!pool.was_recently_rejected(&key).0);
     assert!(check().is_err());
     assert_eq!(app.0.load(Ordering::Relaxed), 2);
+}
+
+/// A pool with `txs` (`sender=key=priority`), where each sender in `usage`
+/// uses that much of the limits per tx.
+fn pool_with_usage(usage: &[(&str, TxUsage)], txs: &[&str]) -> Arc<TxPool> {
+    let (pool, app) = setup(100);
+    for (sender, used) in usage {
+        app.usage
+            .lock()
+            .unwrap()
+            .insert(sender.as_bytes().to_vec(), *used);
+    }
+    for tx in txs {
+        must_check_tx(&pool, tx);
+    }
+    pool
+}
+
+fn reaped_specs(pool: &TxPool, max_bytes: i64, max_gas: i64) -> Vec<String> {
+    pool.reap_max_bytes_max_gas(max_bytes, max_gas)
+        .iter()
+        .map(|tx| String::from_utf8(tx.tx().to_vec()).unwrap())
+        .collect()
+}
+
+const fn sdk_gas(sdk_gas: u64) -> TxUsage {
+    TxUsage {
+        sdk_gas,
+        sdk_messages: 0,
+        zk_proof_messages: 0,
+        ism_signatures: 0,
+    }
+}
+
+/// PROTOCO-3885: high-priority txs that the app would skip must not fill
+/// the byte budget and keep lower-priority txs out of the proposal.
+#[test]
+fn reap_passes_over_txs_that_exceed_the_block_limits() {
+    let pool = pool_with_usage(
+        &[
+            ("a", sdk_gas(100)),
+            ("b", sdk_gas(100)),
+            ("c", sdk_gas(100)),
+        ],
+        &["a=t=9", "b=t=8", "c=t=7", "d=t=1"],
+    );
+    // Room for two of the four 5-byte txs.
+    assert_eq!(reaped_specs(&pool, 10, -1), ["a=t=9", "b=t=8"]);
+    pool.set_block_limits(BlockLimits {
+        max_sdk_gas: 100,
+        ..Default::default()
+    });
+    assert_eq!(reaped_specs(&pool, 10, -1), ["a=t=9", "d=t=1"]);
+    // `reap_max_txs` (RPC `unconfirmed_txs`) ignores the limits.
+    assert_eq!(pool.reap_max_txs(-1).len(), 4);
+    pool.set_block_limits(BlockLimits::default());
+    assert_eq!(reaped_specs(&pool, 10, -1), ["a=t=9", "b=t=8"]);
+}
+
+/// Each of the four limits stops the reap on its own.
+#[test]
+fn reap_applies_each_block_limit() {
+    let one = TxUsage {
+        sdk_gas: 1,
+        sdk_messages: 1,
+        zk_proof_messages: 1,
+        ism_signatures: 1,
+    };
+    let pool = pool_with_usage(
+        &[("a", one), ("b", one), ("c", one)],
+        &["a=t=9", "b=t=8", "c=t=7"],
+    );
+    let none = BlockLimits::default();
+    for limits in [
+        BlockLimits {
+            max_sdk_gas: 2,
+            ..none
+        },
+        BlockLimits {
+            max_sdk_messages: 2,
+            ..none
+        },
+        BlockLimits {
+            max_zk_proof_messages: 2,
+            ..none
+        },
+        BlockLimits {
+            max_ism_signatures: 2,
+            ..none
+        },
+    ] {
+        pool.set_block_limits(limits);
+        assert_eq!(
+            reaped_specs(&pool, -1, -1),
+            ["a=t=9", "b=t=8"],
+            "{limits:?}"
+        );
+    }
+}
+
+/// A tx that claims a huge usage is passed over: the sum does not wrap to
+/// a value within the limit.
+#[test]
+fn reap_usage_near_the_integer_limit_does_not_overflow() {
+    let pool = pool_with_usage(
+        &[("a", sdk_gas(1)), ("b", sdk_gas(u64::MAX))],
+        &["a=t=9", "b=t=8", "c=t=7"],
+    );
+    pool.set_block_limits(BlockLimits {
+        max_sdk_gas: 100,
+        ..Default::default()
+    });
+    assert_eq!(reaped_specs(&pool, -1, -1), ["a=t=9", "c=t=7"]);
+}
+
+/// A signer's later txs need its earlier ones, so the reap stops at the
+/// signer's first tx that does not fit and goes on with the next signer.
+#[test]
+fn reap_within_block_limits_keeps_each_signers_sequence_order() {
+    let (pool, app) = setup(100);
+    app.auto_sequence
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let usage = |amount| {
+        app.usage
+            .lock()
+            .unwrap()
+            .insert(b"a".to_vec(), sdk_gas(amount));
+    };
+    for (tx, amount) in [("a=t=10", 60), ("a=t=11", 60), ("a=t=12", 1)] {
+        usage(amount);
+        must_check_tx(&pool, tx);
+    }
+    must_check_tx(&pool, "b=t=1");
+    pool.set_block_limits(BlockLimits {
+        max_sdk_gas: 100,
+        ..Default::default()
+    });
+    assert_eq!(reaped_specs(&pool, -1, -1), ["a=t=10", "b=t=1"]);
+    // The byte and gas arguments still apply together with the limits.
+    assert_eq!(reaped_specs(&pool, -1, 1), ["a=t=10"]);
+    assert_eq!(reaped_specs(&pool, 5, -1), ["b=t=1"]);
+    assert!(reaped_specs(&pool, 0, -1).is_empty());
 }

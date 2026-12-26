@@ -134,8 +134,6 @@ capture (celestia-app `bb3a9e52d`) to 1,000 empty v12 blocks.
   probe transactions like the v4 to v9 fixtures have, and no synthetic
   segment after v11.
 - There is no Mocha data.
-- celestia-rs does not return `block_limits`, a `ResponseFinalizeBlock`
-  field that Go added for v12. It is not part of the app hash.
 
 `celestia-rs start` and `celestia-rs follow` switch to the v12 rules
 in-process when a chain signals v12, as they do for every earlier app

@@ -5,14 +5,17 @@
 //! server answers it with `ResponseException`.
 
 use celestia_proto::celestia::blob::v1::MsgPayForBlobs;
-use celestia_proto::celestia_core_proto::abci::{CheckTxType, RequestCheckTx, ResponseCheckTx};
+use celestia_proto::celestia_core_proto::abci::{
+    CheckTxType, RequestCheckTx, ResponseCheckTx, TxUsage,
+};
 use prost::Name;
 use sdk::tx::Tx;
 use sdk::{Context, ExecMode, SdkError};
 use txdecode::{BlobTxError, UnwrappedBlobTx};
 
 use crate::msg_count::{
-    MAX_SDK_MESSAGES, count_executable_msgs, validate_local_module_query_requests,
+    MAX_SDK_MESSAGES, count_executable_msgs, count_ism_signatures, count_zk_proof_msgs,
+    validate_local_module_query_requests,
 };
 use crate::proposal::{MAX_SDK_GAS, MAX_TX_SIZE, remaining_sdk_gas, validate_blob_tx};
 use crate::{App, fibre_tx, tx};
@@ -54,6 +57,15 @@ fn signer_data(tx: &Tx) -> Result<(Vec<u8>, u64), String> {
 impl App {
     /// `CheckTx`.
     pub fn check_tx(&mut self, req: &RequestCheckTx) -> Result<ResponseCheckTx, String> {
+        let mut response = self.check_tx_inner(req)?;
+        if sdk::version::is_v12(self.execution_version()) {
+            // Not nullable in Go: responses without usage carry a zero one.
+            response.usage.get_or_insert_default();
+        }
+        Ok(response)
+    }
+
+    fn check_tx_inner(&mut self, req: &RequestCheckTx) -> Result<ResponseCheckTx, String> {
         if let Some(e) = self.v046_unsupported("CheckTx") {
             return Ok(error_response(&e, 0, 0));
         }
@@ -123,7 +135,23 @@ impl App {
             );
             return Ok(error_response(&e, 0, 0));
         }
-        self.forward_check_tx(req.r#type, raw, &sdk_tx, crate::txpipe::decode_tx)
+        let mut response =
+            self.forward_check_tx(req.r#type, raw, &sdk_tx, crate::txpipe::decode_tx)?;
+        // The mempool keeps the usage of the first check, and the limits do
+        // not count blob or PayForFibre txs.
+        if sdk::version::is_v12(version)
+            && response.code == 0
+            && req.r#type == i32::from(CheckTxType::New)
+            && !fibre_tx::is_pff(&sdk_tx)
+        {
+            response.usage = Some(TxUsage {
+                sdk_gas: gas,
+                sdk_messages: count as u64,
+                zk_proof_messages: count_zk_proof_msgs(sdk_tx.gogo_msgs()) as u64,
+                ism_signatures: count_ism_signatures(sdk_tx.gogo_msgs()) as u64,
+            });
+        }
+        Ok(response)
     }
 
     /// celestia-app v9.0.8 `CheckTx` (app version 9, ADR 0004).

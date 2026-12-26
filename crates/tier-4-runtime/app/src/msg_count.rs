@@ -2,7 +2,13 @@
 //! of a tx's messages against the per-block SDK message limit.
 
 use celestia_proto::Any;
+use celestia_proto::celestia::zkism::v1::{
+    MsgCreateInterchainSecurityModule, MsgSubmitMessages, MsgUpdateInterchainSecurityModule,
+};
+use celestia_proto::celestia_core_proto::abci::BlockLimits;
 use celestia_proto::cosmos::authz::v1beta1::MsgExec;
+use celestia_proto::cosmos::gov::v1::MsgSubmitProposal;
+use celestia_proto::hyperlane::core::v1::MsgProcessMessage;
 use celestia_proto::ibc::applications::interchain_accounts::host::v1::MsgModuleQuerySafe;
 use celestia_proto::ibc::core::channel::v1::{Channel, MsgRecvPacket, Packet};
 use prost::{Message, Name};
@@ -10,6 +16,28 @@ use sdk::Context;
 
 /// `appconsts.MaxSDKMessages`.
 pub const MAX_SDK_MESSAGES: usize = 600;
+
+/// `appconsts.MaxSDKMessages` of v12, as reported to the mempool. The app
+/// itself still applies [`MAX_SDK_MESSAGES`] at every version.
+const MAX_SDK_MESSAGES_V12: u64 = 300;
+/// `appconsts.MaxZKProofMessages` (v12).
+const MAX_ZK_PROOF_MESSAGES: usize = 64;
+/// `appconsts.MaxISMSignatures` (v12).
+const MAX_ISM_SIGNATURES: usize = 2048;
+
+/// zkism's `MsgUpdateVerifyingKeys` (new in v12; no bindings here yet).
+const UPDATE_VERIFYING_KEYS_TYPE_URL: &str = "/celestia.zkism.v1.MsgUpdateVerifyingKeys";
+
+/// `blockLimits`: the per-block limits the mempool applies when it reaps
+/// (`None` before v12, whose Go releases do not report them).
+pub(crate) fn block_limits(version: u64) -> Option<BlockLimits> {
+    sdk::version::is_v12(version).then_some(BlockLimits {
+        max_sdk_gas: crate::proposal::MAX_SDK_GAS,
+        max_sdk_messages: MAX_SDK_MESSAGES_V12,
+        max_zk_proof_messages: MAX_ZK_PROOF_MESSAGES as u64,
+        max_ism_signatures: MAX_ISM_SIGNATURES as u64,
+    })
+}
 
 /// Applies celestia-app v11's local admission policy. v10.6.0 predates
 /// the limit, and v12 moved it into the ante chain.
@@ -111,6 +139,173 @@ fn leaf_weight<E>(
         return Ok(1 + ica_count(&packet)?);
     }
     Ok(1)
+}
+
+/// `countZKProofMsgs`: the messages that verify a ZK proof or parse a
+/// verifying key, also inside authz and ICA wrappers.
+pub(crate) fn count_zk_proof_msgs(msgs: &[Any]) -> usize {
+    let weigh_type_url = |url: &str| usize::from(is_zk_proof_type_url(url));
+    sum_weights(msgs, MAX_ZK_PROOF_MESSAGES, &|msg| {
+        if msg.type_url == MsgRecvPacket::type_url() {
+            return ica_packet_weight(msg, weigh_type_url, MAX_ZK_PROOF_MESSAGES + 1);
+        }
+        weigh_type_url(&msg.type_url)
+    })
+}
+
+/// `countISMSignatures`: the signatures that Hyperlane `MsgProcessMessage`
+/// metadata carries, also inside authz wrappers. An ICA payload shows type
+/// URLs but not metadata lengths, so a `MsgProcessMessage` there counts as
+/// over the limit.
+pub(crate) fn count_ism_signatures(msgs: &[Any]) -> usize {
+    let over = MAX_ISM_SIGNATURES + 1;
+    sum_weights(msgs, MAX_ISM_SIGNATURES, &|msg| {
+        if msg.type_url == MsgRecvPacket::type_url() {
+            let weigh = |url: &str| {
+                if url == MsgProcessMessage::type_url() {
+                    over
+                } else {
+                    0
+                }
+            };
+            return ica_packet_weight(msg, weigh, over);
+        }
+        if msg.type_url != MsgProcessMessage::type_url() {
+            return 0;
+        }
+        MsgProcessMessage::decode(msg.value.as_slice())
+            .map_or(0, |m| process_message_signatures(&m.metadata))
+    })
+}
+
+fn is_zk_proof_type_url(url: &str) -> bool {
+    url == MsgCreateInterchainSecurityModule::type_url()
+        || url == MsgUpdateInterchainSecurityModule::type_url()
+        || url == MsgSubmitMessages::type_url()
+        || url == UPDATE_VERIFYING_KEYS_TYPE_URL
+}
+
+/// `isFanOutTypeURL`: messages that dispatch further messages, which the
+/// ICA payload walk cannot see into.
+fn is_fan_out_type_url(url: &str) -> bool {
+    url == MsgExec::type_url()
+        || url == MsgSubmitProposal::type_url()
+        || url == MsgRecvPacket::type_url()
+}
+
+/// `ante.ProcessMessageSignatures`: multisig ISM metadata is a header, then
+/// whole signatures. Metadata with another layout weighs nothing.
+fn process_message_signatures(metadata: &str) -> usize {
+    const MESSAGE_ID_HEADER_BYTES: usize = 68;
+    const MERKLE_ROOT_HEADER_BYTES: usize = 1096;
+    const SIGNATURE_BYTES: usize = 65;
+    let hex_len = metadata.strip_prefix("0x").unwrap_or(metadata).len();
+    if !hex_len.is_multiple_of(2) {
+        return 0;
+    }
+    [MESSAGE_ID_HEADER_BYTES, MERKLE_ROOT_HEADER_BYTES]
+        .into_iter()
+        .filter_map(|header| (hex_len / 2).checked_sub(header))
+        .find(|signatures| signatures.is_multiple_of(SIGNATURE_BYTES))
+        .map_or(0, |signatures| signatures / SIGNATURE_BYTES)
+}
+
+/// Sums `weigh` over `msgs` and the messages of each `MsgExec` (`execWeight`:
+/// one level, since ante rejects a nested `MsgExec`). Stops past `limit`.
+fn sum_weights(msgs: &[Any], limit: usize, weigh: &impl Fn(&Any) -> usize) -> usize {
+    let mut count = 0;
+    for msg in msgs {
+        count += if msg.type_url == MsgExec::type_url() {
+            exec_weight(msg, weigh)
+        } else {
+            weigh(msg)
+        };
+        if count > limit {
+            break;
+        }
+    }
+    count
+}
+
+fn exec_weight(exec: &Any, weigh: &impl Fn(&Any) -> usize) -> usize {
+    let Ok(exec) = MsgExec::decode(exec.value.as_slice()) else {
+        return 0;
+    };
+    exec.msgs
+        .iter()
+        .filter(|msg| msg.type_url != MsgExec::type_url())
+        .map(|msg| weigh(&txdecode::prost_compatible(msg).unwrap_or_else(|| msg.clone())))
+        .sum()
+}
+
+/// `countICAPacketWeighted`: sums `weigh` over the type URLs that the ICA
+/// host could dispatch under either encoding, or `over` if the payload
+/// decodes under neither.
+fn ica_packet_weight(msg: &Any, weigh: impl Fn(&str) -> usize, over: usize) -> usize {
+    let packet = MsgRecvPacket::decode(msg.value.as_slice())
+        .ok()
+        .and_then(|m| m.packet)
+        .unwrap_or_default();
+    let Some(data) = ica_payload(&packet) else {
+        return 0;
+    };
+    let sum = |urls: Vec<String>| {
+        if urls.iter().any(|url| is_fan_out_type_url(url)) {
+            return over;
+        }
+        urls.iter().map(|url| weigh(url)).sum()
+    };
+    proto_msg_type_urls(&data)
+        .map(sum)
+        .max(json_msg_type_urls(&data).map(sum))
+        .unwrap_or(over)
+}
+
+/// The type URLs of a proto3 `CosmosTx`, or `None` if the host's decoder
+/// rejects the bytes.
+fn proto_msg_type_urls(data: &[u8]) -> Option<Vec<String>> {
+    txdecode::wire_fields(data)?
+        .into_iter()
+        .filter(|(number, _)| *number == 1)
+        .map(|(_, any)| any_type_url(any?))
+        .collect()
+}
+
+/// `protoAnyTypeURL`: like the decoder, keeps the last type URL.
+fn any_type_url(any: &[u8]) -> Option<String> {
+    let mut type_url = String::new();
+    for (number, payload) in txdecode::wire_fields(any)? {
+        match number {
+            1 => type_url = String::from_utf8_lossy(payload?).into_owned(),
+            2 => {
+                payload?;
+            }
+            _ => {}
+        }
+    }
+    Some(type_url)
+}
+
+/// The type URLs of a proto3json `CosmosTx`, or `None` if the host's decoder
+/// rejects the bytes. The last `@type` of an entry wins.
+fn json_msg_type_urls(data: &[u8]) -> Option<Vec<String>> {
+    use gojson::Kind;
+    json_msgs_v12(data)?
+        .iter()
+        .map(|entry| {
+            let Kind::Object(members) = &entry.kind else {
+                return Some(String::new());
+            };
+            let last = members.iter().rfind(|(key, _)| {
+                gostr::equal_fold(&gostr::from_go_bytes(key.as_bytes()), "@type")
+            });
+            match last.map(|(_, value)| &value.kind) {
+                None | Some(Kind::Null) => Some(String::new()),
+                Some(Kind::String(url)) => Some(url.clone()),
+                Some(_) => None,
+            }
+        })
+        .collect()
 }
 
 fn ica_payload(packet: &Packet) -> Option<Vec<u8>> {
@@ -218,9 +413,13 @@ fn count_proto_msgs(mut bz: &[u8]) -> Option<usize> {
     Some(count)
 }
 
+fn count_json_msgs_v12(data: &[u8]) -> Option<usize> {
+    json_msgs_v12(data).map(|msgs| msgs.len())
+}
+
 /// v12 reads the first JSON object as a stream of exact "messages" keys.
 /// Go decodes only the last value into the message array.
-fn count_json_msgs_v12(data: &[u8]) -> Option<usize> {
+fn json_msgs_v12(data: &[u8]) -> Option<Vec<gojson::Value>> {
     fn trim(raw: &[u8]) -> &[u8] {
         let n = raw
             .iter()
@@ -231,11 +430,11 @@ fn count_json_msgs_v12(data: &[u8]) -> Option<usize> {
 
     let mut rest = trim(data);
     if rest.starts_with(b"null") {
-        return Some(0);
+        return Some(Vec::new());
     }
     rest = trim(rest.strip_prefix(b"{")?);
     if rest.starts_with(b"}") {
-        return Some(0);
+        return Some(Vec::new());
     }
     loop {
         let key = gojson::first_value(rest).ok()?.span;
@@ -249,14 +448,14 @@ fn count_json_msgs_v12(data: &[u8]) -> Option<usize> {
         rest = trim(&rest[value.end..]);
         if rest.starts_with(b"}") {
             use gojson::Kind;
-            return match &gojson::parse(raw).ok()?.kind {
-                Kind::Null => Some(0),
+            return match &mut gojson::parse(raw).ok()?.kind {
+                Kind::Null => Some(Vec::new()),
                 Kind::Array(items)
                     if items
                         .iter()
                         .all(|v| matches!(v.kind, Kind::Null | Kind::Object(_))) =>
                 {
-                    Some(items.len())
+                    Some(std::mem::take(items))
                 }
                 _ => None,
             };
@@ -393,6 +592,130 @@ mod tests {
             1 + MAX_SDK_MESSAGES
         );
         sdk::version::set_app_version(0);
+    }
+
+    fn ica_packet(payload: &[u8]) -> Any {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        Any::pack(&MsgRecvPacket {
+            packet: Some(Packet {
+                destination_port: ICA_HOST_PORT.into(),
+                data: format!(
+                    r#"{{"type":"TYPE_EXECUTE_TX","data":"{}"}}"#,
+                    STANDARD.encode(payload)
+                )
+                .into_bytes(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    }
+
+    fn exec(msgs: Vec<Any>) -> Any {
+        Any::pack(&MsgExec {
+            msgs,
+            ..Default::default()
+        })
+    }
+
+    fn cosmos_tx(messages: Vec<Any>) -> Vec<u8> {
+        celestia_proto::ibc::applications::interchain_accounts::v1::CosmosTx { messages }
+            .encode_to_vec()
+    }
+
+    /// Hyperlane metadata of `len` bytes, in hex.
+    fn process_message(prefix: &str, len: usize) -> Any {
+        Any::pack(&MsgProcessMessage {
+            metadata: format!("{prefix}{}", "00".repeat(len)),
+            ..Default::default()
+        })
+    }
+
+    /// The counts match celestia-app v12 `countZKProofMsgs` on the same
+    /// messages, including ICA payloads that the host cannot decode.
+    #[test]
+    fn zk_proof_messages_are_counted_through_authz_and_ica() {
+        let submit = Any::pack(&MsgSubmitMessages::default());
+        let send = Any::pack(&MsgSend::default());
+        let all = [
+            Any::pack(&MsgCreateInterchainSecurityModule::default()),
+            Any::pack(&MsgUpdateInterchainSecurityModule::default()),
+            submit.clone(),
+            Any {
+                type_url: UPDATE_VERIFYING_KEYS_TYPE_URL.into(),
+                value: Vec::new(),
+            },
+        ];
+        assert_eq!(count_zk_proof_msgs(&all), 4);
+        assert_eq!(count_zk_proof_msgs(std::slice::from_ref(&send)), 0);
+        // One level of MsgExec; a nested MsgExec is rejected by the ante.
+        let nested = exec(vec![
+            submit.clone(),
+            exec(vec![submit.clone()]),
+            send.clone(),
+        ]);
+        assert_eq!(count_zk_proof_msgs(&[nested]), 1);
+
+        let over = MAX_ZK_PROOF_MESSAGES + 1;
+        let json = |entries: &str| ica_packet(format!(r#"{{"messages":[{entries}]}}"#).as_bytes());
+        let url = MsgSubmitMessages::type_url();
+        let cases = [
+            (
+                ica_packet(&cosmos_tx(vec![submit.clone(), send.clone()])),
+                1,
+            ),
+            (exec(vec![ica_packet(&cosmos_tx(vec![submit.clone()]))]), 1),
+            (json(&format!(r#"{{"@type":"{url}"}},null,{{}}"#)), 1),
+            // encoding/json: the last duplicate key wins, also over another type.
+            (json(&format!(r#"{{"@type":1,"@type":"{url}"}}"#)), 1),
+            (json(&format!(r#"{{"@type":"{url}","@type":null}}"#)), 0),
+            // The host cannot decode these, or they dispatch further messages.
+            (json(r#"{"@type":1}"#), over),
+            (ica_packet(&[0xff]), over),
+            (ica_packet(&cosmos_tx(vec![exec(vec![])])), over),
+            (
+                json(&format!(r#"{{"@type":"{}"}}"#, MsgExec::type_url())),
+                over,
+            ),
+        ];
+        for (i, (msg, want)) in cases.into_iter().enumerate() {
+            assert_eq!(count_zk_proof_msgs(&[msg]), want, "case {i}");
+        }
+        // Counting stops at the first message past the limit.
+        assert_eq!(count_zk_proof_msgs(&vec![submit; 100]), over);
+    }
+
+    /// The counts match celestia-app v12 `countISMSignatures` on the same
+    /// messages.
+    #[test]
+    fn ism_signatures_follow_the_multisig_metadata_layouts() {
+        for (prefix, len, want) in [
+            ("", 68, 0),
+            ("", 68 + 65, 1),
+            ("0x", 68 + 3 * 65, 3),
+            ("", 1096 + 2 * 65, 2),
+            ("", 68 + 64, 0),
+            ("", 10, 0),
+            // An odd number of hex digits.
+            ("0", 68 + 65, 0),
+        ] {
+            let msg = process_message(prefix, len);
+            assert_eq!(count_ism_signatures(&[msg]), want, "{prefix:?} {len}");
+        }
+        let two = process_message("", 68 + 2 * 65);
+        assert_eq!(
+            count_ism_signatures(&[two.clone(), exec(vec![two.clone()])]),
+            4
+        );
+        // An ICA payload is counted by type URL only, so it is over the limit.
+        assert_eq!(
+            count_ism_signatures(&[ica_packet(&cosmos_tx(vec![two]))]),
+            MAX_ISM_SIGNATURES + 1
+        );
+        let send = Any::pack(&MsgSend::default());
+        assert_eq!(
+            count_ism_signatures(&[ica_packet(&cosmos_tx(vec![send]))]),
+            0
+        );
     }
 
     #[test]

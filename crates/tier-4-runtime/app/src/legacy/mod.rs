@@ -787,6 +787,7 @@ impl<M: Modules> Driver<M> {
             app_hash,
             // `getTimeoutCommit(currentVersion)`: the block's version.
             timeout_info: Some(timeouts(block_version)),
+            block_limits: None,
         })
     }
 

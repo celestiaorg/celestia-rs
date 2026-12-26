@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use celestia_core_proto::abci::{RequestCheckTx, ResponseCheckTx};
+use celestia_core_proto::abci::{RequestCheckTx, ResponseCheckTx, TxUsage};
 
 use super::peers::{MempoolPeer, PeerState};
 use super::pool::TxPool;
@@ -23,6 +23,8 @@ pub struct TestApp {
     /// Advance the sender's sequence on every accepted New CheckTx (like
     /// the check state does).
     pub auto_sequence: AtomicBool,
+    /// The usage CheckTx reports for each sender's txs (default: none).
+    pub usage: Mutex<HashMap<Vec<u8>, TxUsage>>,
 }
 
 impl TestApp {
@@ -73,6 +75,7 @@ impl AppConnMempool for TestApp {
             address: parts[0].to_vec(),
             code: 0,
             gas_wanted: 1,
+            usage: self.usage.lock().unwrap().get(parts[0]).copied(),
             ..ResponseCheckTx::default()
         })
     }

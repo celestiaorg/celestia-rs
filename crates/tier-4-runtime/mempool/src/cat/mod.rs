@@ -1,6 +1,7 @@
 //! The CAT mempool (`mempool/cat`): pool, store, seen tracker, request
 //! scheduler, receive buffer, sticky peers and the reactor.
 
+mod block_limits;
 pub mod peers;
 pub mod pool;
 pub mod reactor;
