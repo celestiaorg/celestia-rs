@@ -30,10 +30,39 @@ pub const SIGN_MODE_LEGACY_AMINO_JSON: i32 = 127;
 
 static DESCRIPTORS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/descriptors.bin"));
 
-/// The descriptor pool of every vendored proto (built by `build.rs`).
+/// The descriptor pool of every vendored proto (built by `build.rs`), with
+/// the files that the program registered ([`celestia_proto::extension`]).
 pub fn pool() -> &'static DescriptorPool {
     static POOL: OnceLock<DescriptorPool> = OnceLock::new();
-    POOL.get_or_init(|| DescriptorPool::decode(DESCRIPTORS).unwrap_or_default())
+    POOL.get_or_init(|| {
+        let mut pool = DescriptorPool::decode(DESCRIPTORS).unwrap_or_default();
+        if let Some(extension) = celestia_proto::extension::extension() {
+            add_files(&mut pool, extension.pool());
+        }
+        pool
+    })
+}
+
+/// Adds the files of `other` that `pool` does not have, after their imports.
+fn add_files(pool: &mut DescriptorPool, other: &DescriptorPool) {
+    let mut files: Vec<_> = other
+        .files()
+        .filter(|file| pool.get_file_by_name(file.name()).is_none())
+        .collect();
+    // Every round adds a file, unless one needs something that `pool` has
+    // under the same name but with other contents.
+    while !files.is_empty() {
+        let count = files.len();
+        files.retain(|file| {
+            pool.decode_file_descriptor_proto(file.encode_to_vec().as_slice())
+                .is_err()
+        });
+        // Without them, no amino JSON signature of their messages is valid.
+        assert!(
+            files.len() < count,
+            "registered files do not fit Celestia's: {files:?}"
+        );
+    }
 }
 
 /// Message type URLs whose `cosmos.msg.v1.signer` field is a

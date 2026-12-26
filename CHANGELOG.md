@@ -19,6 +19,13 @@
   programs that run another chain with the module crates. The default is
   still `celestia`.
 
+- `celestia_proto::extension::register` adds the messages of another chain,
+  from its compiled `.proto` files. Transactions with them are decoded,
+  their signers found and their amino JSON sign bytes made as for
+  Celestia's messages. The amino JSON encoder also supports `inline_json`,
+  which CosmWasm messages use. Nothing changes if no messages are
+  registered.
+
 ### Changed
 
 - The p2p secret connection computes its X25519 secret and Merlin

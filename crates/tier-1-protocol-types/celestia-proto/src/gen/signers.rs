@@ -556,9 +556,9 @@ fn signers_celestia_blob_v1_msgpayforblobs(m: &crate::celestia::blob::v1::MsgPay
     out.push(Signer::Str(m.signer.clone()));
 }
 
-/// Signers of the message named by `type_url` (per its
+/// Signers of Celestia's message named by `type_url` (per its
 /// `cosmos.msg.v1.signer` option). `None` for messages without one.
-pub fn get_signers(type_url: &str, bytes: &[u8]) -> Option<Result<Vec<Signer>, prost::DecodeError>> {
+fn get_builtin_signers(type_url: &str, bytes: &[u8]) -> Option<Result<Vec<Signer>, prost::DecodeError>> {
 Some(Ok(match type_url {
         "/celestia.blob.v1.MsgPayForBlobs" => { let m = match <crate::celestia::blob::v1::MsgPayForBlobs as prost::Message>::decode(bytes) { Ok(m) => m, Err(e) => return Some(Err(e)) }; let mut out = Vec::new(); signers_celestia_blob_v1_msgpayforblobs(&m, &mut out); out }
         "/celestia.blob.v1.MsgUpdateBlobParams" => { let m = match <crate::celestia::blob::v1::MsgUpdateBlobParams as prost::Message>::decode(bytes) { Ok(m) => m, Err(e) => return Some(Err(e)) }; let mut out = Vec::new(); signers_celestia_blob_v1_msgupdateblobparams(&m, &mut out); out }

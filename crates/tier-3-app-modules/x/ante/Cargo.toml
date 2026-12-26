@@ -19,6 +19,7 @@ base64 = "0.23"
 celestia-core-proto = { path = "../../../tier-1-protocol-types/celestia-core-proto" }
 celestia-proto = { path = "../../../tier-1-protocol-types/celestia-proto" }
 encoding = { path = "../../../tier-0-primitives/encoding" }
+gojson = { path = "../../../tier-0-primitives/gojson" }
 hash = { path = "../../../tier-0-primitives/hash" }
 kvstore = { path = "../../../tier-2-state-and-store/kvstore" }
 crypto = { path = "../../../tier-0-primitives/crypto" }
@@ -43,6 +44,7 @@ x-fibre = { path = "../fibre" }
 protox = "0.7"
 
 [dev-dependencies]
+protox = "0.7"
 flate2 = { version = "=1.1.2", default-features = false, features = ["rust_backend"] }
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }
