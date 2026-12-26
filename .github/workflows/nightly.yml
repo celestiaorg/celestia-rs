@@ -12,6 +12,9 @@ on:
         description: "Seconds of fuzzing for each cargo-fuzz target (scripts/fuzz/run-all.sh)"
         default: "60"
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
