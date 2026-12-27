@@ -1,126 +1,14 @@
-//! Port of Go's `math/big` integer scanner (`(*Int).SetString`,
-//! `(*Int).UnmarshalText`).
-//!
-//! `cosmossdk.io/math` parses integers with `SetString(s, 0)` (and
-//! `UnmarshalText`, which is the same base-0 scan), so it accepts Go integer
-//! literal syntax: an optional sign, the `0x`/`0X`, `0b`/`0B`, `0o`/`0O` and
-//! legacy `0` (octal) prefixes, and `_` digit separators. Decimals parse their
-//! digit run with base 10, which accepts only an optional sign and decimal
-//! digits. Both variants must consume the entire input.
+//! Translate the shared SDK scanner's errors to the existing Go-facing API.
 
-use num_bigint::{BigInt, Sign};
-
-/// Which `SetString` base to emulate.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Base {
-    /// `base == 0`: Go literal syntax (prefixes and `_` separators).
-    Auto,
-    /// `base == 10`: plain decimal digits.
-    Ten,
-}
-
-/// Parses `s` exactly like Go's `new(big.Int).SetString(s, base)`, returning
-/// `None` where Go returns `ok == false`.
-pub(crate) fn parse_go_big_int(s: &[u8], base: Base) -> Option<BigInt> {
-    scan(s, base, usize::MAX)?.ok()
-}
-
-// Even LegacyDec fits within 316 binary digits. Keep a small margin for
-// exact overflow diagnostics, but never grow the accumulator with the wire size.
-const SIGNIFICANT_DIGITS_MAX: usize = 320;
+use cosmos_sdk_math::parse::ScanError;
+pub(crate) use cosmos_sdk_math::parse::{Base, parse_go_big_int};
+use num_bigint::BigInt;
 
 pub(crate) fn bounded(s: &[u8], base: Base) -> crate::Result<BigInt> {
-    scan(s, base, SIGNIFICANT_DIGITS_MAX).unwrap_or_else(|| {
-        Err(crate::MathError::InvalidInt(
-            String::from_utf8_lossy(s).into_owned(),
-        ))
+    cosmos_sdk_math::parse::bounded(s, base).map_err(|error| match error {
+        ScanError::TooLong => crate::MathError::IntOutOfRange,
+        ScanError::Syntax => crate::MathError::InvalidInt(String::from_utf8_lossy(s).into_owned()),
     })
-}
-
-// Syntax errors take precedence over overflow, including a trailing separator.
-fn scan(s: &[u8], base: Base, limit: usize) -> Option<crate::Result<BigInt>> {
-    let auto = base == Base::Auto;
-
-    // scanSign
-    let (neg, mut pos) = match s.first() {
-        None => return None,
-        Some(b'-') => (true, 1),
-        Some(b'+') => (false, 1),
-        Some(_) => (false, 0),
-    };
-
-    // nat.scan
-    let mut prev = b'.';
-    let mut inval_sep = false;
-    let mut count = 0usize;
-    let mut radix: u8 = 10;
-    let mut prefix = 0u8;
-    let mut ch = s.get(pos).copied();
-
-    if auto && ch == Some(b'0') {
-        prev = b'0';
-        count = 1;
-        pos += 1;
-        ch = s.get(pos).copied();
-        if let Some(c) = ch {
-            (radix, prefix) = match c {
-                b'b' | b'B' => (2, b'b'),
-                b'o' | b'O' => (8, b'o'),
-                b'x' | b'X' => (16, b'x'),
-                _ => (8, b'0'),
-            };
-            count = 0; // prefix is not counted
-            if prefix != b'0' {
-                pos += 1;
-                ch = s.get(pos).copied();
-            }
-        }
-    }
-
-    let mut digits: Vec<u8> = Vec::with_capacity(s.len().min(limit));
-    while let Some(c) = ch {
-        if c == b'_' && auto {
-            if prev != b'0' {
-                inval_sep = true;
-            }
-            prev = b'_';
-        } else {
-            let d = match c {
-                b'0'..=b'9' => c - b'0',
-                b'a'..=b'z' => c - b'a' + 10,
-                b'A'..=b'Z' => c - b'A' + 10,
-                _ => u8::MAX,
-            };
-            if d >= radix {
-                // The byte does not belong to the number; Go then fails
-                // because the input was not fully consumed.
-                return None;
-            }
-            prev = b'0';
-            count += 1;
-            if digits.len() <= limit && (d != 0 || !digits.is_empty()) {
-                digits.push(d);
-            }
-        }
-        pos += 1;
-        ch = s.get(pos).copied();
-    }
-
-    if inval_sep || prev == b'_' {
-        return None;
-    }
-    if count == 0 {
-        // Only the octal prefix `0` (interpreted as decimal 0) is valid.
-        return (prefix == b'0').then(|| Ok(BigInt::default()));
-    }
-    if digits.is_empty() {
-        return Some(Ok(BigInt::default()));
-    }
-    if digits.len() > limit {
-        return Some(Err(crate::MathError::IntOutOfRange));
-    }
-    let sign = if neg { Sign::Minus } else { Sign::Plus };
-    BigInt::from_radix_be(sign, &digits, u32::from(radix)).map(Ok)
 }
 
 #[cfg(test)]
@@ -132,6 +20,7 @@ mod tests {
         parse_go_big_int(s.as_bytes(), Base::Auto).map(|v| v.to_string())
     }
 
+    /// Go literal prefixes, signs and separators must round-trip through the adapter.
     #[test]
     fn go_literal_syntax() {
         assert_eq!(auto("0").as_deref(), Some("0"));
@@ -152,6 +41,7 @@ mod tests {
         assert_eq!(auto(" 1"), None);
     }
 
+    /// Plain decimal input rejects the separators and prefixes of base zero.
     #[test]
     fn base_ten() {
         let p = |s: &str| parse_go_big_int(s.as_bytes(), Base::Ten);

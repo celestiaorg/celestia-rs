@@ -9,6 +9,7 @@
 use celestia_proto::Any;
 use celestia_proto::cosmos::auth::v1beta1::{BaseAccount, GenesisState, ModuleAccount, Params};
 use celestia_proto::cosmos::vesting::v1beta1 as vpb;
+use cosmos_sdk_store::auth::{ACCOUNTS as ACCOUNTS_PREFIX, account_key, number_key};
 use prost::{Message, Name};
 use sdk::error::sdk as errs;
 use sdk::{Context, MultiStore, Result};
@@ -23,11 +24,6 @@ pub const MODULE_NAME: &str = "auth";
 pub const CONSENSUS_VERSION: u64 = 5;
 
 const PARAMS_KEY: &[u8] = &[0x00];
-const ACCOUNTS_PREFIX: u8 = 0x01;
-const ACCOUNT_NUMBER_KEY: &[u8] = &[0x02];
-const ACCOUNT_BY_NUMBER_PREFIX: &[u8] = b"accountNumber";
-/// cosmos-sdk v0.46 `GlobalAccountNumberKey`.
-const GLOBAL_ACCOUNT_NUMBER_V046: &[u8] = b"globalAccountNumber";
 
 /// Fee collector module account name.
 pub const FEE_COLLECTOR: &str = "fee_collector";
@@ -248,19 +244,6 @@ impl Account {
     }
 }
 
-fn account_key(addr: &[u8]) -> Vec<u8> {
-    let mut k = Vec::with_capacity(1 + addr.len());
-    k.push(ACCOUNTS_PREFIX);
-    k.extend_from_slice(addr);
-    k
-}
-
-fn number_key(n: u64) -> Vec<u8> {
-    let mut k = ACCOUNT_BY_NUMBER_PREFIX.to_vec();
-    k.extend_from_slice(&n.to_be_bytes());
-    k
-}
-
 /// Params.
 pub fn get_params(ctx: &mut Context<'_>) -> Result<Params> {
     // cosmos-sdk v0.46 (app versions 1 to 3) keeps the params in the
@@ -440,11 +423,12 @@ pub fn remove_account(ctx: &mut Context<'_>, acc: &Account) -> Result<()> {
 
 /// `NextAccountNumber` (`Sequence.Next` via `Item.Get` + `Set`).
 pub fn next_account_number(ctx: &mut Context<'_>) -> Result<u64> {
+    let sequence_key = cosmos_sdk_store::auth::next_number_key(ctx.sdk_version());
     if ctx.is_sdk_v046() {
         // cosmos-sdk v0.46: `globalAccountNumber` holds a
         // `gogotypes.UInt64Value`.
         let n = ctx
-            .get(STORE_KEY, GLOBAL_ACCOUNT_NUMBER_V046)?
+            .get(STORE_KEY, sequence_key)?
             .map(|b| protobuf_wkt::UInt64Value::decode(b.as_slice()).map(|v| v.value))
             .transpose()
             .map_err(|e| errs::logic(e.to_string()))?
@@ -455,17 +439,17 @@ pub fn next_account_number(ctx: &mut Context<'_>) -> Result<u64> {
                 .ok_or_else(|| errs::logic("account number overflow"))?,
         }
         .encode_to_vec();
-        ctx.set(STORE_KEY, GLOBAL_ACCOUNT_NUMBER_V046.to_vec(), next)?;
+        ctx.set(STORE_KEY, sequence_key.to_vec(), next)?;
         return Ok(n);
     }
     let n = ctx
-        .get(STORE_KEY, ACCOUNT_NUMBER_KEY)?
+        .get(STORE_KEY, sequence_key)?
         .map(|b| sdk::codec::decode_u64(&b).ok_or_else(|| errs::logic("bad account number")))
         .transpose()?
         .unwrap_or(0);
     ctx.set(
         STORE_KEY,
-        ACCOUNT_NUMBER_KEY.to_vec(),
+        sequence_key.to_vec(),
         (n + 1).to_be_bytes().to_vec(),
     )?;
     Ok(n)

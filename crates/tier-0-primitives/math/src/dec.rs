@@ -1,6 +1,5 @@
 //! `LegacyDec`: port of Go `cosmossdk.io/math.LegacyDec` (`legacy_dec.go`).
 
-use std::cmp::Ordering;
 use std::fmt;
 use std::str::FromStr;
 use std::sync::LazyLock;
@@ -12,19 +11,14 @@ use crate::int::big_int_overflows;
 use crate::parse::{Base, bounded};
 use crate::{Int, MathError, Result, json_string, to_json_string};
 
-/// Number of decimal places of [`LegacyDec`] (Go `LegacyPrecision`).
-pub const LEGACY_PRECISION: u32 = 18;
+pub use cosmos_sdk_math::LEGACY_PRECISION;
+use cosmos_sdk_math::Precision;
 
 /// Go `maxApproxRootIterations`.
 const MAX_APPROX_ROOT_ITERATIONS: usize = 300;
 
-/// `10^18` (Go `precisionReuse`).
-const PRECISION: u64 = 1_000_000_000_000_000_000;
-/// `10^18 / 2` (Go `fivePrecision`).
-const FIVE_PRECISION: u64 = PRECISION / 2;
-
 fn precision() -> BigInt {
-    BigInt::from(PRECISION)
+    BigInt::from(10u64.pow(LEGACY_PRECISION))
 }
 
 /// `2^256 * 10^18 - 1` (Go `upperLimit`); the range is symmetric.
@@ -222,7 +216,7 @@ impl LegacyDec {
 
     /// Go `Mul`: banker's rounding of the 36-decimal product.
     pub fn checked_mul(&self, other: &Self) -> Result<Self> {
-        Self::checked(chop_precision_and_round(&self.0 * &other.0))
+        Self::checked(Precision::Legacy.round(&(&self.0 * &other.0)))
     }
 
     /// Go `MulTruncate`: the product truncated toward zero.
@@ -233,7 +227,7 @@ impl LegacyDec {
     /// Go `MulRoundUp`: positive products round up (away from zero),
     /// negative products truncate (toward zero).
     pub fn checked_mul_round_up(&self, other: &Self) -> Result<Self> {
-        Self::checked(chop_precision_and_round_up(&(&self.0 * &other.0)))
+        Self::checked(Precision::Legacy.round_up(&(&self.0 * &other.0)))
     }
 
     /// Go `MulInt`.
@@ -253,7 +247,7 @@ impl LegacyDec {
         }
         let p = precision();
         let q = &self.0 * &p * &p / &other.0;
-        Self::checked(chop_precision_and_round(q))
+        Self::checked(Precision::Legacy.round(&q))
     }
 
     /// Go `QuoTruncate`: quotient truncated toward zero.
@@ -393,7 +387,7 @@ impl LegacyDec {
     /// Go `RoundInt`: banker's rounding to an integer. Fails when the result
     /// exceeds 256 bits (Go panics).
     pub fn round_int(&self) -> Result<Int> {
-        let r = chop_precision_and_round(self.0.clone());
+        let r = Precision::Legacy.round(&self.0);
         if big_int_overflows(&r) {
             return Err(MathError::IntOutOfRange);
         }
@@ -402,7 +396,8 @@ impl LegacyDec {
 
     /// Go `RoundInt64`.
     pub fn round_int64(&self) -> Result<i64> {
-        chop_precision_and_round(self.0.clone())
+        Precision::Legacy
+            .round(&self.0)
             .to_i64()
             .ok_or(MathError::ConversionOutOfRange)
     }
@@ -455,42 +450,6 @@ impl LegacyDec {
     pub fn max_dec(a: &Self, b: &Self) -> Self {
         if a < b { b.clone() } else { a.clone() }
     }
-}
-
-/// Go `chopPrecisionAndRound`: divide by `10^18` with banker's rounding
-/// (ties to even), symmetric around zero.
-fn chop_precision_and_round(d: BigInt) -> BigInt {
-    if d.is_negative() {
-        return -chop_precision_and_round(-d);
-    }
-    let p = precision();
-    let quo = &d / &p;
-    let rem = &d % &p;
-    if rem.is_zero() {
-        return quo;
-    }
-    match rem.cmp(&BigInt::from(FIVE_PRECISION)) {
-        Ordering::Less => quo,
-        Ordering::Greater => quo + 1,
-        Ordering::Equal => {
-            if quo.bit(0) {
-                quo + 1
-            } else {
-                quo
-            }
-        }
-    }
-}
-
-/// Go `chopPrecisionAndRoundUp`: positive values round up, negative values
-/// truncate toward zero.
-fn chop_precision_and_round_up(d: &BigInt) -> BigInt {
-    let p = precision();
-    if d.is_negative() {
-        return d / &p;
-    }
-    let quo = d / &p;
-    if (d % &p).is_zero() { quo } else { quo + 1 }
 }
 
 impl fmt::Display for LegacyDec {

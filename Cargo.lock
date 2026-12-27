@@ -1656,9 +1656,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
+name = "cosmos-sdk-math"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=d13b24992338b63844c9240b4fa2c4f4c3685420#d13b24992338b63844c9240b4fa2c4f4c3685420"
+dependencies = [
+ "num-bigint",
+ "num-integer",
+]
+
+[[package]]
 name = "cosmos-sdk-slashing"
 version = "0.1.0"
-source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=610753e86fd310ac064ba6417c2e126dee0d00e9#610753e86fd310ac064ba6417c2e126dee0d00e9"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=d13b24992338b63844c9240b4fa2c4f4c3685420#d13b24992338b63844c9240b4fa2c4f4c3685420"
 dependencies = [
  "cosmos-sdk-store",
  "cosmos-sdk-version",
@@ -1667,7 +1676,7 @@ dependencies = [
 [[package]]
 name = "cosmos-sdk-store"
 version = "0.1.0"
-source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=610753e86fd310ac064ba6417c2e126dee0d00e9#610753e86fd310ac064ba6417c2e126dee0d00e9"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=d13b24992338b63844c9240b4fa2c4f4c3685420#d13b24992338b63844c9240b4fa2c4f4c3685420"
 dependencies = [
  "cosmos-sdk-version",
 ]
@@ -1675,7 +1684,7 @@ dependencies = [
 [[package]]
 name = "cosmos-sdk-version"
 version = "0.1.0"
-source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=610753e86fd310ac064ba6417c2e126dee0d00e9#610753e86fd310ac064ba6417c2e126dee0d00e9"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=d13b24992338b63844c9240b4fa2c4f4c3685420#d13b24992338b63844c9240b4fa2c4f4c3685420"
 
 [[package]]
 name = "cpubits"
@@ -4645,6 +4654,7 @@ checksum = "0e7465ac9959cc2b1404e8e2367b43684a6d13790fe23056cc8c6c5a6b7bcb94"
 name = "math"
 version = "0.0.1"
 dependencies = [
+ "cosmos-sdk-math",
  "num-bigint",
  "num-traits",
  "proptest",
@@ -8950,6 +8960,7 @@ name = "x-auth"
 version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
+ "cosmos-sdk-store",
  "encoding",
  "hash",
  "math",

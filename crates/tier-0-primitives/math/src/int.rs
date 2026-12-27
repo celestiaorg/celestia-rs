@@ -9,8 +9,7 @@ use num_traits::{Signed, ToPrimitive, Zero};
 use crate::parse::{Base, bounded};
 use crate::{LegacyDec, MathError, Result, json_string, to_json_string};
 
-/// Maximum bit length of [`Int`] and [`crate::Uint`] values (Go `MaxBitLen`).
-pub const MAX_BIT_LEN: u64 = 256;
+pub use cosmos_sdk_math::MAX_BIT_LEN;
 
 /// Returns true when `i` does not fit in [`MAX_BIT_LEN`] bits (Go
 /// `bigIntOverflows`).

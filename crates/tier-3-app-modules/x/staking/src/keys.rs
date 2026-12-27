@@ -1,8 +1,11 @@
 //! Store keys (`x/staking/types/keys.go`).
 
-pub use cosmos_sdk_store::staking::{DELEGATION, VALIDATORS, VALIDATORS_BY_CONS_ADDR};
+pub use cosmos_sdk_store::staking::{
+    DELEGATION, HISTORICAL_INFO, VALIDATOR_UPDATES, VALIDATORS, VALIDATORS_BY_CONS_ADDR,
+};
 use protobuf_wkt::Timestamp;
 use sdk::codec::length_prefixed as lp;
+use sdk::version::StoreLayout;
 
 /// Bonded validator powers (`0x11 || len || valAddr`).
 pub const LAST_VALIDATOR_POWER: u8 = 0x11;
@@ -32,12 +35,8 @@ pub const UNBONDING_QUEUE: u8 = 0x41;
 pub const REDELEGATION_QUEUE: u8 = 0x42;
 /// Validator queue.
 pub const VALIDATOR_QUEUE: u8 = 0x43;
-/// Historical info.
-pub const HISTORICAL_INFO: u8 = 0x50;
 /// Params.
 pub const PARAMS: &[u8] = &[0x51];
-/// End-block validator updates.
-pub const VALIDATOR_UPDATES: &[u8] = &[0x61];
 /// Delegations by validator.
 pub const DELEGATION_BY_VAL_INDEX: u8 = 0x71;
 /// Lazy migration cursor for the delegations-by-validator index.
@@ -264,18 +263,13 @@ pub fn parse_validator_queue(key: &[u8]) -> Option<(Vec<u8>, i64)> {
 /// `GetHistoricalInfoKey`.
 #[must_use]
 pub fn historical_info(height: i64) -> Vec<u8> {
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "mirrors Go's uint64(height) in the key"
-    )]
-    let h = (height as u64).to_be_bytes();
-    cat(HISTORICAL_INFO, &[&h])
+    cosmos_sdk_store::staking::historical_info(StoreLayout::Collections, height)
 }
 
 /// cosmos-sdk v0.46 `GetHistoricalInfoKey`: the height in decimal.
 #[must_use]
 pub fn historical_info_v046(height: i64) -> Vec<u8> {
-    cat(HISTORICAL_INFO, &[height.to_string().as_bytes()])
+    cosmos_sdk_store::staking::historical_info(StoreLayout::Legacy, height)
 }
 
 /// `GetUnbondingIndexKey`.
