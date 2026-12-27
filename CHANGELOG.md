@@ -69,8 +69,13 @@
   `MsgModuleQuerySafe` with such a query could use other gas than in Go.
 
 - The mempool recheck now keeps a transaction that sends a solo machine
-  header to a Tendermint client, as ibc-go v8 does from app version 10.
+  header to a Tendermint client, as Go does at app versions 10 and 11.
   Before, the recheck removed it with code 111222.
+
+- The hash of an IBC Tendermint header now covers the bytes of its chain
+  ID when they are not valid UTF-8, as in Go. Before, the hash was
+  different, so a `MsgUpdateClient` or `MsgSubmitMisbehaviour` with such a
+  header failed with another code than in Go.
 
 ## v0.8.1 (2026-12-26)
 
