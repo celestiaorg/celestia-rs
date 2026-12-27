@@ -425,6 +425,35 @@ pub fn gogo_repack(any: &celestia_proto::Any) -> celestia_proto::Any {
     }
 }
 
+/// `any` as gogoproto's jsonpb packs it when it reads a message from JSON
+/// (a genesis file): [`gogo_repack`], applied also to every `Any` nested
+/// in the message, innermost first. jsonpb decodes the JSON of each `Any`
+/// into the registered Go type and sets the value to `proto.Marshal` of
+/// it (gogoproto v1.7.0 `jsonpb/jsonpb.go`, `Unmarshaler.unmarshal`), so
+/// the bytes have the non-nullable fields that prost leaves out when they
+/// are empty. `any` is returned unchanged when its type is unknown or does
+/// not decode.
+#[must_use]
+pub fn gogo_json_repack(any: &celestia_proto::Any) -> celestia_proto::Any {
+    if enter_v1() {
+        return with_v1(|| gogo_json_repack(any));
+    }
+    if !v1() && !v9() && sdk::version::release(0).v9_registry() {
+        return with_v9(|| gogo_json_repack(any));
+    }
+    let name = any.type_url.rsplit('/').next().unwrap_or_default();
+    match gogo::unmarshal(name, &any.value) {
+        Ok(mut d) => {
+            gogo::repack_anys(&mut d);
+            celestia_proto::Any {
+                type_url: any.type_url.clone(),
+                value: gogo::marshal(&d, Mode::Marshal),
+            }
+        }
+        Err(_) => any.clone(),
+    }
+}
+
 /// The message `any` as Go's handlers see it, re-encoded so prost decodes
 /// the same struct: gogoproto's decoding ([`gogo_unmarshal`], with the
 /// executing app version's schema; nested `Any` values too, see

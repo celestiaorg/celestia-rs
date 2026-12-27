@@ -387,8 +387,15 @@ pub fn init_genesis_json(ctx: &mut Context<'_>, genesis: &serde_json::Value) -> 
             }
         }
     }
-    let gs: GenesisState = serde_json::from_value(genesis.clone())
+    let mut gs: GenesisState = serde_json::from_value(genesis.clone())
         .map_err(|e| sdkerr::json_unmarshal(e.to_string()))?;
+    // Go's jsonpb packs each message with gogoproto, which writes the
+    // non-nullable fields that prost leaves out when they are empty.
+    for proposal in &mut gs.proposals {
+        for message in &mut proposal.messages {
+            *message = txdecode::gogo_json_repack(message);
+        }
+    }
     init_genesis(ctx, &gs)
 }
 
@@ -493,6 +500,52 @@ mod tests {
         assert_eq!(peek_proposal_id(&mut ctx)?, 1);
         assert_eq!(get_params(&mut ctx)?.quorum, "0.334000000000000000");
         end_block(&mut ctx, &NoRouter)?;
+        Ok(())
+    }
+
+    /// Go reads the genesis with gogoproto's jsonpb (v1.7.0
+    /// `jsonpb/jsonpb.go`, `Unmarshaler.unmarshal`): it decodes the JSON of
+    /// an `Any` into the registered Go type and sets the value to
+    /// `proto.Marshal` of it, also for an `Any` nested in that message.
+    /// gogoproto writes a non-nullable message field when it is empty:
+    /// x/auth `MsgUpdateParams` without `params` is `0a.. 1200`
+    /// (cosmos-sdk v0.52.8 `x/auth/types/tx.pb.go`). `InitGenesis` stores
+    /// the proposal with these bytes (celestia-rattle recordings
+    /// `gov-routes-*` and `gov-upgrades-*`).
+    #[test]
+    fn genesis_proposal_message_keeps_gogoproto_fields() -> Result<()> {
+        let mut ms = ms();
+        let mut ctx = Context::new(&mut ms, Header::default(), ExecMode::Finalize);
+        let authority = sdk::address::to_bech32(sdk::address::ACC_PREFIX, &[7u8; 20]);
+        let update = serde_json::json!(
+            {"@type": "/cosmos.auth.v1beta1.MsgUpdateParams", "authority": authority}
+        );
+        let mut genesis = devnet_genesis();
+        genesis["starting_proposal_id"] = "2".into();
+        genesis["proposals"] = serde_json::json!([{
+            "id": "1",
+            "messages": [
+                update,
+                {"@type": "/cosmos.authz.v1beta1.MsgExec", "grantee": authority, "msgs": [update]},
+            ],
+            "status": "PROPOSAL_STATUS_VOTING_PERIOD",
+            "submit_time": "2026-01-01T00:00:00Z",
+            "deposit_end_time": "2026-01-02T00:00:00Z",
+            "total_deposit": [],
+            "voting_start_time": "2026-01-01T00:00:00Z",
+            "voting_end_time": "2026-01-03T00:00:00Z",
+            "title": "t", "summary": "s", "proposer": authority,
+        }]);
+        init_genesis_json(&mut ctx, &genesis)?;
+        let p = keeper::get_proposal(&mut ctx, 1)?.expect("proposal");
+        // authority = 1 (47 bytes of bech32), then the empty params = 2.
+        let mut want = vec![0x0a, 47];
+        want.extend_from_slice(authority.as_bytes());
+        want.extend_from_slice(&[0x12, 0x00]);
+        assert_eq!(hex(&p.messages[0].value), hex(&want));
+        // The message nested in `MsgExec` has the same bytes.
+        let exec = &p.messages[1].value;
+        assert_eq!(hex(&exec[exec.len() - want.len()..]), hex(&want));
         Ok(())
     }
 

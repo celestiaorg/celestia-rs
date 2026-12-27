@@ -44,6 +44,12 @@
   v1beta1 `MsgSubmitProposal` whose content has no type URL with code 5, as
   in Go. They had codes 1 and 6, so the app hash was different.
 
+- A governance proposal in a genesis file is now stored with the bytes of
+  Go. Go packs each message of the proposal with gogoproto, which writes
+  an empty field that cannot be null, such as the `params` of
+  `MsgUpdateParams`. Before, such a field was left out, so the app hash was
+  different from height 1.
+
 ## v0.8.1 (2026-12-26)
 
 ### Added
