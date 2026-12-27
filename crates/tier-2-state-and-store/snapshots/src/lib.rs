@@ -22,7 +22,7 @@
 
 mod reader;
 
-pub use reader::{DUMP_DESCRIPTOR_FILE, SnapshotItems};
+pub use reader::{DUMP_DESCRIPTOR_FILE, SnapshotItems, decode_gzip_extension, read_snapshot_file};
 
 use std::collections::BTreeSet;
 use std::fs;

@@ -185,3 +185,29 @@ fn serves_only_chunks_named_and_authenticated_by_the_descriptor() {
     offer.chunk_hashes = vec![vec![0; 32]; 16_385];
     assert!(offer.validate_dump().is_err());
 }
+
+#[test]
+fn gzip_extension_requires_one_complete_nonempty_member_within_budget() {
+    use flate2::write::GzEncoder;
+    use snapshots::decode_gzip_extension;
+
+    let gzip = |bytes: &[u8]| {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap()
+    };
+    let member = gzip(b"code");
+    assert_eq!(decode_gzip_extension(&member, 4).unwrap(), b"code");
+    assert!(decode_gzip_extension(&member, 3).is_err());
+    assert!(decode_gzip_extension(&gzip(&[]), 4).is_err());
+    assert!(decode_gzip_extension(&member[..member.len() - 1], 4).is_err());
+    let mut corrupt = member.clone();
+    let crc = corrupt.len() - 8;
+    corrupt[crc] ^= 1;
+    assert!(decode_gzip_extension(&corrupt, 4).is_err());
+    let mut extra = member.clone();
+    extra.push(0);
+    assert!(decode_gzip_extension(&extra, 4).is_err());
+    let joined = [member.as_slice(), member.as_slice()].concat();
+    assert!(decode_gzip_extension(&joined, 8).is_err());
+}
