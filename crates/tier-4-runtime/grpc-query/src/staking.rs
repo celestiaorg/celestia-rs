@@ -176,6 +176,12 @@ fn validator_delegations(
         &keys::delegations_by_val(&val),
         req.pagination.as_ref(),
         |ctx, del, _| {
+            // Go reads the migration cursor for each delegation. The read
+            // costs gas, and `MsgModuleQuerySafe` runs this query on the
+            // meter of a transaction. The cursor exists only while the
+            // v0.50 index migration runs, and Go then uses another
+            // implementation, which is not modelled here.
+            ctx.get(STORE, keys::NEXT_MIGRATE_DELEGATIONS_BY_VALIDATOR_INDEX)?;
             if let Some(d) = get::<pb::Delegation>(ctx, STORE, &keys::delegation(del, &val))? {
                 dels.push(d);
             } else {
@@ -510,4 +516,55 @@ fn params(ctx: &mut Context<'_>, _: pb::QueryParamsRequest) -> QResult<pb::Query
     Ok(pb::QueryParamsResponse {
         params: Some(get(ctx, STORE, keys::PARAMS)?.unwrap_or_default()),
     })
+}
+
+#[cfg(test)]
+mod gas_tests {
+    use prost::Message;
+
+    use super::*;
+    use crate::util::bech32;
+
+    /// Go's `ValidatorDelegations` reads the migration cursor
+    /// (`NextMigrateDelegationsByValidatorIndexKey`, one byte) for each
+    /// delegation of the page, before the delegation itself. A read of a
+    /// missing one-byte key costs 1000 + 3 gas. `MsgModuleQuerySafe` runs
+    /// this query on the gas meter of a transaction.
+    #[test]
+    fn validator_delegations_reads_the_migration_cursor_for_each_delegation() {
+        let val = [7u8; 20];
+        let mut ms = sdk::MultiStore::new();
+        ms.mount(STORE, sdk::Kind::Iavl).unwrap();
+        let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        for del in [[1u8; 20], [2u8; 20]] {
+            ctx.set(STORE, keys::delegation_by_val(&val, &del), Vec::new())
+                .unwrap();
+            let delegation = pb::Delegation {
+                delegator_address: bech32(ACC, &del),
+                validator_address: bech32(VALOPER, &val),
+                shares: "1".into(),
+            };
+            ctx.set(
+                STORE,
+                keys::delegation(&del, &val),
+                delegation.encode_to_vec(),
+            )
+            .unwrap();
+        }
+        ctx.gas = kvstore::GasMeter::new(1_000_000);
+        ctx.gas.record_charges();
+        let req = pb::QueryValidatorDelegationsRequest {
+            validator_addr: bech32(VALOPER, &val),
+            pagination: None,
+        };
+        // The validator is not in the store, so the responses fail later.
+        let _ = validator_delegations(&mut ctx, req);
+        let cursor_reads = ctx
+            .gas
+            .take_charges()
+            .into_iter()
+            .filter(|charge| *charge == (3, "ReadPerByte"))
+            .count();
+        assert_eq!(cursor_reads, 2);
+    }
 }
