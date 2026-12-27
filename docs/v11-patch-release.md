@@ -24,6 +24,7 @@ binary can differ from the committed consensus version during an upgrade.
 | Block message limits | 600 SDK messages | 300 SDK messages, 64 ZK proof messages, 2,048 ISM signatures |
 | Additional SDK message gas | None | 20,000 for each message after the first |
 | ISM signature recovery gas | None | 36,000 for each recovered key; the gas limit must cover each signature carried |
+| Multisig ISM validators | No limit | At most 100, at creation and at verification |
 | Packet-forward limits (Go #9019) | None | Timeout up to 24 hours and up to 10 retries |
 | In-process account sequence (Go #8443, #8449) | Read the signer’s check-state sequence | After the first commit, return the greater of the committed sequence and one past the highest pending sequence. Simulation accounts for pending transactions on its discarded branch. |
 

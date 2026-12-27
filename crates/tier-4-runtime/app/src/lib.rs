@@ -1931,6 +1931,26 @@ mod finalize_gas_tests {
     /// DIRECT-signed MsgSend messages from a funded account on chain "test",
     /// sequence 0.
     fn signed_sends(ctx: &mut Context<'_>, count: usize, gas_limit: u64) -> Vec<u8> {
+        signed_msgs(ctx, gas_limit, |from| {
+            let send = Any::pack(&MsgSend {
+                from_address: from.into(),
+                to_address: x_auth::bech32(&[7; 20]).unwrap_or_default(),
+                amount: vec![PbCoin {
+                    denom: "utia".into(),
+                    amount: "10".into(),
+                }],
+            });
+            vec![send; count]
+        })
+    }
+
+    /// The messages that `build` returns for the address of a funded account,
+    /// DIRECT-signed by it on chain "test", sequence 0.
+    fn signed_msgs(
+        ctx: &mut Context<'_>,
+        gas_limit: u64,
+        build: impl FnOnce(&str) -> Vec<Any>,
+    ) -> Vec<u8> {
         let sk = crypto::secp256k1::secret_key_from_secret(b"end-block-gas");
         let pk = crypto::secp256k1::public_key_from_secret_key(&sk).unwrap_or([0; 33]);
         let addr = crypto::secp256k1::address(&pk).to_vec();
@@ -1977,17 +1997,7 @@ mod finalize_gas_tests {
             .encode_to_vec(),
         ));
         let body = TxBody {
-            messages: vec![
-                Any::pack(&MsgSend {
-                    from_address: x_auth::bech32(&addr).unwrap_or_default(),
-                    to_address: x_auth::bech32(&[7; 20]).unwrap_or_default(),
-                    amount: vec![PbCoin {
-                        denom: "utia".into(),
-                        amount: "10".into(),
-                    }],
-                });
-                count
-            ],
+            messages: build(&x_auth::bech32(&addr).unwrap_or_default()),
             ..Default::default()
         };
         let mut key = vec![0x0a, 33];
@@ -2137,6 +2147,42 @@ mod finalize_gas_tests {
             usage(12, abci::CheckTxType::Recheck),
             Some(abci::TxUsage::default())
         );
+    }
+
+    /// The ante chain rejects a multisig ISM of 101 validators at v12 only.
+    #[test]
+    fn finalize_limits_multisig_ism_validators_from_v12() {
+        use celestia_proto::hyperlane::core::interchain_security::v1::MsgCreateMessageIdMultisigIsm;
+        for (app_version, validator_count, expected) in [
+            (11, 101, ("", 0)),
+            (12, 100, ("", 0)),
+            (12, 101, ("sdk", 18)),
+        ] {
+            let mut app = App::new();
+            let header = Header {
+                chain_id: "test".into(),
+                height: 5,
+                ..Default::default()
+            };
+            let mut ctx = Context::new(&mut app.ms, header, ExecMode::Finalize);
+            ctx.consensus_params.version = Some(VersionParams { app: app_version });
+            let tx = signed_msgs(&mut ctx, 1_000_000, |creator| {
+                vec![Any::pack(&MsgCreateMessageIdMultisigIsm {
+                    creator: creator.into(),
+                    validators: (0..validator_count)
+                        .map(|i| format!("0x{i:040x}"))
+                        .collect(),
+                    threshold: 1,
+                })]
+            });
+            let result = execute_txs_phased(&mut ctx, &[tx]).remove(0);
+            assert_eq!(
+                (result.codespace.as_str(), result.code),
+                expected,
+                "v{app_version}: {}",
+                result.log
+            );
+        }
     }
 
     #[test]

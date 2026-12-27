@@ -4,6 +4,9 @@
 use celestia_proto::Any;
 use celestia_proto::celestia::blob::v1::MsgPayForBlobs;
 use celestia_proto::celestia::fibre::v1::{MsgDepositToEscrow, MsgPayForFibre};
+use celestia_proto::hyperlane::core::interchain_security::v1::{
+    MsgCreateMerkleRootMultisigIsm, MsgCreateMessageIdMultisigIsm,
+};
 use celestia_proto::hyperlane::core::v1::MsgProcessMessage;
 use celestia_proto::ibc::applications::interchain_accounts::host::v1::MsgModuleQuerySafe;
 use kvstore::GasMeter;
@@ -32,6 +35,10 @@ pub const SQUARE_SIZE_UPPER_BOUND: u64 = 512;
 pub const PFF_TX_GAS_FIXED_COST: u64 = 1_378;
 /// `appconsts.PFFibreGasPerValidatorSignature`.
 pub const PFF_GAS_PER_VALIDATOR_SIGNATURE: u64 = 1_000;
+
+/// `appconsts.MaxMultisigISMValidators`. `x_hyperlane::ism` applies the same
+/// limit when the message runs.
+pub const MULTISIG_ISM_VALIDATORS_MAX: usize = 100;
 
 /// hyperlane-cosmos `GasPerSignatureRecovery` (`x_hyperlane::ism` charges it).
 pub const GAS_PER_ISM_SIGNATURE_RECOVERY: u64 = 36_000;
@@ -539,6 +546,53 @@ fn carried_ism_signatures(msg: &Any) -> usize {
     }
 }
 
+/// `MultisigISMValidatorsDecorator`: rejects a multisig ISM with too many
+/// validators, also one level inside a `MsgExec` or `MsgSubmitProposal`
+/// (ante rejects deeper nesting).
+pub fn multisig_ism_validators(tx: &Tx) -> R<()> {
+    for msg in tx.gogo_msgs() {
+        check_multisig_validators(msg)?;
+        let nested = match txview::msg_exec_msgs(msg)? {
+            Some(nested) => Some(nested),
+            None => txview::submit_proposal_msgs(msg)?,
+        };
+        for inner in nested.iter().flatten() {
+            if is_multisig_ism(inner)
+                && let Some(inner) = txdecode::prost_compatible(inner)
+            {
+                check_multisig_validators(&inner)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_multisig_ism(msg: &Any) -> bool {
+    is_type::<MsgCreateMessageIdMultisigIsm>(msg) || is_type::<MsgCreateMerkleRootMultisigIsm>(msg)
+}
+
+/// `checkMultisigValidators`.
+fn check_multisig_validators(msg: &Any) -> R<()> {
+    let count = if is_type::<MsgCreateMessageIdMultisigIsm>(msg) {
+        decode::<MsgCreateMessageIdMultisigIsm>(msg)?
+            .validators
+            .len()
+    } else if is_type::<MsgCreateMerkleRootMultisigIsm>(msg) {
+        decode::<MsgCreateMerkleRootMultisigIsm>(msg)?
+            .validators
+            .len()
+    } else {
+        return Ok(());
+    };
+    if count > MULTISIG_ISM_VALIDATORS_MAX {
+        return Err(errs::invalid_request(format!(
+            "multisig ISM has {count} validators, limit is {MULTISIG_ISM_VALIDATORS_MAX}"
+        ))
+        .into());
+    }
+    Ok(())
+}
+
 /// The request limit shared by v11 local admission and v12 ante. The
 /// nested message decorator reports undecodable inner messages.
 pub fn validate_module_query_requests(msgs: &[Any]) -> sdk::Result<()> {
@@ -682,6 +736,50 @@ mod tests {
         let mut ms = MultiStore::new();
         let ctx = Context::new(&mut ms, Header::default(), mode);
         fibre_legacy_escrow(&ctx, tx)
+    }
+
+    /// A multisig ISM of 101 validators is rejected at the top level and one
+    /// level inside a `MsgExec` or `MsgSubmitProposal`.
+    #[test]
+    fn multisig_isms_have_at_most_100_validators() {
+        let message_id = |count| {
+            Any::pack(&MsgCreateMessageIdMultisigIsm {
+                validators: vec![String::new(); count],
+                ..Default::default()
+            })
+        };
+        let merkle_root = |count| {
+            Any::pack(&MsgCreateMerkleRootMultisigIsm {
+                validators: vec![String::new(); count],
+                ..Default::default()
+            })
+        };
+        let proposal = |msg| {
+            Any::pack(&celestia_proto::cosmos::gov::v1::MsgSubmitProposal {
+                messages: vec![msg],
+                ..Default::default()
+            })
+        };
+        let run = |msg: Any| multisig_ism_validators(&tx_of(vec![msg]));
+        let at_and_over: [&dyn Fn(usize) -> Any; 6] = [
+            &message_id,
+            &merkle_root,
+            &|count| msg_exec(vec![message_id(count)]),
+            &|count| msg_exec(vec![merkle_root(count)]),
+            &|count| proposal(message_id(count)),
+            &|count| proposal(merkle_root(count)),
+        ];
+        for (i, msg) in at_and_over.iter().enumerate() {
+            assert!(run(msg(100)).is_ok(), "case {i}");
+            let Err(Fail::Err(e)) = run(msg(101)) else {
+                panic!("case {i}: 101 validators were accepted");
+            };
+            assert_eq!((e.codespace, e.code), ("sdk", 18));
+            assert_eq!(
+                e.log,
+                "multisig ISM has 101 validators, limit is 100: invalid request"
+            );
+        }
     }
 
     /// The gas limit must cover a recovery for each signature, also inside a

@@ -33,6 +33,10 @@ const _: () = assert!(
         == x_hyperlane::ism::GAS_PER_SIGNATURE_RECOVERY
 );
 
+const _: () = assert!(
+    x_ante::celestia::MULTISIG_ISM_VALIDATORS_MAX == x_hyperlane::ism::MULTISIG_VALIDATORS_MAX
+);
+
 /// The most SDK messages that a block, and so a tx, of `version` can hold.
 pub(crate) const fn max_sdk_messages(version: u64) -> usize {
     if sdk::version::is_v12(version) {

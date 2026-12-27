@@ -480,6 +480,7 @@ fn run_chain<D: AnteDeps>(
                 )?;
             }
             celestia::ism_signature_gas(ctx, tx, simulate)?;
+            celestia::multisig_ism_validators(tx)?;
         }
         celestia::fibre_legacy_escrow(ctx, tx)?;
         let consensus_version = ctx.consensus_params.version.as_ref().map_or(0, |v| v.app);
