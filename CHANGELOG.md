@@ -68,6 +68,10 @@
   charges gas, as in Go. Before, the query went on and failed later, so a
   `MsgModuleQuerySafe` with such a query could use other gas than in Go.
 
+- The mempool recheck now keeps a transaction that sends a solo machine
+  header to a Tendermint client, as ibc-go v8 does from app version 10.
+  Before, the recheck removed it with code 111222.
+
 ## v0.8.1 (2026-12-26)
 
 ### Added
