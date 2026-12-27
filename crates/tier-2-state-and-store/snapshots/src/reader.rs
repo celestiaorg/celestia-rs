@@ -21,7 +21,7 @@ const HASH_ENCODED_BYTES: usize = HASH_BYTES + 2;
 
 /// Read at most the length observed on disk, even if the file grows. Check
 /// the file type before opening it so a pipe cannot block a snapshot reader.
-pub(super) fn read_file(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+fn read_file(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_file() {
         return Err(io::Error::new(
@@ -78,6 +78,74 @@ impl Snapshot {
         Ok(())
     }
 
+    /// Check an ABCI offer against the limits of an unpacked SDK dump.
+    /// A valid descriptor still needs a trusted app hash after restore.
+    pub fn validate_dump(&self) -> Result<()> {
+        self.validate()?;
+        self.check_dump_format()
+    }
+
+    fn check_dump_format(&self) -> Result<()> {
+        if self.format != CURRENT_FORMAT {
+            return Err(Error::UnknownFormat(self.format));
+        }
+        if self.chunks > 16_384 {
+            return Err(Error::InvalidMetadata("too many dump chunks".into()));
+        }
+        Ok(())
+    }
+
+    /// Open the descriptor at an expected height for listing, serving or
+    /// restoring an unpacked format-3 SDK dump.
+    pub fn open_dump(dir: &Path, height: u64) -> Result<Self> {
+        let snapshot = Self::read_descriptor(&dir.join(DUMP_DESCRIPTOR_FILE), 1 << 20)?;
+        snapshot.check_dump_format()?;
+        if snapshot.height != height {
+            return Err(Error::InvalidMetadata(format!(
+                "expected height {height}, got {}",
+                snapshot.height
+            )));
+        }
+        Ok(snapshot)
+    }
+
+    /// Check an incoming ABCI chunk before saving it or advancing the
+    /// receiver. The caller tracks the expected index and total bytes.
+    pub fn verify_chunk(&self, index: u32, chunk: &[u8]) -> Result<()> {
+        if !(1..=CHUNK_SIZE).contains(&chunk.len()) {
+            return Err(Error::InvalidMetadata("invalid snapshot chunk size".into()));
+        }
+        let expected = usize::try_from(index)
+            .ok()
+            .filter(|_| index < self.chunks)
+            .and_then(|i| self.chunk_hashes.get(i))
+            .ok_or_else(|| Error::InvalidMetadata("missing chunk hash".into()))?;
+        if hash::sha256(chunk).as_slice() != expected.as_slice() {
+            return Err(Error::ChunkHashMismatch(index));
+        }
+        Ok(())
+    }
+
+    /// Read a numbered file from the directory containing this descriptor.
+    /// Check the size and hash before serving it. A missing file or a
+    /// request past the descriptor's last chunk returns `None`.
+    pub fn read_chunk(&self, dir: &Path, chunk: u32) -> Result<Option<Vec<u8>>> {
+        if chunk >= self.chunks {
+            return Ok(None);
+        }
+        let index = usize::try_from(chunk)
+            .map_err(|_| Error::InvalidMetadata("invalid chunk index".into()))?;
+        let expected = self
+            .chunk_hashes
+            .get(index)
+            .ok_or_else(|| Error::InvalidMetadata("missing chunk hash".into()))?;
+        match checked_chunk(dir, index, expected) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     pub(super) fn read_descriptor(path: &Path, limit: usize) -> Result<Self> {
         let bytes = read_file(path, limit)?;
         let proto = proto::Snapshot::decode(bytes.as_slice())
@@ -86,6 +154,17 @@ impl Snapshot {
         snapshot.validate()?;
         Ok(snapshot)
     }
+}
+
+fn checked_chunk(dir: &Path, index: usize, expected: &[u8]) -> io::Result<Vec<u8>> {
+    let bytes = read_file(&dir.join(index.to_string()), CHUNK_SIZE)?;
+    if hash::sha256(&bytes).as_slice() != expected {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("chunk {index} hash mismatch"),
+        ));
+    }
+    Ok(bytes)
 }
 
 /// Reads each chunk only after checking it against the descriptor. The final
@@ -109,13 +188,7 @@ impl Read for Chunks {
             return Ok(0);
         };
         self.current = io::Cursor::default();
-        let bytes = read_file(&self.dir.join(index.to_string()), CHUNK_SIZE)?;
-        if hash::sha256(&bytes).as_slice() != expected {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("chunk {index} hash mismatch"),
-            ));
-        }
+        let bytes = checked_chunk(&self.dir, index, &expected)?;
         self.total.update(&bytes);
         if self.hashes.len() == 0
             && std::mem::take(&mut self.total).finalize().as_slice() != self.expected
@@ -144,19 +217,7 @@ impl SnapshotItems {
     /// caller sets the byte budget for the decompressed item stream.
     /// A dump holds at most 16,384 chunks (over 160 GB at SDK chunk size).
     pub fn open_dump(dir: &Path, height: u64, decoded_bytes_max: u64) -> Result<Self> {
-        let snapshot = Snapshot::read_descriptor(&dir.join(DUMP_DESCRIPTOR_FILE), 1 << 20)?;
-        if snapshot.format != CURRENT_FORMAT {
-            return Err(Error::UnknownFormat(snapshot.format));
-        }
-        if snapshot.height != height {
-            return Err(Error::InvalidMetadata(format!(
-                "expected height {height}, got {}",
-                snapshot.height
-            )));
-        }
-        if snapshot.chunks > 16_384 {
-            return Err(Error::InvalidMetadata("too many dump chunks".into()));
-        }
+        let snapshot = Snapshot::open_dump(dir, height)?;
         Ok(Self::new(dir, snapshot, Some(decoded_bytes_max)))
     }
 

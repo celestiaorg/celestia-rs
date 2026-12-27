@@ -151,3 +151,32 @@ fn rejects_symlinks_even_when_the_target_matches() {
     std::os::unix::fs::symlink(target, chunk).unwrap();
     assert!(read(dir, 1).unwrap_err().to_string().contains("regular"));
 }
+
+/// Serving a dump uses the same bounds and checksums as importing it.
+#[test]
+fn serves_only_chunks_named_and_authenticated_by_the_descriptor() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let bytes = encode(&[]);
+    let descriptor = write_dump(dir, &bytes);
+    let snapshot = snapshots::Snapshot::open_dump(dir, 42).unwrap();
+    assert_eq!(snapshot.to_proto(), descriptor);
+    snapshot.validate_dump().unwrap();
+    snapshot.verify_chunk(0, &bytes[..3]).unwrap();
+    assert!(snapshot.verify_chunk(0, b"changed").is_err());
+    assert!(snapshot.verify_chunk(0, &[]).is_err());
+    assert!(snapshot.verify_chunk(snapshot.chunks, &bytes[..3]).is_err());
+    assert_eq!(snapshot.read_chunk(dir, 0).unwrap().unwrap(), bytes[..3]);
+
+    fs::write(dir.join(snapshot.chunks.to_string()), b"extra").unwrap();
+    assert!(snapshot.read_chunk(dir, snapshot.chunks).unwrap().is_none());
+    fs::write(dir.join("0"), b"changed").unwrap();
+    assert!(snapshot.read_chunk(dir, 0).is_err());
+    fs::remove_file(dir.join("0")).unwrap();
+    assert!(snapshot.read_chunk(dir, 0).unwrap().is_none());
+
+    let mut offer = snapshot;
+    offer.chunks = 16_385;
+    offer.chunk_hashes = vec![vec![0; 32]; 16_385];
+    assert!(offer.validate_dump().is_err());
+}

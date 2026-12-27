@@ -195,6 +195,9 @@ impl Importer {
             });
             (bytes, saved, 0, 1, hash, Arc::clone(&key), key)
         } else {
+            if !node.value.is_empty() {
+                return Err(Error::MalformedNode("unexpected inner value"));
+            }
             let (left_tree, right_tree) = self.take_children(node.height, &node.key)?;
             let Subtree {
                 link: left, min, ..
@@ -309,6 +312,21 @@ mod tests {
                 assert!(matches!(result, Err(Error::MalformedNode(_))));
             }
         }
+        Ok(())
+    }
+
+    // The SDK export format carries values only on leaves. An inner
+    // node's value would be discarded without entering the restored tree.
+    #[test]
+    fn import_rejects_inner_values_before_consuming_the_children() -> Result<()> {
+        let mut importer = Importer::new(None, 1)?;
+        importer.add(node(1, 0))?;
+        importer.add(node(2, 0))?;
+        let mut inner = node(2, 1);
+        inner.value.push(1);
+        assert!(matches!(importer.add(inner), Err(Error::MalformedNode(_))));
+        importer.add(node(2, 1))?;
+        assert_eq!(importer.stack.len(), 1);
         Ok(())
     }
 

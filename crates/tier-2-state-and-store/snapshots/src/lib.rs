@@ -273,7 +273,9 @@ impl Snapshot {
         })
     }
 
-    fn to_proto(&self) -> proto::Snapshot {
+    /// The SDK descriptor stored alongside the numbered chunk files.
+    #[must_use]
+    pub fn to_proto(&self) -> proto::Snapshot {
         proto::Snapshot {
             height: self.height,
             format: self.format,
@@ -732,14 +734,16 @@ impl Reader {
     /// Chunk bytes, or `None` when the snapshot/chunk does not exist.
     pub fn load_chunk(&self, height: u64, format: u32, chunk: u32) -> Result<Option<Vec<u8>>> {
         let dir = self.dir.join(height.to_string()).join(format.to_string());
-        if !dir.join(METADATA_FILE).exists() {
-            return Ok(None);
+        let path = dir.join(METADATA_FILE);
+        let snapshot = match Snapshot::read_descriptor(&path, reader::METADATA_BYTES_MAX) {
+            Ok(snapshot) => snapshot,
+            Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if snapshot.height != height || snapshot.format != format {
+            return Err(Error::InvalidMetadata("snapshot directory mismatch".into()));
         }
-        match reader::read_file(&dir.join(chunk.to_string()), CHUNK_SIZE) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+        snapshot.read_chunk(&dir, chunk)
     }
 }
 
@@ -1039,18 +1043,7 @@ impl Manager {
     ) -> Result<Option<multistore::CommitId>> {
         let restore = self.restore.as_mut().ok_or(Error::NoRestore)?;
         let index = restore.next_chunk;
-        let expected = usize::try_from(index)
-            .ok()
-            .and_then(|i| restore.snapshot.chunk_hashes.get(i))
-            .ok_or(Error::NoRestore)?;
-        if chunk.len() > CHUNK_SIZE {
-            return Err(Error::InvalidMetadata(
-                "snapshot chunk exceeds SDK limit".into(),
-            ));
-        }
-        if hash::sha256(chunk).as_slice() != expected.as_slice() {
-            return Err(Error::ChunkHashMismatch(index));
-        }
+        restore.snapshot.verify_chunk(index, chunk)?;
         let bytes = restore.bytes.saturating_add(chunk.len() as u64);
         if bytes > NETWORK_SNAPSHOT_BYTES_MAX {
             return Err(Error::InvalidMetadata(
