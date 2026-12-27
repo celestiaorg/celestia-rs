@@ -87,5 +87,5 @@ pub(crate) fn is_v12(ctx: &sdk::Context<'_>) -> bool {
 /// `authtypes.NewModuleAddress(name)`: `sha256(name)[:20]`.
 #[must_use]
 pub fn module_address(name: &str) -> Vec<u8> {
-    hash::sha256(name.as_bytes())[..20].to_vec()
+    sdk::address::module_address(name)
 }

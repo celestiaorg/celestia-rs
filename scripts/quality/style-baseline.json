@@ -708,7 +708,7 @@
     "crates/tier-3-app-modules/x/params/src/v046.rs": 3,
     "crates/tier-3-app-modules/x/qgb/tests/end_blocker_oracle.rs": 1,
     "crates/tier-3-app-modules/x/signal/src/lib.rs": 7,
-    "crates/tier-3-app-modules/x/slashing/src/tests.rs": 3,
+    "crates/tier-3-app-modules/x/slashing/src/tests.rs": 2,
     "crates/tier-3-app-modules/x/staking/src/keys.rs": 2,
     "crates/tier-3-app-modules/x/staking/src/memo.rs": 4,
     "crates/tier-3-app-modules/x/staking/src/tests.rs": 5,

@@ -12,7 +12,7 @@ pub mod msgs;
 pub mod vesting_msgs;
 
 use celestia_proto::cosmos::bank::v1beta1::{GenesisState, Metadata, Params};
-use cosmos_sdk_store::bank::{self, BALANCES, SUPPLY, Write};
+use cosmos_sdk_store::bank::{self, BALANCES, DENOM_METADATA, SUPPLY, Write};
 use prost::Message;
 use sdk::coins::{Amount, Coin, Coins, math_err};
 use sdk::error::sdk as errs;
@@ -27,7 +27,6 @@ pub const MODULE_NAME: &str = "bank";
 /// Consensus version.
 pub const CONSENSUS_VERSION: u64 = 4;
 
-const DENOM_METADATA: u8 = 0x01;
 const SEND_ENABLED: u8 = 0x04;
 const PARAMS: &[u8] = &[0x05];
 

@@ -72,7 +72,7 @@ pub type Address = Vec<u8>;
 /// `authtypes.NewModuleAddress(name)` = `sha256(name)[:20]`.
 #[must_use]
 pub fn module_address(name: &str) -> Address {
-    hash::sha256(name.as_bytes())[..20].to_vec()
+    sdk::address::module_address(name)
 }
 
 /// Bech32 (such as `celestia1…`) form of an address.

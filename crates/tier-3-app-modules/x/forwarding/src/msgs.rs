@@ -33,13 +33,7 @@ pub fn err_no_balance() -> SdkError {
 /// cosmos-sdk `address.Module(name, key)` (one derivation key).
 #[must_use]
 pub fn module_address_derived(name: &str, key: &[u8]) -> [u8; 32] {
-    let th = hash::sha256(b"module");
-    let mut h = hash::Sha256Hasher::new();
-    h.update(&th);
-    h.update(name.as_bytes());
-    h.update(&[0]);
-    h.update(key);
-    h.finalize()
+    sdk::address::module_with_key(name, key)
 }
 
 /// `DeriveForwardingAddress` (20-byte account address).
