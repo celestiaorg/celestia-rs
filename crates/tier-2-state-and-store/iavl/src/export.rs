@@ -112,6 +112,11 @@ struct Subtree {
 
 const IMPORT_FLUSH_OPS: usize = 50_000;
 
+// The post-order stack has at most one completed left subtree per
+// ancestor plus the current leaf. Each parent has strictly greater i8
+// height than its children, so a completed tree can never need more.
+const IMPORT_SUBTREES_MAX: usize = i8::MAX as usize + 1;
+
 impl Importer {
     /// Starts an import at `version` into `ndb` (or into memory). The node
     /// store must not hold any version yet.
@@ -164,6 +169,9 @@ impl Importer {
         let (bytes, saved, height, size, hash, min, max) = if node.height == 0 {
             if node.key.is_empty() {
                 return Err(Error::EmptyKey);
+            }
+            if self.stack.len() >= IMPORT_SUBTREES_MAX {
+                return Err(Error::MalformedNode("too many pending subtrees"));
             }
             if self
                 .stack
@@ -301,6 +309,25 @@ mod tests {
                 assert!(matches!(result, Err(Error::MalformedNode(_))));
             }
         }
+        Ok(())
+    }
+
+    // The deepest representable right spine fits exactly. One further
+    // leaf could never be combined with the others into a single root.
+    #[test]
+    fn import_limits_pending_subtrees_to_the_height_range() -> Result<()> {
+        let mut importer = Importer::new(None, 1)?;
+        for key in 1..=128 {
+            importer.add(node(key, 0))?;
+        }
+        assert!(matches!(
+            importer.add(node(129, 0)),
+            Err(Error::MalformedNode(_))
+        ));
+        for (height, key) in (1..=i8::MAX).zip((2..=128).rev()) {
+            importer.add(node(key, height))?;
+        }
+        assert_eq!(importer.stack.len(), 1);
         Ok(())
     }
 

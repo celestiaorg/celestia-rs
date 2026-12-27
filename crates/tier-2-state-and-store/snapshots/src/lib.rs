@@ -1605,6 +1605,7 @@ mod tests {
         }
     }
 
+    /// Local and ABCI restores reach the same commit, including after a retry.
     #[test]
     fn create_list_load_and_restore_round_trip() {
         let src_db: Arc<dyn kvdb::KvBackend> = Arc::new(kvdb::MemBackend::new());
@@ -1668,6 +1669,7 @@ mod tests {
         );
     }
 
+    /// Per-chunk hashes alone cannot authorize a different aggregate digest.
     #[test]
     fn restore_checks_the_aggregate_before_commit_and_caps_served_files() {
         let mut src = store(Arc::new(kvdb::MemBackend::new()));
@@ -1720,6 +1722,7 @@ mod tests {
         );
     }
 
+    /// An upgrade can add or remove a store without changing the app version.
     #[test]
     fn restore_selects_optional_stores_from_the_snapshot_stream() {
         fn restore(
@@ -1770,6 +1773,7 @@ mod tests {
         assert!(destination.get_store("zempty").is_err());
     }
 
+    /// A multichunk stream round trips and only supported offers start a restore.
     #[test]
     fn multi_chunk_streams_and_metadata_validation() {
         // Incompressible values force several chunks.

@@ -47,6 +47,7 @@ fn read(dir: &Path, limit: u64) -> snapshots::Result<Vec<Item>> {
     Ok(out)
 }
 
+/// Both SDK trailer encodings must fit the same exact decoded byte budget.
 #[test]
 fn extensions_survive_both_sdk_trailers_with_an_exact_budget() {
     let items = [
@@ -84,6 +85,7 @@ fn extensions_survive_both_sdk_trailers_with_an_exact_budget() {
     assert!(read(dir, limit).is_err());
 }
 
+/// A valid per-chunk hash cannot stand in for a correct dump descriptor.
 #[test]
 fn validates_the_descriptor_and_concatenation_even_when_each_chunk_matches() {
     let tmp = tempfile::tempdir().unwrap();
@@ -116,6 +118,7 @@ fn validates_the_descriptor_and_concatenation_even_when_each_chunk_matches() {
     assert!(read(dir, 1).unwrap_err().to_string().contains("chunk 0"));
 }
 
+/// Check size limits before accepting a length from disk or from the item stream.
 #[test]
 fn refuses_oversized_files_and_overflowing_item_lengths() {
     let tmp = tempfile::tempdir().unwrap();
@@ -135,6 +138,7 @@ fn refuses_oversized_files_and_overflowing_item_lengths() {
     assert!(SnapshotItems::open_dump(dir, 42, 1).is_err());
 }
 
+/// Only regular chunk files belong to a dump, even when the contents match.
 #[cfg(unix)]
 #[test]
 fn rejects_symlinks_even_when_the_target_matches() {
