@@ -8,6 +8,17 @@
   release whose commit has more than 100 checks, such as v0.8.1. They now ask
   GitHub for the `ci-ok` check only.
 
+- A transaction with `MsgModuleQuerySafe` used other gas than in Go for three
+  queries. `VerifyMembership` now charges the proof, and then all gas that
+  the transaction used so far a second time, as ibc-go v8 does. The bank
+  `SendEnabled` query reads each named denom with `Has` before `Get`. The
+  staking `ValidatorDelegations` query reads the migration cursor for each
+  delegation.
+
+- An interchain account packet with a message that has no signer option,
+  such as `/hyperlane.warp.v1.MsgSetTokenResponse`, now fails with code 1 in
+  its acknowledgement, as in Go. It had code 7.
+
 ## v0.8.1 (2026-12-26)
 
 ### Added

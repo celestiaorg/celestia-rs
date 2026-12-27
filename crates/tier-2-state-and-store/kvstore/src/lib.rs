@@ -918,6 +918,25 @@ impl GasMeter {
         self.limit.is_some_and(|limit| self.consumed >= limit)
     }
 
+    /// Go's `ConsumeGas(GasConsumed(), descriptor)` in a deferred call: all
+    /// gas consumed so far is consumed again. The deferred call also runs
+    /// while an out-of-gas panic unwinds. Go's meter then holds the gas of
+    /// that panic, the second consumption panics too, and its descriptor and
+    /// gas are what the transaction reports.
+    pub fn consume_again(&mut self, descriptor: &'static str) -> Result<()> {
+        let Some((_, at_panic)) = self.first_out_of_gas else {
+            return self.consume(self.consumed(), descriptor);
+        };
+        let consumed = at_panic.saturating_add(at_panic);
+        self.first_out_of_gas = Some((descriptor, consumed));
+        self.consumed = self.consumed.max(consumed);
+        Err(Error::OutOfGas {
+            descriptor,
+            limit: self.limit.unwrap_or(Gas::MAX),
+            consumed,
+        })
+    }
+
     /// Consume gas, returning an error if the finite limit is exceeded.
     pub fn consume(&mut self, amount: Gas, descriptor: &'static str) -> Result<()> {
         // Go stopped at the panic: nothing after it consumes gas.
@@ -1114,6 +1133,36 @@ mod tests {
         assert!(m.consume(8, "a").is_ok());
         assert_eq!((m.consumed(), m.consumed_to_limit()), (8, 8));
         assert_eq!(m.remaining(), Some(2));
+    }
+
+    /// `consume_again` is Go's deferred `ConsumeGas(GasConsumed())`.
+    #[test]
+    fn consume_again_doubles_the_gas_and_moves_an_out_of_gas_panic() {
+        let mut m = GasMeter::new(100);
+        assert!(m.consume(30, "ReadFlat").is_ok());
+        assert!(m.consume_again("again").is_ok());
+        assert_eq!(m.consumed(), 60);
+        assert!(m.consume_again("again").is_err());
+        assert_eq!(m.first_out_of_gas(), Some(("again", 120)));
+
+        // `GasConsumed()` of celestia-app's `gasFloorMeter` is at least the
+        // floor, and the wrapped meter consumes that amount.
+        let mut m = GasMeter::infinite();
+        m.set_floor(10_000);
+        assert!(m.consume(5_000, "ReadFlat").is_ok());
+        assert!(m.consume_again("again").is_ok());
+        assert_eq!(m.consumed(), 15_000);
+
+        // The deferred call after an out-of-gas panic: Go's meter stopped
+        // at 13, and the second panic reports 26.
+        let mut m = GasMeter::new(10);
+        assert!(m.consume(8, "ReadFlat").is_ok());
+        assert!(m.consume(5, "ReadPerByte").is_err());
+        assert!(m.consume(1000, "ReadFlat").is_err());
+        assert!(m.consume_again("again").is_err());
+        assert_eq!(m.first_out_of_gas(), Some(("again", 26)));
+        m.rewind_to_first_out_of_gas();
+        assert_eq!(m.consumed(), 26);
     }
 
     /// The first consumption past the limit is remembered (Go panics
