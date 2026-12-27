@@ -138,6 +138,23 @@ impl Importer {
         })
     }
 
+    fn validate_leaf(&self, key: &[u8]) -> Result<()> {
+        if key.is_empty() {
+            return Err(Error::EmptyKey);
+        }
+        if self.stack.len() >= IMPORT_SUBTREES_MAX {
+            return Err(Error::MalformedNode("too many pending subtrees"));
+        }
+        if self
+            .stack
+            .last()
+            .is_some_and(|left| left.max.as_ref() >= key)
+        {
+            return Err(Error::MalformedNode("unordered leaves"));
+        }
+        Ok(())
+    }
+
     fn take_children(&mut self, height: i8, key: &[u8]) -> Result<(Subtree, Subtree)> {
         let n = self.stack.len();
         if n < 2
@@ -167,19 +184,7 @@ impl Importer {
         }
         let version = node.version;
         let (bytes, saved, height, size, hash, min, max) = if node.height == 0 {
-            if node.key.is_empty() {
-                return Err(Error::EmptyKey);
-            }
-            if self.stack.len() >= IMPORT_SUBTREES_MAX {
-                return Err(Error::MalformedNode("too many pending subtrees"));
-            }
-            if self
-                .stack
-                .last()
-                .is_some_and(|left| left.max.as_ref() >= node.key.as_slice())
-            {
-                return Err(Error::MalformedNode("unordered leaves"));
-            }
+            self.validate_leaf(&node.key)?;
             let key: Arc<[u8]> = Arc::from(node.key.as_slice());
             let hash = leaf_hash(version, &node.key, &node.value);
             let bytes = self
