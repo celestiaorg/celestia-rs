@@ -425,6 +425,32 @@ pub fn gogo_repack(any: &celestia_proto::Any) -> celestia_proto::Any {
     }
 }
 
+/// An `Any` from its JSON as gogoproto's jsonpb decodes it with the
+/// interface registry (`ProtoCodec.UnmarshalJSON`, for example of a
+/// genesis file; see the `jsonpb` module). jsonpb decodes the members into
+/// the registered Go type and sets the value to `proto.Marshal` of it
+/// (gogoproto v1.7.0 `jsonpb/jsonpb.go`, `Unmarshaler.unmarshal`), also
+/// for an `Any` nested in the message. The bytes thus have the
+/// non-nullable fields that prost leaves out when they are empty, and a
+/// `LegacyDec` as its 18-decimal integer. `None` when the JSON does not
+/// decode this way, or on a thread that executes a cosmos-sdk v0.46 block
+/// (the schema table is that of later releases).
+#[must_use]
+pub fn unmarshal_any_json(data: &[u8]) -> Option<celestia_proto::Any> {
+    if v1() || sdk::version::is_sdk_v046(0) {
+        return None;
+    }
+    let run = || {
+        let (type_url, value) = jsonpb::unmarshal_any(data).ok()?;
+        Some(celestia_proto::Any {
+            type_url: gostr::from_go_vec(type_url),
+            value,
+        })
+    };
+    let v9 = !v9() && sdk::version::release(0).v9_registry();
+    gojson::on_large_stack(data.len(), || if v9 { with_v9(run) } else { run() })
+}
+
 /// The message `any` as Go's handlers see it, re-encoded so prost decodes
 /// the same struct: gogoproto's decoding ([`gogo_unmarshal`], with the
 /// executing app version's schema; nested `Any` values too, see

@@ -270,20 +270,9 @@ fn parse_client_identifier(id: &str) -> Result<()> {
     if id == "09-localhost" {
         return Ok(());
     }
-    // `IsClientIDFormat`: `^\w+([\w-]+\w)?-[0-9]{1,20}$` (ibc-go v8; v6,
-    // which app versions 1 to 3 use, has another one: `legacy/gov.rs`).
-    // Go's `\w` is `[0-9A-Za-z_]`. The client type holds word characters
-    // and hyphens, and it starts and ends with a word character.
-    let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
-    let format = id.rsplit_once('-').is_some_and(|(head, n)| {
-        let head = head.as_bytes();
-        !n.is_empty()
-            && n.len() <= 20
-            && n.bytes().all(|b| b.is_ascii_digit())
-            && head.first().is_some_and(word)
-            && head.last().is_some_and(word)
-            && head.iter().all(|b| word(b) || *b == b'-')
-    });
+    // ibc-go v6, which app versions 1 to 3 use, has another format:
+    // `legacy/gov.rs`.
+    let format = x_ibc::host::is_client_id_format(id);
     if !format {
         return Err(x_ibc::errors::host::invalid_id(format!(
             "invalid client identifier {id} is not in format: `{{client-type}}-{{N}}`"

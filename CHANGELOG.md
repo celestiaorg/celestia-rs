@@ -39,6 +39,49 @@
   the governance parameters are read, as in Go. An interchain account
   packet can hold such a message, and the gas was different.
 
+- An interchain account packet with a `MsgExec` whose inner message has no
+  type URL now fails with code 18 in its acknowledgement, and one with a gov
+  v1beta1 `MsgSubmitProposal` whose content has no type URL with code 5, as
+  in Go. They had codes 1 and 6, so the app hash was different.
+
+- A governance proposal in a genesis file is now stored with the bytes of
+  Go. Go packs each message of the proposal with gogoproto, which writes
+  an empty field that cannot be null, such as the `params` of
+  `MsgUpdateParams`, and writes a decimal such as a commission rate as an
+  integer with 18 decimal places. Before, the app hash was different from
+  height 1.
+
+- A passed governance proposal with a message that has no handler now
+  fails with the reason of Go, a recovered nil pointer panic. A proposal
+  with a `MsgExec` of a message that has no signer option fails with the
+  full error text of Go. Only a proposal from a genesis file can hold such
+  messages. The reason is state, so the app hash was different.
+
+- A genesis file with an account whose threshold key is 9 levels deep, or
+  has 99 members, is now refused, as in Go. The limits of Go for a stored
+  account now also apply where `SetAccount`, `RemoveAccount` and the walk
+  over all accounts read one. No transaction can store such an account, so
+  no result of a transaction changes.
+
+- The IBC `VerifyMembership` query now refuses a client identifier that is
+  not in the format of ibc-go v8, such as `07.tendermint-0`, before it
+  charges gas, as in Go. Before, the query went on and failed later, so a
+  `MsgModuleQuerySafe` with such a query could use other gas than in Go.
+
+- The mempool recheck now keeps a transaction that sends a solo machine
+  header to a Tendermint client, as Go does at app versions 10 and 11.
+  Before, the recheck removed it with code 111222.
+
+- The hash of an IBC Tendermint header now covers the bytes of its chain
+  ID when they are not valid UTF-8, as in Go. Before, the hash was
+  different, so a `MsgUpdateClient` or `MsgSubmitMisbehaviour` with such a
+  header failed with another code than in Go.
+
+- `export` now writes the iteration keys of an IBC Tendermint client as
+  they are in the store, as Go does. Before, each byte of the height that
+  is not text (for example a height of 128 or more) became `U+FFFD`, so the
+  exported genesis had other keys than the store.
+
 ## v0.8.1 (2026-12-26)
 
 ### Added

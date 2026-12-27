@@ -305,8 +305,8 @@ fn signers(msg: &Any) -> Result<Vec<Vec<u8>>> {
     let msg = &txdecode::gogo_repack(msg);
     let Some(s) = celestia_proto::signers::get_signers_go(&msg.type_url, &msg.value) else {
         return Err(undefined(format!(
-            "no cosmos.msg.v1.signer option found for message {}",
-            msg.type_url
+            "no cosmos.msg.v1.signer option found for message {}; use DefineCustomGetSigners to specify a custom getter",
+            msg.type_url.trim_start_matches('/')
         )));
     };
     x_ante::txview::signer_bytes(&msg.type_url, s.map_err(undefined)?)
@@ -457,6 +457,13 @@ pub fn handle_exec(
     if msg.msgs.is_empty() {
         return Err(sdkerr::invalid_request("messages cannot be empty"));
     }
+    // `msg.GetMessages()`: `UnpackAny` returns early for an `Any` without
+    // a type URL, so it has no cached `sdk.Msg`.
+    if msg.msgs.iter().any(|m| m.type_url.is_empty()) {
+        return Err(sdkerr::invalid_request(
+            "messages contains *types.Any which is not a sdk.MsgRequest",
+        ));
+    }
     for (i, m) in msg.msgs.iter().enumerate() {
         router
             .validate_basic(m)
@@ -589,6 +596,77 @@ mod empty_address_key_tests {
         assert_eq!(
             grant_key(&grantee, &[], "/cosmos.staking.v1beta1.MsgDelegate"),
             want
+        );
+    }
+}
+
+#[cfg(test)]
+mod exec_tests {
+    use super::*;
+
+    struct NoRoute;
+    impl MsgRouter for NoRoute {
+        fn has_handler(&self, _: &str) -> bool {
+            false
+        }
+        fn validate_basic(&self, _: &Any) -> Result<()> {
+            Err(undefined("ValidateBasic ran"))
+        }
+        fn handle(&self, _: &mut Context<'_>, _: &Any) -> Result<Any> {
+            unreachable!()
+        }
+    }
+
+    /// Go (cosmos-sdk v0.52.8 `Keeper.Exec`, `x/authz/keeper/msg_server.go`):
+    /// `msg.GetMessages()` runs before `validateMsgs` and fails with
+    /// `ErrInvalidRequest` (18) for an `Any` without a cached message.
+    /// `UnpackAny` returns early for an empty type URL
+    /// (`codec/types/interface_registry.go`), so such an `Any` has none. An
+    /// interchain account packet reaches this (celestia-rattle
+    /// `tests/ica_wire.py`, recording `ica-empty`); the code is part of the
+    /// acknowledgement.
+    #[test]
+    fn exec_of_a_message_without_type_url_is_an_invalid_request() {
+        let mut ms = sdk::MultiStore::new();
+        let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        let valid = Any {
+            type_url: "/cosmos.bank.v1beta1.MsgSend".to_owned(),
+            value: vec![],
+        };
+        let msg = MsgExec {
+            grantee: sdk::address::to_bech32(sdk::address::ACC_PREFIX, &[7u8; 20]),
+            // The first message would fail `ValidateBasic`: Go does not
+            // reach it.
+            msgs: vec![valid, Any::default()],
+        };
+        let err = handle_exec(&mut ctx, &NoRoute, &msg).expect_err("Go fails");
+        assert_eq!((err.codespace, err.code), ("sdk", 18));
+        assert_eq!(
+            err.log,
+            "messages contains *types.Any which is not a sdk.MsgRequest: invalid request"
+        );
+    }
+
+    /// Go (cosmos-sdk v0.52.8 `Keeper.DispatchActions`): the error of
+    /// `GetMsgV1Signers` is returned as is. Its text is from x/tx v0.13.9
+    /// `signing/context.go`, with the full name of the message and no `/`.
+    /// A gov proposal stores it as its failed reason up to app version 11
+    /// (celestia-rattle recording `gov-upgrades-controller`).
+    #[test]
+    fn message_without_signer_option_has_the_text_of_go() {
+        let mut ms = sdk::MultiStore::new();
+        let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        let msg = Any {
+            type_url: "/hyperlane.warp.v1.MsgSetTokenResponse".to_owned(),
+            value: vec![],
+        };
+        let err = dispatch_actions(&mut ctx, &NoRoute, &[7u8; 20], &[msg]).expect_err("Go fails");
+        assert_eq!((err.codespace, err.code), ("undefined", 1));
+        assert_eq!(
+            err.log,
+            "no cosmos.msg.v1.signer option found for message \
+             hyperlane.warp.v1.MsgSetTokenResponse; use DefineCustomGetSigners to specify a \
+             custom getter"
         );
     }
 }

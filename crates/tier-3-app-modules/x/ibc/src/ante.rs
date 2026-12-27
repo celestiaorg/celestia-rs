@@ -46,13 +46,12 @@ pub fn update_client_check(ctx: &mut Context<'_>, msg: &Any, recheck: bool) -> R
             if !recheck {
                 return Err(cerr::invalid_client_type(""));
             }
+            // Solo machine misbehaviour skips `UpdateState` in the ante.
+            // For a solo machine header, the Tendermint client's
+            // `UpdateState` does nothing: the message is not its `*Header`
+            // (ibc-go v8.7.2 `07-tendermint/update.go`).
             match sm {
-                // Solo machine misbehaviour skips `UpdateState` in the ante.
-                smc::ClientMessage::Misbehaviour(_) => Ok(()),
-                // `UpdateState` panics on a foreign client message type.
-                smc::ClientMessage::Header(_) => {
-                    Err(sdk::error::go_panic("invalid client message type"))
-                }
+                smc::ClientMessage::Misbehaviour(_) | smc::ClientMessage::Header(_) => Ok(()),
             }
         }
         (ClientState::Localhost(_), _) => Err(cerr::update_client_failed(
@@ -160,4 +159,63 @@ pub fn packet_is_noop(
     }
     .unwrap_or_default();
     Ok(result == NOOP)
+}
+
+#[cfg(test)]
+mod tests {
+    use celestia_proto::ibc::core::client::v1::{Height, Params};
+    use celestia_proto::ibc::lightclients::solomachine::v3 as smpb;
+    use celestia_proto::ibc::lightclients::tendermint::v1 as tmpb;
+    use sdk::{ExecMode, Header, Kind, MultiStore};
+
+    use super::*;
+
+    /// ibc-go v8.7.2 `updateClientCheckTx` (`modules/core/ante/ante.go`)
+    /// skips `VerifyClientMessage` in ReCheckTx and calls `UpdateState`
+    /// for every message but misbehaviour. The Tendermint client's
+    /// `UpdateState` (`07-tendermint/update.go`) returns without a change
+    /// when the message is not its `*Header`, so a solo machine header for
+    /// a Tendermint client stays in the mempool (celestia-rattle recording
+    /// `client-mixed`, app versions 10 and 11). CheckTx refuses it.
+    #[test]
+    fn recheck_keeps_a_solo_machine_header_for_a_tendermint_client() -> Result<()> {
+        let mut ms = MultiStore::new();
+        ms.mount(crate::STORE_KEY, Kind::Iavl)?;
+        let mut ctx = Context::new(&mut ms, Header::default(), ExecMode::ReCheck);
+        let id = "07-tendermint-0";
+        let latest = Height {
+            revision_number: 0,
+            revision_height: 5,
+        };
+        client::set_params(
+            &mut ctx,
+            &Params {
+                allowed_clients: vec!["07-tendermint".to_owned()],
+            },
+        )?;
+        let state = tmpb::ClientState {
+            latest_height: Some(latest),
+            trusting_period: Some(protobuf_wkt::Duration {
+                seconds: 1_000_000,
+                nanos: 0,
+            }),
+            ..Default::default()
+        };
+        client::set_client_state(&mut ctx, id, &Any::pack(&state))?;
+        // The latest consensus state has the block time: not expired.
+        let consensus = tmpb::ConsensusState {
+            timestamp: Some(ctx.header.time),
+            ..Default::default()
+        };
+        tmc::set_consensus_state(&mut ctx, id, &consensus, &latest)?;
+        let msg = Any::pack(&MsgUpdateClient {
+            client_id: id.to_owned(),
+            client_message: Some(Any::pack(&smpb::Header::default())),
+            signer: String::new(),
+        });
+        update_client_check(&mut ctx, &msg, true)?;
+        let err = update_client_check(&mut ctx, &msg, false).expect_err("CheckTx verifies");
+        assert_eq!((err.codespace, err.code), ("client", 10));
+        Ok(())
+    }
 }

@@ -434,6 +434,14 @@ fn cdc_bytes(b: &[u8]) -> Vec<u8> {
     protobuf_wkt::BytesValue::from(prost::bytes::Bytes::copy_from_slice(b)).encode_to_vec()
 }
 
+/// `cdcEncode` of a string (celestia-core `types/encoding_helper.go`): a
+/// `gogotypes.StringValue`, nothing when empty.
+fn cdc_string(s: &str) -> Vec<u8> {
+    // The Go string's bytes (`gostr`): a `BytesValue` has the same wire
+    // form, and a `StringValue` would write the Go form's UTF-8.
+    cdc_bytes(&gostr::to_go_bytes(s))
+}
+
 /// `Header.Hash()` (`None` when `ValidatorsHash` is empty).
 #[must_use]
 pub fn header_hash(h: &tm::Header) -> Option<Vec<u8>> {
@@ -441,11 +449,7 @@ pub fn header_hash(h: &tm::Header) -> Option<Vec<u8>> {
         return None;
     }
     let version = h.version.unwrap_or_default().encode_to_vec();
-    let chain_id = if h.chain_id.is_empty() {
-        Vec::new()
-    } else {
-        protobuf_wkt::StringValue::from(h.chain_id.clone()).encode_to_vec()
-    };
+    let chain_id = cdc_string(&h.chain_id);
     let height = if h.height == 0 {
         Vec::new()
     } else {
@@ -1266,5 +1270,18 @@ mod tests {
             vote_sign_bytes("c", &commit(i32::MIN + 2), 0),
             vote_sign_bytes("c", &commit(2), 0)
         );
+    }
+
+    /// celestia-core `Header.Hash()` encodes the chain ID with `cdcEncode`,
+    /// a `gogotypes.StringValue` of the Go string as it is: its bytes, also
+    /// when they are not valid UTF-8. ibc-go then reaches `ParseChainID`,
+    /// which panics for `\xff-99999999999999999999` (celestia-rattle
+    /// recording `chain-revisions`, transaction 21).
+    #[test]
+    fn header_hash_encodes_the_bytes_of_the_chain_id() {
+        let chain_id = gostr::from_go_bytes(b"\xff-7").into_owned();
+        assert_eq!(cdc_string(&chain_id), [0x0a, 3, 0xff, b'-', b'7']);
+        assert_eq!(cdc_string("a-7"), [0x0a, 3, b'a', b'-', b'7']);
+        assert_eq!(cdc_string(""), [0u8; 0]);
     }
 }

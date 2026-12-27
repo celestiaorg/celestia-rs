@@ -201,6 +201,25 @@ fn default_identifier_validator(id: &str, min: usize, max: usize) -> Result<(), 
     Ok(())
 }
 
+/// ibc-go v8 `IsClientIDFormat` (`modules/core/02-client/types/keys.go`):
+/// `^\w+([\w-]+\w)?-[0-9]{1,20}$`. Go's `\w` is `[0-9A-Za-z_]`. The
+/// client type holds word characters and hyphens, and it starts and ends
+/// with a word character. ibc-go v6, which app versions 1 to 3 use, has
+/// another format.
+#[must_use]
+pub fn is_client_id_format(id: &str) -> bool {
+    let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+    id.rsplit_once('-').is_some_and(|(head, n)| {
+        let head = head.as_bytes();
+        !n.is_empty()
+            && n.len() <= 20
+            && n.bytes().all(|b| b.is_ascii_digit())
+            && head.first().is_some_and(word)
+            && head.last().is_some_and(word)
+            && head.iter().all(|b| word(b) || *b == b'-')
+    })
+}
+
 /// `ClientIdentifierValidator` (9–64 characters).
 pub fn client_identifier_validator(id: &str) -> Result<(), SdkError> {
     default_identifier_validator(id, 9, DEFAULT_MAX_CHARACTER_LENGTH)

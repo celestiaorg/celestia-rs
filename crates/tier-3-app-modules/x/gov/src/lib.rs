@@ -387,8 +387,31 @@ pub fn init_genesis_json(ctx: &mut Context<'_>, genesis: &serde_json::Value) -> 
             }
         }
     }
-    let gs: GenesisState = serde_json::from_value(genesis.clone())
+    let mut gs: GenesisState = serde_json::from_value(genesis.clone())
         .map_err(|e| sdkerr::json_unmarshal(e.to_string()))?;
+    // Go's jsonpb sets the value of each message to gogoproto's `Marshal`
+    // of the decoded Go type. prost leaves out the empty fields that
+    // cannot be null, and keeps a decimal as the JSON has it.
+    let json_proposals = genesis.get("proposals").and_then(|p| p.as_array());
+    for (proposal, json) in gs
+        .proposals
+        .iter_mut()
+        .zip(json_proposals.into_iter().flatten())
+    {
+        let json_messages = json.get("messages").and_then(|m| m.as_array());
+        for (message, json) in proposal
+            .messages
+            .iter_mut()
+            .zip(json_messages.into_iter().flatten())
+        {
+            let packed = serde_json::to_vec(json)
+                .ok()
+                .and_then(|data| txdecode::unmarshal_any_json(&data));
+            if let Some(packed) = packed {
+                *message = packed;
+            }
+        }
+    }
     init_genesis(ctx, &gs)
 }
 
@@ -493,6 +516,67 @@ mod tests {
         assert_eq!(peek_proposal_id(&mut ctx)?, 1);
         assert_eq!(get_params(&mut ctx)?.quorum, "0.334000000000000000");
         end_block(&mut ctx, &NoRouter)?;
+        Ok(())
+    }
+
+    /// Go reads the genesis with gogoproto's jsonpb (v1.7.0
+    /// `jsonpb/jsonpb.go`, `Unmarshaler.unmarshal`): it decodes the JSON of
+    /// an `Any` into the registered Go type and sets the value to
+    /// `proto.Marshal` of it, also for an `Any` nested in that message.
+    /// gogoproto writes a non-nullable message field when it is empty:
+    /// x/auth `MsgUpdateParams` without `params` is `0a.. 1200`
+    /// (cosmos-sdk v0.52.8 `x/auth/types/tx.pb.go`). `InitGenesis` stores
+    /// the proposal with these bytes (celestia-rattle recordings
+    /// `gov-routes-*` and `gov-upgrades-*`).
+    #[test]
+    fn genesis_proposal_message_keeps_gogoproto_fields() -> Result<()> {
+        let mut ms = ms();
+        let mut ctx = Context::new(&mut ms, Header::default(), ExecMode::Finalize);
+        let authority = sdk::address::to_bech32(sdk::address::ACC_PREFIX, &[7u8; 20]);
+        let update = serde_json::json!(
+            {"@type": "/cosmos.auth.v1beta1.MsgUpdateParams", "authority": authority}
+        );
+        let mut genesis = devnet_genesis();
+        genesis["starting_proposal_id"] = "2".into();
+        genesis["proposals"] = serde_json::json!([{
+            "id": "1",
+            "messages": [
+                update,
+                {"@type": "/cosmos.authz.v1beta1.MsgExec", "grantee": authority, "msgs": [update]},
+                {"@type": "/cosmos.staking.v1beta1.MsgCreateValidator",
+                 "commission": {"rate": "0.1", "max_rate": "0.2", "max_change_rate": "0.01"}},
+            ],
+            "status": "PROPOSAL_STATUS_VOTING_PERIOD",
+            "submit_time": "2026-01-01T00:00:00Z",
+            "deposit_end_time": "2026-01-02T00:00:00Z",
+            "total_deposit": [],
+            "voting_start_time": "2026-01-01T00:00:00Z",
+            "voting_end_time": "2026-01-03T00:00:00Z",
+            "title": "t", "summary": "s", "proposer": authority,
+        }]);
+        init_genesis_json(&mut ctx, &genesis)?;
+        let p = keeper::get_proposal(&mut ctx, 1)?.expect("proposal");
+        // authority = 1 (47 bytes of bech32), then the empty params = 2.
+        let mut want = vec![0x0a, 47];
+        want.extend_from_slice(authority.as_bytes());
+        want.extend_from_slice(&[0x12, 0x00]);
+        assert_eq!(hex(&p.messages[0].value), hex(&want));
+        // The message nested in `MsgExec` has the same bytes.
+        let exec = &p.messages[1].value;
+        assert_eq!(hex(&exec[exec.len() - want.len()..]), hex(&want));
+        // A `LegacyDec` is its 18-decimal integer (`0.1` is 10^17), as in
+        // the store of Go for the recording `gov-routes-validator`.
+        let mut rates = vec![0x12, 59, 0x0a, 18];
+        rates.extend_from_slice(b"100000000000000000");
+        rates.extend_from_slice(&[0x12, 18]);
+        rates.extend_from_slice(b"200000000000000000");
+        rates.extend_from_slice(&[0x1a, 17]);
+        rates.extend_from_slice(b"10000000000000000");
+        assert!(
+            hex(&p.messages[2].value).contains(&hex(&rates)),
+            "{}",
+            hex(&p.messages[2].value)
+        );
         Ok(())
     }
 
@@ -1066,6 +1150,55 @@ mod tests {
             let p = passed_proposal(false, &FailingRouter(e.clone()), version, true)?;
             assert_eq!(p.status, ProposalStatus::Failed as i32);
             assert_eq!(p.failed_reason, want, "v{version}");
+        }
+        Ok(())
+    }
+
+    /// Has no handler for any message.
+    struct UnroutableRouter;
+
+    impl MsgRouter for UnroutableRouter {
+        fn has_handler(&self, _: &str) -> bool {
+            false
+        }
+        fn validate_basic(&self, _: &celestia_proto::Any) -> Result<()> {
+            Ok(())
+        }
+        fn handle(
+            &self,
+            _: &mut Context<'_>,
+            msg: &celestia_proto::Any,
+        ) -> Result<celestia_proto::Any> {
+            Err(sdkerr::unknown_request(format!(
+                "no message handler found for {}",
+                msg.type_url
+            )))
+        }
+        fn msg_text(&self, _: &celestia_proto::Any) -> String {
+            "msg".to_owned()
+        }
+    }
+
+    /// Go's `EndBlocker` (cosmos-sdk v0.52.8 `x/gov/abci.go`) calls
+    /// `keeper.Router().Handler(msg)` and passes the result to
+    /// `safeExecuteHandler` without a nil check. A message without a route
+    /// gives a nil handler, the call panics, and the recovered text is the
+    /// failed reason. `MsgSubmitProposal` refuses such a message, but a
+    /// proposal from a genesis file can hold one (celestia-rattle
+    /// recordings `gov-upgrades-controller` and `gov-routes-validator`).
+    /// From app version 12, celestia-app's `govMsgHandler` returns nil for
+    /// a nil handler (`app/gov_router.go`), so the text is the same.
+    #[test]
+    fn message_without_handler_fails_with_the_nil_handler_panic() -> Result<()> {
+        for version in [9, 10, 11, 12] {
+            let p = passed_proposal(false, &UnroutableRouter, version, true)?;
+            assert_eq!(p.status, ProposalStatus::Failed as i32);
+            assert_eq!(
+                p.failed_reason,
+                "handling x/gov proposal msg [msg] PANICKED: runtime error: \
+                 invalid memory address or nil pointer dereference",
+                "v{version}"
+            );
         }
         Ok(())
     }
