@@ -156,6 +156,7 @@ fn downtime_jails_slashes_and_unjail_waits() {
     assert_eq!((e.codespace, e.code), ("slashing", 5));
 }
 
+/// The first and last bits retain Go bitset byte order across a chunk boundary.
 #[test]
 fn bitmap_chunk_roundtrip_matches_bitset_encoding() {
     let mut chunk = Chunk::default();
@@ -172,6 +173,7 @@ fn bitmap_chunk_roundtrip_matches_bitset_encoding() {
     assert_eq!(bit_pos(1023), (0, 1023));
 }
 
+/// A legacy offset names one vote, while the modern key names its containing chunk.
 #[test]
 fn missed_vote_keys_distinguish_the_legacy_bit_array() {
     let address = [0x45; 20];
