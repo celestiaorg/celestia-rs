@@ -112,15 +112,16 @@ impl Snapshot {
     /// Check an incoming ABCI chunk before saving it or advancing the
     /// receiver. The caller tracks the expected index and total bytes.
     pub fn verify_chunk(&self, index: u32, chunk: &[u8]) -> Result<()> {
-        if !(1..=CHUNK_SIZE).contains(&chunk.len()) {
-            return Err(Error::InvalidMetadata("invalid snapshot chunk size".into()));
-        }
         let expected = usize::try_from(index)
             .ok()
             .filter(|_| index < self.chunks)
             .and_then(|i| self.chunk_hashes.get(i))
             .ok_or_else(|| Error::InvalidMetadata("missing chunk hash".into()))?;
-        if hash::sha256(chunk).as_slice() != expected.as_slice() {
+        // A bad payload is retryable at the same index. Only the descriptor
+        // lookup above can identify invalid metadata.
+        if !(1..=CHUNK_SIZE).contains(&chunk.len())
+            || hash::sha256(chunk).as_slice() != expected.as_slice()
+        {
             return Err(Error::ChunkHashMismatch(index));
         }
         Ok(())

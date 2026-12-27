@@ -164,7 +164,12 @@ fn serves_only_chunks_named_and_authenticated_by_the_descriptor() {
     snapshot.validate_dump().unwrap();
     snapshot.verify_chunk(0, &bytes[..3]).unwrap();
     assert!(snapshot.verify_chunk(0, b"changed").is_err());
-    assert!(snapshot.verify_chunk(0, &[]).is_err());
+    for invalid in [&[][..], &vec![0; CHUNK_SIZE + 1]] {
+        assert!(matches!(
+            snapshot.verify_chunk(0, invalid),
+            Err(snapshots::Error::ChunkHashMismatch(0))
+        ));
+    }
     assert!(snapshot.verify_chunk(snapshot.chunks, &bytes[..3]).is_err());
     assert_eq!(snapshot.read_chunk(dir, 0).unwrap().unwrap(), bytes[..3]);
 
