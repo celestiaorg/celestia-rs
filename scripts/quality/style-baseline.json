@@ -61,7 +61,6 @@
     "crates/tier-3-app-modules/x/staking/src/memo.rs": 1,
     "crates/tier-3-app-modules/x/staking/src/slash.rs": 2,
     "crates/tier-3-app-modules/x/staking/src/types.rs": 2,
-    "crates/tier-3-app-modules/x/transfer/src/lib.rs": 1,
     "crates/tier-3-app-modules/x/transfer/src/relay.rs": 2,
     "crates/tier-3-app-modules/x/warp/tests/warp.rs": 1,
     "crates/tier-4-runtime/api-server/src/jsonpb.rs": 1,

@@ -15,6 +15,4 @@ workspace = true
 [dependencies]
 celestia-proto = { path = "../celestia-proto" }
 hash = { path = "../../tier-0-primitives/hash" }
-
-[dev-dependencies]
 hex = "0.4"

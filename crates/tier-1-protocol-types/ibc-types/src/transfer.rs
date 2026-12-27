@@ -57,12 +57,6 @@ pub fn ibc_denom(t: &DenomTrace) -> String {
     if t.path.is_empty() {
         return t.base_denom.clone();
     }
-    let hex = denom_trace_hash(t)
-        .iter()
-        .fold(String::with_capacity(64), |mut s, b| {
-            use std::fmt::Write as _;
-            let _ = write!(s, "{b:02X}");
-            s
-        });
+    let hex = hex::encode_upper(denom_trace_hash(t));
     format!("{DENOM_PREFIX}/{hex}")
 }

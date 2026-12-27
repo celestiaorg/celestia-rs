@@ -50,6 +50,7 @@ fn returning_voucher_matches_the_packet_on_osmosis() {
 
 #[test]
 fn timeout_compares_revisions_before_heights() {
+    // A higher revision wins even when its height is smaller. Zero disables a timeout.
     let height = Height {
         revision_number: 4,
         revision_height: 10,
@@ -75,6 +76,7 @@ fn timeout_compares_revisions_before_heights() {
 
 #[test]
 fn tendermint_index_points_to_the_relative_consensus_key() {
+    // The index stores a relative key while queries use the full client path.
     let client = "07-tendermint-1";
     let height = Height {
         revision_number: 4,
