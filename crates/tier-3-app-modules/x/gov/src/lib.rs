@@ -389,11 +389,27 @@ pub fn init_genesis_json(ctx: &mut Context<'_>, genesis: &serde_json::Value) -> 
     }
     let mut gs: GenesisState = serde_json::from_value(genesis.clone())
         .map_err(|e| sdkerr::json_unmarshal(e.to_string()))?;
-    // Go's jsonpb packs each message with gogoproto, which writes the
-    // non-nullable fields that prost leaves out when they are empty.
-    for proposal in &mut gs.proposals {
-        for message in &mut proposal.messages {
-            *message = txdecode::gogo_json_repack(message);
+    // Go's jsonpb sets the value of each message to gogoproto's `Marshal`
+    // of the decoded Go type. prost leaves out the empty fields that
+    // cannot be null, and keeps a decimal as the JSON has it.
+    let json_proposals = genesis.get("proposals").and_then(|p| p.as_array());
+    for (proposal, json) in gs
+        .proposals
+        .iter_mut()
+        .zip(json_proposals.into_iter().flatten())
+    {
+        let json_messages = json.get("messages").and_then(|m| m.as_array());
+        for (message, json) in proposal
+            .messages
+            .iter_mut()
+            .zip(json_messages.into_iter().flatten())
+        {
+            let packed = serde_json::to_vec(json)
+                .ok()
+                .and_then(|data| txdecode::unmarshal_any_json(&data));
+            if let Some(packed) = packed {
+                *message = packed;
+            }
         }
     }
     init_genesis(ctx, &gs)
@@ -527,6 +543,8 @@ mod tests {
             "messages": [
                 update,
                 {"@type": "/cosmos.authz.v1beta1.MsgExec", "grantee": authority, "msgs": [update]},
+                {"@type": "/cosmos.staking.v1beta1.MsgCreateValidator",
+                 "commission": {"rate": "0.1", "max_rate": "0.2", "max_change_rate": "0.01"}},
             ],
             "status": "PROPOSAL_STATUS_VOTING_PERIOD",
             "submit_time": "2026-01-01T00:00:00Z",
@@ -546,6 +564,19 @@ mod tests {
         // The message nested in `MsgExec` has the same bytes.
         let exec = &p.messages[1].value;
         assert_eq!(hex(&exec[exec.len() - want.len()..]), hex(&want));
+        // A `LegacyDec` is its 18-decimal integer (`0.1` is 10^17), as in
+        // the store of Go for the recording `gov-routes-validator`.
+        let mut rates = vec![0x12, 59, 0x0a, 18];
+        rates.extend_from_slice(b"100000000000000000");
+        rates.extend_from_slice(&[0x12, 18]);
+        rates.extend_from_slice(b"200000000000000000");
+        rates.extend_from_slice(&[0x1a, 17]);
+        rates.extend_from_slice(b"10000000000000000");
+        assert!(
+            hex(&p.messages[2].value).contains(&hex(&rates)),
+            "{}",
+            hex(&p.messages[2].value)
+        );
         Ok(())
     }
 

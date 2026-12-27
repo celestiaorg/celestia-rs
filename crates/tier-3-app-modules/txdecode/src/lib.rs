@@ -425,33 +425,30 @@ pub fn gogo_repack(any: &celestia_proto::Any) -> celestia_proto::Any {
     }
 }
 
-/// `any` as gogoproto's jsonpb packs it when it reads a message from JSON
-/// (a genesis file): [`gogo_repack`], applied also to every `Any` nested
-/// in the message, innermost first. jsonpb decodes the JSON of each `Any`
-/// into the registered Go type and sets the value to `proto.Marshal` of
-/// it (gogoproto v1.7.0 `jsonpb/jsonpb.go`, `Unmarshaler.unmarshal`), so
-/// the bytes have the non-nullable fields that prost leaves out when they
-/// are empty. `any` is returned unchanged when its type is unknown or does
-/// not decode.
+/// An `Any` from its JSON as gogoproto's jsonpb decodes it with the
+/// interface registry (`ProtoCodec.UnmarshalJSON`, for example of a
+/// genesis file; see the `jsonpb` module). jsonpb decodes the members into
+/// the registered Go type and sets the value to `proto.Marshal` of it
+/// (gogoproto v1.7.0 `jsonpb/jsonpb.go`, `Unmarshaler.unmarshal`), also
+/// for an `Any` nested in the message. The bytes thus have the
+/// non-nullable fields that prost leaves out when they are empty, and a
+/// `LegacyDec` as its 18-decimal integer. `None` when the JSON does not
+/// decode this way, or on a thread that executes a cosmos-sdk v0.46 block
+/// (the schema table is that of later releases).
 #[must_use]
-pub fn gogo_json_repack(any: &celestia_proto::Any) -> celestia_proto::Any {
-    if enter_v1() {
-        return with_v1(|| gogo_json_repack(any));
+pub fn unmarshal_any_json(data: &[u8]) -> Option<celestia_proto::Any> {
+    if v1() || sdk::version::is_sdk_v046(0) {
+        return None;
     }
-    if !v1() && !v9() && sdk::version::release(0).v9_registry() {
-        return with_v9(|| gogo_json_repack(any));
-    }
-    let name = any.type_url.rsplit('/').next().unwrap_or_default();
-    match gogo::unmarshal(name, &any.value) {
-        Ok(mut d) => {
-            gogo::repack_anys(&mut d);
-            celestia_proto::Any {
-                type_url: any.type_url.clone(),
-                value: gogo::marshal(&d, Mode::Marshal),
-            }
-        }
-        Err(_) => any.clone(),
-    }
+    let run = || {
+        let (type_url, value) = jsonpb::unmarshal_any(data).ok()?;
+        Some(celestia_proto::Any {
+            type_url: gostr::from_go_vec(type_url),
+            value,
+        })
+    };
+    let v9 = !v9() && sdk::version::release(0).v9_registry();
+    gojson::on_large_stack(data.len(), || if v9 { with_v9(run) } else { run() })
 }
 
 /// The message `any` as Go's handlers see it, re-encoded so prost decodes

@@ -1056,48 +1056,6 @@ fn normalize_anys(v: &Val) -> Option<Val> {
     }
 }
 
-/// Sets the value of every `Any` in `d` to gogoproto's `Marshal` of its
-/// decoded message, innermost first: what gogoproto's jsonpb leaves in a
-/// message that it read from JSON (`Unmarshaler.unmarshal` decodes the JSON
-/// of an `Any` into the registered type and sets `Value` to
-/// `proto.Marshal` of it). An `Any` keeps its value when its type is
-/// unknown, when it does not decode, or when it is nested more than
-/// [`ANY_DEPTH_MAX`] deep.
-pub(crate) fn repack_anys(d: &mut Dyn) {
-    for v in d.fields.values_mut() {
-        repack_anys_in(v);
-    }
-}
-
-fn repack_anys_in(v: &mut Val) {
-    match v {
-        Val::List(items) => items.iter_mut().for_each(repack_anys_in),
-        Val::Msg(m) if m.info.name == "google.protobuf.Any" => {
-            let Some(_depth) = AnyDepthGuard::enter() else {
-                return;
-            };
-            let Some(info) = crate::registry::resolve(m.bytes(1)).and_then(|i| info(i.name).ok())
-            else {
-                return;
-            };
-            let mut inner = Dyn::new(info);
-            if unmarshal_into(&mut inner, m.bytes(2)).is_err() {
-                return;
-            }
-            repack_anys(&mut inner);
-            let value = marshal(&inner, Mode::Marshal);
-            // Go writes `Any.Value` only when it has bytes.
-            if value.is_empty() {
-                m.fields.remove(&2);
-            } else {
-                m.fields.insert(2, Val::Bytes(value));
-            }
-        }
-        Val::Msg(m) => repack_anys(m),
-        _ => {}
-    }
-}
-
 /// `XXX_unrecognized` as [`marshal`] writes it: in [`Mode::Struct`]
 /// without the fields prost cannot skip but gogoproto did (prost drops
 /// unknown fields anyway): keys past `u32::MAX` (gogoproto truncates the

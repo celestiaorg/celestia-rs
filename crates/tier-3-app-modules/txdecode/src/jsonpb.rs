@@ -554,6 +554,17 @@ pub(crate) fn unmarshal_cosmos_tx(data: &[u8]) -> R<Vec<Option<RawAny>>> {
     Ok(out)
 }
 
+/// One `Any` from its JSON, as `(type URL, Value)`: what the decode of a
+/// message with an `Any` field leaves in that field.
+pub(crate) fn unmarshal_any(data: &[u8]) -> R<RawAny> {
+    let v = gojson::parse_first(data).map_err(Fail::Err)?;
+    let dec = Dec { src: data };
+    let Val::Msg(any) = dec.any(&v)? else {
+        return err("unreachable");
+    };
+    Ok((any.bytes(1).to_vec(), any.bytes(2).to_vec()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

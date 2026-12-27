@@ -47,8 +47,9 @@
 - A governance proposal in a genesis file is now stored with the bytes of
   Go. Go packs each message of the proposal with gogoproto, which writes
   an empty field that cannot be null, such as the `params` of
-  `MsgUpdateParams`. Before, such a field was left out, so the app hash was
-  different from height 1.
+  `MsgUpdateParams`, and writes a decimal such as a commission rate as an
+  integer with 18 decimal places. Before, the app hash was different from
+  height 1.
 
 ## v0.8.1 (2026-12-26)
 
