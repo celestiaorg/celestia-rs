@@ -5,6 +5,7 @@
 use std::fmt;
 
 use celestia_proto::cosmos::base::v1beta1 as pb;
+use cosmos_sdk_types::{DenomError, DenomRules};
 
 use crate::error::{Result, sdk};
 
@@ -33,15 +34,14 @@ pub struct Coin {
     pub amount: Amount,
 }
 
-/// `sdk.ValidateDenom`: `[a-zA-Z][a-zA-Z0-9/:._-]{2,127}`.
+// All supported Celestia and upstream SDK releases use the standard
+// pattern. This check also runs before any application has been selected.
+const DENOMS: DenomRules = DenomRules::Standard;
+
+/// `sdk.ValidateDenom`.
 #[must_use]
 pub fn is_valid_denom(d: &str) -> bool {
-    let b = d.as_bytes();
-    (3..=128).contains(&b.len())
-        && b[0].is_ascii_alphabetic()
-        && b[1..]
-            .iter()
-            .all(|c| c.is_ascii_alphanumeric() || b"/:._-".contains(c))
+    DENOMS.validate(d).is_ok()
 }
 
 /// Go's recovered nil-pointer panic: a method of a nil `math.Int` (a coin
@@ -86,14 +86,13 @@ pub fn raw_coins_validate(coins: &[pb::Coin]) -> Result<std::result::Result<(), 
     }
     let mut low = first.denom.as_str();
     for c in rest {
-        if !is_valid_denom(&c.denom) {
-            return Ok(Err(format!("invalid denom: {}", c.denom)));
-        }
-        if c.denom.as_str() < low {
-            return Ok(Err(format!("denomination {} is not sorted", c.denom)));
-        }
-        if c.denom == low {
-            return Ok(Err(format!("duplicate denomination {}", c.denom)));
+        if let Err(error) = DENOMS.validate_next(low, &c.denom) {
+            let message = match error {
+                DenomError::Length | DenomError::Syntax => format!("invalid denom: {}", c.denom),
+                DenomError::Unsorted => format!("denomination {} is not sorted", c.denom),
+                DenomError::Duplicate => format!("duplicate denomination {}", c.denom),
+            };
+            return Ok(Err(message));
         }
         if !raw_is_positive(c)? {
             return Ok(Err(format!("coin {} amount is not positive", c.denom)));
@@ -115,7 +114,7 @@ pub fn raw_coins_is_valid(coins: &[pb::Coin]) -> Result<bool> {
     }
     let mut low = first.denom.as_str();
     for c in rest {
-        if !is_valid_denom(&c.denom) || c.denom.as_str() <= low || !raw_is_positive(c)? {
+        if DENOMS.validate_next(low, &c.denom).is_err() || !raw_is_positive(c)? {
             return Ok(false);
         }
         low = &c.denom;

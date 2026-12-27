@@ -1658,7 +1658,7 @@ checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 [[package]]
 name = "cosmos-sdk-math"
 version = "0.1.0"
-source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=d13b24992338b63844c9240b4fa2c4f4c3685420#d13b24992338b63844c9240b4fa2c4f4c3685420"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=f351e1c936812e1e7e6922329acf496ceca07693#f351e1c936812e1e7e6922329acf496ceca07693"
 dependencies = [
  "num-bigint",
  "num-integer",
@@ -1667,7 +1667,7 @@ dependencies = [
 [[package]]
 name = "cosmos-sdk-slashing"
 version = "0.1.0"
-source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=d13b24992338b63844c9240b4fa2c4f4c3685420#d13b24992338b63844c9240b4fa2c4f4c3685420"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=f351e1c936812e1e7e6922329acf496ceca07693#f351e1c936812e1e7e6922329acf496ceca07693"
 dependencies = [
  "cosmos-sdk-store",
  "cosmos-sdk-version",
@@ -1676,15 +1676,24 @@ dependencies = [
 [[package]]
 name = "cosmos-sdk-store"
 version = "0.1.0"
-source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=d13b24992338b63844c9240b4fa2c4f4c3685420#d13b24992338b63844c9240b4fa2c4f4c3685420"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=f351e1c936812e1e7e6922329acf496ceca07693#f351e1c936812e1e7e6922329acf496ceca07693"
 dependencies = [
  "cosmos-sdk-version",
 ]
 
 [[package]]
+name = "cosmos-sdk-types"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=f351e1c936812e1e7e6922329acf496ceca07693#f351e1c936812e1e7e6922329acf496ceca07693"
+dependencies = [
+ "cosmos-sdk-version",
+ "unicode-general-category",
+]
+
+[[package]]
 name = "cosmos-sdk-version"
 version = "0.1.0"
-source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=d13b24992338b63844c9240b4fa2c4f4c3685420#d13b24992338b63844c9240b4fa2c4f4c3685420"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=f351e1c936812e1e7e6922329acf496ceca07693#f351e1c936812e1e7e6922329acf496ceca07693"
 
 [[package]]
 name = "cpubits"
@@ -6649,6 +6658,7 @@ version = "0.0.1"
 dependencies = [
  "celestia-core-proto",
  "celestia-proto 0.0.1",
+ "cosmos-sdk-types",
  "cosmos-sdk-version",
  "encoding",
  "gostr",
@@ -8153,6 +8163,12 @@ name = "unicase"
 version = "2.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
+
+[[package]]
+name = "unicode-general-category"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2281c8c1d221438e373249e065ca4989c4c36952c211ff21a0ee91c44a3869e7"
 
 [[package]]
 name = "unicode-ident"
