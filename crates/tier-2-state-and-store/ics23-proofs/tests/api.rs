@@ -13,6 +13,7 @@ use ics23_proofs::{
 };
 use prost::Message;
 
+// Both an existing key and a gap retain their root across the SDK boundary.
 #[test]
 fn sdk_reader_accepts_the_local_iavl_operation() {
     for (key, value) in [(b"c", Some(b"carol".as_slice())), (b"b", None)] {
@@ -26,6 +27,7 @@ fn sdk_reader_accepts_the_local_iavl_operation() {
     }
 }
 
+// The original leaf verifies, and a different trusted root fails.
 #[test]
 fn iavl_membership_proof_round_trips_and_verifies() {
     let (root, proof) = proof_for(b"c");
@@ -61,6 +63,7 @@ fn iavl_membership_proof_round_trips_and_verifies() {
     assert_eq!(op.run(&[value.as_slice()]).expect("run op"), vec![root]);
 }
 
+// Absence uses the zero-argument operation and authenticates the gap.
 #[test]
 fn iavl_non_membership_proof_runs_without_args() {
     let (root, proof) = proof_for(b"b");
@@ -87,6 +90,7 @@ fn iavl_non_membership_proof_runs_without_args() {
     ));
 }
 
+// An independent CometBFT decoder must read the same operation fields.
 #[test]
 fn proof_ops_encode_as_cometbft_protobuf() {
     let op = ProofOp {
@@ -111,6 +115,7 @@ fn proof_ops_encode_as_cometbft_protobuf() {
     assert_eq!(decoded.ops[0].r#type, op.field_type);
 }
 
+// Bad encodings, unknown operation types and missing keys stay distinguishable.
 #[test]
 fn malformed_inputs_return_typed_errors() {
     assert!(matches!(
@@ -139,6 +144,7 @@ fn malformed_inputs_return_typed_errors() {
     ));
 }
 
+// Each constructor retains its proof specification across wire conversion.
 #[test]
 fn proof_op_decode_and_constructor_variants_are_typed() {
     let (_, proof) = proof_for(b"c");
@@ -177,6 +183,7 @@ fn proof_op_decode_and_constructor_variants_are_typed() {
     ));
 }
 
+// Compression preserves the root and the individual membership checks.
 #[test]
 fn batch_and_compressed_proofs_calculate_and_verify() {
     let (root, proof_a) = proof_for(b"a");
@@ -213,6 +220,7 @@ fn batch_and_compressed_proofs_calculate_and_verify() {
         .expect("compressed verifies a");
 }
 
+// A missing variant or an inconsistent set of neighbors has no usable root.
 #[test]
 fn malformed_proof_shapes_report_errors() {
     assert!(matches!(
@@ -272,6 +280,7 @@ fn malformed_proof_shapes_report_errors() {
     ));
 }
 
+// Callers receive the established error text after SDK error conversion.
 #[test]
 fn error_display_messages_are_stable() {
     assert_eq!(Error::EmptyKey.to_string(), "empty key");
