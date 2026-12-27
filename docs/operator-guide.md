@@ -1979,8 +1979,21 @@ node replayed its prevote and precommit, then +2/3 precommits from peers
 arrived before the block, and it asked the privval for a nil precommit
 at the same height and round. The guard refused it, and the signed
 precommit was still gossiped. Builds with the fix (2026-10-31) do not
-sign a vote of a type the round already holds from this node. After the
-fix, every refusal is worth checking with step 1.
+sign a vote of a type the round already holds from this node.
+
+One known cause remains that is not a second signer: a validator whose `data/`
+was deleted, except `priv_validator_state.json`, and that state-synced
+within seconds of its stop. It has no WAL, so it does not know its last
+votes, and it can enter consensus at or just before the height it last
+signed. If +2/3 precommits from peers arrive there before the block, it
+asks the privval for a nil precommit, and the guard refuses with
+`conflicting data`. `step regression` and `height regression` have the
+same cause. The guard is correct, and signing resumes when the chain
+passes the `height` in `priv_validator_state.json`. In a local devnet, 51
+such restarts gave 4 `conflicting data` refusals and no double-sign
+evidence. To prevent the refusals, and the `DoubleSignGuardRefused` alert,
+wait about a minute between the stop and the state sync. After any other
+restart, check every refusal with step 1.
 
 ### 11.12 Network upgrades (`halt-height`, `upgrade-info.json`)
 

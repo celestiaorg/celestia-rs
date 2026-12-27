@@ -28,6 +28,8 @@ import provider  # noqa: E402
 
 EMPTY_HASH = hashlib.sha256(b"").hexdigest().upper()
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# How many signing refusals the report lists; events.log has every one.
+SIGN_REFUSAL_LINES_MAX = 50
 
 # Log lines that fail the run, per node kind.
 GO_FATAL = [
@@ -939,6 +941,7 @@ class Soak:
                 if ref:
                     k = f"n{nd.i} {ref}"
                     self.metrics["sign_refusals"][k] = self.metrics["sign_refusals"].get(k, 0) + 1
+                    self.sign_refused(nd, ref, line.strip()[:300])
                     if "conflicting data" in ref and self.a.strict_sign:
                         self.fail(f"node {nd.i} ({nd.kind}) signing refusal: {line.strip()[:300]}")
                 for pat in pats:
@@ -956,6 +959,15 @@ class Soak:
                     key = f"n{nd.i} go peer error: {m.group(1) if m else line[-120:]}"
                     key = re.sub(r"\b[0-9a-f]{40}\b", "<id>", key)
                     self.log_hits[key] = self.log_hits.get(key, 0) + 1
+
+    def sign_refused(self, nd, refusal, line):
+        """Keeps the node's log line, which has the exact time and height:
+        node logs are uploaded only when a soak fails. The event's own `t`
+        and `h` are those of the log scan, up to 15 s later."""
+        self.event("sign-refusal", node=nd.i, node_kind=nd.kind, refusal=refusal, line=line)
+        lines = self.metrics.setdefault("sign_refusal_lines", [])
+        if len(lines) < SIGN_REFUSAL_LINES_MAX:
+            lines.append({"t": round(self.elapsed()), "node": nd.i, "line": line})
 
     def check_pending(self):
         with self.pending_lock:
@@ -2340,6 +2352,9 @@ class Soak:
         md += ["", "## Client exceptions", "", "See events.log for every occurrence; these samples do not attribute node faults.", ""]
         for operation, samples in sorted(self.metrics.get("client_errors", {}).items()):
             md += [f"### {operation}", "", "```json", json.dumps(samples, indent=2), "```", ""]
+        md += ["", "## Signing refusals", "",
+               f"The first {SIGN_REFUSAL_LINES_MAX}; events.log has every one (operator guide 11.11 lists the causes).", ""]
+        md += [f"- {json.dumps(x)}" for x in self.metrics.get("sign_refusal_lines", [])]
         md += ["", "## Failures", ""] + [f"- {f}" for f in self.failures] + ["", "## Chaos", ""]
         md += [f"- {json.dumps(c)}" for c in self.metrics["chaos"]]
         md += ["", "## Valset cycles", ""] + [f"- {json.dumps(c)}" for c in self.metrics["valset"]]
