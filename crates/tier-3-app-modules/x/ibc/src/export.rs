@@ -16,13 +16,25 @@ fn decode<M: Message + Default>(b: &[u8]) -> Result<M> {
     M::decode(b).map_err(|e| sdk::error::sdk::json_unmarshal(e.to_string()))
 }
 
-fn prefixed(ctx: &mut Context<'_>, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
+/// The entries under `prefix`, with the keys as they are in the store.
+fn prefixed_bytes(ctx: &mut Context<'_>, prefix: &str) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     let mut it = ctx.prefix_iter(STORE_KEY, prefix.as_bytes())?;
     let mut out = Vec::new();
-    while let Some((k, v)) = it.next(ctx)? {
-        out.push((String::from_utf8_lossy(&k).into_owned(), v));
+    while let Some(entry) = it.next(ctx)? {
+        out.push(entry);
     }
     Ok(out)
+}
+
+/// The entries under `prefix`, for keys that are paths of identifiers.
+/// The text of a key with other bytes (a 07-tendermint iteration key) is
+/// not the key: read those with [`prefixed_bytes`].
+fn prefixed(ctx: &mut Context<'_>, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
+    let entries = prefixed_bytes(ctx, prefix)?;
+    Ok(entries
+        .into_iter()
+        .map(|(k, v)| (String::from_utf8_lossy(&k).into_owned(), v))
+        .collect())
 }
 
 /// `types.MustParseHeight` (`<revision>-<height>`).
@@ -71,9 +83,10 @@ pub fn export_client_genesis(ctx: &mut Context<'_>) -> Result<clpb::GenesisState
                 });
             }
         }
-        for (k, v) in prefixed(ctx, &format!("{store}iterateConsensusStates"))? {
+        // Iteration keys end with the big-endian height: bytes, not text.
+        for (k, v) in prefixed_bytes(ctx, &format!("{store}iterateConsensusStates"))? {
             md.push(clpb::GenesisMetadata {
-                key: k.as_bytes()[store.len()..].to_vec(),
+                key: k[store.len()..].to_vec(),
                 value: v,
             });
         }
@@ -241,4 +254,62 @@ pub fn export_genesis(ctx: &mut Context<'_>) -> Result<GenesisState> {
         connection_genesis: Some(export_connection_genesis(ctx)?),
         channel_genesis: Some(export_channel_genesis(ctx)?),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use celestia_proto::ibc::lightclients::tendermint::v1 as tmpb;
+    use sdk::{ExecMode, Header, Kind, MultiStore};
+
+    use super::*;
+    use crate::lightclients::tendermint as tmc;
+
+    /// ibc-go v8.7.2 `IterateConsensusMetadata`
+    /// (`07-tendermint/store.go`) exports `iterator.Key()` as it is. An
+    /// iteration key ends with the big-endian revision and height, so it
+    /// is not text: height 200 has the byte `0xC8`.
+    #[test]
+    fn exported_iteration_key_keeps_the_bytes_of_the_height() -> Result<()> {
+        let mut ms = MultiStore::new();
+        ms.mount(STORE_KEY, Kind::Iavl)?;
+        let mut ctx = Context::new(&mut ms, Header::default(), ExecMode::Finalize);
+        let id = "07-tendermint-0";
+        let height = clpb::Height {
+            revision_number: 1,
+            revision_height: 200,
+        };
+        let state = tmpb::ClientState {
+            latest_height: Some(height),
+            ..Default::default()
+        };
+        crate::client::set_params(
+            &mut ctx,
+            &clpb::Params {
+                allowed_clients: vec!["07-tendermint".to_owned()],
+            },
+        )?;
+        crate::client::set_next_client_sequence(&mut ctx, 1)?;
+        crate::client::set_client_state(&mut ctx, id, &Any::pack(&state))?;
+        tmc::set_consensus_metadata(&mut ctx, id, &height)?;
+
+        let genesis = export_client_genesis(&mut ctx)?;
+        assert_eq!(genesis.clients_metadata.len(), 1);
+        let keys: Vec<&[u8]> = genesis.clients_metadata[0]
+            .client_metadata
+            .iter()
+            .map(|m| m.key.as_slice())
+            .collect();
+        let mut iteration = b"iterateConsensusStates".to_vec();
+        iteration.extend_from_slice(&1u64.to_be_bytes());
+        iteration.extend_from_slice(&200u64.to_be_bytes());
+        assert_eq!(
+            keys,
+            [
+                b"consensusStates/1-200/processedHeight".as_slice(),
+                b"consensusStates/1-200/processedTime".as_slice(),
+                iteration.as_slice(),
+            ]
+        );
+        Ok(())
+    }
 }

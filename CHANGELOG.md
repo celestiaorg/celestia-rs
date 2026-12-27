@@ -77,6 +77,11 @@
   different, so a `MsgUpdateClient` or `MsgSubmitMisbehaviour` with such a
   header failed with another code than in Go.
 
+- `export` now writes the iteration keys of an IBC Tendermint client as
+  they are in the store, as Go does. Before, each byte of the height that
+  is not text (for example a height of 128 or more) became `U+FFFD`, so the
+  exported genesis had other keys than the store.
+
 ## v0.8.1 (2026-12-26)
 
 ### Added
