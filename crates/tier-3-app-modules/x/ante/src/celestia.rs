@@ -4,6 +4,7 @@
 use celestia_proto::Any;
 use celestia_proto::celestia::blob::v1::MsgPayForBlobs;
 use celestia_proto::celestia::fibre::v1::{MsgDepositToEscrow, MsgPayForFibre};
+use celestia_proto::hyperlane::core::v1::MsgProcessMessage;
 use celestia_proto::ibc::applications::interchain_accounts::host::v1::MsgModuleQuerySafe;
 use kvstore::GasMeter;
 use prost::{Message, Name};
@@ -31,6 +32,9 @@ pub const SQUARE_SIZE_UPPER_BOUND: u64 = 512;
 pub const PFF_TX_GAS_FIXED_COST: u64 = 1_378;
 /// `appconsts.PFFibreGasPerValidatorSignature`.
 pub const PFF_GAS_PER_VALIDATOR_SIGNATURE: u64 = 1_000;
+
+/// hyperlane-cosmos `GasPerSignatureRecovery` (`x_hyperlane::ism` charges it).
+pub const GAS_PER_ISM_SIGNATURE_RECOVERY: u64 = 36_000;
 
 const MODULE_QUERY_REQUESTS_MAX: usize = 1;
 pub(crate) const SHARE_SIZE: u64 = 512;
@@ -466,6 +470,75 @@ pub fn fibre_sig_verification(
     Ok(())
 }
 
+/// `ProcessMessageSignatures`: the signatures that Hyperlane multisig ISM
+/// metadata carries, from its hex length alone. The metadata is a header,
+/// then whole signatures. Another layout weighs nothing.
+#[must_use]
+pub fn process_message_signatures(metadata: &str) -> usize {
+    const MESSAGE_ID_HEADER_BYTES: usize = 68;
+    const MERKLE_ROOT_HEADER_BYTES: usize = 1096;
+    const SIGNATURE_BYTES: usize = 65;
+    let hex_len = metadata.strip_prefix("0x").unwrap_or(metadata).len();
+    if !hex_len.is_multiple_of(2) {
+        return 0;
+    }
+    [MESSAGE_ID_HEADER_BYTES, MERKLE_ROOT_HEADER_BYTES]
+        .into_iter()
+        .filter_map(|header| (hex_len / 2).checked_sub(header))
+        .find(|signatures| signatures.is_multiple_of(SIGNATURE_BYTES))
+        .map_or(0, |signatures| signatures / SIGNATURE_BYTES)
+}
+
+/// `ISMSignatureGasDecorator`: rejects a tx whose gas limit does not cover a
+/// recovery for each signature that its `MsgProcessMessage`s carry. It
+/// consumes no gas: hyperlane charges each recovery when the message runs.
+/// A simulated tx has no gas limit, so the simulation reports at least the
+/// required gas.
+pub fn ism_signature_gas(ctx: &mut Context<'_>, tx: &Tx, simulate: bool) -> R<()> {
+    let signatures = ism_signature_count(tx.gogo_msgs());
+    if signatures == 0 {
+        return Ok(());
+    }
+    // The tx size bounds the count, so the product cannot overflow.
+    let required = signatures as u64 * GAS_PER_ISM_SIGNATURE_RECOVERY;
+    if simulate {
+        ctx.gas.set_floor(required);
+        return Ok(());
+    }
+    let gas_limit = txview::gas(tx)?;
+    if gas_limit < required {
+        return Err(errs::out_of_gas(format!(
+            "gas limit {gas_limit} is below the {required} required for {signatures} ISM signatures"
+        ))
+        .into());
+    }
+    Ok(())
+}
+
+/// `ismSignatureCount`: one level of `MsgExec`, whose nesting ante rejects.
+/// An exec with undecodable messages counts as zero.
+fn ism_signature_count(msgs: &[Any]) -> usize {
+    msgs.iter()
+        .map(|msg| match txview::msg_exec_msgs(msg) {
+            Ok(Some(nested)) => nested
+                .iter()
+                .filter(|inner| inner.type_url == MsgProcessMessage::type_url())
+                .filter_map(txdecode::prost_compatible)
+                .map(|inner| carried_ism_signatures(&inner))
+                .sum(),
+            Ok(None) => carried_ism_signatures(msg),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+fn carried_ism_signatures(msg: &Any) -> usize {
+    match msg.unpack::<MsgProcessMessage>() {
+        Some(Ok(process)) => process_message_signatures(&process.metadata),
+        _ => 0,
+    }
+}
+
 /// The request limit shared by v11 local admission and v12 ante. The
 /// nested message decorator reports undecodable inner messages.
 pub fn validate_module_query_requests(msgs: &[Any]) -> sdk::Result<()> {
@@ -575,7 +648,7 @@ pub fn redundant_relay(
 #[cfg(test)]
 mod tests {
     use celestia_proto::cosmos::base::v1beta1::Coin;
-    use celestia_proto::cosmos::tx::v1beta1::TxBody;
+    use celestia_proto::cosmos::tx::v1beta1::{Fee, TxBody};
     use sdk::{Header, MultiStore};
 
     use super::*;
@@ -609,6 +682,49 @@ mod tests {
         let mut ms = MultiStore::new();
         let ctx = Context::new(&mut ms, Header::default(), mode);
         fibre_legacy_escrow(&ctx, tx)
+    }
+
+    /// The gas limit must cover a recovery for each signature, also inside a
+    /// `MsgExec`. A simulation reports at least that gas instead.
+    #[test]
+    fn ism_signatures_need_a_covering_gas_limit() {
+        let process = |signatures: usize| {
+            Any::pack(&MsgProcessMessage {
+                metadata: "00".repeat(68 + 65 * signatures),
+                ..Default::default()
+            })
+        };
+        let run = |msgs: Vec<Any>, gas_limit, simulate| {
+            let mut tx = tx_of(msgs);
+            tx.auth_info.fee = Some(Fee {
+                gas_limit,
+                ..Default::default()
+            });
+            let mut ms = MultiStore::new();
+            let mut ctx = Context::new(&mut ms, Header::default(), ExecMode::Finalize);
+            let r = ism_signature_gas(&mut ctx, &tx, simulate);
+            (r, ctx.gas.consumed())
+        };
+        let msgs = || vec![process(1), msg_exec(vec![process(2)])];
+        let (r, gas) = run(msgs(), 107_999, false);
+        let Err(Fail::Err(e)) = r else {
+            panic!("a low gas limit was accepted");
+        };
+        assert_eq!((e.codespace, e.code), ("sdk", 11));
+        assert_eq!(
+            e.log,
+            "gas limit 107999 is below the 108000 required for 3 ISM signatures: out of gas"
+        );
+        assert_eq!(gas, 0);
+        let (r, gas) = run(msgs(), 108_000, false);
+        assert!(r.is_ok());
+        assert_eq!(gas, 0);
+        let (r, gas) = run(msgs(), 0, true);
+        assert!(r.is_ok());
+        assert_eq!(gas, 108_000);
+        // No signatures: any gas limit passes, and none is reported.
+        assert!(run(vec![process(0)], 0, false).0.is_ok());
+        assert_eq!(run(vec![process(0)], 0, true).1, 0);
     }
 
     fn code(fail: Fail) -> (&'static str, u32) {

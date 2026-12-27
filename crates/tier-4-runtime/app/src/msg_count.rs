@@ -14,29 +14,83 @@ use celestia_proto::ibc::core::channel::v1::{Channel, MsgRecvPacket, Packet};
 use prost::{Message, Name};
 use sdk::Context;
 
-/// `appconsts.MaxSDKMessages`.
+/// `appconsts.MaxSDKMessages` before v12.
 pub const MAX_SDK_MESSAGES: usize = 600;
 
-/// `appconsts.MaxSDKMessages` of v12, as reported to the mempool. The app
-/// itself still applies [`MAX_SDK_MESSAGES`] at every version.
-const MAX_SDK_MESSAGES_V12: u64 = 300;
+/// `appconsts.MaxSDKMessages` from v12.
+const MAX_SDK_MESSAGES_V12: usize = 300;
 /// `appconsts.MaxZKProofMessages` (v12).
-const MAX_ZK_PROOF_MESSAGES: usize = 64;
+pub(crate) const MAX_ZK_PROOF_MESSAGES: usize = 64;
 /// `appconsts.MaxISMSignatures` (v12).
-const MAX_ISM_SIGNATURES: usize = 2048;
+pub(crate) const MAX_ISM_SIGNATURES: usize = 2048;
 
 /// zkism's `MsgUpdateVerifyingKeys` (new in v12; no bindings here yet).
 const UPDATE_VERIFYING_KEYS_TYPE_URL: &str = "/celestia.zkism.v1.MsgUpdateVerifyingKeys";
+
+// ante requires the gas limit to cover what hyperlane then charges.
+const _: () = assert!(
+    x_ante::celestia::GAS_PER_ISM_SIGNATURE_RECOVERY
+        == x_hyperlane::ism::GAS_PER_SIGNATURE_RECOVERY
+);
+
+/// The most SDK messages that a block, and so a tx, of `version` can hold.
+pub(crate) const fn max_sdk_messages(version: u64) -> usize {
+    if sdk::version::is_v12(version) {
+        MAX_SDK_MESSAGES_V12
+    } else {
+        MAX_SDK_MESSAGES
+    }
+}
 
 /// `blockLimits`: the per-block limits the mempool applies when it reaps
 /// (`None` before v12, whose Go releases do not report them).
 pub(crate) fn block_limits(version: u64) -> Option<BlockLimits> {
     sdk::version::is_v12(version).then_some(BlockLimits {
         max_sdk_gas: crate::proposal::MAX_SDK_GAS,
-        max_sdk_messages: MAX_SDK_MESSAGES_V12,
+        max_sdk_messages: MAX_SDK_MESSAGES_V12 as u64,
         max_zk_proof_messages: MAX_ZK_PROOF_MESSAGES as u64,
         max_ism_signatures: MAX_ISM_SIGNATURES as u64,
     })
+}
+
+/// `blockMsgCounts`: what the txs of a block use of the per-block message
+/// limits. `PayForFibre` and blob txs are not counted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BlockMsgCounts {
+    sdk_messages: usize,
+    zk_proof_messages: usize,
+    ism_signatures: usize,
+}
+
+impl BlockMsgCounts {
+    /// The counts with `msgs` added, or `None` if the block then exceeds a
+    /// limit of `version`.
+    pub(crate) fn add(
+        self,
+        version: u64,
+        ctx: Option<&mut Context<'_>>,
+        msgs: &[Any],
+    ) -> Result<Option<Self>, NoStore> {
+        let mut next = self;
+        // First, as in Go: this count stops once past its limit, while the
+        // others walk every entry of an ICA payload.
+        next.sdk_messages += count_executable_msgs(ctx, msgs)?;
+        if next.sdk_messages > max_sdk_messages(version) {
+            return Ok(None);
+        }
+        if !sdk::version::is_v12(version) {
+            return Ok(Some(next));
+        }
+        next.zk_proof_messages += count_zk_proof_msgs(msgs);
+        if next.zk_proof_messages > MAX_ZK_PROOF_MESSAGES {
+            return Ok(None);
+        }
+        next.ism_signatures += count_ism_signatures(msgs);
+        if next.ism_signatures > MAX_ISM_SIGNATURES {
+            return Ok(None);
+        }
+        Ok(Some(next))
+    }
 }
 
 /// Applies celestia-app v11's local admission policy. v10.6.0 predates
@@ -67,7 +121,7 @@ pub fn count_executable_msgs(
     if sdk::version::is_v12(sdk::version::app_version()) {
         return Ok(count_sdk_message_gas_weight(msgs));
     }
-    sum_msg_weights(msgs, |packet| {
+    sum_msg_weights(msgs, MAX_SDK_MESSAGES, |packet| {
         count_ica_packet_msgs(ctx.as_deref_mut(), packet)
     })
 }
@@ -76,11 +130,11 @@ pub fn count_executable_msgs(
 /// encoding between proposal and execution. Count under both encodings.
 pub(crate) fn count_sdk_message_gas_weight(msgs: &[Any]) -> usize {
     use std::convert::Infallible;
-    match sum_msg_weights(msgs, |packet| {
+    match sum_msg_weights(msgs, MAX_SDK_MESSAGES_V12, |packet| {
         Ok::<_, Infallible>(ica_payload(packet).map_or(0, |data| {
             txdecode::count_cosmos_tx_entries(&data)
                 .max(count_json_msgs_v12(&data))
-                .unwrap_or(MAX_SDK_MESSAGES)
+                .unwrap_or(MAX_SDK_MESSAGES_V12)
         }))
     }) {
         Ok(weight) => weight,
@@ -89,12 +143,13 @@ pub(crate) fn count_sdk_message_gas_weight(msgs: &[Any]) -> usize {
 
 fn sum_msg_weights<E>(
     msgs: &[Any],
+    limit: usize,
     mut ica_count: impl FnMut(&Packet) -> Result<usize, E>,
 ) -> Result<usize, E> {
     let mut count = 0;
     for msg in msgs {
         count += msg_weight(msg, &mut ica_count)?;
-        if count > MAX_SDK_MESSAGES {
+        if count > limit {
             return Ok(count);
         }
     }
@@ -173,8 +228,9 @@ pub(crate) fn count_ism_signatures(msgs: &[Any]) -> usize {
         if msg.type_url != MsgProcessMessage::type_url() {
             return 0;
         }
-        MsgProcessMessage::decode(msg.value.as_slice())
-            .map_or(0, |m| process_message_signatures(&m.metadata))
+        MsgProcessMessage::decode(msg.value.as_slice()).map_or(0, |m| {
+            x_ante::celestia::process_message_signatures(&m.metadata)
+        })
     })
 }
 
@@ -191,23 +247,6 @@ fn is_fan_out_type_url(url: &str) -> bool {
     url == MsgExec::type_url()
         || url == MsgSubmitProposal::type_url()
         || url == MsgRecvPacket::type_url()
-}
-
-/// `ante.ProcessMessageSignatures`: multisig ISM metadata is a header, then
-/// whole signatures. Metadata with another layout weighs nothing.
-fn process_message_signatures(metadata: &str) -> usize {
-    const MESSAGE_ID_HEADER_BYTES: usize = 68;
-    const MERKLE_ROOT_HEADER_BYTES: usize = 1096;
-    const SIGNATURE_BYTES: usize = 65;
-    let hex_len = metadata.strip_prefix("0x").unwrap_or(metadata).len();
-    if !hex_len.is_multiple_of(2) {
-        return 0;
-    }
-    [MESSAGE_ID_HEADER_BYTES, MERKLE_ROOT_HEADER_BYTES]
-        .into_iter()
-        .filter_map(|header| (hex_len / 2).checked_sub(header))
-        .find(|signatures| signatures.is_multiple_of(SIGNATURE_BYTES))
-        .map_or(0, |signatures| signatures / SIGNATURE_BYTES)
 }
 
 /// Sums `weigh` over `msgs` and the messages of each `MsgExec` (`execWeight`:
@@ -587,10 +626,7 @@ mod tests {
             });
             assert_eq!(count_sdk_message_gas_weight(&[exec]), 5);
         }
-        assert_eq!(
-            count_sdk_message_gas_weight(&[ica(&[0xff])]),
-            1 + MAX_SDK_MESSAGES
-        );
+        assert_eq!(count_sdk_message_gas_weight(&[ica(&[0xff])]), 1 + 300);
         sdk::version::set_app_version(0);
     }
 
@@ -628,6 +664,37 @@ mod tests {
             metadata: format!("{prefix}{}", "00".repeat(len)),
             ..Default::default()
         })
+    }
+
+    /// The per-block limits of v12, each at its limit and one past it. v11
+    /// has only the higher SDK message limit.
+    #[test]
+    fn block_message_limits_follow_the_version() {
+        let full = |version, msgs: &[Any]| {
+            sdk::version::set_app_version(version);
+            let counts = BlockMsgCounts::default()
+                .add(version, None, msgs)
+                .unwrap()
+                .expect("the block is within its limits");
+            let more = counts.add(version, None, &msgs[..1]).unwrap();
+            sdk::version::set_app_version(0);
+            more.is_none()
+        };
+        let send = Any::pack(&MsgSend::default());
+        assert!(full(11, &vec![send.clone(); 600]));
+        assert!(!full(11, &vec![send.clone(); 599]));
+        assert!(full(12, &vec![send.clone(); 300]));
+        assert!(!full(12, &vec![send; 299]));
+
+        let submit = Any::pack(&MsgSubmitMessages::default());
+        assert!(full(12, &vec![submit.clone(); 64]));
+        assert!(!full(12, &vec![submit.clone(); 63]));
+        assert!(!full(11, &vec![submit; 64]));
+
+        let process = process_message("", 68 + 512 * 65);
+        assert!(full(12, &vec![process.clone(); 4]));
+        assert!(!full(12, &vec![process.clone(); 3]));
+        assert!(!full(11, &vec![process; 4]));
     }
 
     /// The counts match celestia-app v12 `countZKProofMsgs` on the same

@@ -2156,7 +2156,7 @@ mod finalize_gas_tests {
             result.gas_used
         };
         assert_eq!(gas_used(12, 1), gas_used(11, 1));
-        assert_eq!(gas_used(12, 2), gas_used(11, 2) + 10_000);
+        assert_eq!(gas_used(12, 2), gas_used(11, 2) + 20_000);
     }
 }
 

@@ -35,9 +35,7 @@ use sdk::{Context, ExecMode, Header, SdkError};
 use square::v4::{self, BlobTx, Builder, ClassifiedTx};
 use txdecode::UnwrappedBlobTx;
 
-use crate::msg_count::{
-    MAX_SDK_MESSAGES, count_executable_msgs, validate_local_module_query_requests,
-};
+use crate::msg_count::{BlockMsgCounts, MAX_SDK_MESSAGES, validate_local_module_query_requests};
 use crate::{App, fibre_tx, router};
 
 /// `appconsts.MaxSDKGas` for normal SDK transactions in a v12 block.
@@ -770,7 +768,7 @@ fn fill(
 
     let mut kept = Vec::new();
 
-    let mut sdk_count = 0usize;
+    let mut counts = BlockMsgCounts::default();
     let mut remaining_gas = MAX_SDK_GAS;
     let version = sdk::version::app_version();
     for (raw, tx) in &sep.normal {
@@ -778,11 +776,12 @@ fn fill(
         if validate_local_module_query_requests(version, tx.gogo_msgs()).is_err() {
             continue;
         }
-        let exec = count_executable_msgs(Some(&mut *ctx), tx.gogo_msgs())
-            .map_err(|_| Abort("nil multistore".into()))?;
-        if sdk_count + exec > MAX_SDK_MESSAGES {
+        let Some(next_counts) = counts
+            .add(version, Some(&mut *ctx), tx.gogo_msgs())
+            .map_err(|_| Abort("nil multistore".into()))?
+        else {
             continue;
-        }
+        };
         let Some(next_gas) = remaining_sdk_gas(version, remaining_gas, tx.gas_limit()) else {
             continue;
         };
@@ -797,7 +796,7 @@ fn fill(
             let _ = execute_tx_msgs(ctx, tx);
         }
         remaining_gas = next_gas;
-        sdk_count += exec;
+        counts = next_counts;
         kept.push(raw.to_vec());
     }
 
@@ -1073,7 +1072,8 @@ fn process(
         return Ok(false);
     }
     let mut remaining_gas = MAX_SDK_GAS;
-    let (mut sdk_msgs, mut blob_msgs, mut fibre_msgs) = (0usize, 0usize, 0usize);
+    let mut counts = BlockMsgCounts::default();
+    let (mut blob_msgs, mut fibre_msgs) = (0usize, 0usize);
     for raw in &req.txs {
         if raw.len() > MAX_TX_SIZE {
             return Ok(false);
@@ -1099,11 +1099,13 @@ fn process(
                     return Ok(false);
                 }
             } else {
-                sdk_msgs += count_executable_msgs(Some(&mut *ctx), tx.gogo_msgs())
-                    .map_err(|_| Abort("nil multistore".into()))?;
-                if sdk_msgs > MAX_SDK_MESSAGES {
+                let Some(next_counts) = counts
+                    .add(version, Some(&mut *ctx), tx.gogo_msgs())
+                    .map_err(|_| Abort("nil multistore".into()))?
+                else {
                     return Ok(false);
-                }
+                };
+                counts = next_counts;
                 let Some(next_gas) = remaining_sdk_gas(version, remaining_gas, tx.gas_limit())
                 else {
                     return Ok(false);
