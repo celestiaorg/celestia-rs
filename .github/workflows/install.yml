@@ -161,7 +161,8 @@ jobs:
           persist-credentials: false
       # Anonymous, like a user. PRs test their own copy of the installer;
       # everything else runs the README's command, which fetches the script
-      # from main.
+      # from main. Here curl retries, and writes to a file so that a failed
+      # download fails this step: `curl | sh` succeeds on empty input.
       - name: Install (README command)
         shell: sh
         env:
@@ -171,7 +172,8 @@ jobs:
           if [ "$PR" = true ]; then
             sh scripts/install.sh
           else
-            curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/install.sh | sh
+            curl --proto '=https' --tlsv1.2 -sSf --retry 5 -o installer.sh https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/install.sh
+            sh < installer.sh
           fi
       - name: Run the installed binary
         shell: sh
