@@ -2,12 +2,13 @@
 //!
 //! Operations that panic in Go return an error here.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use celestia_proto::cosmos::base::v1beta1 as pb;
 use math::LegacyDec;
 
-use crate::coins::{Coin, Coins, is_valid_denom};
+use crate::coins::{Amount, Coin, Coins, add_panic, is_valid_denom};
 use crate::error::{Result, SdkError};
 
 fn panic_err(msg: impl Into<String>) -> SdkError {
@@ -236,33 +237,75 @@ impl DecCoins {
     /// `Intersect`: per-denom minimum with `other`, zeros removed.
     #[must_use]
     pub fn intersect(&self, other: &Self) -> Self {
-        Self(
-            self.0
-                .iter()
-                .map(|c| {
-                    DecCoin::new(
-                        c.denom.clone(),
-                        LegacyDec::min_dec(&c.amount, &other.amount_of(&c.denom)),
-                    )
-                })
-                .filter(|c| !c.is_zero())
-                .collect(),
-        )
+        // Stored SDK sets are ordered. Keep the first match available for
+        // repeated left denominations, including when its amount is zero.
+        let ordered = |a: &DecCoin, b: &DecCoin| a.denom <= b.denom;
+        let sorted = self.0.is_sorted_by(ordered) && other.0.is_sorted_by(ordered);
+        let mut first = BTreeMap::new();
+        if !sorted {
+            for coin in &other.0 {
+                first.entry(&coin.denom).or_insert(&coin.amount);
+            }
+        }
+
+        let mut right = other.0.as_slice();
+        let mut result = Vec::new();
+        let zero = LegacyDec::zero();
+        for coin in &self.0 {
+            let amount = if sorted {
+                while let Some((head, rest)) = right.split_first() {
+                    if head.denom >= coin.denom {
+                        break;
+                    }
+                    right = rest;
+                }
+                right
+                    .first()
+                    .filter(|c| c.denom == coin.denom)
+                    .map(|c| &c.amount)
+            } else {
+                first.get(&coin.denom).copied()
+            };
+            // A missing match still contributes zero to the minimum.
+            let minimum = LegacyDec::min_dec(&coin.amount, amount.unwrap_or(&zero));
+            if !minimum.is_zero() {
+                result.push(DecCoin::new(coin.denom.clone(), minimum));
+            }
+        }
+        Self(result)
     }
 
     /// `TruncateDecimal`: integral coins and the decimal change.
     pub fn truncate_decimal(&self) -> Result<(Coins, Self)> {
         let mut truncated = Coins::new();
         let mut change = Self::new();
-        for c in &self.0 {
-            let t = c.amount.truncate_int();
-            let ch = m(c.amount.checked_sub(&LegacyDec::from_int(&t)))?;
-            if !t.is_zero() {
-                truncated = truncated.add(&Coins(vec![Coin::with_amount(c.denom.clone(), t)]))?;
+        let mut append = |denom: &str, whole: Amount, fraction: LegacyDec| {
+            if !whole.is_zero() {
+                truncated.0.push(Coin::with_amount(denom, whole));
             }
-            if !ch.is_zero() {
-                change = change.add(&Self(vec![DecCoin::new(c.denom.clone(), ch)]))?;
+            if !fraction.is_zero() {
+                change.0.push(DecCoin::new(denom, fraction));
             }
+        };
+
+        // A canonical set needs no sorting or repeated singleton merges.
+        // Otherwise combine each component *after* truncation, in input
+        // order, so duplicates retain the same carries and overflow errors.
+        let unique_ordered = self.0.is_sorted_by(|a, b| a.denom < b.denom);
+        let mut sums: BTreeMap<&str, (Amount, LegacyDec)> = BTreeMap::new();
+        for coin in &self.0 {
+            let whole = coin.amount.truncate_int();
+            let fraction = m(coin.amount.checked_sub(&LegacyDec::from_int(&whole)))?;
+            if unique_ordered {
+                append(&coin.denom, whole, fraction);
+            } else {
+                let (units, remainder) = sums.entry(&coin.denom).or_default();
+                *units = units.checked_add(&whole).map_err(add_panic)?;
+                *remainder = m(remainder.checked_add(&fraction))?;
+            }
+        }
+        for (denom, (whole, fraction)) in sums {
+            append(denom, whole, fraction);
         }
         Ok((truncated, change))
     }
@@ -290,6 +333,82 @@ mod tests {
 
     fn d(s: &str) -> LegacyDec {
         LegacyDec::from_str_go(s).unwrap()
+    }
+
+    #[test]
+    fn intersection_preserves_first_match_and_left_order() {
+        let a = DecCoins(vec![
+            DecCoin::new("aaa", d("-1")),
+            DecCoin::new("bbb", d("9")),
+            DecCoin::new("bbb", d("1")),
+            DecCoin::new("ddd", d("5")),
+        ]);
+        let b = DecCoins(vec![
+            DecCoin::new("bbb", d("2")),
+            DecCoin::new("bbb", d("7")),
+            DecCoin::new("ccc", d("4")),
+            DecCoin::new("ddd", d("0")),
+            DecCoin::new("ddd", d("9")),
+        ]);
+        let expected = DecCoins(vec![
+            DecCoin::new("aaa", d("-1")),
+            DecCoin::new("bbb", d("2")),
+            DecCoin::new("bbb", d("1")),
+        ]);
+        assert_eq!(a.intersect(&b), expected);
+        let mut unsorted = b.clone();
+        unsorted.0.rotate_right(2);
+        assert_eq!(a.intersect(&unsorted), expected);
+        let mut reversed = a;
+        reversed.0.reverse();
+        let mut want = expected;
+        want.0.reverse();
+        assert_eq!(reversed.intersect(&b), want);
+    }
+
+    #[test]
+    fn truncation_splits_each_coin_before_combining() {
+        let input = DecCoins(vec![
+            DecCoin::new("zzz", d("1.75")),
+            DecCoin::new("aaa", d("2.25")),
+            DecCoin::new("bbb", d("1")),
+            DecCoin::new("zzz", d("2.75")),
+            DecCoin::new("aaa", d("-1.25")),
+            DecCoin::new("bbb", d("-1")),
+        ]);
+        let (paid, dust) = input.truncate_decimal().unwrap();
+        assert_eq!(paid.to_string(), "1aaa,3zzz");
+        assert_eq!(dust, DecCoins(vec![DecCoin::new("zzz", d("1.5"))]));
+    }
+
+    #[test]
+    fn truncation_stops_at_overflow_before_cancellation() {
+        let input = DecCoins(vec![
+            DecCoin::new("utia", LegacyDec::max_value()),
+            DecCoin::new("utia", d("1")),
+            DecCoin::new("utia", d("-1")),
+        ]);
+        let max = Coin::with_amount("utia", LegacyDec::max_value().truncate_int());
+        let one = Coin::new("utia", 1);
+        let expected = Coins(vec![max]).add(&Coins(vec![one])).unwrap_err();
+        assert_eq!(input.truncate_decimal().unwrap_err(), expected);
+    }
+
+    #[test]
+    fn ordered_rewards_skip_missing_and_zero_parts() {
+        let input = DecCoins(
+            (0..4096)
+                .map(|i| DecCoin::new(format!("denom{i:04}"), d("1.5")))
+                .collect(),
+        );
+        let caps = DecCoins(input.0.iter().step_by(2).cloned().collect());
+        let capped = input.intersect(&caps);
+        assert_eq!(capped, caps);
+        let (whole, fraction) = capped.truncate_decimal().unwrap();
+        assert_eq!(whole.0.len(), 2048);
+        assert_eq!(fraction.0.len(), 2048);
+        assert_eq!(whole.0[2047], Coin::new("denom4094", 1));
+        assert_eq!(fraction.0[0], DecCoin::new("denom0000", d("0.5")));
     }
 
     #[test]
