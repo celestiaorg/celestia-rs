@@ -296,20 +296,25 @@ pub fn get_account(ctx: &mut Context<'_>, addr: &[u8]) -> Result<Option<Account>
     let Some(bytes) = ctx.get(STORE_KEY, &account_key(addr))? else {
         return Ok(None);
     };
-    let acc = decode_account(&bytes)?;
+    Ok(Some(map_get_account(ctx, &bytes)?))
+}
+
+/// `collections.Map.Get` of the stored account `bytes`, as the callers in
+/// `x/auth/keeper/account.go` use it: `Get` wraps the `UnmarshalInterface`
+/// error of `codec.CollInterfaceValue.Decode`, and `GetAccount`,
+/// `SetAccount` and `RemoveAccount` panic with it.
+fn map_get_account(ctx: &Context<'_>, bytes: &[u8]) -> Result<Account> {
+    let acc = decode_account(bytes)?;
     // cosmos-sdk v0.46 (app versions 1 to 3) unpacks without limits (no
     // `statefulUnpacker`).
     if !ctx.is_sdk_v046()
         && let Err(reason) = unpack_account_limits(&acc)
     {
-        // `collections.Map.Get` wraps the `UnmarshalInterface` error of
-        // `codec.CollInterfaceValue.Decode`, and `GetAccount`
-        // (`x/auth/keeper/account.go`) panics with it.
         return Err(sdk::error::go_panic(format!(
             "collections: encoding error: value decode: {reason}"
         )));
     }
-    Ok(Some(acc))
+    Ok(acc)
 }
 
 /// Go `MaxUnpackAnyRecursionDepth` (`codec/types/interface_registry.go`).
@@ -366,6 +371,9 @@ fn unpack_pub_key_limits(
 }
 
 /// Reads the account at a committed height, independently of working state.
+/// Go has no such read. The `Any` limits of [`get_account`] are not
+/// applied: committed state holds no account past them, because the
+/// transaction or the genesis file that would set such a key fails.
 pub fn get_account_at_version(
     ms: &MultiStore,
     height: i64,
@@ -408,7 +416,7 @@ pub fn set_account(ctx: &mut Context<'_>, acc: &Account) -> Result<()> {
     }
     // Unique.Reference: lazily load the old value and drop its index entry.
     if let Some(old) = ctx.get(STORE_KEY, &pk)? {
-        let old = Account::from_any(&decode::<Any>(&old)?)?;
+        let old = map_get_account(ctx, &old)?;
         ctx.delete(STORE_KEY, &number_key(old.account_number()))?;
     }
     let nk = number_key(acc.account_number());
@@ -432,7 +440,7 @@ pub fn remove_account(ctx: &mut Context<'_>, acc: &Account) -> Result<()> {
         return ctx.delete(STORE_KEY, &number_key(acc.account_number()));
     }
     if let Some(old) = ctx.get(STORE_KEY, &pk)? {
-        let old = Account::from_any(&decode::<Any>(&old)?)?;
+        let old = map_get_account(ctx, &old)?;
         ctx.delete(STORE_KEY, &number_key(old.account_number()))?;
     }
     ctx.delete(STORE_KEY, &pk)
@@ -526,7 +534,15 @@ pub fn all_accounts(ctx: &mut Context<'_>) -> Result<Vec<Account>> {
     let mut it = ctx.prefix_iter(STORE_KEY, &[ACCOUNTS_PREFIX])?;
     let mut out = Vec::new();
     while let Some((_, v)) = it.next(ctx)? {
-        out.push(Account::from_any(&decode::<Any>(&v)?)?);
+        let acc = decode_account(&v)?;
+        // `IterateAccounts` panics with the error of `Walk`, whose
+        // iterator does not wrap the decode error as `Map.Get` does.
+        if !ctx.is_sdk_v046()
+            && let Err(reason) = unpack_account_limits(&acc)
+        {
+            return Err(sdk::error::go_panic(reason));
+        }
+        out.push(acc);
     }
     Ok(out)
 }
@@ -575,6 +591,16 @@ pub fn init_genesis(ctx: &mut Context<'_>, genesis: &serde_json::Value) -> Resul
         .iter()
         .map(Account::from_any)
         .collect::<Result<Vec<_>>>()?;
+    // `MustUnmarshalJSON` ends with `UnpackInterfaces`: each account is
+    // unpacked with the `Any` limits of a stored account, and the error
+    // is a panic. cosmos-sdk v0.46 has no limits.
+    if !ctx.is_sdk_v046() {
+        for acc in &accounts {
+            if let Err(reason) = unpack_account_limits(acc) {
+                return Err(sdk::error::go_panic(reason));
+            }
+        }
+    }
     let mut last: Option<u64> = None;
     for acc in sanitize_genesis_accounts(accounts) {
         let n = acc.account_number();
@@ -658,6 +684,80 @@ mod tests {
             // cosmos-sdk v0.46 (app versions 1 to 3) has no limits.
             let _v046 = sdk::version::SdkV046Scope::enter(1);
             assert!(get_account(ctx, &addr)?.is_some());
+            Ok(())
+        })
+    }
+
+    // Go (cosmossdk.io/collections v0.4.0, cosmos-sdk v0.52.8
+    // `x/auth/keeper/account.go`): `SetAccount` and `RemoveAccount` read
+    // the old value with `Map.Get` for the account number index
+    // (`Unique.Reference`, `Unique.Unreference`), and `IterateAccounts`
+    // decodes each value in `Walk`. All three decode with the same `Any`
+    // limits as `GetAccount` and panic with the error; the iterator does
+    // not wrap it. No transaction and no genesis file can commit such an
+    // account, so this keeps the port equal to Go but has no known input.
+    #[test]
+    fn every_read_of_a_stored_account_is_bound_by_the_any_limits() -> Result<()> {
+        with_ctx(|ctx| {
+            let addr = [9u8; 20];
+            let acc = new_account_with_address(ctx, &addr)?;
+            for (depth, width, reason) in
+                [(9, 1, "max depth exceeded"), (1, 99, "call limit exceeded")]
+            {
+                let wrapped = format!("collections: encoding error: value decode: {reason}");
+                store_nested_key(ctx, &addr, depth, width)?;
+                let err = set_account(ctx, &acc).expect_err("Go panics");
+                assert!(err.is_panic(), "{err:?}");
+                assert_eq!(err.log, wrapped);
+                let err = remove_account(ctx, &acc).expect_err("Go panics");
+                assert!(err.is_panic(), "{err:?}");
+                assert_eq!(err.log, wrapped);
+                let err = all_accounts(ctx).expect_err("Go panics");
+                assert!(err.is_panic(), "{err:?}");
+                assert_eq!(err.log, reason);
+            }
+            // A key within the limits is read as before.
+            store_nested_key(ctx, &addr, 8, 1)?;
+            assert_eq!(all_accounts(ctx)?.len(), 1);
+            set_account(ctx, &acc)?;
+            remove_account(ctx, &acc)?;
+            assert!(get_account(ctx, &addr)?.is_none());
+            // cosmos-sdk v0.46 (app versions 1 to 3) has no limits.
+            store_nested_key(ctx, &addr, 9, 1)?;
+            let _v046 = sdk::version::SdkV046Scope::enter(1);
+            assert_eq!(all_accounts(ctx)?.len(), 1);
+            Ok(())
+        })
+    }
+
+    // Go (cosmos-sdk v0.52.8): `AppModule.InitGenesis` decodes the module's
+    // genesis with `MustUnmarshalJSON`, and `ProtoCodec.UnmarshalJSON`
+    // ends with `types.UnpackInterfaces`. `GenesisState.UnpackInterfaces`
+    // unpacks each account with the same `Any` limits as a stored account
+    // and the decode panics with the error. Read in the Go source, not run.
+    #[test]
+    fn genesis_account_key_is_bound_by_the_any_limits() -> Result<()> {
+        use celestia_proto::cosmos::crypto::multisig::LegacyAminoPubKey;
+        let genesis = |depth: usize| {
+            let mut key = serde_json::json!(
+                {"@type": "/cosmos.crypto.secp256k1.PubKey", "key": "A".repeat(44)}
+            );
+            for _ in 0..depth {
+                key = serde_json::json!({
+                    "@type": LegacyAminoPubKey::type_url(), "threshold": 1, "public_keys": [key],
+                });
+            }
+            serde_json::json!({"params": {}, "accounts": [{
+                "@type": "/cosmos.auth.v1beta1.BaseAccount",
+                "address": sdk::address::to_bech32(sdk::address::ACC_PREFIX, &[9u8; 20]),
+                "pub_key": key, "account_number": "0", "sequence": "0",
+            }]})
+        };
+        with_ctx(|ctx| init_genesis(ctx, &genesis(8)))?;
+        with_ctx(|ctx| {
+            let err = init_genesis(ctx, &genesis(9)).expect_err("Go panics");
+            assert!(err.is_panic(), "{err:?}");
+            assert_eq!(err.log, "max depth exceeded");
             Ok(())
         })
     }

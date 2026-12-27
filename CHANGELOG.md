@@ -57,6 +57,12 @@
   full error text of Go. Only a proposal from a genesis file can hold such
   messages. The reason is state, so the app hash was different.
 
+- A genesis file with an account whose threshold key is 9 levels deep, or
+  has 99 members, is now refused, as in Go. The limits of Go for a stored
+  account now also apply where `SetAccount`, `RemoveAccount` and the walk
+  over all accounts read one. No transaction can store such an account, so
+  no result of a transaction changes.
+
 ## v0.8.1 (2026-12-26)
 
 ### Added
