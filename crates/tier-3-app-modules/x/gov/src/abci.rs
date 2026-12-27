@@ -141,8 +141,24 @@ pub fn end_block(ctx: &mut Context<'_>, router: &dyn MsgRouter) -> Result<()> {
         if t.passes {
             let cp = ctx.branch();
             let mut failure = None;
+            // Whether the failure is a panic that x/gov itself recovered
+            // from a nil handler, outside the app's router.
+            let mut nil_handler = false;
             for (idx, msg) in proposal.messages.iter().enumerate() {
-                if let Err(mut e) = sdk::error::recover(|| router.handle(ctx, msg)) {
+                // `keeper.Router().Handler(msg)` is nil for a message
+                // without a route, and `safeExecuteHandler` calls it
+                // without a check. `MsgSubmitProposal` refuses such a
+                // message; a proposal from a genesis file can hold one.
+                let executed = sdk::error::recover(|| {
+                    if !router.has_handler(&msg.type_url) {
+                        nil_handler = true;
+                        return Err(sdk::error::go_panic(
+                            "runtime error: invalid memory address or nil pointer dereference",
+                        ));
+                    }
+                    router.handle(ctx, msg)
+                });
+                if let Err(mut e) = executed {
                     // safeExecuteHandler: a recovered panic becomes
                     // `fmt.Errorf("handling x/gov proposal msg [%s]
                     // PANICKED: %v", msg, r)`.
@@ -167,8 +183,10 @@ pub fn end_block(ctx: &mut Context<'_>, router: &dyn MsgRouter) -> Result<()> {
                 Some((idx, url, mut e)) => {
                     ctx.discard(cp);
                     // celestia-app v12 `govMsgRouter`: only the codespace
-                    // and code of the error (a panic is `ErrPanic`).
-                    if is_v12(ctx) {
+                    // and code of the error (a panic is `ErrPanic`). It
+                    // gives x/gov a nil handler as is (`govMsgHandler`),
+                    // so that panic keeps its text.
+                    if is_v12(ctx) && !nil_handler {
                         e.log = format!(
                             "proposal message failed: codespace {}, code {}",
                             e.codespace, e.code

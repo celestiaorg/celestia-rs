@@ -1154,6 +1154,55 @@ mod tests {
         Ok(())
     }
 
+    /// Has no handler for any message.
+    struct UnroutableRouter;
+
+    impl MsgRouter for UnroutableRouter {
+        fn has_handler(&self, _: &str) -> bool {
+            false
+        }
+        fn validate_basic(&self, _: &celestia_proto::Any) -> Result<()> {
+            Ok(())
+        }
+        fn handle(
+            &self,
+            _: &mut Context<'_>,
+            msg: &celestia_proto::Any,
+        ) -> Result<celestia_proto::Any> {
+            Err(sdkerr::unknown_request(format!(
+                "no message handler found for {}",
+                msg.type_url
+            )))
+        }
+        fn msg_text(&self, _: &celestia_proto::Any) -> String {
+            "msg".to_owned()
+        }
+    }
+
+    /// Go's `EndBlocker` (cosmos-sdk v0.52.8 `x/gov/abci.go`) calls
+    /// `keeper.Router().Handler(msg)` and passes the result to
+    /// `safeExecuteHandler` without a nil check. A message without a route
+    /// gives a nil handler, the call panics, and the recovered text is the
+    /// failed reason. `MsgSubmitProposal` refuses such a message, but a
+    /// proposal from a genesis file can hold one (celestia-rattle
+    /// recordings `gov-upgrades-controller` and `gov-routes-validator`).
+    /// From app version 12, celestia-app's `govMsgHandler` returns nil for
+    /// a nil handler (`app/gov_router.go`), so the text is the same.
+    #[test]
+    fn message_without_handler_fails_with_the_nil_handler_panic() -> Result<()> {
+        for version in [9, 10, 11, 12] {
+            let p = passed_proposal(false, &UnroutableRouter, version, true)?;
+            assert_eq!(p.status, ProposalStatus::Failed as i32);
+            assert_eq!(
+                p.failed_reason,
+                "handling x/gov proposal msg [msg] PANICKED: runtime error: \
+                 invalid memory address or nil pointer dereference",
+                "v{version}"
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn tally_lowercase_operator_inherits_delegator_votes() -> Result<()> {
         let p = tally_with_validator_address_case(false)?;

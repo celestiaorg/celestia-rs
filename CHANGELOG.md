@@ -51,6 +51,12 @@
   integer with 18 decimal places. Before, the app hash was different from
   height 1.
 
+- A passed governance proposal with a message that has no handler now
+  fails with the reason of Go, a recovered nil pointer panic. A proposal
+  with a `MsgExec` of a message that has no signer option fails with the
+  full error text of Go. Only a proposal from a genesis file can hold such
+  messages. The reason is state, so the app hash was different.
+
 ## v0.8.1 (2026-12-26)
 
 ### Added

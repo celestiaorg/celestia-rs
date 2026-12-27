@@ -1035,4 +1035,23 @@ mod tests {
         assert_eq!((err.codespace, err.code), ("gov", 5));
         assert_eq!(err.log, "missing content: invalid proposal content");
     }
+
+    /// Go (cosmos-sdk v0.52.8 `Keeper.SubmitProposal`): the error of
+    /// `GetMsgV1Signers` is returned as is. Its text is from x/tx v0.13.9
+    /// `signing/context.go`, with the full name of the message and no `/`.
+    #[test]
+    fn message_without_signer_option_has_the_text_of_go() {
+        let msg = celestia_proto::Any {
+            type_url: "/hyperlane.warp.v1.MsgSetTokenResponse".to_owned(),
+            value: vec![],
+        };
+        let err = crate::keeper::msg_signers(&msg).expect_err("Go fails");
+        assert_eq!((err.codespace, err.code), ("undefined", 1));
+        assert_eq!(
+            err.log,
+            "no cosmos.msg.v1.signer option found for message \
+             hyperlane.warp.v1.MsgSetTokenResponse; use DefineCustomGetSigners to specify a \
+             custom getter"
+        );
+    }
 }
