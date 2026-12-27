@@ -158,16 +158,29 @@ fn downtime_jails_slashes_and_unjail_waits() {
 
 #[test]
 fn bitmap_chunk_roundtrip_matches_bitset_encoding() {
-    let mut words = [0u64; CHUNK_WORDS];
-    words[0] = 1;
-    words[15] = 1 << 63;
-    let b = encode_chunk(&words);
-    assert_eq!(b.len(), 136);
-    assert_eq!(&b[..8], &1024u64.to_be_bytes());
-    assert_eq!(&b[8..16], &1u64.to_be_bytes());
-    assert_eq!(decode_chunk(&b).unwrap(), words);
-    assert_eq!(bit_pos(1025), (1, 0, 1));
-    assert_eq!(bit_pos(1023), (0, 15, 63));
+    let mut chunk = Chunk::default();
+    assert!(chunk.set(0, true).unwrap());
+    assert!(chunk.set(1023, true).unwrap());
+    let bytes = chunk.encode();
+    assert_eq!(bytes.len(), 136);
+    assert_eq!(&bytes[..8], &1024u64.to_be_bytes());
+    assert_eq!(&bytes[8..16], &1u64.to_be_bytes());
+    assert_eq!(&bytes[128..], &(1u64 << 63).to_be_bytes());
+    assert_eq!(decode_chunk(&bytes).unwrap(), chunk);
+    assert!(decode_chunk(&bytes[..135]).is_err());
+    assert_eq!(bit_pos(1025), (1, 1));
+    assert_eq!(bit_pos(1023), (0, 1023));
+}
+
+#[test]
+fn missed_vote_keys_distinguish_the_legacy_bit_array() {
+    let address = [0x45; 20];
+    let modern = missed_bitmap_key(&address, 1);
+    assert_eq!(&modern[..2], &[0x12, 20]);
+    assert_eq!(&modern[22..], &1i64.to_le_bytes());
+    let legacy = v046_missed_block_key(&address, 1025);
+    assert_eq!(&legacy[..2], &[0x02, 20]);
+    assert_eq!(&legacy[22..], &1025i64.to_le_bytes());
 }
 
 #[test]

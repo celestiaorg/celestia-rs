@@ -1656,6 +1656,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
+name = "cosmos-sdk-slashing"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=610753e86fd310ac064ba6417c2e126dee0d00e9#610753e86fd310ac064ba6417c2e126dee0d00e9"
+dependencies = [
+ "cosmos-sdk-store",
+ "cosmos-sdk-version",
+]
+
+[[package]]
+name = "cosmos-sdk-store"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=610753e86fd310ac064ba6417c2e126dee0d00e9#610753e86fd310ac064ba6417c2e126dee0d00e9"
+dependencies = [
+ "cosmos-sdk-version",
+]
+
+[[package]]
+name = "cosmos-sdk-version"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=610753e86fd310ac064ba6417c2e126dee0d00e9#610753e86fd310ac064ba6417c2e126dee0d00e9"
+
+[[package]]
 name = "cpubits"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6617,6 +6639,7 @@ version = "0.0.1"
 dependencies = [
  "celestia-core-proto",
  "celestia-proto 0.0.1",
+ "cosmos-sdk-version",
  "encoding",
  "gostr",
  "hash",
@@ -8962,6 +8985,7 @@ name = "x-bank"
 version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
+ "cosmos-sdk-store",
  "gostr",
  "math",
  "prost 0.13.5",
@@ -9023,6 +9047,7 @@ name = "x-distribution"
 version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
+ "cosmos-sdk-store",
  "gostr",
  "hash",
  "math",
@@ -9274,6 +9299,7 @@ name = "x-slashing"
 version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
+ "cosmos-sdk-slashing",
  "encoding",
  "hash",
  "math",
@@ -9292,6 +9318,7 @@ name = "x-staking"
 version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
+ "cosmos-sdk-store",
  "encoding",
  "gostr",
  "hash",

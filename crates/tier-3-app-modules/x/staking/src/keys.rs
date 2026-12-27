@@ -1,5 +1,6 @@
 //! Store keys (`x/staking/types/keys.go`).
 
+pub use cosmos_sdk_store::staking::{DELEGATION, VALIDATORS, VALIDATORS_BY_CONS_ADDR};
 use protobuf_wkt::Timestamp;
 use sdk::codec::length_prefixed as lp;
 
@@ -7,14 +8,8 @@ use sdk::codec::length_prefixed as lp;
 pub const LAST_VALIDATOR_POWER: u8 = 0x11;
 /// Last total power.
 pub const LAST_TOTAL_POWER: &[u8] = &[0x12];
-/// Validators.
-pub const VALIDATORS: u8 = 0x21;
-/// Validator by consensus address.
-pub const VALIDATORS_BY_CONS_ADDR: u8 = 0x22;
 /// Validators by power index.
 pub const VALIDATORS_BY_POWER_INDEX: u8 = 0x23;
-/// Delegations.
-pub const DELEGATION: u8 = 0x31;
 /// Unbonding delegations.
 pub const UNBONDING_DELEGATION: u8 = 0x32;
 /// Unbonding delegations by validator.
@@ -61,13 +56,13 @@ fn cat(prefix: u8, parts: &[&[u8]]) -> Vec<u8> {
 /// `GetValidatorKey`.
 #[must_use]
 pub fn validator(op: &[u8]) -> Vec<u8> {
-    cat(VALIDATORS, &[&lp(op)])
+    cosmos_sdk_store::address_key(VALIDATORS, &lp(op))
 }
 
 /// `GetValidatorByConsAddrKey`.
 #[must_use]
 pub fn validator_by_cons_addr(cons: &[u8]) -> Vec<u8> {
-    cat(VALIDATORS_BY_CONS_ADDR, &[&lp(cons)])
+    cosmos_sdk_store::address_key(VALIDATORS_BY_CONS_ADDR, &lp(cons))
 }
 
 /// `GetLastValidatorPowerKey`.
@@ -113,7 +108,7 @@ pub fn delegations(del: &[u8]) -> Vec<u8> {
 /// `GetDelegationKey`.
 #[must_use]
 pub fn delegation(del: &[u8], val: &[u8]) -> Vec<u8> {
-    cat(DELEGATION, &[&lp(del), &lp(val)])
+    cosmos_sdk_store::staking::delegation(&lp(del), &lp(val))
 }
 
 /// `GetDelegationsByValPrefixKey`.

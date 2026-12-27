@@ -130,43 +130,23 @@ pub struct Release {
     pub runs_as: u64,
 }
 
-/// The cosmos-sdk a celestia-app release builds on (its `go.mod`
-/// `replace`), oldest first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum CosmosSdk {
-    /// celestiaorg/cosmos-sdk v1.31.2-sdk-v0.46.16 (celestia-app v3.13.0).
-    V0_46,
-    /// celestiaorg/cosmos-sdk v1.29.4-sdk-v0.50.14 (celestia-app v4.1.0).
-    V0_50Celestia1_29,
-    /// celestiaorg/cosmos-sdk v1.31.0-sdk-v0.50.14 (celestia-app v5.0.12).
-    V0_50Celestia1_31,
-    /// celestiaorg/cosmos-sdk v0.51.8 (celestia-app v6.4.10).
-    V0_51_8,
-    /// celestiaorg/cosmos-sdk v0.52.1 (celestia-app v7.0.3).
-    V0_52_1,
-    /// celestiaorg/cosmos-sdk v0.52.6 (celestia-app v8.0.8).
-    V0_52_6,
-    /// celestiaorg/cosmos-sdk v0.52.8 (celestia-app v9.0.8).
-    V0_52_8,
-    /// celestiaorg/cosmos-sdk v0.52.12 (celestia-app v10 and later).
-    V0_52_12,
-}
+// Preserve the Celestia-only enum under its existing name. Other modules
+// can select SDK behavior independently of the chain's app version.
+pub use cosmos_sdk_version::{CelestiaSdk as CosmosSdk, SdkVersion, StoreLayout};
 
-impl CosmosSdk {
-    /// The celestiaorg/cosmos-sdk module version (the `@version` in Go's
-    /// module cache paths).
-    #[must_use]
-    pub const fn tag(self) -> &'static str {
-        match self {
-            Self::V0_46 => "v1.31.2-sdk-v0.46.16",
-            Self::V0_50Celestia1_29 => "v1.29.4-sdk-v0.50.14",
-            Self::V0_50Celestia1_31 => "v1.31.0-sdk-v0.50.14",
-            Self::V0_51_8 => "v0.51.8",
-            Self::V0_52_1 => "v0.52.1",
-            Self::V0_52_6 => "v0.52.6",
-            Self::V0_52_8 => "v0.52.8",
-            Self::V0_52_12 => "v0.52.12",
-        }
+/// The SDK executing this call. Only the explicit legacy driver may opt
+/// into the v0.46 store layout. Version 1 outside that driver uses the
+/// same shared-module rules as version 9, just as before.
+#[must_use]
+pub fn sdk_version(context_version: u64) -> SdkVersion {
+    if is_sdk_v046(context_version) {
+        return SdkVersion::Celestia(CosmosSdk::V0_46);
+    }
+    let current = release(context_version);
+    if current.keeps_v9_rules() {
+        SdkVersion::Celestia(CosmosSdk::V0_52_8)
+    } else {
+        current.sdk_version()
     }
 }
 
@@ -339,14 +319,19 @@ type Deps = (CosmosSdk, Option<HyperlaneCosmos>, GoSquare);
 
 const fn entry(
     app_version: u64,
-    sdk_line: SdkLine,
     stores: &'static [&'static str],
     upgrade_handlers: &'static [&'static str],
     (cosmos_sdk, hyperlane, go_square): Deps,
 ) -> Release {
-    let commit_memory_stores: &[&str] = match sdk_line {
-        SdkLine::V046 => V046_MEMORY_STORES,
-        SdkLine::V050 => &[],
+    let sdk = SdkVersion::Celestia(cosmos_sdk);
+    let sdk_line = match sdk.store_layout() {
+        StoreLayout::Legacy => SdkLine::V046,
+        StoreLayout::Collections => SdkLine::V050,
+    };
+    let commit_memory_stores: &[&str] = if sdk.commits_memory_stores() {
+        V046_MEMORY_STORES
+    } else {
+        &[]
     };
     Release {
         app_version,
@@ -376,70 +361,60 @@ const RELEASES: [Release; 12] = {
     use CosmosSdk as Sdk;
     use GoSquare as Sq;
     use HyperlaneCosmos as Hl;
-    use SdkLine::{V046, V050};
     [
-        entry(1, V046, V1_STORES, &[], (Sdk::V0_46, None, Sq::V1)),
-        entry(2, V046, V2_STORES, &[], (Sdk::V0_46, None, Sq::V1)),
-        entry(3, V046, V2_STORES, &[], (Sdk::V0_46, None, Sq::V2)),
+        entry(1, V1_STORES, &[], (Sdk::V0_46, None, Sq::V1)),
+        entry(2, V2_STORES, &[], (Sdk::V0_46, None, Sq::V1)),
+        entry(3, V2_STORES, &[], (Sdk::V0_46, None, Sq::V2)),
         entry(
             4,
-            V050,
             V4_STORES,
             &["v4"],
             (Sdk::V0_50Celestia1_29, Some(Hl::V1_0_1), Sq::V2),
         ),
         entry(
             5,
-            V050,
             V4_STORES,
             &["v4", "v5"],
             (Sdk::V0_50Celestia1_31, Some(Hl::V1_0_1), Sq::V2),
         ),
         entry(
             6,
-            V050,
             V4_STORES,
             &["v6"],
             (Sdk::V0_51_8, Some(Hl::V1_0_1), Sq::V3),
         ),
         entry(
             7,
-            V050,
             V8_STORES,
             &["v7"],
             (Sdk::V0_52_1, Some(Hl::V1_1_0), Sq::V3),
         ),
         entry(
             8,
-            V050,
             V8_STORES,
             &["v8"],
             (Sdk::V0_52_6, Some(Hl::V1_1_0), Sq::V3),
         ),
         entry(
             9,
-            V050,
             V8_STORES,
             &["v9"],
             (Sdk::V0_52_8, Some(Hl::V1_1_0), Sq::V4Rc4),
         ),
         entry(
             10,
-            V050,
             V10_STORES,
             &["v10"],
             (Sdk::V0_52_12, Some(Hl::CelestiaV1_3), Sq::V4),
         ),
         entry(
             11,
-            V050,
             V10_STORES,
             &["v11"],
             (Sdk::V0_52_12, Some(Hl::CelestiaV1_3), Sq::V4),
         ),
         entry(
             12,
-            V050,
             V10_STORES,
             &["v12"],
             (Sdk::V0_52_12, Some(Hl::CelestiaV1_3), Sq::V4),
@@ -453,6 +428,13 @@ pub const CURRENT_APP_VERSION: u64 = 10;
 const CURRENT_RELEASE: &Release = &RELEASES[9];
 
 impl Release {
+    /// SDK module selected by this binary, independent of the fallback
+    /// state machine used for a historical app version.
+    #[must_use]
+    pub const fn sdk_version(&self) -> SdkVersion {
+        SdkVersion::Celestia(self.cosmos_sdk)
+    }
+
     /// The release that defines `v`, or `None` outside `1..=12`.
     #[must_use]
     pub const fn for_app_version(v: u64) -> Option<&'static Self> {
@@ -933,6 +915,25 @@ mod tests {
             assert!(!is_sdk_v046(0), "v{v}");
         }
         set_app_version(prev);
+    }
+
+    /// SDK storage follows the executing binary and explicit legacy scope.
+    #[test]
+    fn sdk_identity_follows_the_executing_binary() {
+        let previous = app_version();
+        set_app_version(0);
+        let modern = SdkVersion::Celestia(CosmosSdk::V0_52_8);
+        for version in [1, 2, 3, 7, 9] {
+            assert_eq!(sdk_version(version), modern);
+        }
+        {
+            let _scope = SdkV046Scope::enter(1);
+            assert_eq!(sdk_version(10).store_layout(), StoreLayout::Legacy);
+        }
+        assert_eq!(sdk_version(1), modern);
+        set_app_version(10);
+        assert_eq!(sdk_version(9), SdkVersion::Celestia(CosmosSdk::V0_52_12));
+        set_app_version(previous);
     }
 
     /// An [`SdkV046Scope`] selects v0.46 semantics at app versions 1 to 3

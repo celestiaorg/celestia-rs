@@ -12,6 +12,7 @@ pub mod msgs;
 pub mod vesting_msgs;
 
 use celestia_proto::cosmos::bank::v1beta1::{GenesisState, Metadata, Params};
+use cosmos_sdk_store::bank::{self, BALANCES, SUPPLY, Write};
 use prost::Message;
 use sdk::coins::{Amount, Coin, Coins, math_err};
 use sdk::error::sdk as errs;
@@ -26,33 +27,21 @@ pub const MODULE_NAME: &str = "bank";
 /// Consensus version.
 pub const CONSENSUS_VERSION: u64 = 4;
 
-const SUPPLY: u8 = 0x00;
 const DENOM_METADATA: u8 = 0x01;
-const BALANCES: u8 = 0x02;
-const DENOM_ADDRESS: u8 = 0x03;
 const SEND_ENABLED: u8 = 0x04;
 const PARAMS: &[u8] = &[0x05];
 
 /// Store key for the balance of an address in a denomination.
 #[must_use]
 pub fn balance_key(addr: &[u8], denom: &str) -> Vec<u8> {
-    sdk::codec::key(&[
-        &[BALANCES],
+    bank::balance_key(
         &sdk::codec::length_prefixed(addr),
         &gostr::to_go_bytes(denom),
-    ])
-}
-
-fn reverse_key(addr: &[u8], denom: &str) -> Vec<u8> {
-    sdk::codec::key(&[
-        &[DENOM_ADDRESS],
-        &sdk::codec::string_non_terminal(denom),
-        &sdk::codec::length_prefixed(addr),
-    ])
+    )
 }
 
 fn denom_key(prefix: u8, denom: &str) -> Vec<u8> {
-    sdk::codec::key(&[&[prefix], &gostr::to_go_bytes(denom)])
+    bank::denom_key(prefix, &gostr::to_go_bytes(denom))
 }
 
 fn parse_int(b: &[u8]) -> Result<Amount> {
@@ -137,7 +126,7 @@ pub fn get_balance(ctx: &mut Context<'_>, addr: &[u8], denom: &str) -> Result<Co
 
 /// `GetAllBalances` (denom order).
 pub fn get_all_balances(ctx: &mut Context<'_>, addr: &[u8]) -> Result<Coins> {
-    let prefix = sdk::codec::key(&[&[BALANCES], &sdk::codec::length_prefixed(addr)]);
+    let prefix = bank::balance_prefix(&sdk::codec::length_prefixed(addr));
     let mut it = ctx.prefix_iter(STORE_KEY, &prefix)?;
     let mut out = Vec::new();
     while let Some((k, v)) = it.next(ctx)? {
@@ -147,18 +136,28 @@ pub fn get_all_balances(ctx: &mut Context<'_>, addr: &[u8]) -> Result<Coins> {
     Ok(Coins(out))
 }
 
-/// The denom-to-address index entry of a non-zero balance. cosmos-sdk
-/// v0.46 (app versions 1 to 3) writes a `0x00` sentinel when the entry is
-/// absent; v0.50 collections write an empty value.
-fn set_denom_index(ctx: &mut Context<'_>, addr: &[u8], denom: &str) -> Result<()> {
-    let key = reverse_key(addr, denom);
-    if ctx.is_sdk_v046() {
-        if !ctx.has(STORE_KEY, &key)? {
-            ctx.set(STORE_KEY, key, vec![0])?;
+// Apply the shared write order through the original metered context.
+fn apply_balance_write(ctx: &mut Context<'_>, write: Write) -> Result<()> {
+    match write {
+        Write::Set(key, value) => ctx.set(STORE_KEY, key, value),
+        Write::Remove(key) => ctx.delete(STORE_KEY, &key),
+        Write::InsertIfMissing(key, value) => {
+            if !ctx.has(STORE_KEY, &key)? {
+                ctx.set(STORE_KEY, key, value)?;
+            }
+            Ok(())
         }
-        return Ok(());
     }
-    ctx.set(STORE_KEY, key, Vec::new())
+}
+
+// Genesis sets the reference separately from the balance.
+fn set_denom_index(ctx: &mut Context<'_>, addr: &[u8], denom: &str) -> Result<()> {
+    let op = bank::reference(
+        ctx.sdk_version(),
+        &sdk::codec::length_prefixed(addr),
+        &gostr::to_go_bytes(denom),
+    );
+    apply_balance_write(ctx, op)
 }
 
 /// `setBalance`: zero balances are removed (with their index entry).
@@ -166,28 +165,16 @@ pub fn set_balance(ctx: &mut Context<'_>, addr: &[u8], coin: &Coin) -> Result<()
     if !coin.is_valid() {
         return Err(errs::invalid_coins("").wrap(coin.to_string()));
     }
-    if ctx.is_sdk_v046() {
-        // cosmos-sdk v0.46: the balance first, then its index entry.
-        let balance = balance_key(addr, &coin.denom);
-        if coin.is_zero() {
-            ctx.delete(STORE_KEY, &balance)?;
-            return ctx.delete(STORE_KEY, &reverse_key(addr, &coin.denom));
-        }
-        ctx.set(STORE_KEY, balance, coin.amount.to_string().into_bytes())?;
-        return set_denom_index(ctx, addr, &coin.denom);
+    let amount = (!coin.is_zero()).then(|| coin.amount.to_string().into_bytes());
+    for write in bank::balance_writes(
+        ctx.sdk_version(),
+        &sdk::codec::length_prefixed(addr),
+        &gostr::to_go_bytes(&coin.denom),
+        amount,
+    ) {
+        apply_balance_write(ctx, write)?;
     }
-    if coin.is_zero() {
-        // IndexedMap.Remove: unreference then remove.
-        ctx.delete(STORE_KEY, &reverse_key(addr, &coin.denom))?;
-        return ctx.delete(STORE_KEY, &balance_key(addr, &coin.denom));
-    }
-    // IndexedMap.Set: ReversePair.Reference then primary Set.
-    set_denom_index(ctx, addr, &coin.denom)?;
-    ctx.set(
-        STORE_KEY,
-        balance_key(addr, &coin.denom),
-        coin.amount.to_string().into_bytes(),
-    )
+    Ok(())
 }
 
 /// `GetSupply`.
@@ -933,7 +920,7 @@ mod tests {
     #[test]
     fn key_layout_matches_go() {
         let addr = [0x4fu8; 20];
-        let k = reverse_key(&addr, "utia");
+        let k = bank::reverse_key(&sdk::codec::length_prefixed(&addr), b"utia");
         assert_eq!(&k[..6], b"\x03utia\x00");
         assert_eq!(k[6], 20);
         assert_eq!(&balance_key(&addr, "utia")[..2], &[0x02, 20]);

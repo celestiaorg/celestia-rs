@@ -2,6 +2,11 @@
 //! collections `Params`/`FeePool`/`UserOutstandingRewards`).
 
 use celestia_proto::cosmos::distribution::v1beta1 as pb;
+use cosmos_sdk_store::distribution as keys;
+pub use cosmos_sdk_store::distribution::{
+    ACCUMULATED_COMMISSION, CURRENT_REWARDS, HISTORICAL_REWARDS, OUTSTANDING_REWARDS, SLASH_EVENT,
+    STARTING_INFO, WITHDRAW_ADDR,
+};
 use math::LegacyDec;
 use prost::Message;
 use sdk::coins::Coins;
@@ -15,20 +20,6 @@ use crate::STORE_KEY;
 pub const FEE_POOL: &[u8] = &[0x00];
 /// Previous proposer.
 pub const PROPOSER: &[u8] = &[0x01];
-/// Validator outstanding rewards.
-pub const OUTSTANDING_REWARDS: u8 = 0x02;
-/// Delegator withdraw address.
-pub const WITHDRAW_ADDR: u8 = 0x03;
-/// Delegator starting info.
-pub const STARTING_INFO: u8 = 0x04;
-/// Validator historical rewards.
-pub const HISTORICAL_REWARDS: u8 = 0x05;
-/// Validator current rewards.
-pub const CURRENT_REWARDS: u8 = 0x06;
-/// Validator accumulated commission.
-pub const ACCUMULATED_COMMISSION: u8 = 0x07;
-/// Validator slash events.
-pub const SLASH_EVENT: u8 = 0x08;
 /// Params (`collections.Item`, prefix 9).
 pub const PARAMS: &[u8] = &[0x09];
 /// User outstanding rewards (`collections.Map`, prefix 10).
@@ -37,9 +28,7 @@ pub const USER_OUTSTANDING_REWARDS: u8 = 0x0a;
 use sdk::codec::length_prefixed as lp;
 
 fn k1(prefix: u8, a: &[u8]) -> Vec<u8> {
-    let mut k = vec![prefix];
-    k.extend_from_slice(&lp(a));
-    k
+    cosmos_sdk_store::address_key(prefix, &lp(a))
 }
 
 /// `GetValidatorOutstandingRewardsKey`.
@@ -57,9 +46,7 @@ pub fn withdraw_addr_key(del: &[u8]) -> Vec<u8> {
 /// `GetDelegatorStartingInfoKey`.
 #[must_use]
 pub fn starting_info_key(val: &[u8], del: &[u8]) -> Vec<u8> {
-    let mut k = k1(STARTING_INFO, val);
-    k.extend_from_slice(&lp(del));
-    k
+    keys::starting_info(&lp(val), &lp(del))
 }
 
 /// `GetValidatorHistoricalRewardsPrefix`.
@@ -71,9 +58,7 @@ pub fn historical_prefix(val: &[u8]) -> Vec<u8> {
 /// `GetValidatorHistoricalRewardsKey` (period little-endian).
 #[must_use]
 pub fn historical_key(val: &[u8], period: u64) -> Vec<u8> {
-    let mut k = historical_prefix(val);
-    k.extend_from_slice(&period.to_le_bytes());
-    k
+    keys::historical(&lp(val), period)
 }
 
 /// `GetValidatorCurrentRewardsKey`.
@@ -97,17 +82,13 @@ pub fn slash_event_prefix(val: &[u8]) -> Vec<u8> {
 /// `GetValidatorSlashEventKeyPrefix`.
 #[must_use]
 pub fn slash_event_height_prefix(val: &[u8], height: u64) -> Vec<u8> {
-    let mut k = slash_event_prefix(val);
-    k.extend_from_slice(&height.to_be_bytes());
-    k
+    keys::slash_height(&lp(val), height)
 }
 
 /// `GetValidatorSlashEventKey`.
 #[must_use]
 pub fn slash_event_key(val: &[u8], height: u64, period: u64) -> Vec<u8> {
-    let mut k = slash_event_height_prefix(val, height);
-    k.extend_from_slice(&period.to_be_bytes());
-    k
+    keys::slash_event(&lp(val), height, period)
 }
 
 /// `UserOutstandingRewards` key: `Pair[AccAddress, ValAddress]`.
