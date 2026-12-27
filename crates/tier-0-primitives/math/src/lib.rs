@@ -67,9 +67,19 @@ pub enum MathError {
     /// Go `ErrLegacyInvalidDecimalStr` (including Go's "out of range" wrap).
     #[error("invalid decimal string")]
     InvalidDecimalStr,
-    /// The decimal string has more than [`LEGACY_PRECISION`] fractional digits.
-    #[error("value has {0} decimal places: max precision {LEGACY_PRECISION}")]
-    ExcessPrecision(usize),
+    /// The decimal string has more than [`LEGACY_PRECISION`] fractional
+    /// digits, with Go's text (`LegacyNewDecFromStr`, cosmossdk.io/math
+    /// v1.4.0 and v1.5.3): the string without its sign, then
+    /// `LegacyPrecision - lenDecs`, which is negative.
+    #[error(
+        "value '{value}' exceeds max precision by -{excess_places} decimal places: max precision {LEGACY_PRECISION}"
+    )]
+    ExcessPrecision {
+        /// The decimal string after its leading `-`, if it has one.
+        value: String,
+        /// The fractional digits beyond [`LEGACY_PRECISION`].
+        excess_places: usize,
+    },
     /// The digits of a decimal string could not be parsed in base 10.
     #[error("failed to set decimal string with base 10: {0}")]
     InvalidDecimalDigits(String),

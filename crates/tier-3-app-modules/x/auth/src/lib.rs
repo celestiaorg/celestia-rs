@@ -293,10 +293,76 @@ pub fn set_params(ctx: &mut Context<'_>, p: &Params) -> Result<()> {
 
 /// `GetAccount`.
 pub fn get_account(ctx: &mut Context<'_>, addr: &[u8]) -> Result<Option<Account>> {
-    ctx.get(STORE_KEY, &account_key(addr))?
-        .as_deref()
-        .map(decode_account)
-        .transpose()
+    let Some(bytes) = ctx.get(STORE_KEY, &account_key(addr))? else {
+        return Ok(None);
+    };
+    let acc = decode_account(&bytes)?;
+    // cosmos-sdk v0.46 (app versions 1 to 3) unpacks without limits (no
+    // `statefulUnpacker`).
+    if !ctx.is_sdk_v046()
+        && let Err(reason) = unpack_account_limits(&acc)
+    {
+        // `collections.Map.Get` wraps the `UnmarshalInterface` error of
+        // `codec.CollInterfaceValue.Decode`, and `GetAccount`
+        // (`x/auth/keeper/account.go`) panics with it.
+        return Err(sdk::error::go_panic(format!(
+            "collections: encoding error: value decode: {reason}"
+        )));
+    }
+    Ok(Some(acc))
+}
+
+/// Go `MaxUnpackAnyRecursionDepth` (`codec/types/interface_registry.go`).
+const UNPACK_ANY_DEPTH_MAX: u32 = 10;
+/// Go `MaxUnpackAnySubCalls`.
+const UNPACK_ANY_CALLS_MAX: u32 = 100;
+
+/// The limits of `interfaceRegistry.UnpackAny` on a stored account: the
+/// account's `Any` takes the first of [`UNPACK_ANY_DEPTH_MAX`] levels and
+/// the first of [`UNPACK_ANY_CALLS_MAX`] calls, and
+/// `BaseAccount.UnpackInterfaces` unpacks the key below it. The tx decoder
+/// starts at the key, so it accepts a key one level deeper and one member
+/// wider than a stored account can hold.
+fn unpack_account_limits(acc: &Account) -> core::result::Result<(), &'static str> {
+    let mut calls = UNPACK_ANY_CALLS_MAX - 1;
+    match acc.pub_key() {
+        Some(key) => unpack_pub_key_limits(key, UNPACK_ANY_DEPTH_MAX - 1, &mut calls),
+        None => Ok(()),
+    }
+}
+
+/// `statefulUnpacker.UnpackAny` of a public key: the depth and call checks
+/// come before the empty type URL return, and only a threshold key
+/// (`LegacyAminoPubKey.UnpackInterfaces`) holds further keys. The recursion
+/// is bounded by `depth`. A key that the tx decoder or genesis accepted
+/// has a registered type and a value that decodes, so those errors of Go
+/// have no case here.
+fn unpack_pub_key_limits(
+    key: &Any,
+    depth: u32,
+    calls: &mut u32,
+) -> core::result::Result<(), &'static str> {
+    use celestia_proto::cosmos::crypto::multisig::LegacyAminoPubKey;
+    if depth == 0 {
+        return Err("max depth exceeded");
+    }
+    if *calls == 0 {
+        return Err("call limit exceeded");
+    }
+    if key.type_url.is_empty() {
+        return Ok(());
+    }
+    *calls -= 1;
+    if key.type_url != LegacyAminoPubKey::type_url() {
+        return Ok(());
+    }
+    let Ok(threshold_key) = LegacyAminoPubKey::decode(key.value.as_slice()) else {
+        return Ok(());
+    };
+    for member in &threshold_key.public_keys {
+        unpack_pub_key_limits(member, depth - 1, calls)?;
+    }
+    Ok(())
 }
 
 /// Reads the account at a committed height, independently of working state.
@@ -531,6 +597,69 @@ mod tests {
         ms.mount(STORE_KEY, Kind::Iavl)?;
         let mut ctx = Context::new(&mut ms, Header::default(), ExecMode::Finalize);
         f(&mut ctx)
+    }
+
+    /// A stored `BaseAccount` at `addr` whose key is a secp256k1 key under
+    /// `depth` threshold keys, each with `width` members.
+    fn store_nested_key(
+        ctx: &mut Context<'_>,
+        addr: &[u8],
+        depth: usize,
+        width: usize,
+    ) -> Result<()> {
+        use celestia_proto::cosmos::crypto::multisig::LegacyAminoPubKey;
+        let leaf = Any {
+            type_url: "/cosmos.crypto.secp256k1.PubKey".into(),
+            value: [&[0x0a, 0x21, 0x02][..], &[7u8; 32]].concat(),
+        };
+        let mut key = leaf.clone();
+        for _ in 0..depth {
+            let mut public_keys = vec![leaf.clone(); width - 1];
+            public_keys.push(key);
+            key = Any::pack(&LegacyAminoPubKey {
+                threshold: 1,
+                public_keys,
+            });
+        }
+        let acc = Account::Base(BaseAccount {
+            address: sdk::address::to_bech32(sdk::address::ACC_PREFIX, addr),
+            pub_key: Some(key),
+            account_number: 4,
+            sequence: 0,
+        });
+        ctx.set(STORE_KEY, account_key(addr), acc.to_any().encode_to_vec())
+    }
+
+    // Go (celestia-app v9.0.8, v10.6.0 and v11.0.3, recorded by
+    // celestia-rattle `tests/multisig_depth.py`): a transaction that sets
+    // a key 9 threshold keys deep, or one of 99 members, fails with code
+    // 111222 and these texts when the next decorator reads the account.
+    // The tx decoder accepts both keys: there the key's `Any` is the first
+    // level, in a stored account it is the second.
+    #[test]
+    fn stored_account_key_is_bound_by_the_any_limits() -> Result<()> {
+        with_ctx(|ctx| {
+            let addr = [9u8; 20];
+            for (depth, width) in [(8, 1), (1, 98)] {
+                store_nested_key(ctx, &addr, depth, width)?;
+                assert!(get_account(ctx, &addr)?.is_some(), "{depth} {width}");
+            }
+            for (depth, width, reason) in
+                [(9, 1, "max depth exceeded"), (1, 99, "call limit exceeded")]
+            {
+                store_nested_key(ctx, &addr, depth, width)?;
+                let err = get_account(ctx, &addr).expect_err("Go panics");
+                assert!(err.is_panic(), "{err:?}");
+                assert_eq!(
+                    err.log,
+                    format!("collections: encoding error: value decode: {reason}")
+                );
+            }
+            // cosmos-sdk v0.46 (app versions 1 to 3) has no limits.
+            let _v046 = sdk::version::SdkV046Scope::enter(1);
+            assert!(get_account(ctx, &addr)?.is_some());
+            Ok(())
+        })
     }
 
     // Found by `fuzz-diff deliver` across the v9 -> v10 upgrade

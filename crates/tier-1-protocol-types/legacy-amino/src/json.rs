@@ -613,12 +613,6 @@ fn parse_dec(text: &[u8]) -> Res<BigInt> {
     let s = crate::go_lossy(text);
     match math::LegacyDec::from_str_go(&s) {
         Ok(d) => Ok(d.as_scaled().clone()),
-        // Go formats the string after stripping the sign.
-        Err(math::MathError::ExcessPrecision(n)) => err(format!(
-            "value '{}' exceeds max precision by {} decimal places: max precision 18",
-            s.strip_prefix('-').unwrap_or(&s),
-            18 - i64::try_from(n).unwrap_or(0)
-        )),
         Err(math::MathError::InvalidDecimalStr) => {
             let body = s.strip_prefix('-').unwrap_or(&s);
             if body.matches('.').count() > 1 {

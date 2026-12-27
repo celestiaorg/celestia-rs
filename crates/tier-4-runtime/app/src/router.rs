@@ -270,13 +270,19 @@ fn parse_client_identifier(id: &str) -> Result<()> {
     if id == "09-localhost" {
         return Ok(());
     }
-    // `IsClientIDFormat`: `^.*[^\n-]-[0-9]{1,20}$`.
+    // `IsClientIDFormat`: `^\w+([\w-]+\w)?-[0-9]{1,20}$` (ibc-go v8; v6,
+    // which app versions 1 to 3 use, has another one: `legacy/gov.rs`).
+    // Go's `\w` is `[0-9A-Za-z_]`. The client type holds word characters
+    // and hyphens, and it starts and ends with a word character.
+    let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
     let format = id.rsplit_once('-').is_some_and(|(head, n)| {
+        let head = head.as_bytes();
         !n.is_empty()
             && n.len() <= 20
             && n.bytes().all(|b| b.is_ascii_digit())
-            && head.chars().last().is_some_and(|c| c != '\n' && c != '-')
-            && !head.contains('\n')
+            && head.first().is_some_and(word)
+            && head.last().is_some_and(word)
+            && head.iter().all(|b| word(b) || *b == b'-')
     });
     if !format {
         return Err(x_ibc::errors::host::invalid_id(format!(
@@ -433,6 +439,28 @@ pub fn validate_basic(msg: &Any) -> Result<()> {
 mod tests {
     use super::*;
     use sdk::{ExecMode, Header, Kind, MultiStore};
+
+    /// ibc-go v8.7.2 `IsClientIDFormat` is `^\w+([\w-]+\w)?-[0-9]{1,20}$`
+    /// (`modules/core/02-client/types/keys.go`): a client type holds only
+    /// word characters and hyphens. Go fails a `ClientUpdateProposal` for
+    /// `a.b-1` with `host`/2 (celestia-rattle
+    /// `tests/fixtures/go/legacy-content-v{9,10,11}.json`, tx 14).
+    #[test]
+    fn client_identifier_type_holds_only_word_characters() {
+        for id in [
+            "07-tendermint-0",
+            "a-1",
+            "a_b-c-18446744073709551615",
+            "09-localhost",
+        ] {
+            assert!(parse_client_identifier(id).is_ok(), "{id}");
+        }
+        for id in ["a.b-1", "a b-1", "-a-1", "a--1", "\u{e9}-1", "-1", "a-1\n"] {
+            let err = parse_client_identifier(id).expect_err("Go: not in format");
+            assert_eq!((err.codespace, err.code), ("host", 2), "{id}");
+            assert!(err.log.contains("is not in format"), "{id}: {}", err.log);
+        }
+    }
 
     /// ibc-go v8.7.2 `ClientUpdateProposal.ValidateBasic` /
     /// `UpgradeProposal.ValidateBasic` after `ValidateAbstract`, which a
