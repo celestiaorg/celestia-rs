@@ -3317,6 +3317,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ibc-types"
+version = "0.0.1"
+dependencies = [
+ "celestia-proto 0.0.1",
+ "hash",
+ "hex",
+]
+
+[[package]]
 name = "ics23"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9152,8 +9161,8 @@ dependencies = [
  "encoding",
  "gojson",
  "gostr",
- "hash",
  "hex",
+ "ibc-types",
  "ics23",
  "merkle",
  "prost 0.13.5",
@@ -9313,8 +9322,8 @@ dependencies = [
  "celestia-proto 0.0.1",
  "encoding",
  "gostr",
- "hash",
  "hex",
+ "ibc-types",
  "math",
  "prost 0.13.5",
  "sdk",
