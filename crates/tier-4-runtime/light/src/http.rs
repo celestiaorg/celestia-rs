@@ -30,6 +30,8 @@ use crate::provider::Provider;
 /// Default request timeout of the light provider (Go: 5s).
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RETRY_ATTEMPTS: u16 = 5;
+// CometBFT caps the number of validators on one RPC page.
+const VALIDATORS_PER_PAGE: i64 = 100;
 
 /// A stream whose reads all end by one deadline, like Go's
 /// `http.Client.Timeout`, which bounds the whole request and not each read.
@@ -127,6 +129,46 @@ pub struct ValidatorsPage {
     pub count: i64,
     /// Total validators.
     pub total: i64,
+}
+
+impl ValidatorsPage {
+    // Check the response before retaining it across requests. A server
+    // may choose a smaller page size. Its height and total must stay fixed.
+    fn check_page(
+        &self,
+        height: i64,
+        page: i64,
+        received: usize,
+        previous_total: i64,
+    ) -> Result<(), ProviderError> {
+        let bad = |reason: &str| {
+            ProviderError::BadLightBlock(format!(
+                "{reason} (height: {height}, page: {page}, per_page: {VALIDATORS_PER_PAGE})"
+            ))
+        };
+        if self.validators.is_empty() {
+            return Err(bad("validator set is empty"));
+        }
+        if self.total <= 0 {
+            return Err(bad(&format!(
+                "total number of vals is <= 0: {}",
+                self.total
+            )));
+        }
+        if self.block_height != height {
+            return Err(bad("validator height mismatch"));
+        }
+        if usize::try_from(self.count).ok() != Some(self.validators.len()) {
+            return Err(bad("validator page count mismatch"));
+        }
+        if page > 1 && self.total != previous_total {
+            return Err(bad("validator total changed"));
+        }
+        if i64::try_from(received).unwrap_or(i64::MAX) > self.total - self.count {
+            return Err(bad("more validators than the stated total"));
+        }
+        Ok(())
+    }
 }
 
 impl RpcClient {
@@ -323,6 +365,9 @@ impl RpcClient {
         let validators = r["validators"]
             .as_array()
             .map(|a| {
+                if i64::try_from(a.len()).unwrap_or(i64::MAX) > VALIDATORS_PER_PAGE {
+                    return Err(RpcError("validator page exceeds the RPC limit".to_owned()));
+                }
                 a.iter()
                     .map(validator_from_json)
                     .collect::<RpcResult<Vec<_>>>()
@@ -925,25 +970,17 @@ impl HttpProvider {
 
     fn validator_set(&self, height: i64) -> Result<ValidatorSet, ProviderError> {
         const MAX_PAGES: i64 = 100;
-        const PER_PAGE: i64 = 100;
         let mut vals: Vec<Validator> = Vec::new();
         let mut page = 1;
         let mut total = -1;
         'outer: while i64::try_from(vals.len()).unwrap_or(i64::MAX) != total && page <= MAX_PAGES {
             for attempt in 1..=MAX_RETRY_ATTEMPTS {
-                match self.client.validators(Some(height), page, PER_PAGE) {
+                match self
+                    .client
+                    .validators(Some(height), page, VALIDATORS_PER_PAGE)
+                {
                     Ok(res) => {
-                        if res.validators.is_empty() {
-                            return Err(ProviderError::BadLightBlock(format!(
-                                "validator set is empty (height: {height}, page: {page}, per_page: {PER_PAGE})"
-                            )));
-                        }
-                        if res.total <= 0 {
-                            return Err(ProviderError::BadLightBlock(format!(
-                                "total number of vals is <= 0: {} (height: {height}, page: {page}, per_page: {PER_PAGE})",
-                                res.total
-                            )));
-                        }
+                        res.check_page(height, page, vals.len(), total)?;
                         total = res.total;
                         vals.extend(res.validators);
                         page += 1;
