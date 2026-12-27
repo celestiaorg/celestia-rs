@@ -63,6 +63,11 @@
   over all accounts read one. No transaction can store such an account, so
   no result of a transaction changes.
 
+- The IBC `VerifyMembership` query now refuses a client identifier that is
+  not in the format of ibc-go v8, such as `07.tendermint-0`, before it
+  charges gas, as in Go. Before, the query went on and failed later, so a
+  `MsgModuleQuerySafe` with such a query could use other gas than in Go.
+
 ## v0.8.1 (2026-12-26)
 
 ### Added

@@ -389,34 +389,36 @@ fn upgraded_consensus_state(
     })
 }
 
-/// `ParseClientIdentifier`: the client type.
+/// ibc-go v8.7.2 `ParseClientIdentifier`: the client type.
 fn parse_client_type(id: &str) -> Result<String, SdkError> {
     if id == x_ibc::client::LOCALHOST_CLIENT_ID {
         return Ok(x_ibc::client::LOCALHOST.to_owned());
     }
-    let split: Vec<&str> = id.split('-').collect();
-    if split.len() < 2 {
+    if !host::is_client_id_format(id) {
         return Err(host::err_invalid_id(&format!(
             "invalid client identifier {id} is not in format: `{{client-type}}-{{N}}`"
         )));
     }
-    let ty = split[..split.len() - 1].join("-");
+    // The format gives a client type that is not blank, then `-` and 1 to
+    // 20 digits.
+    let (ty, seq) = id.rsplit_once('-').unwrap_or_default();
     if ty.trim().is_empty() {
         return Err(host::err_invalid_id(
             "client identifier must be in format: `{client-type}-{N}` and client type cannot be blank",
         ));
     }
-    let seq = split[split.len() - 1];
-    if x_ibc::height::parse_u64(seq).is_none() {
+    if seq.parse::<u64>().is_err() {
+        // `errorsmod.Wrap` of a `strconv.NumError` (unregistered:
+        // undefined/1). 20 digits can be past the range of `uint64`.
         return Err(SdkError::new(
             "undefined",
             1,
             format!(
-                "failed to parse client identifier sequence: strconv.ParseUint: parsing \"{seq}\": invalid syntax"
+                "failed to parse client identifier sequence: strconv.ParseUint: parsing \"{seq}\": value out of range"
             ),
         ));
     }
-    Ok(ty)
+    Ok(ty.to_owned())
 }
 
 fn verify_membership(
@@ -1299,6 +1301,49 @@ fn ica_host_params(
 #[cfg(test)]
 mod gas_tests {
     use super::*;
+
+    /// ibc-go v8.7.2 `ParseClientIdentifier`
+    /// (`modules/core/02-client/types/keys.go`), which the
+    /// `VerifyMembership` query calls after `ClientIdentifierValidator`:
+    /// the identifier must match `^\w+([\w-]+\w)?-[0-9]{1,20}$`.
+    /// `ClientIdentifierValidator` also accepts `.`, `+`, `#`, `[`, `]`,
+    /// `<` and `>`, so such an identifier fails here, before the query
+    /// charges gas.
+    #[test]
+    fn client_type_needs_the_identifier_format() {
+        assert_eq!(
+            parse_client_type("07-tendermint-0").as_deref(),
+            Ok("07-tendermint")
+        );
+        assert_eq!(
+            parse_client_type("09-localhost").as_deref(),
+            Ok("09-localhost")
+        );
+        for id in [
+            "07.tendermint-0",
+            "07-tendermint+-0",
+            "-tendermint-0",
+            "07-tendermint-x",
+        ] {
+            let err = parse_client_type(id).expect_err("Go: not in format");
+            assert_eq!((err.codespace, err.code), ("host", 2), "{id}");
+            assert_eq!(
+                err.log,
+                format!(
+                    "invalid client identifier {id} is not in format: \
+                     `{{client-type}}-{{N}}`: invalid identifier"
+                )
+            );
+        }
+        // 20 digits match the format; `strconv.ParseUint` then fails.
+        let err = parse_client_type("07-tendermint-99999999999999999999").expect_err("range");
+        assert_eq!((err.codespace, err.code), ("undefined", 1));
+        assert_eq!(
+            err.log,
+            "failed to parse client identifier sequence: strconv.ParseUint: parsing \
+             \"99999999999999999999\": value out of range"
+        );
+    }
 
     fn request() -> clpb::QueryVerifyMembershipRequest {
         clpb::QueryVerifyMembershipRequest {
