@@ -186,6 +186,7 @@ fn serves_only_chunks_named_and_authenticated_by_the_descriptor() {
     assert!(offer.validate_dump().is_err());
 }
 
+/// A valid first member cannot hide another payload or bypass the decoded size bound.
 #[test]
 fn gzip_extension_requires_one_complete_nonempty_member_within_budget() {
     use flate2::write::GzEncoder;
