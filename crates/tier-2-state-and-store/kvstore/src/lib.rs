@@ -925,7 +925,7 @@ impl GasMeter {
     /// gas are what the transaction reports.
     pub fn consume_again(&mut self, descriptor: &'static str) -> Result<()> {
         let Some((_, at_panic)) = self.first_out_of_gas else {
-            return self.consume(self.consumed, descriptor);
+            return self.consume(self.consumed(), descriptor);
         };
         let consumed = at_panic.saturating_add(at_panic);
         self.first_out_of_gas = Some((descriptor, consumed));
@@ -1144,6 +1144,14 @@ mod tests {
         assert_eq!(m.consumed(), 60);
         assert!(m.consume_again("again").is_err());
         assert_eq!(m.first_out_of_gas(), Some(("again", 120)));
+
+        // `GasConsumed()` of celestia-app's `gasFloorMeter` is at least the
+        // floor, and the wrapped meter consumes that amount.
+        let mut m = GasMeter::infinite();
+        m.set_floor(10_000);
+        assert!(m.consume(5_000, "ReadFlat").is_ok());
+        assert!(m.consume_again("again").is_ok());
+        assert_eq!(m.consumed(), 15_000);
 
         // The deferred call after an out-of-gas panic: Go's meter stopped
         // at 13, and the second panic reports 26.
