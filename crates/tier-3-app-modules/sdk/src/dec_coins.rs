@@ -335,6 +335,7 @@ mod tests {
         LegacyDec::from_str_go(s).unwrap()
     }
 
+    // The ordered walk and fallback both use the first matching amount.
     #[test]
     fn intersection_preserves_first_match_and_left_order() {
         let a = DecCoins(vec![
@@ -366,6 +367,7 @@ mod tests {
         assert_eq!(reversed.intersect(&b), want);
     }
 
+    // Two fractional parts can sum to more than one without becoming a payout.
     #[test]
     fn truncation_splits_each_coin_before_combining() {
         let input = DecCoins(vec![
@@ -381,6 +383,7 @@ mod tests {
         assert_eq!(dust, DecCoins(vec![DecCoin::new("zzz", d("1.5"))]));
     }
 
+    // Adding a later negative amount must not mask an earlier overflow.
     #[test]
     fn truncation_stops_at_overflow_before_cancellation() {
         let input = DecCoins(vec![
@@ -394,6 +397,7 @@ mod tests {
         assert_eq!(input.truncate_decimal().unwrap_err(), expected);
     }
 
+    // A long ordered input retains both components of every other coin.
     #[test]
     fn ordered_rewards_skip_missing_and_zero_parts() {
         let input = DecCoins(
@@ -411,6 +415,7 @@ mod tests {
         assert_eq!(fraction.0[0], DecCoin::new("denom0000", d("0.5")));
     }
 
+    // Check stored atomics and the Go rounding and subtraction rules.
     #[test]
     fn arithmetic_matches_go() {
         let a = DecCoins(vec![DecCoin::new("utia", d("10.5"))]);
