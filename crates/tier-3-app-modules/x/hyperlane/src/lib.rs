@@ -78,6 +78,12 @@ pub(crate) fn upstream(ctx: &sdk::Context<'_>) -> bool {
     ctx.release().upstream_hyperlane()
 }
 
+/// Whether the v12 rules apply (hyperlane-cosmos v1.5.0).
+pub(crate) fn is_v12(ctx: &sdk::Context<'_>) -> bool {
+    let version = ctx.consensus_params.version.as_ref().map_or(0, |v| v.app);
+    sdk::version::is_v12(sdk::version::executing(version))
+}
+
 /// `authtypes.NewModuleAddress(name)`: `sha256(name)[:20]`.
 #[must_use]
 pub fn module_address(name: &str) -> Vec<u8> {

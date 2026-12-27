@@ -49,6 +49,10 @@
   each signature that a multisig ISM recovers costs 36,000. A transaction
   whose gas limit does not cover its ISM signatures is rejected.
 
+- From app version 12, a multisig ISM has at most 100 validators, as in
+  celestia-app v12 (PROTOCO-4305). A larger ISM cannot be created, and
+  one that is already stored no longer verifies messages.
+
 - The p2p secret connection computes its X25519 secret and Merlin
   transcript with `crypto::x25519` and `crypto::merlin` instead of
   `x25519-dalek` 2 and `merlin` 3. The default node build no longer

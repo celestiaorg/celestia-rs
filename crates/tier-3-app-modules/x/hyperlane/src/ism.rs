@@ -518,16 +518,19 @@ pub fn verify_multisig(
     signatures: &[Vec<u8>],
     digest: &[u8; 32],
 ) -> Result<bool> {
+    let v12 = crate::is_v12(ctx);
+    if v12 {
+        // Also here, for ISMs stored before the limit.
+        validate_validator_count(validators).map_err(internal)?;
+    }
     if signatures.len() < threshold as usize {
         return Err(internal("threshold can not be reached"));
     }
     let addrs = decode_validators(validators)
         .map_err(|e| internal(format!("invalid multisig validator set: {e}")))?;
-    let version = ctx.consensus_params.version.as_ref().map_or(0, |v| v.app);
-    let charges_recovery = sdk::version::is_v12(sdk::version::executing(version));
     let mut idx = 0;
     for sig in signatures.iter().take(threshold as usize) {
-        if charges_recovery {
+        if v12 {
             consume_gas(ctx, GAS_PER_SIGNATURE_RECOVERY, "ism signature recovery")?;
         }
         let signer = recover_eth_address(digest, sig)
@@ -606,16 +609,34 @@ pub fn validate_new_multisig_v1_1(
     Ok(())
 }
 
-/// `ValidateNewMultisig`.
+/// `MaxMultisigValidators` (v1.5.0, app version 12).
+pub const MULTISIG_VALIDATORS_MAX: usize = 100;
+
+/// `validateValidatorCount`.
+fn validate_validator_count(validators: &[String]) -> std::result::Result<(), String> {
+    if validators.len() > MULTISIG_VALIDATORS_MAX {
+        return Err(format!(
+            "validator count {} exceeds maximum of {MULTISIG_VALIDATORS_MAX}",
+            validators.len()
+        ));
+    }
+    Ok(())
+}
+
+/// `ValidateNewMultisig`. `v12` applies the validator limit of v1.5.0.
 pub fn validate_new_multisig(
     validators: &[String],
     threshold: u32,
+    v12: bool,
 ) -> std::result::Result<(), String> {
     if threshold == 0 {
         return Err("threshold must be greater than zero".into());
     }
     if validators.len() < threshold as usize {
         return Err("validator addresses less than threshold".into());
+    }
+    if v12 {
+        validate_validator_count(validators)?;
     }
     let addrs = decode_validators(validators)?;
     if !addrs.windows(2).all(|w| w[0] <= w[1]) {
@@ -667,7 +688,7 @@ pub fn create_multisig_ism(
     if crate::upstream(ctx) {
         validate_new_multisig_v1_1(&validators, threshold)
     } else {
-        validate_new_multisig(&validators, threshold)
+        validate_new_multisig(&validators, threshold, crate::is_v12(ctx))
     }
     .map_err(err::invalid_multisig_configuration)?;
     let ev_validators = validators.clone();
@@ -1051,7 +1072,7 @@ mod validator_tests {
         let aliases = ["AB".repeat(20), "ab".repeat(20)];
         assert!(validate_new_multisig_v1_1(&aliases, 1).is_ok());
         let msg = format!("duplicate validator address: {}", aliases[1]);
-        assert_eq!(validate_new_multisig(&aliases, 1).unwrap_err(), msg);
+        assert_eq!(validate_new_multisig(&aliases, 1, false).unwrap_err(), msg);
         let same = [aliases[1].clone(), aliases[1].clone()];
         assert_eq!(validate_new_multisig_v1_1(&same, 1).unwrap_err(), msg);
     }

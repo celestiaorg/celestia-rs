@@ -619,6 +619,58 @@ fn validator_announcement_recovery_id_version_boundary() {
     }
 }
 
+/// From v12, a multisig ISM has at most 100 validators. Verification checks
+/// the count first, for ISMs stored before the limit. v11 has no limit.
+#[test]
+fn multisig_validator_limit_starts_at_v12() {
+    let bank = FakeBank::default();
+    let deps = Deps::new(&bank);
+    let validators = |count: u8| -> Vec<String> {
+        (0..count)
+            .map(|i| format!("0x{}", hex::encode([i; 20])))
+            .collect()
+    };
+    let too_many = "validator count 101 exceeds maximum of 100";
+    for (app, limited) in [(11, false), (12, true)] {
+        let mut ms = store();
+        let mut c = ctx(&mut ms);
+        c.consensus_params.version =
+            Some(celestia_proto::celestia_core_proto::tendermint::types::VersionParams { app });
+        for merkle_root in [false, true] {
+            let mut create = |count, threshold| {
+                ism::create_multisig_ism(
+                    &mut c,
+                    &deps,
+                    merkle_root,
+                    &owner(),
+                    validators(count),
+                    threshold,
+                )
+            };
+            create(100, 1).unwrap();
+            let over = create(101, 1);
+            if limited {
+                let e = over.unwrap_err();
+                assert_eq!((e.codespace, e.code), ("ism", 2));
+                assert!(e.log.contains(too_many), "{}", e.log);
+            } else {
+                over.unwrap();
+            }
+            // The threshold is checked before the count.
+            let e = create(101, 102).unwrap_err();
+            assert!(e.log.contains("less than threshold"), "{}", e.log);
+        }
+        let mut verify = |count| {
+            ism::verify_multisig(&mut c, &validators(count), 1, &[], &[0; 32])
+                .unwrap_err()
+                .log
+        };
+        let no_signatures = "threshold can not be reached";
+        assert_eq!(verify(100), no_signatures);
+        assert_eq!(verify(101), if limited { too_many } else { no_signatures });
+    }
+}
+
 /// From v12, each public key recovery costs 36,000 gas, charged before it
 /// runs. Signatures past the threshold are not recovered.
 #[test]
