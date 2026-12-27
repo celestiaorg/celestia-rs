@@ -17,6 +17,7 @@ use celestia_proto::cosmos::feegrant::v1beta1::{
     GenesisState, Grant, MsgGrantAllowance, MsgGrantAllowanceResponse, MsgPruneAllowances,
     MsgPruneAllowancesResponse, MsgRevokeAllowance, MsgRevokeAllowanceResponse,
 };
+use cosmos_sdk_store::grants::{self, Expiry};
 use prost::Message;
 use protobuf_wkt::Timestamp;
 use sdk::address::acc_from_bech32;
@@ -66,19 +67,13 @@ fn lp(b: &[u8]) -> Vec<u8> {
 /// `FeeAllowanceKey(granter, grantee)`.
 #[must_use]
 pub fn allowance_key(granter: &[u8], grantee: &[u8]) -> Vec<u8> {
-    let mut k = vec![0x00];
-    k.extend_from_slice(&lp(grantee));
-    k.extend_from_slice(&lp(granter));
-    k
+    grants::allowance(&lp(granter), &lp(grantee))
 }
 
 /// `FeeAllowancePrefixQueue(exp, key)`.
 #[must_use]
 pub fn queue_key(exp: &Timestamp, key_suffix: &[u8]) -> Vec<u8> {
-    let mut k = vec![0x01];
-    k.extend_from_slice(&format_time_bytes(exp));
-    k.extend_from_slice(key_suffix);
-    k
+    Expiry::Feegrant.key(&format_time_bytes(exp), key_suffix)
 }
 
 /// `ParseAddressesFromFeeAllowanceQueueKey`: `(granter, grantee)`.
@@ -246,10 +241,8 @@ pub fn use_granted_fees(
 
 /// `RemoveExpiredAllowances`.
 pub fn remove_expired_allowances(ctx: &mut Context<'_>, limit: usize) -> Result<()> {
-    let mut end = vec![0x01];
-    end.extend_from_slice(&format_time_bytes(&ctx.header.time));
-    end.push(0); // InclusiveEndBytes
-    let mut it = ctx.iterator(STORE_KEY, Some(&[0x01]), Some(&end))?;
+    let end = Expiry::Feegrant.scan_end(&format_time_bytes(&ctx.header.time));
+    let mut it = ctx.iterator(STORE_KEY, Some(&[Expiry::Feegrant.prefix()]), Some(&end))?;
     let mut count = 0;
     while let Some((k, _)) = it.next(ctx)? {
         ctx.delete(STORE_KEY, &k)?;
@@ -338,7 +331,7 @@ pub fn init_genesis(ctx: &mut Context<'_>, gs: &GenesisState) -> Result<()> {
 
 /// `ExportGenesis`: every allowance (`Grant`) in store order.
 pub fn export_genesis(ctx: &mut Context<'_>) -> Result<GenesisState> {
-    let mut it = ctx.prefix_iter(STORE_KEY, &[0x00])?;
+    let mut it = ctx.prefix_iter(STORE_KEY, &[grants::ALLOWANCE])?;
     let mut allowances = Vec::new();
     while let Some((_, v)) = it.next(ctx)? {
         allowances.push(
