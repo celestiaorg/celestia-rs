@@ -139,7 +139,10 @@ impl LegacyDec {
         }
         let prec = LEGACY_PRECISION as usize;
         if len_decs > prec {
-            return Err(MathError::ExcessPrecision(len_decs));
+            return Err(MathError::ExcessPrecision {
+                value: s.to_owned(),
+                excess_places: len_decs - prec,
+            });
         }
         combined.extend(std::iter::repeat_n('0', prec - len_decs));
         let mut v = bounded(combined.as_bytes(), Base::Ten).map_err(|e| match e {
@@ -548,6 +551,26 @@ impl<'de> serde::Deserialize<'de> for LegacyDec {
 mod tests {
 
     use super::LegacyDec;
+
+    /// Go `LegacyNewDecFromStr` (cosmossdk.io/math `dec.go`): the text is
+    /// state when it becomes the `failed_reason` of a gov proposal
+    /// (`invalid quorum string: ...`).
+    #[test]
+    fn excess_precision_error_has_the_text_of_go() {
+        for (text, want) in [
+            (
+                "0.1234567890123456789",
+                "value '0.1234567890123456789' exceeds max precision by -1 decimal places: max precision 18",
+            ),
+            (
+                "-7.000000000000000000000",
+                "value '7.000000000000000000000' exceeds max precision by -3 decimal places: max precision 18",
+            ),
+        ] {
+            let err = LegacyDec::from_str_go(text).expect_err("too many places");
+            assert_eq!(err.to_string(), want);
+        }
+    }
 
     fn d(s: &str) -> LegacyDec {
         LegacyDec::from_str_go(s).unwrap()

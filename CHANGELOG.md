@@ -19,6 +19,26 @@
   such as `/hyperlane.warp.v1.MsgSetTokenResponse`, now fails with code 1 in
   its acknowledgement, as in Go. It had code 7.
 
+- A transaction that sets a threshold key 9 levels deep, or one with 99
+  members, on its account now fails with code 111222, as in Go. Go cannot
+  read such an account again: the limits for a stored account are one
+  level and one member lower than those for a transaction. Before, the
+  transaction succeeded, so the node got another app hash. This applies
+  from app version 4.
+
+- A `ClientUpdateProposal` with a client identifier that has other
+  characters than letters, digits, `_` and `-` in its client type, such as
+  `a.b-1`, now fails with the code and gas of ibc-go v8. Before, it failed
+  later with another code.
+
+- The error for a decimal with more than 18 decimal places has the text of
+  Go. The text is state when it is the reason that a governance proposal
+  failed, so the app hash was different.
+
+- `MsgSubmitProposal` with a message that has no type URL now fails before
+  the governance parameters are read, as in Go. An interchain account
+  packet can hold such a message, and the gas was different.
+
 ## v0.8.1 (2026-12-26)
 
 ### Added

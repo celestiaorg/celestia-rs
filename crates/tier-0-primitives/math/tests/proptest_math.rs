@@ -365,7 +365,9 @@ proptest! {
         let fraction = fraction.unwrap_or_default();
         let parsed = LegacyDec::from_str_go(&written);
         if fraction.len() > 18 {
-            prop_assert_eq!(parsed, Err(MathError::ExcessPrecision(fraction.len())));
+            let value = written.strip_prefix('-').unwrap_or(&written).to_owned();
+            let excess_places = fraction.len() - 18;
+            prop_assert_eq!(parsed, Err(MathError::ExcessPrecision { value, excess_places }));
         } else {
             let mut units: BigInt = format!("{int_digits}{fraction:0<18}").parse().unwrap();
             if negative {

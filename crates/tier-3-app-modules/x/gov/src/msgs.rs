@@ -105,6 +105,14 @@ pub fn submit_proposal(
             )));
         }
     }
+    // `msg.GetMsgs()` (`sdktx.GetMsgs`, before the params are read):
+    // `UnpackAny` returns early for an `Any` without a type URL, so it has
+    // no cached value.
+    if msg.messages.iter().any(|m| m.type_url.is_empty()) {
+        return Err(undefined(
+            "any cached value is nil, sdk.MsgProposal messages must be correctly packed any values",
+        ));
+    }
     // `GetInitialDeposit()` is the decoded slice as is; `validateInitialDeposit`
     // checks it after reading the params.
     let params = crate::get_params(ctx)
@@ -708,6 +716,47 @@ fn go_seconds(nanos: i128) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::metadata_title_summary as meta;
+
+    /// Go (cosmos-sdk v0.52.12 `msgServer.SubmitProposal`,
+    /// `x/gov/keeper/msg_server.go`): `msg.GetMsgs()` fails for a message
+    /// without a type URL before the params are read. An interchain
+    /// account packet reaches this (celestia-rattle `tests/ica_wire.py`,
+    /// recording `ica-empty`): Go uses 1,654 less gas than a params read.
+    #[test]
+    fn message_without_type_url_fails_before_the_params_are_read() {
+        struct NoRoute;
+        impl crate::keeper::MsgRouter for NoRoute {
+            fn has_handler(&self, _: &str) -> bool {
+                false
+            }
+            fn validate_basic(&self, _: &celestia_proto::Any) -> sdk::Result<()> {
+                Ok(())
+            }
+            fn handle(
+                &self,
+                _: &mut sdk::Context<'_>,
+                _: &celestia_proto::Any,
+            ) -> sdk::Result<celestia_proto::Any> {
+                unreachable!()
+            }
+        }
+        // No store is mounted: a read of the params would fail.
+        let mut ms = sdk::MultiStore::new();
+        let mut ctx = sdk::Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        let msg = super::v1::MsgSubmitProposal {
+            messages: vec![celestia_proto::Any::default()],
+            proposer: sdk::address::to_bech32(sdk::address::ACC_PREFIX, &[7u8; 20]),
+            title: "title".into(),
+            summary: "summary".into(),
+            ..Default::default()
+        };
+        let err = super::submit_proposal(&mut ctx, &NoRoute, &msg).expect_err("Go fails");
+        assert_eq!((err.codespace, err.code), ("undefined", 1));
+        assert_eq!(
+            err.log,
+            "any cached value is nil, sdk.MsgProposal messages must be correctly packed any values"
+        );
+    }
 
     /// v1beta1 `MsgSubmitProposal` runs the content's own `ValidateBasic`
     /// (cosmos-sdk v0.52.12 `legacyMsgServer.SubmitProposal`), not only
