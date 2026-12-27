@@ -654,7 +654,17 @@ fn msg_v1_signers(v9: bool, m: &Any) -> Result<Vec<Vec<u8>>> {
                 m.type_url
             )));
         }
-        None => Vec::new(),
+        // No `cosmos.msg.v1.signer` option (a response type that a module
+        // registered as a message): `GetMsgV1Signers` fails with a plain
+        // error, so the acknowledgement has code 1.
+        None => {
+            return Err(sdk::address::undefined(format!(
+                "failed to obtain message signers for message type {}: no cosmos.msg.v1.signer \
+                 option found for message {}; use DefineCustomGetSigners to specify a custom getter",
+                m.type_url,
+                m.type_url.trim_start_matches('/')
+            )));
+        }
     };
     x_ante::txview::signer_bytes(&m.type_url, signers).map_err(|e| {
         e.wrap(format!(
@@ -1248,6 +1258,27 @@ mod tests {
             Some(Err(_)) | None
         ));
         assert_eq!(msg_v1_signers(false, &m).unwrap(), vec![vec![7u8; 20]]);
+    }
+
+    /// hyperlane-cosmos registers `MsgSetTokenResponse` as an `sdk.Msg`, but
+    /// it has no `cosmos.msg.v1.signer` option. Go's `authenticateTx` fails
+    /// in `GetMsgV1Signers` (plain error, ABCI code 1 in the error
+    /// acknowledgement; celestia-app v9.0.8 and v10.6.0 recordings).
+    #[test]
+    fn msg_without_signer_option_fails_authentication() {
+        let m = Any {
+            type_url: "/hyperlane.warp.v1.MsgSetTokenResponse".into(),
+            value: Vec::new(),
+        };
+        let err = msg_v1_signers(false, &m).unwrap_err();
+        assert_eq!((err.codespace, err.code), ("undefined", 1));
+        assert_eq!(
+            err.log,
+            "failed to obtain message signers for message type \
+             /hyperlane.warp.v1.MsgSetTokenResponse: no cosmos.msg.v1.signer option found for \
+             message hyperlane.warp.v1.MsgSetTokenResponse; use DefineCustomGetSigners to specify \
+             a custom getter"
+        );
     }
 
     /// ibc-go's `CosmosTx.UnpackInterfaces` passes `new(sdk.Msg)`, and

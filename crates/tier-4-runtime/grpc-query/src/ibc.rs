@@ -447,6 +447,32 @@ fn verify_membership(
     if req.value.is_empty() {
         return Err(invalid_arg("empty value"));
     }
+    // Go did not reach this query after an earlier out-of-gas panic.
+    if ctx.gas.first_out_of_gas().is_some() {
+        return verify_membership_cached(ctx, &req, &proof_height, &path);
+    }
+    let result = verify_membership_cached(ctx, &req, &proof_height, &path);
+    // ibc-go defers `ctx.GasMeter().ConsumeGas(cachedCtx.GasMeter()
+    // .GasConsumed(), ...)`. The cached context has the meter of its
+    // parent, so all gas that the transaction consumed so far is consumed
+    // again, on every return and during an out-of-gas panic.
+    ctx.gas
+        .consume_again(VERIFY_MEMBERSHIP_GAS)
+        .map_err(|_| QueryError::from(sdk::error::sdk::out_of_gas("")))?;
+    result
+}
+
+/// Gas descriptor of ibc-go's `VerifyMembership` query.
+const VERIFY_MEMBERSHIP_GAS: &str = "verify membership query";
+
+/// The part of `VerifyMembership` that ibc-go runs after it made the cached
+/// context.
+fn verify_membership_cached(
+    ctx: &mut Context<'_>,
+    req: &clpb::QueryVerifyMembershipRequest,
+    proof_height: &Height,
+    path: &celestia_proto::ibc::core::commitment::v1::MerklePath,
+) -> QResult<clpb::QueryVerifyMembershipResponse> {
     let cs = x_ibc::client::client_state(ctx, &req.client_id)
         .map_err(ke)?
         .ok_or_else(|| nf(ibcerr::client::client_not_found(&req.client_id)))?;
@@ -462,15 +488,21 @@ fn verify_membership(
             .log,
         ));
     }
+    // The flat fee for the proof: `3 * ReadCostPerByte` for each byte.
+    let proof_gas =
+        (req.proof.len() as u64).saturating_mul(3 * kvstore::GasConfig::kv().read_cost_per_byte);
+    ctx.gas
+        .consume(proof_gas, VERIFY_MEMBERSHIP_GAS)
+        .map_err(|_| QueryError::from(sdk::error::sdk::out_of_gas("")))?;
     let ok = x_ibc::client::verify_membership(
         ctx,
         &req.client_id,
         &cs,
-        &proof_height,
+        proof_height,
         req.time_delay,
         req.block_delay,
         &req.proof,
-        &path,
+        path,
         Some(&req.value),
     )
     .is_ok();
@@ -1262,4 +1294,60 @@ fn ica_host_params(
     Ok(icapb::QueryParamsResponse {
         params: Some(x_icahost::get_params(ctx).map_err(ke)?),
     })
+}
+
+#[cfg(test)]
+mod gas_tests {
+    use super::*;
+
+    fn request() -> clpb::QueryVerifyMembershipRequest {
+        clpb::QueryVerifyMembershipRequest {
+            client_id: "07-tendermint-0".into(),
+            proof: vec![1],
+            proof_height: Some(Height {
+                revision_number: 1,
+                revision_height: 2,
+            }),
+            merkle_path: Some(celestia_proto::ibc::core::commitment::v1::MerklePath {
+                key_path: vec!["ibc".into(), "k".into()],
+            }),
+            value: vec![1],
+            ..Default::default()
+        }
+    }
+
+    /// ibc-go v8.7.2 `Keeper.VerifyMembership` (02-client/keeper/grpc_query.go
+    /// lines 374-379) defers
+    /// `ctx.GasMeter().ConsumeGas(cachedCtx.GasMeter().GasConsumed(), ...)`.
+    /// `CacheContext` keeps the gas meter, so the query consumes again all
+    /// the gas the transaction has consumed so far, also when the client is
+    /// not found.
+    #[test]
+    fn verify_membership_consumes_the_consumed_gas_again() {
+        let mut ms = sdk::MultiStore::new();
+        let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        ctx.gas = kvstore::GasMeter::new(1_000_000);
+        ctx.gas.consume(5_000, "before").unwrap();
+        let req = request();
+        assert!(verify_membership(&mut ctx, req).is_err());
+        let consumed = ctx.gas.consumed_to_limit();
+        assert_eq!(consumed, 10_000);
+    }
+
+    /// The second consumption can pass the limit. Go then reports this
+    /// query as the location, with the doubled gas (celestia-app v10.6.0:
+    /// `out of gas in location: verify membership query; gasWanted: 58000,
+    /// gasUsed: 117688`).
+    #[test]
+    fn verify_membership_runs_out_of_gas_at_the_second_consumption() {
+        let mut ms = sdk::MultiStore::new();
+        let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        ctx.gas = kvstore::GasMeter::new(6_000);
+        ctx.gas.consume(5_000, "before").unwrap();
+        assert!(verify_membership(&mut ctx, request()).is_err());
+        assert_eq!(
+            ctx.gas.first_out_of_gas(),
+            Some(("verify membership query", 10_000))
+        );
+    }
 }

@@ -327,7 +327,14 @@ fn send_enabled(
     if !req.denoms.is_empty() {
         let mut send_enabled = Vec::new();
         for denom in &req.denoms {
-            if let Some(v) = ctx.get(STORE, &[SEND_ENABLED, denom.as_bytes()].concat())? {
+            // `getSendEnabled`: `Has`, then `Get` only for an entry that
+            // exists. The two reads cost other gas than one `Get`, and
+            // `MsgModuleQuerySafe` runs this on the meter of a transaction.
+            let key = [SEND_ENABLED, denom.as_bytes()].concat();
+            if !ctx.has(STORE, &key)? {
+                continue;
+            }
+            if let Some(v) = ctx.get(STORE, &key)? {
                 send_enabled.push(SendEnabled {
                     denom: denom.clone(),
                     enabled: bool_value(&v),
@@ -359,4 +366,28 @@ fn send_enabled(
         send_enabled,
         pagination: page(pr),
     })
+}
+
+#[cfg(test)]
+mod gas_tests {
+    use super::*;
+
+    /// cosmos-sdk `BaseKeeper.SendEnabled` reads each named denom with
+    /// `getSendEnabled` (x/bank/keeper/send.go): `Has` (1000 gas), and `Get`
+    /// only for an existing entry. A denom without an entry costs 1000 gas,
+    /// not a `Get` miss (1000 + 3 per key byte). `MsgModuleQuerySafe` runs
+    /// this query on the gas meter of the transaction.
+    #[test]
+    fn send_enabled_reads_a_missing_denom_with_has() {
+        let mut ms = sdk::MultiStore::new();
+        ms.mount(STORE, sdk::Kind::Iavl).unwrap();
+        let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        ctx.gas = kvstore::GasMeter::new(1_000_000);
+        let req = QuerySendEnabledRequest {
+            denoms: vec!["utia".into()],
+            pagination: None,
+        };
+        assert!(send_enabled(&mut ctx, req).unwrap().send_enabled.is_empty());
+        assert_eq!(ctx.gas.consumed_to_limit(), 1_000);
+    }
 }
