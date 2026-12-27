@@ -808,6 +808,8 @@ pub struct GasMeter {
     first_out_of_gas: Option<(&'static str, Gas)>,
     /// Optional charge trace for Hyperlane's routing-cycle acceleration.
     charges: Option<Vec<(Gas, &'static str)>>,
+    /// The least gas to report as consumed (celestia-app `gasFloorMeter`).
+    floor: Gas,
 }
 
 impl GasMeter {
@@ -819,6 +821,7 @@ impl GasMeter {
             consumed: 0,
             first_out_of_gas: None,
             charges: None,
+            floor: 0,
         }
     }
 
@@ -830,6 +833,7 @@ impl GasMeter {
             consumed: 0,
             first_out_of_gas: None,
             charges: None,
+            floor: 0,
         }
     }
 
@@ -842,7 +846,17 @@ impl GasMeter {
     /// Return total consumed gas.
     #[must_use]
     pub const fn consumed(&self) -> Gas {
-        self.consumed
+        if self.consumed < self.floor {
+            self.floor
+        } else {
+            self.consumed
+        }
+    }
+
+    /// Makes [`Self::consumed`] and [`Self::consumed_to_limit`] report at
+    /// least `floor`. The charges and the limit do not change.
+    pub const fn set_floor(&mut self, floor: Gas) {
+        self.floor = floor;
     }
 
     /// Records subsequent charges in order, for replaying a routing cycle.
@@ -881,13 +895,9 @@ impl GasMeter {
     /// Return consumed gas capped at the finite limit.
     #[must_use]
     pub fn consumed_to_limit(&self) -> Gas {
-        self.limit.map_or(self.consumed, |limit| {
-            if self.consumed > limit {
-                limit
-            } else {
-                self.consumed
-            }
-        })
+        self.limit
+            .map_or(self.consumed, |limit| self.consumed.min(limit))
+            .max(self.floor)
     }
 
     /// Return remaining gas for finite meters.
@@ -1091,6 +1101,19 @@ mod tests {
 
     fn entries(iter: impl Iterator<Item = Entry>) -> Vec<(Vec<u8>, Vec<u8>)> {
         iter.map(|entry| (entry.key, entry.value)).collect()
+    }
+
+    /// celestia-app `gasFloorMeter`: only what is reported changes, and only
+    /// while less than the floor was consumed.
+    #[test]
+    fn floor_raises_only_the_reported_gas() {
+        let mut m = GasMeter::new(10);
+        m.set_floor(7);
+        assert_eq!((m.consumed(), m.consumed_to_limit()), (7, 7));
+        assert_eq!(m.remaining(), Some(10));
+        assert!(m.consume(8, "a").is_ok());
+        assert_eq!((m.consumed(), m.consumed_to_limit()), (8, 8));
+        assert_eq!(m.remaining(), Some(2));
     }
 
     /// The first consumption past the limit is remembered (Go panics

@@ -14,7 +14,8 @@ use sdk::{Context, ExecMode, SdkError};
 use txdecode::{BlobTxError, UnwrappedBlobTx};
 
 use crate::msg_count::{
-    MAX_SDK_MESSAGES, count_executable_msgs, count_ism_signatures, count_zk_proof_msgs,
+    MAX_ISM_SIGNATURES, MAX_SDK_MESSAGES, MAX_ZK_PROOF_MESSAGES, count_executable_msgs,
+    count_ism_signatures, count_zk_proof_msgs, max_sdk_messages,
     validate_local_module_query_requests,
 };
 use crate::proposal::{MAX_SDK_GAS, MAX_TX_SIZE, remaining_sdk_gas, validate_blob_tx};
@@ -108,14 +109,15 @@ impl App {
         let mut ctx = Context::new(&mut self.ms, header, ExecMode::Check);
         let count = count_executable_msgs(Some(&mut ctx), sdk_tx.gogo_msgs()).unwrap_or_default();
         drop(ctx);
-        if count > MAX_SDK_MESSAGES {
-            let e = SdkError::new(
-                "app",
-                11_143,
-                format!(
-                    "tx contains {count} messages, limit is {MAX_SDK_MESSAGES}: transaction exceeds maximum allowed SDK message count"
-                ),
-            );
+        let (proof_count, signature_count) = if sdk::version::is_v12(version) {
+            (
+                count_zk_proof_msgs(sdk_tx.gogo_msgs()),
+                count_ism_signatures(sdk_tx.gogo_msgs()),
+            )
+        } else {
+            (0, 0)
+        };
+        if let Err(e) = check_message_limits(version, count, proof_count, signature_count) {
             return Ok(error_response(&e, 0, 0));
         }
         if let Err(e) = fibre_tx::validate_shape(&sdk_tx) {
@@ -147,8 +149,8 @@ impl App {
             response.usage = Some(TxUsage {
                 sdk_gas: gas,
                 sdk_messages: count as u64,
-                zk_proof_messages: count_zk_proof_msgs(sdk_tx.gogo_msgs()) as u64,
-                ism_signatures: count_ism_signatures(sdk_tx.gogo_msgs()) as u64,
+                zk_proof_messages: proof_count as u64,
+                ism_signatures: signature_count as u64,
             });
         }
         Ok(response)
@@ -295,6 +297,46 @@ impl App {
     }
 }
 
+/// Rejects a tx that alone exceeds a per-block message limit of `version`, in
+/// Go's order. The last two counts are zero before v12, which has no such
+/// limits.
+fn check_message_limits(
+    version: u64,
+    sdk_messages: usize,
+    zk_proof_messages: usize,
+    ism_signatures: usize,
+) -> sdk::Result<()> {
+    let limit = max_sdk_messages(version);
+    if sdk_messages > limit {
+        return Err(SdkError::new(
+            "app",
+            11_143,
+            format!(
+                "tx contains {sdk_messages} messages, limit is {limit}: transaction exceeds maximum allowed SDK message count"
+            ),
+        ));
+    }
+    if zk_proof_messages > MAX_ZK_PROOF_MESSAGES {
+        return Err(SdkError::new(
+            "app",
+            11_148,
+            format!(
+                "tx contains {zk_proof_messages} proof-work messages, limit is {MAX_ZK_PROOF_MESSAGES}: transaction exceeds maximum allowed ZK proof message count"
+            ),
+        ));
+    }
+    if ism_signatures > MAX_ISM_SIGNATURES {
+        return Err(SdkError::new(
+            "app",
+            11_149,
+            format!(
+                "tx carries {ism_signatures} ISM signatures, limit is {MAX_ISM_SIGNATURES}: transaction exceeds maximum allowed ISM signature count"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,6 +421,74 @@ mod tests {
                 ("app", 11_150)
             );
             assert_eq!((response.gas_wanted, response.gas_used), (0, 0));
+        }
+        Ok(())
+    }
+
+    /// A tx that no block can hold is rejected before ante. v11 has only the
+    /// SDK message limit of 600.
+    #[test]
+    fn per_block_message_limits_reject_a_tx_from_v12() -> TestResult {
+        use celestia_proto::Any;
+        use celestia_proto::celestia::zkism::v1::MsgSubmitMessages;
+        use celestia_proto::cosmos::bank::v1beta1::MsgSend;
+        use celestia_proto::cosmos::tx::v1beta1::{AuthInfo, Fee, TxBody, TxRaw};
+        use celestia_proto::hyperlane::core::v1::MsgProcessMessage;
+        use prost::Message;
+
+        let send = Any::pack(&MsgSend::default());
+        let submit = Any::pack(&MsgSubmitMessages::default());
+        let process = Any::pack(&MsgProcessMessage {
+            metadata: "00".repeat(68 + 2049 * 65),
+            ..Default::default()
+        });
+        let mut app = App::new();
+        for (messages, code, log) in [
+            (
+                vec![send; 301],
+                11_143,
+                "tx contains 301 messages, limit is 300: transaction exceeds maximum allowed SDK message count",
+            ),
+            (
+                vec![submit; 65],
+                11_148,
+                "tx contains 65 proof-work messages, limit is 64: transaction exceeds maximum allowed ZK proof message count",
+            ),
+            (
+                vec![process],
+                11_149,
+                "tx carries 2049 ISM signatures, limit is 2048: transaction exceeds maximum allowed ISM signature count",
+            ),
+        ] {
+            let body = TxBody {
+                messages,
+                ..Default::default()
+            };
+            let auth = AuthInfo {
+                fee: Some(Fee::default()),
+                ..Default::default()
+            };
+            let request = RequestCheckTx {
+                tx: TxRaw {
+                    body_bytes: body.encode_to_vec(),
+                    auth_info_bytes: auth.encode_to_vec(),
+                    ..Default::default()
+                }
+                .encode_to_vec(),
+                r#type: CheckTxType::New.into(),
+            };
+            app.execution_version = Some(11);
+            assert_ne!(app.check_tx(&request)?.codespace, "app");
+            app.execution_version = Some(12);
+            let response = app.check_tx(&request)?;
+            assert_eq!(
+                (
+                    response.codespace.as_str(),
+                    response.code,
+                    response.log.as_str()
+                ),
+                ("app", code, log)
+            );
         }
         Ok(())
     }

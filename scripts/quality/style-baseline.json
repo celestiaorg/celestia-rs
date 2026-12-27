@@ -438,7 +438,7 @@
     "crates/tier-4-runtime/privval/src/remote_tests.rs": 5,
     "crates/tier-4-runtime/privval/src/tests.rs": 1,
     "crates/tier-4-runtime/propagation/src/erasure.rs": 1,
-    "crates/tier-4-runtime/propagation/src/reactor.rs": 7,
+    "crates/tier-4-runtime/propagation/src/reactor.rs": 6,
     "crates/tier-4-runtime/propagation/src/request_budget.rs": 1,
     "crates/tier-4-runtime/propagation/tests/hostile_peer.rs": 9,
     "crates/tier-4-runtime/rpc/src/env.rs": 1,

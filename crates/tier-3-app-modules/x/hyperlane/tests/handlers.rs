@@ -515,6 +515,8 @@ fn edge_signature(hash: &[u8; 32], wire_id: u8) -> ([u8; 20], Vec<u8>) {
 #[test]
 fn validator_announcement_recovery_id_version_boundary() {
     let hash = [0x42; 32];
+    let mut verify_store = store();
+    let mut verify_ctx = ctx(&mut verify_store);
     for wire_id in [29, 30] {
         let (validator, signature) = edge_signature(&hash, wire_id);
         let validators = [format!("0x{}", hex::encode(validator))];
@@ -522,8 +524,14 @@ fn validator_announcement_recovery_id_version_boundary() {
             ism::verify_multisig_v1_1(&validators, 1, std::slice::from_ref(&signature), &hash)
                 .unwrap()
         );
-        let error = ism::verify_multisig(&validators, 1, std::slice::from_ref(&signature), &hash)
-            .unwrap_err();
+        let error = ism::verify_multisig(
+            &mut verify_ctx,
+            &validators,
+            1,
+            std::slice::from_ref(&signature),
+            &hash,
+        )
+        .unwrap_err();
         assert_eq!(
             error.log,
             "failed to recover validator signature: invalid signature recovery id"
@@ -608,6 +616,39 @@ fn validator_announcement_recovery_id_version_boundary() {
             ism::storage_locations(&mut c, mailbox.internal_id(), &validator).unwrap(),
             [location]
         );
+    }
+}
+
+/// From v12, each public key recovery costs 36,000 gas, charged before it
+/// runs. Signatures past the threshold are not recovered.
+#[test]
+fn signature_recovery_gas_starts_at_v12() {
+    let mut keys: Vec<SigningKey> = (1u8..=3)
+        .map(|i| SigningKey::from_slice(&[i; 32]).unwrap())
+        .collect();
+    keys.sort_by_key(eth_address);
+    let digest = [0x42; 32];
+    let validators: Vec<String> = keys
+        .iter()
+        .map(|k| format!("0x{}", hex::encode(eth_address(k))))
+        .collect();
+    let signatures: Vec<_> = keys.iter().map(|k| sign(k, &digest)).collect();
+    let stranger = sign(&SigningKey::from_slice(&[9; 32]).unwrap(), &digest);
+    let unknown_first = vec![stranger, signatures[0].clone()];
+
+    for (app, recovery) in [(10, 0), (11, 0), (12, 36_000)] {
+        let mut ms = store();
+        let mut c = ctx(&mut ms);
+        c.consensus_params.version =
+            Some(celestia_proto::celestia_core_proto::tendermint::types::VersionParams { app });
+        let mut gas = |signatures: &[Vec<u8>], accepted: bool| {
+            let before = c.gas.consumed();
+            let verified = ism::verify_multisig(&mut c, &validators, 2, signatures, &digest);
+            assert_eq!(verified.unwrap(), accepted);
+            c.gas.consumed() - before
+        };
+        assert_eq!(gas(&signatures, true), 2 * recovery, "v{app}");
+        assert_eq!(gas(&unknown_first, false), recovery, "v{app}");
     }
 }
 

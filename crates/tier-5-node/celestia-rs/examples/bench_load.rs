@@ -12,7 +12,7 @@
 //!
 //! celestia-app caps a block at 600 SDK messages + 200 PFBs
 //! (`appconsts.MaxSDKMessages`, `MaxPFBMessages`), so the defaults (600 +
-//! 180) fill blocks to ~780 txs.
+//! 180) fill blocks to ~780 txs. App version 12 caps the SDK messages at 300.
 //!
 //! Usage:
 //!

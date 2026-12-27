@@ -225,7 +225,7 @@ impl Ism {
                 if crate::upstream(ctx) {
                     return verify_multisig_v1_1(validators, *threshold, &md.signatures, &digest);
                 }
-                verify_multisig(validators, *threshold, &md.signatures, &digest)
+                verify_multisig(ctx, validators, *threshold, &md.signatures, &digest)
             }
             Self::MerkleRootMultisig {
                 validators,
@@ -248,7 +248,7 @@ impl Ism {
                 if crate::upstream(ctx) {
                     return verify_multisig_v1_1(validators, *threshold, &md.signatures, &digest);
                 }
-                verify_multisig(validators, *threshold, &md.signatures, &digest)
+                verify_multisig(ctx, validators, *threshold, &md.signatures, &digest)
             }
             Self::Routing { .. } => Err(err::unexpected_error(
                 "Verify should not be called on RoutingISM",
@@ -507,8 +507,12 @@ fn decode_validators(validators: &[String]) -> std::result::Result<Vec<[u8; 20]>
     Ok(out)
 }
 
+/// hyperlane-cosmos `GasPerSignatureRecovery` (v1.5.0, app version 12).
+pub const GAS_PER_SIGNATURE_RECOVERY: u64 = 36_000;
+
 /// `VerifyMultisig`.
 pub fn verify_multisig(
+    ctx: &mut Context<'_>,
     validators: &[String],
     threshold: u32,
     signatures: &[Vec<u8>],
@@ -519,8 +523,13 @@ pub fn verify_multisig(
     }
     let addrs = decode_validators(validators)
         .map_err(|e| internal(format!("invalid multisig validator set: {e}")))?;
+    let version = ctx.consensus_params.version.as_ref().map_or(0, |v| v.app);
+    let charges_recovery = sdk::version::is_v12(sdk::version::executing(version));
     let mut idx = 0;
     for sig in signatures.iter().take(threshold as usize) {
+        if charges_recovery {
+            consume_gas(ctx, GAS_PER_SIGNATURE_RECOVERY, "ism signature recovery")?;
+        }
         let signer = recover_eth_address(digest, sig)
             .map_err(|e| internal(format!("failed to recover validator signature: {e}")))?;
         while idx < addrs.len() && signer != addrs[idx] {

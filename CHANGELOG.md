@@ -42,6 +42,13 @@
   fit the limits when it chooses transactions for a proposal, so they no
   longer take the place of transactions that fit (PROTOCO-4303).
 
+- From app version 12, transactions and blocks follow celestia-app v12's
+  message limits and gas (PROTOCO-4304). A block, and so a transaction,
+  holds at most 300 SDK messages (600 before), 64 ZK proof messages and
+  2,048 ISM signatures. Each additional SDK message costs 20,000 gas, and
+  each signature that a multisig ISM recovers costs 36,000. A transaction
+  whose gas limit does not cover its ISM signatures is rejected.
+
 - The p2p secret connection computes its X25519 secret and Merlin
   transcript with `crypto::x25519` and `crypto::merlin` instead of
   `x25519-dalek` 2 and `merlin` 3. The default node build no longer
