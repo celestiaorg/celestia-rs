@@ -471,6 +471,11 @@ pub fn legacy_submit_proposal(
             "runtime error: invalid memory address or nil pointer dereference",
         ));
     };
+    // `UnpackAny` returns early for an `Any` without a type URL: it has no
+    // cached value, so `GetContent()` is nil.
+    if content.type_url.is_empty() {
+        return Err(errors::invalid_proposal_content().wrap("missing content"));
+    }
     let (title, description) = legacy_content_title_description(content, router)?;
     let gov = x_auth::bech32(&keeper::module_address())?;
     let exec = v1::MsgExecLegacyContent {
@@ -991,5 +996,43 @@ mod tests {
         ] {
             assert_eq!(err(f), want);
         }
+    }
+
+    /// Go (cosmos-sdk v0.52.8 `legacyMsgServer.SubmitProposal`,
+    /// `x/gov/keeper/msg_server.go`): `msg.GetContent()` is nil for a
+    /// content `Any` without a cached value, and the handler fails with
+    /// `ErrInvalidProposalContent` (5) "missing content". `UnpackAny` returns
+    /// early for an empty type URL, so such an `Any` has none. An
+    /// interchain account packet reaches this (celestia-rattle
+    /// `tests/ica_wire.py`, recording `ica-empty`); the code is part of the
+    /// acknowledgement.
+    #[test]
+    fn legacy_content_without_type_url_is_missing_content() {
+        struct NoRoute;
+        impl crate::keeper::MsgRouter for NoRoute {
+            fn has_handler(&self, _: &str) -> bool {
+                false
+            }
+            fn validate_basic(&self, _: &celestia_proto::Any) -> sdk::Result<()> {
+                Ok(())
+            }
+            fn handle(
+                &self,
+                _: &mut sdk::Context<'_>,
+                _: &celestia_proto::Any,
+            ) -> sdk::Result<celestia_proto::Any> {
+                unreachable!()
+            }
+        }
+        let mut ms = sdk::MultiStore::new();
+        let mut ctx = sdk::Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        let msg = super::v1beta1::MsgSubmitProposal {
+            content: Some(celestia_proto::Any::default()),
+            proposer: sdk::address::to_bech32(sdk::address::ACC_PREFIX, &[7u8; 20]),
+            ..Default::default()
+        };
+        let err = super::legacy_submit_proposal(&mut ctx, &NoRoute, &msg).expect_err("Go fails");
+        assert_eq!((err.codespace, err.code), ("gov", 5));
+        assert_eq!(err.log, "missing content: invalid proposal content");
     }
 }

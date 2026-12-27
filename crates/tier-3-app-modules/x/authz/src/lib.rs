@@ -457,6 +457,13 @@ pub fn handle_exec(
     if msg.msgs.is_empty() {
         return Err(sdkerr::invalid_request("messages cannot be empty"));
     }
+    // `msg.GetMessages()`: `UnpackAny` returns early for an `Any` without
+    // a type URL, so it has no cached `sdk.Msg`.
+    if msg.msgs.iter().any(|m| m.type_url.is_empty()) {
+        return Err(sdkerr::invalid_request(
+            "messages contains *types.Any which is not a sdk.MsgRequest",
+        ));
+    }
     for (i, m) in msg.msgs.iter().enumerate() {
         router
             .validate_basic(m)
@@ -589,6 +596,54 @@ mod empty_address_key_tests {
         assert_eq!(
             grant_key(&grantee, &[], "/cosmos.staking.v1beta1.MsgDelegate"),
             want
+        );
+    }
+}
+
+#[cfg(test)]
+mod exec_tests {
+    use super::*;
+
+    struct NoRoute;
+    impl MsgRouter for NoRoute {
+        fn has_handler(&self, _: &str) -> bool {
+            false
+        }
+        fn validate_basic(&self, _: &Any) -> Result<()> {
+            Err(undefined("ValidateBasic ran"))
+        }
+        fn handle(&self, _: &mut Context<'_>, _: &Any) -> Result<Any> {
+            unreachable!()
+        }
+    }
+
+    /// Go (cosmos-sdk v0.52.8 `Keeper.Exec`, `x/authz/keeper/msg_server.go`):
+    /// `msg.GetMessages()` runs before `validateMsgs` and fails with
+    /// `ErrInvalidRequest` (18) for an `Any` without a cached message.
+    /// `UnpackAny` returns early for an empty type URL
+    /// (`codec/types/interface_registry.go`), so such an `Any` has none. An
+    /// interchain account packet reaches this (celestia-rattle
+    /// `tests/ica_wire.py`, recording `ica-empty`); the code is part of the
+    /// acknowledgement.
+    #[test]
+    fn exec_of_a_message_without_type_url_is_an_invalid_request() {
+        let mut ms = sdk::MultiStore::new();
+        let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        let valid = Any {
+            type_url: "/cosmos.bank.v1beta1.MsgSend".to_owned(),
+            value: vec![],
+        };
+        let msg = MsgExec {
+            grantee: sdk::address::to_bech32(sdk::address::ACC_PREFIX, &[7u8; 20]),
+            // The first message would fail `ValidateBasic`: Go does not
+            // reach it.
+            msgs: vec![valid, Any::default()],
+        };
+        let err = handle_exec(&mut ctx, &NoRoute, &msg).expect_err("Go fails");
+        assert_eq!((err.codespace, err.code), ("sdk", 18));
+        assert_eq!(
+            err.log,
+            "messages contains *types.Any which is not a sdk.MsgRequest: invalid request"
         );
     }
 }

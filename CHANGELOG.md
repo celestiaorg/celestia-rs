@@ -39,6 +39,11 @@
   the governance parameters are read, as in Go. An interchain account
   packet can hold such a message, and the gas was different.
 
+- An interchain account packet with a `MsgExec` whose inner message has no
+  type URL now fails with code 18 in its acknowledgement, and one with a gov
+  v1beta1 `MsgSubmitProposal` whose content has no type URL with code 5, as
+  in Go. They had codes 1 and 6, so the app hash was different.
+
 ## v0.8.1 (2026-12-26)
 
 ### Added
