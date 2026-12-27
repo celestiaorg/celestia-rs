@@ -5,4 +5,5 @@
 pub mod height;
 pub mod host;
 pub mod packet;
+pub mod tendermint;
 pub mod transfer;

@@ -4,7 +4,7 @@ use celestia_proto::ibc::{
     applications::transfer::v1::DenomTrace,
     core::{channel::v1::Packet, client::v1::Height},
 };
-use ibc_types::{height, host, packet, transfer};
+use ibc_types::{height, host, packet, tendermint, transfer};
 
 #[test]
 fn returning_voucher_matches_the_packet_on_osmosis() {
@@ -70,5 +70,37 @@ fn timeout_compares_revisions_before_heights() {
     assert_eq!(
         host::full_consensus_state_key("07-tendermint-1", &height),
         b"clients/07-tendermint-1/consensusStates/4-10"
+    );
+}
+
+#[test]
+fn tendermint_index_points_to_the_relative_consensus_key() {
+    let client = "07-tendermint-1";
+    let height = Height {
+        revision_number: 4,
+        revision_height: 10,
+    };
+    let suffix = tendermint::consensus_state_key(&height);
+    assert_eq!(suffix, b"consensusStates/4-10");
+    assert_eq!(
+        tendermint::client_key(client, &suffix),
+        host::full_consensus_state_key(client, &height)
+    );
+    assert_eq!(
+        tendermint::processed_time_key(&height),
+        b"consensusStates/4-10/processedTime"
+    );
+    assert_eq!(
+        tendermint::processed_height_key(&height),
+        b"consensusStates/4-10/processedHeight"
+    );
+    assert_eq!(
+        tendermint::iteration_key(&height),
+        [
+            b"iterateConsensusStates".as_slice(),
+            &4_u64.to_be_bytes(),
+            &10_u64.to_be_bytes()
+        ]
+        .concat()
     );
 }

@@ -21,8 +21,12 @@ use crate::client::{self, Status};
 use crate::errors::{client as cerr, commitment as commerr, ibc as ierr, tendermint as tmerr};
 use crate::height;
 
-/// `KeyIterateConsensusStatePrefix`.
-pub const KEY_ITERATE_CONSENSUS_STATE_PREFIX: &str = "iterateConsensusStates";
+pub use ibc_types::tendermint::KEY_ITERATE_CONSENSUS_STATE_PREFIX;
+use ibc_types::tendermint::{
+    client_key as ckey, consensus_state_key, iteration_key, processed_height_key,
+    processed_time_key,
+};
+
 /// `SentinelRoot`.
 pub const SENTINEL_ROOT: &str = "sentinel_root";
 /// `FrozenHeight` (0-1).
@@ -140,46 +144,6 @@ pub fn block_time(ctx: &Context<'_>) -> Nanos {
 // ---------------------------------------------------------------------------
 // Client store
 // ---------------------------------------------------------------------------
-
-fn ckey(client_id: &str, suffix: &[u8]) -> Vec<u8> {
-    [
-        crate::host::client_store_prefix(client_id).as_bytes(),
-        suffix,
-    ]
-    .concat()
-}
-
-fn consensus_state_key(h: &Height) -> Vec<u8> {
-    format!(
-        "{}/{}",
-        crate::host::KEY_CONSENSUS_STATE_PREFIX,
-        height::to_string(h)
-    )
-    .into_bytes()
-}
-
-fn processed_time_key(h: &Height) -> Vec<u8> {
-    [consensus_state_key(h).as_slice(), b"/processedTime"].concat()
-}
-
-fn processed_height_key(h: &Height) -> Vec<u8> {
-    [consensus_state_key(h).as_slice(), b"/processedHeight"].concat()
-}
-
-fn big_endian_height(h: &Height) -> [u8; 16] {
-    let mut out = [0u8; 16];
-    out[..8].copy_from_slice(&h.revision_number.to_be_bytes());
-    out[8..].copy_from_slice(&h.revision_height.to_be_bytes());
-    out
-}
-
-fn iteration_key(h: &Height) -> Vec<u8> {
-    [
-        KEY_ITERATE_CONSENSUS_STATE_PREFIX.as_bytes(),
-        &big_endian_height(h),
-    ]
-    .concat()
-}
 
 fn height_from_iteration_key(k: &[u8]) -> Height {
     let b = &k[KEY_ITERATE_CONSENSUS_STATE_PREFIX.len()..];
