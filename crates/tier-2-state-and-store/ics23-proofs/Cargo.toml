@@ -14,10 +14,11 @@ workspace = true
 
 [dependencies]
 iavl = { path = "../iavl" }
-ics23 = "0.12"
-prost = "0.13"
+cosmos-sdk-proofs.workspace = true
 
 [dev-dependencies]
+ics23 = "0.12"
+prost = "0.13"
 proptest = "1"
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }

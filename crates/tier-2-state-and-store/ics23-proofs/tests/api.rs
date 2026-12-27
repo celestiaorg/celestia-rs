@@ -14,6 +14,19 @@ use ics23_proofs::{
 use prost::Message;
 
 #[test]
+fn sdk_reader_accepts_the_local_iavl_operation() {
+    for (key, value) in [(b"c", Some(b"carol".as_slice())), (b"b", None)] {
+        let (root, proof) = proof_for(key);
+        let local = CommitmentOp::from_iavl_proof(&proof).expect("local proof");
+        let op = cosmos_sdk_proofs::CommitmentOp::from_proof_op(local.to_proof_op())
+            .expect("decode in the independent SDK crate");
+        let args = value.as_slice();
+        assert_eq!(op.run(args).expect("verify SDK operation"), [root]);
+        assert_eq!(op.proof().as_proto_bytes(), local.proof().as_proto_bytes());
+    }
+}
+
+#[test]
 fn iavl_membership_proof_round_trips_and_verifies() {
     let (root, proof) = proof_for(b"c");
     let value = b"carol";

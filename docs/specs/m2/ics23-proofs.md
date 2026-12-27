@@ -11,11 +11,12 @@ later light-client / IBC verification surfaces.
 
 ## Purpose
 
-Provide the Cosmos SDK proof-operation layer that sits between raw IAVL proof
-material and ABCI / multi-store query proofs. The crate owns ICS-23 commitment
-proof wrappers, CometBFT proof-op type routing, membership / non-membership
-verification entry points, and the simple Merkle commitment operation used by
-multi-store commit info.
+The crate connects the local IAVL tree and ABCI query proofs to the
+[shared SDK proof operations](https://github.com/iqlusioninc/cosmos-sdk-rs/tree/main/crates/proofs).
+The SDK crate owns the wire types, proof specs, root calculation and
+verification. The local API supplies the IAVL conversions and maps errors
+to the existing variants. The IBC application keeps its version-specific
+Go behavior.
 
 The first implementation target is a wire-compatible in-memory proof surface:
 decode and encode the ICS-23 commitment proof protobuf bytes produced by the

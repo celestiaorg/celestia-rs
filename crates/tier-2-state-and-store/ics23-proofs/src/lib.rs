@@ -7,69 +7,22 @@
 
 pub mod error;
 
-use prost::Message;
-
+use cosmos_sdk_proofs as shared;
+pub use cosmos_sdk_proofs::{
+    CommitmentProofKind, PROOF_OP_IAVL_COMMITMENT, PROOF_OP_SIMPLE_MERKLE_COMMITMENT,
+    PROOF_OP_SMT_COMMITMENT, ProofOp, ProofOps, ProofSpec,
+};
 pub use error::{Error, Result};
 pub use iavl::Hash;
 
-use ics23::commitment_proof::Proof as RawCommitmentProof;
-use ics23::{
-    BatchEntry, BatchProof, CommitmentProof as RawProof, ExistenceProof, HostFunctionsManager,
-    NonExistenceProof,
-};
-
-/// Cosmos SDK IAVL commitment proof operation type.
-pub const PROOF_OP_IAVL_COMMITMENT: &str = "ics23:iavl";
-/// Cosmos SDK simple Merkle commitment proof operation type.
-pub const PROOF_OP_SIMPLE_MERKLE_COMMITMENT: &str = "ics23:simple";
-/// Cosmos SDK sparse Merkle tree commitment proof operation type.
-pub const PROOF_OP_SMT_COMMITMENT: &str = "ics23:smt";
-
-/// `CometBFT` `tendermint.crypto.ProofOp` protobuf-compatible shape.
-#[derive(Clone, PartialEq, Eq, prost::Message)]
-pub struct ProofOp {
-    /// Operation type. This corresponds to the protobuf field named `type`.
-    #[prost(string, tag = "1")]
-    pub field_type: String,
-    /// Operation key.
-    #[prost(bytes = "vec", tag = "2")]
-    pub key: Vec<u8>,
-    /// Operation payload.
-    #[prost(bytes = "vec", tag = "3")]
-    pub data: Vec<u8>,
-}
-
-/// `CometBFT` `tendermint.crypto.ProofOps` protobuf-compatible shape.
-#[derive(Clone, PartialEq, Eq, prost::Message)]
-pub struct ProofOps {
-    /// Proof operations in execution order.
-    #[prost(message, repeated, tag = "1")]
-    pub ops: Vec<ProofOp>,
-}
-
-/// Opaque ICS-23 commitment proof wrapper.
+/// The SDK proof with conversions for the local IAVL tree and error type.
 #[derive(Clone)]
-pub struct CommitmentProof {
-    raw: RawProof,
-    bytes: Vec<u8>,
-    kind: CommitmentProofKind,
-    key: Vec<u8>,
-    value: Option<Vec<u8>>,
-}
+pub struct CommitmentProof(shared::CommitmentProof);
 
 impl CommitmentProof {
     /// Decode ICS-23 `CommitmentProof` protobuf bytes.
     pub fn from_proto_bytes(bytes: Vec<u8>) -> Result<Self> {
-        let raw = RawProof::decode(bytes.as_slice())
-            .map_err(|_| Error::MalformedProto("commitment proof decode failed"))?;
-        let (kind, key, value) = proof_shape(&raw)?;
-        Ok(Self {
-            raw,
-            bytes,
-            kind,
-            key,
-            value,
-        })
+        Ok(Self(shared::CommitmentProof::from_proto_bytes(bytes)?))
     }
 
     /// Wrap proof bytes from the local IAVL crate.
@@ -82,34 +35,33 @@ impl CommitmentProof {
         Self::from_proto_bytes(op.data().to_vec())
     }
 
-    /// Return the canonical protobuf bytes for this proof.
+    /// Return the original protobuf bytes for this proof.
     #[must_use]
     pub fn as_proto_bytes(&self) -> &[u8] {
-        &self.bytes
+        self.0.as_proto_bytes()
     }
 
     /// Return the high-level proof kind.
     #[must_use]
     pub fn kind(&self) -> CommitmentProofKind {
-        self.kind
+        self.0.kind()
     }
 
     /// Return the key this proof speaks about, when the proof kind has one.
     #[must_use]
     pub fn key(&self) -> &[u8] {
-        &self.key
+        self.0.key()
     }
 
     /// Return the proven value for membership proofs.
     #[must_use]
     pub fn value(&self) -> Option<&[u8]> {
-        self.value.as_deref()
+        self.0.value()
     }
 
     /// Calculate the root represented by this proof.
     pub fn calculate_root(&self, spec: ProofSpec) -> Result<Hash> {
-        let _ = spec.raw();
-        calculate_raw_root(&self.raw)
+        self.0.calculate_root(spec).map_err(Error::from)
     }
 
     /// Verify membership against an expected root, key, and value.
@@ -120,63 +72,16 @@ impl CommitmentProof {
         key: &[u8],
         value: &[u8],
     ) -> Result<()> {
-        let root = root.to_vec();
-        if ics23::verify_membership::<HostFunctionsManager>(
-            &self.raw,
-            &spec.raw(),
-            &root,
-            key,
-            value,
-        ) {
-            Ok(())
-        } else {
-            Err(Error::InvalidProof("membership verification failed"))
-        }
+        self.0
+            .verify_membership(spec, root, key, value)
+            .map_err(Error::from)
     }
 
     /// Verify non-membership against an expected root and key.
     pub fn verify_non_membership(&self, spec: ProofSpec, root: Hash, key: &[u8]) -> Result<()> {
-        let root = root.to_vec();
-        if ics23::verify_non_membership::<HostFunctionsManager>(&self.raw, &spec.raw(), &root, key)
-        {
-            Ok(())
-        } else {
-            Err(Error::InvalidProof("non-membership verification failed"))
-        }
-    }
-}
-
-/// High-level ICS-23 commitment proof variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommitmentProofKind {
-    /// Existence proof.
-    Existence,
-    /// Non-existence proof.
-    NonExistence,
-    /// Batch proof.
-    Batch,
-    /// Compressed batch proof.
-    Compressed,
-}
-
-/// Supported ICS-23 proof specs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProofSpec {
-    /// Cosmos IAVL proof spec.
-    Iavl,
-    /// `CometBFT` simple Merkle proof spec.
-    Tendermint,
-    /// Sparse Merkle tree proof spec.
-    Smt,
-}
-
-impl ProofSpec {
-    fn raw(self) -> ics23::ProofSpec {
-        match self {
-            Self::Iavl => ics23::iavl_spec(),
-            Self::Tendermint => ics23::tendermint_spec(),
-            Self::Smt => ics23::smt_spec(),
-        }
+        self.0
+            .verify_non_membership(spec, root, key)
+            .map_err(Error::from)
     }
 }
 
@@ -221,7 +126,7 @@ impl CommitmentOp {
 
     /// Decode a commitment operation from a `CometBFT` proof op.
     pub fn from_proof_op(op: ProofOp) -> Result<Self> {
-        let spec = proof_op_spec(&op.field_type)?;
+        let spec = shared::proof_op_spec(&op.field_type)?;
         if op.key.is_empty() {
             return Err(Error::EmptyKey);
         }
@@ -252,7 +157,7 @@ impl CommitmentOp {
     /// Return the SDK proof operation type.
     #[must_use]
     pub fn field_type(&self) -> &'static str {
-        proof_op_type(self.spec)
+        shared::proof_op_type(self.spec)
     }
 
     /// Return the ICS-23 proof spec for this operation type.
@@ -285,116 +190,7 @@ impl CommitmentOp {
 
     /// Run the operation and return the calculated root.
     pub fn run(&self, args: &[&[u8]]) -> Result<Vec<Hash>> {
-        if self.key.is_empty() {
-            return Err(Error::EmptyKey);
-        }
-        let root = self.proof.calculate_root(self.spec())?;
-        match args {
-            [] => self
-                .proof
-                .verify_non_membership(self.spec(), root, &self.key)?,
-            [value] => self
-                .proof
-                .verify_membership(self.spec(), root, &self.key, value)?,
-            _ => return Err(Error::InvalidProof("invalid commitment op argument count")),
-        }
+        let root = self.proof.0.run(self.spec, &self.key, args)?;
         Ok(vec![root])
     }
-}
-
-fn proof_shape(raw: &RawProof) -> Result<(CommitmentProofKind, Vec<u8>, Option<Vec<u8>>)> {
-    match raw.proof.as_ref() {
-        Some(RawCommitmentProof::Exist(existence)) => Ok((
-            CommitmentProofKind::Existence,
-            existence.key.clone(),
-            Some(existence.value.clone()),
-        )),
-        Some(RawCommitmentProof::Nonexist(nonexistence)) => Ok((
-            CommitmentProofKind::NonExistence,
-            nonexistence.key.clone(),
-            None,
-        )),
-        Some(RawCommitmentProof::Batch(_)) => Ok((CommitmentProofKind::Batch, Vec::new(), None)),
-        Some(RawCommitmentProof::Compressed(_)) => {
-            Ok((CommitmentProofKind::Compressed, Vec::new(), None))
-        }
-        None => Err(Error::MalformedProto("missing commitment proof variant")),
-    }
-}
-
-fn proof_op_spec(field_type: &str) -> Result<ProofSpec> {
-    match field_type {
-        PROOF_OP_IAVL_COMMITMENT => Ok(ProofSpec::Iavl),
-        PROOF_OP_SIMPLE_MERKLE_COMMITMENT => Ok(ProofSpec::Tendermint),
-        PROOF_OP_SMT_COMMITMENT => Ok(ProofSpec::Smt),
-        other => Err(Error::InvalidProofOpType(other.to_owned())),
-    }
-}
-
-fn proof_op_type(spec: ProofSpec) -> &'static str {
-    match spec {
-        ProofSpec::Iavl => PROOF_OP_IAVL_COMMITMENT,
-        ProofSpec::Tendermint => PROOF_OP_SIMPLE_MERKLE_COMMITMENT,
-        ProofSpec::Smt => PROOF_OP_SMT_COMMITMENT,
-    }
-}
-
-fn calculate_raw_root(raw: &RawProof) -> Result<Hash> {
-    match raw.proof.as_ref() {
-        Some(RawCommitmentProof::Exist(existence)) => calculate_existence_root(existence),
-        Some(RawCommitmentProof::Nonexist(nonexistence)) => {
-            calculate_nonexistence_root(nonexistence)
-        }
-        Some(RawCommitmentProof::Batch(batch)) => calculate_batch_root(batch),
-        Some(RawCommitmentProof::Compressed(_)) => {
-            let decompressed = ics23::decompress(raw)
-                .map_err(|_| Error::InvalidProof("compressed proof decompression failed"))?;
-            calculate_raw_root(&decompressed)
-        }
-        None => Err(Error::MalformedProto("missing commitment proof variant")),
-    }
-}
-
-fn calculate_batch_root(batch: &BatchProof) -> Result<Hash> {
-    let mut root = None;
-    for entry in &batch.entries {
-        let next = calculate_batch_entry_root(entry)?;
-        if root.is_some_and(|existing| existing != next) {
-            return Err(Error::InvalidProof("batch proof roots mismatch"));
-        }
-        root = Some(next);
-    }
-    root.ok_or(Error::InvalidProof("empty batch proof"))
-}
-
-fn calculate_batch_entry_root(entry: &BatchEntry) -> Result<Hash> {
-    match entry.proof.as_ref() {
-        Some(ics23::batch_entry::Proof::Exist(existence)) => calculate_existence_root(existence),
-        Some(ics23::batch_entry::Proof::Nonexist(nonexistence)) => {
-            calculate_nonexistence_root(nonexistence)
-        }
-        None => Err(Error::InvalidProof("empty batch proof entry")),
-    }
-}
-
-fn calculate_nonexistence_root(nonexistence: &NonExistenceProof) -> Result<Hash> {
-    let mut root = None;
-    for existence in [&nonexistence.left, &nonexistence.right]
-        .into_iter()
-        .flatten()
-    {
-        let next = calculate_existence_root(existence)?;
-        if root.is_some_and(|existing| existing != next) {
-            return Err(Error::InvalidProof("non-existence neighbor roots mismatch"));
-        }
-        root = Some(next);
-    }
-    root.ok_or(Error::InvalidProof("missing non-existence neighbors"))
-}
-
-fn calculate_existence_root(existence: &ExistenceProof) -> Result<Hash> {
-    let root = ics23::calculate_existence_root::<HostFunctionsManager>(existence)
-        .map_err(|_| Error::InvalidProof("existence root calculation failed"))?;
-    root.try_into()
-        .map_err(|_| Error::InvalidProof("calculated root must be 32 bytes"))
 }
