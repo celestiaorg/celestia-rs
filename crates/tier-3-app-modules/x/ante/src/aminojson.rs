@@ -2,6 +2,7 @@
 //! amino-JSON encoder driven by proto options, over `prost-reflect`.
 
 use base64::Engine as _;
+use cosmos_sdk_signing::{Extensions, SignDoc};
 use prost_reflect::{
     DynamicMessage, ExtensionDescriptor, FieldDescriptor, MessageDescriptor, ReflectMessage, Value,
 };
@@ -65,70 +66,46 @@ pub fn sign_bytes(sd: &SignerData, tx: &Tx) -> Res<Vec<u8>> {
         return Err("fee cannot be nil when tipper is not signer".into());
     };
     let enc = Encoder::new()?;
-    let mut w = String::new();
-    // AminoSignDoc, fields sorted by name.
-    w.push_str("{\"account_number\":");
-    w.push_str(&format!("\"{}\"", sd.account_number));
-    w.push_str(",\"chain_id\":");
-    json_string(&mut w, &sd.chain_id);
-    // AminoSignFee: amount (legacy_coins, dont_omitempty), gas
-    // (dont_omitempty), granter, payer (omitempty).
-    w.push_str(",\"fee\":{\"amount\":");
-    if fee.amount.is_empty() {
-        w.push_str("[]");
-    } else {
-        let coin_desc = message("cosmos.base.v1beta1.Coin")?;
-        w.push('[');
-        for (i, c) in fee.amount.iter().enumerate() {
-            if i > 0 {
-                w.push(',');
-            }
+    let coin_desc = (!fee.amount.is_empty())
+        .then(|| message("cosmos.base.v1beta1.Coin"))
+        .transpose()?;
+    let doc = SignDoc {
+        account_number: sd.account_number,
+        chain_id: &sd.chain_id,
+        amount: &fee.amount,
+        gas: fee.gas_limit,
+        granter: &fee.granter,
+        payer: &fee.payer,
+        memo: &body.memo,
+        messages: &body.messages,
+        sequence: sd.sequence,
+        timeout_height: body.timeout_height,
+    };
+    let w = doc.encode(
+        json_string,
+        |c, w| {
             // adapter.go: Amount = coin.Amount.String() (math.Int).
             let amount = if c.amount.is_empty() {
                 "<nil>".to_owned()
             } else {
                 math::Int::parse(&c.amount).map_or_else(|_| c.amount.clone(), |a| a.to_string())
             };
-            let mut m = DynamicMessage::new(coin_desc.clone());
+            let desc = coin_desc.as_ref().ok_or("missing coin descriptor")?;
+            let mut m = DynamicMessage::new(desc.clone());
             m.set_field_by_name("denom", Value::String(c.denom.clone()));
             m.set_field_by_name("amount", Value::String(amount));
-            enc.marshal_message(&m, &mut w)?;
-        }
-        w.push(']');
-    }
-    w.push_str(&format!(",\"gas\":\"{}\"", fee.gas_limit));
-    if !fee.granter.is_empty() {
-        w.push_str(",\"granter\":");
-        json_string(&mut w, &fee.granter);
-    }
-    if !fee.payer.is_empty() {
-        w.push_str(",\"payer\":");
-        json_string(&mut w, &fee.payer);
-    }
-    w.push_str("},\"memo\":");
-    json_string(&mut w, &body.memo);
-    w.push_str(",\"msgs\":");
-    if body.messages.is_empty() {
-        w.push_str("null");
-    } else {
-        w.push('[');
-        for (i, m) in body.messages.iter().enumerate() {
-            if i > 0 {
-                w.push(',');
-            }
+            enc.marshal_message(&m, w)
+        },
+        |_, m, w| {
             if v046 && let Some(json) = v046_proto_json(&m.type_url, &m.value) {
                 w.push_str(&json?);
+                Ok(())
             } else {
-                enc.marshal_any(&m.type_url, &m.value, &mut w)?;
+                enc.marshal_any(&m.type_url, &m.value, w)
             }
-        }
-        w.push(']');
-    }
-    w.push_str(&format!(",\"sequence\":\"{}\"", sd.sequence));
-    if body.timeout_height != 0 {
-        w.push_str(&format!(",\"timeout_height\":\"{}\"", body.timeout_height));
-    }
-    w.push('}');
+        },
+        || Ok(Extensions::default()),
+    )?;
     Ok(gostr::to_go_bytes(&w).into_owned())
 }
 
@@ -1403,30 +1380,7 @@ fn go_float(number: f64) -> String {
 /// short escapes as of Go 1.22) of the Go string `s` (Go form): each
 /// invalid UTF-8 byte is written as `�`. `w` is a Go form.
 pub fn json_string(w: &mut String, s: &str) {
-    w.push('"');
-    for r in gostr::runes(s) {
-        let Some(c) = r else {
-            w.push_str("\\ufffd");
-            continue;
-        };
-        match c {
-            '"' => w.push_str("\\\""),
-            '\\' => w.push_str("\\\\"),
-            '\n' => w.push_str("\\n"),
-            '\r' => w.push_str("\\r"),
-            '\t' => w.push_str("\\t"),
-            '\u{8}' => w.push_str("\\b"),
-            '\u{c}' => w.push_str("\\f"),
-            '<' => w.push_str("\\u003c"),
-            '>' => w.push_str("\\u003e"),
-            '&' => w.push_str("\\u0026"),
-            '\u{2028}' => w.push_str("\\u2028"),
-            '\u{2029}' => w.push_str("\\u2029"),
-            c if (c as u32) < 0x20 => w.push_str(&format!("\\u{:04x}", c as u32)),
-            c => gostr::push_char(w, c),
-        }
-    }
-    w.push('"');
+    cosmos_sdk_signing::json_bytes(w, &gostr::to_go_bytes(s), gostr::push_char);
 }
 
 #[cfg(test)]

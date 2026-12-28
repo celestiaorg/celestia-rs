@@ -18,8 +18,7 @@ pub use iavl::{CommitInfo, Hash, Version};
 
 pub mod unwind;
 
-/// Gas measured by the Cosmos SDK.
-pub type Gas = u64;
+pub use cosmos_sdk_gas::{BlockGas, Gas, GasConfig};
 
 /// Result alias for key/value store helpers.
 pub type Result<T> = core::result::Result<T, Error>;
@@ -749,55 +748,6 @@ impl Iterator for GasIter<'_> {
     }
 }
 
-/// Gas cost schedule for key/value stores.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GasConfig {
-    /// Gas cost for `has`.
-    pub has_cost: Gas,
-    /// Gas cost for `delete`.
-    pub delete_cost: Gas,
-    /// Flat gas cost for `get`.
-    pub read_cost_flat: Gas,
-    /// Per-byte gas cost for read key/value bytes.
-    pub read_cost_per_byte: Gas,
-    /// Flat gas cost for `set`.
-    pub write_cost_flat: Gas,
-    /// Per-byte gas cost for written key/value bytes.
-    pub write_cost_per_byte: Gas,
-    /// Flat gas cost for each iterator seek/next step.
-    pub iter_next_cost_flat: Gas,
-}
-
-impl GasConfig {
-    /// Return the SDK default persistent KV gas schedule.
-    #[must_use]
-    pub const fn kv() -> Self {
-        Self {
-            has_cost: 1000,
-            delete_cost: 1000,
-            read_cost_flat: 1000,
-            read_cost_per_byte: 3,
-            write_cost_flat: 2000,
-            write_cost_per_byte: 30,
-            iter_next_cost_flat: 30,
-        }
-    }
-
-    /// Return the SDK default transient-store gas schedule.
-    #[must_use]
-    pub const fn transient() -> Self {
-        Self {
-            has_cost: 100,
-            delete_cost: 100,
-            read_cost_flat: 100,
-            read_cost_per_byte: 0,
-            write_cost_flat: 200,
-            write_cost_per_byte: 3,
-            iter_next_cost_flat: 3,
-        }
-    }
-}
-
 /// Gas meter for store operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GasMeter {
@@ -1107,8 +1057,7 @@ fn prefixed_bound(prefix: &[u8], bound: Option<&[u8]>) -> Option<Vec<u8>> {
 }
 
 fn gas_for_bytes(cost: Gas, len: usize) -> Result<Gas> {
-    let len = Gas::try_from(len).map_err(|_| Error::GasOverflow)?;
-    cost.checked_mul(len).ok_or(Error::GasOverflow)
+    cosmos_sdk_gas::byte_cost(cost, len).ok_or(Error::GasOverflow)
 }
 
 #[cfg(test)]
