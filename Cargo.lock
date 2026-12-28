@@ -1656,6 +1656,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
+name = "cosmos-sdk-capability"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=8edebdfac6d1d0611c3bea134ebf515b2c36045f#8edebdfac6d1d0611c3bea134ebf515b2c36045f"
+
+[[package]]
 name = "cosmos-sdk-math"
 version = "0.1.0"
 source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=1b67f060b30f3bc439a04b4f634434940bd32c33#1b67f060b30f3bc439a04b4f634434940bd32c33"
@@ -9053,6 +9058,7 @@ name = "x-capability"
 version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
+ "cosmos-sdk-capability",
  "kvstore",
  "prost 0.13.5",
  "sdk",
