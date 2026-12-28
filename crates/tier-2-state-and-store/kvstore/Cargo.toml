@@ -13,6 +13,7 @@ publish = false
 workspace = true
 
 [dependencies]
+cosmos-sdk-gas.workspace = true
 iavl = { path = "../iavl" }
 
 [dev-dependencies]

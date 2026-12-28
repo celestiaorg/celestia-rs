@@ -1661,6 +1661,11 @@ version = "0.1.0"
 source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=886b486506356bf6f878aaafec6e752c1c8a80e2#886b486506356bf6f878aaafec6e752c1c8a80e2"
 
 [[package]]
+name = "cosmos-sdk-gas"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=886b486506356bf6f878aaafec6e752c1c8a80e2#886b486506356bf6f878aaafec6e752c1c8a80e2"
+
+[[package]]
 name = "cosmos-sdk-math"
 version = "0.1.0"
 source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=886b486506356bf6f878aaafec6e752c1c8a80e2#886b486506356bf6f878aaafec6e752c1c8a80e2"
@@ -1682,6 +1687,11 @@ dependencies = [
  "prost 0.13.5",
  "sha2 0.10.9",
 ]
+
+[[package]]
+name = "cosmos-sdk-signing"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=886b486506356bf6f878aaafec6e752c1c8a80e2#886b486506356bf6f878aaafec6e752c1c8a80e2"
 
 [[package]]
 name = "cosmos-sdk-slashing"
@@ -3888,6 +3898,7 @@ dependencies = [
 name = "kvstore"
 version = "0.0.1"
 dependencies = [
+ "cosmos-sdk-gas",
  "hex",
  "iavl",
  "proptest",
@@ -8988,6 +8999,7 @@ dependencies = [
  "base64 0.23.1",
  "celestia-core-proto",
  "celestia-proto 0.0.1",
+ "cosmos-sdk-signing",
  "crypto",
  "encoding",
  "flate2",

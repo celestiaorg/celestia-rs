@@ -136,6 +136,8 @@ cosmos-sdk-slashing = { git = "https://github.com/iqlusioninc/cosmos-sdk-rs", re
 cosmos-sdk-snapshots = { git = "https://github.com/iqlusioninc/cosmos-sdk-rs", rev = "886b486506356bf6f878aaafec6e752c1c8a80e2" }
 cosmos-sdk-store = { git = "https://github.com/iqlusioninc/cosmos-sdk-rs", rev = "886b486506356bf6f878aaafec6e752c1c8a80e2" }
 cosmos-sdk-version = { git = "https://github.com/iqlusioninc/cosmos-sdk-rs", rev = "886b486506356bf6f878aaafec6e752c1c8a80e2" }
+cosmos-sdk-gas = { git = "https://github.com/iqlusioninc/cosmos-sdk-rs", rev = "886b486506356bf6f878aaafec6e752c1c8a80e2" }
+cosmos-sdk-signing = { git = "https://github.com/iqlusioninc/cosmos-sdk-rs", rev = "886b486506356bf6f878aaafec6e752c1c8a80e2" }
 anyhow = "1"
 # No `color` feature: it only styles help and error text, and costs six
 # crates (anstream and its helpers) in the node binary.
