@@ -51,10 +51,12 @@ fn main() {
     }
     files.sort();
     println!("cargo:rerun-if-changed=build.rs");
-    for s in SOURCES {
-        println!("cargo:rerun-if-changed={}", root.join(s).display());
-    }
     let includes: Vec<PathBuf> = INCLUDES.iter().map(|i| root.join(i)).collect();
+    // The descriptor set includes imports. A core or third-party schema
+    // can change without touching any file listed in SOURCES.
+    for dir in &includes {
+        println!("cargo:rerun-if-changed={}", dir.display());
+    }
     let mut compiler = match protox::Compiler::new(&includes) {
         Ok(c) => c,
         Err(e) => panic!("protox: {e:?}"),
