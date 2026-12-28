@@ -267,26 +267,21 @@ pub fn interchain_account_address(
     Ok(Some(String::from_utf8_lossy(&bz).into_owned()))
 }
 
-/// `address.Hash(typ, key)`.
-fn address_hash(typ: &[u8], key: &[u8]) -> [u8; 32] {
-    let th = hash::sha256(typ);
-    let mut pre = th.to_vec();
-    pre.extend_from_slice(key);
-    hash::sha256(&pre)
-}
-
 /// `GenerateAddress`: `Derive(Module("interchainaccounts",
 /// "icahost-accounts"), connectionID + portID + header.AppHash +
 /// header.DataHash)` (the SDK sets no data hash in the block header).
 #[must_use]
 pub fn generate_address(ctx: &Context<'_>, connection_id: &str, port_id: &str) -> Vec<u8> {
-    let mut mkey = MODULE_NAME.as_bytes().to_vec();
-    mkey.push(0);
-    mkey.extend_from_slice(b"icahost-accounts");
-    let module = address_hash(b"module", &mkey);
-    let mut buf = format!("{connection_id}{port_id}").into_bytes();
-    buf.extend_from_slice(&ctx.header.app_hash);
-    address_hash(&module, &buf).to_vec()
+    let module = sdk::address::module_with_key(MODULE_NAME, b"icahost-accounts");
+    sdk::address::address_hash(
+        &module,
+        &[
+            connection_id.as_bytes(),
+            port_id.as_bytes(),
+            &ctx.header.app_hash,
+        ],
+    )
+    .to_vec()
 }
 
 /// `createInterchainAccount`.

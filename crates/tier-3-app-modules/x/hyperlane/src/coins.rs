@@ -11,13 +11,7 @@ use sdk::Result;
 
 /// `sdk.ValidateDenom`: `[a-zA-Z][a-zA-Z0-9/:._-]{2,127}`.
 pub fn validate_denom(denom: &str) -> std::result::Result<(), String> {
-    let b = denom.as_bytes();
-    let ok = (3..=128).contains(&b.len())
-        && b[0].is_ascii_alphabetic()
-        && b[1..]
-            .iter()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'/' | b':' | b'.' | b'_' | b'-'));
-    if ok {
+    if sdk::coins::is_valid_denom(denom) {
         Ok(())
     } else {
         Err(format!("invalid denom: {denom}"))

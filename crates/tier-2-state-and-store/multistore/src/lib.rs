@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use encoding::varint;
+use cosmos_sdk_proofs::commit::{self, NameError};
 use iavl::{NodeCache, NodeDb};
 use ics23::commitment_proof::Proof as RawCommitmentProof;
 use ics23::{ExistenceProof, HashOp, InnerOp, LeafOp, LengthOp};
@@ -22,51 +22,7 @@ pub use kvstore::ValueCache;
 /// IAVL-backed key/value store mounted in a multi-store.
 pub type KvStore = kvstore::Store;
 
-/// Commitment information for one committed store version.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CommitId {
-    /// Committed store version.
-    pub version: Version,
-    /// Committed root hash.
-    pub hash: Hash,
-}
-
-impl CommitId {
-    /// Return the Cosmos SDK zero commit ID.
-    #[must_use]
-    pub fn zero() -> Self {
-        Self {
-            version: 0,
-            hash: hash::sha256(&[]),
-        }
-    }
-
-    /// Return true when this is the zero commit ID.
-    #[must_use]
-    pub fn is_zero(&self) -> bool {
-        *self == Self::zero()
-    }
-}
-
-/// Store-specific commit information.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StoreInfo {
-    /// Mounted store name.
-    pub name: String,
-    /// Commit ID for this store. `None` is the empty commit ID (version 0,
-    /// no hash) that a cosmos-sdk v0.46 memory store commits: it hashes as
-    /// an empty root.
-    pub commit_id: Option<CommitId>,
-}
-
-impl StoreInfo {
-    /// The root hash this entry contributes to the app hash (empty for a
-    /// memory store).
-    #[must_use]
-    pub fn hash(&self) -> &[u8] {
-        self.commit_id.as_ref().map_or(&[], |id| &id.hash)
-    }
-}
+pub use cosmos_sdk_proofs::commit::{CommitId, StoreInfo};
 
 /// Multi-store commit information for one app height.
 #[derive(Debug, Clone, PartialEq)]
@@ -1479,12 +1435,16 @@ pub type Result<T> = core::result::Result<T, Error>;
 
 /// Return the Cosmos SDK app hash for store commit infos.
 pub fn commit_info_hash(store_infos: &[StoreInfo]) -> Result<Hash> {
-    let store_infos = sorted_store_infos(store_infos.to_vec())?;
-    if store_infos.is_empty() {
-        return Ok(hash::sha256(&[]));
+    commit::commit_info_hash(store_infos).map_err(Error::from)
+}
+
+impl From<NameError> for Error {
+    fn from(error: NameError) -> Self {
+        match error {
+            NameError::Empty => Self::EmptyStoreName,
+            NameError::Duplicate(name) => Self::DuplicateStoreName(name),
+        }
     }
-    let leaves = simple_map_leaves(&store_infos);
-    Ok(merkle::root_from_byte_slices(&leaves))
 }
 
 /// Return the SDK simple Merkle proof op for `store_name`.
@@ -1493,8 +1453,8 @@ pub fn proof_op_from_store_infos(
     store_name: &str,
 ) -> Result<ics23_proofs::ProofOp> {
     validate_store_name(store_name)?;
-    let store_infos = sorted_store_infos(store_infos.to_vec())?;
-    let leaves = simple_map_leaves(&store_infos);
+    let store_infos = commit::sorted_store_infos(store_infos.to_vec())?;
+    let leaves: Vec<_> = store_infos.iter().map(StoreInfo::leaf_bytes).collect();
     let (_, proofs) = merkle::proofs_from_byte_slices(&leaves);
     let Some((index, store_info)) = store_infos
         .iter()
@@ -1527,20 +1487,8 @@ pub fn proof_op_from_store_infos(
     })
 }
 
-fn sorted_store_infos(mut store_infos: Vec<StoreInfo>) -> Result<Vec<StoreInfo>> {
-    let mut names = BTreeSet::new();
-    for store_info in &store_infos {
-        validate_store_name(&store_info.name)?;
-        if !names.insert(store_info.name.clone()) {
-            return Err(Error::DuplicateStoreName(store_info.name.clone()));
-        }
-    }
-    store_infos.sort_by(|left, right| left.name.cmp(&right.name));
-    Ok(store_infos)
-}
-
 fn sorted_committed_store_infos(store_infos: Vec<StoreInfo>) -> Result<Vec<StoreInfo>> {
-    let store_infos = sorted_store_infos(store_infos)?;
+    let store_infos = commit::sorted_store_infos(store_infos)?;
     for store_info in &store_infos {
         if let Some(id) = store_info.commit_id
             && id.version <= 0
@@ -1565,29 +1513,6 @@ fn go_zero_timestamp() -> prost_types::Timestamp {
         seconds: -62_135_596_800,
         nanos: 0,
     }
-}
-
-fn simple_map_leaves(store_infos: &[StoreInfo]) -> Vec<Vec<u8>> {
-    store_infos
-        .iter()
-        .map(|store_info| {
-            kv_pair_bytes(store_info.name.as_bytes(), &hash::sha256(store_info.hash()))
-        })
-        .collect()
-}
-
-fn kv_pair_bytes(key: &[u8], value: &[u8]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(
-        varint::encoded_uvarint_len(key.len() as u64)
-            + key.len()
-            + varint::encoded_uvarint_len(value.len() as u64)
-            + value.len(),
-    );
-    bytes.extend(varint::encode_uvarint(key.len() as u64));
-    bytes.extend(key);
-    bytes.extend(varint::encode_uvarint(value.len() as u64));
-    bytes.extend(value);
-    bytes
 }
 
 fn inner_ops_from_simple_proof(proof: &merkle::Proof) -> Result<Vec<InnerOp>> {

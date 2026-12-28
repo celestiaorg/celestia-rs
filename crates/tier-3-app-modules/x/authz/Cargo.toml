@@ -13,6 +13,7 @@ publish = false
 workspace = true
 
 [dependencies]
+cosmos-sdk-store.workspace = true
 txdecode = { path = "../../txdecode" }
 gostr = { path = "../../../tier-0-primitives/gostr" }
 celestia-proto = { path = "../../../tier-1-protocol-types/celestia-proto" }

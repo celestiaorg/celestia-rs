@@ -18,6 +18,7 @@ use celestia_proto::cosmos::authz::v1beta1::{
     MsgExecResponse, MsgGrant, MsgGrantResponse, MsgPruneExpiredGrants,
     MsgPruneExpiredGrantsResponse, MsgRevoke, MsgRevokeResponse,
 };
+use cosmos_sdk_store::grants::{self, Expiry};
 use prost::Message;
 use protobuf_wkt::Timestamp;
 use sdk::address::{acc_from_bech32, undefined};
@@ -34,9 +35,9 @@ pub const STORE_KEY: &str = "authz";
 /// Module name.
 pub const MODULE_NAME: &str = "authz";
 /// Grant prefix.
-pub const GRANT_PREFIX: u8 = 0x01;
+pub const GRANT_PREFIX: u8 = grants::AUTHORIZATION;
 /// Grant queue prefix.
-pub const GRANT_QUEUE_PREFIX: u8 = 0x02;
+pub const GRANT_QUEUE_PREFIX: u8 = Expiry::Authz.prefix();
 /// Gas per grant-queue iteration (`gasCostPerIteration`).
 pub const QUEUE_GAS_PER_ITERATION: u64 = 20;
 
@@ -87,21 +88,21 @@ fn must_length_prefix(addr: &[u8]) -> Vec<u8> {
 /// `grantStoreKey`.
 #[must_use]
 pub fn grant_key(grantee: &[u8], granter: &[u8], msg_type: &str) -> Vec<u8> {
-    let mut k = vec![GRANT_PREFIX];
-    k.extend_from_slice(&must_length_prefix(granter));
-    k.extend_from_slice(&must_length_prefix(grantee));
-    k.extend_from_slice(&gostr::to_go_bytes(msg_type));
-    k
+    grants::authorization(
+        &must_length_prefix(granter),
+        &must_length_prefix(grantee),
+        &gostr::to_go_bytes(msg_type),
+    )
 }
 
 /// `GrantQueueKey`.
 #[must_use]
 pub fn grant_queue_key(exp: &Timestamp, granter: &[u8], grantee: &[u8]) -> Vec<u8> {
-    let mut k = vec![GRANT_QUEUE_PREFIX];
-    k.extend_from_slice(&format_time_bytes(exp));
-    k.extend_from_slice(&must_length_prefix(granter));
-    k.extend_from_slice(&must_length_prefix(grantee));
-    k
+    grants::authorization_expiry(
+        &format_time_bytes(exp),
+        &must_length_prefix(granter),
+        &must_length_prefix(grantee),
+    )
 }
 
 /// `parseGrantStoreKey`: `(granter, grantee, msgType)`.
@@ -475,9 +476,7 @@ pub fn handle_exec(
 
 /// `DequeueAndDeleteExpiredGrants`.
 pub fn dequeue_and_delete_expired_grants(ctx: &mut Context<'_>, limit: usize) -> Result<()> {
-    let mut end = vec![GRANT_QUEUE_PREFIX];
-    end.extend_from_slice(&format_time_bytes(&ctx.header.time));
-    end.push(0); // InclusiveEndBytes
+    let end = Expiry::Authz.scan_end(&format_time_bytes(&ctx.header.time));
     let mut it = ctx.iterator(STORE_KEY, Some(&[GRANT_QUEUE_PREFIX]), Some(&end))?;
     let mut count = 0;
     while let Some((k, v)) = it.next(ctx)? {

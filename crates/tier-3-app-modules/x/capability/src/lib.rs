@@ -23,23 +23,21 @@
 use celestia_proto::capability::v1::{
     Capability, CapabilityOwners, GenesisOwners, GenesisState, Owner,
 };
+pub use cosmos_sdk_capability::{
+    KEY_INDEX, KEY_PREFIX_INDEX_CAPABILITY, STORE_KEY, index_to_key, rev_capability_key,
+};
+use cosmos_sdk_capability::{Owner as OwnerRef, owners_key};
 use kvstore::GasMeter;
 use prost::Message;
 use sdk::{Context, Result};
 
 /// Module name.
 pub const MODULE_NAME: &str = "capability";
-/// Persistent store key.
-pub const STORE_KEY: &str = "capability";
 /// Memory store key.
 pub const MEM_STORE_KEY: &str = "memory:capability";
 /// Consensus version.
 pub const CONSENSUS_VERSION: u64 = 1;
 
-/// Key of the next capability index.
-pub const KEY_INDEX: &[u8] = b"index";
-/// Prefix of the persistent owner sets.
-pub const KEY_PREFIX_INDEX_CAPABILITY: &[u8] = b"capability_index";
 /// Memory-store flag set once [`init_mem_store`] has run.
 pub const KEY_MEM_INITIALIZED: &[u8] = b"mem_initialized";
 
@@ -100,47 +98,29 @@ pub mod errors {
 // Keys and owner sets (`types/keys.go`, `types/types.go`)
 // ---------------------------------------------------------------------------
 
-/// `RevCapabilityKey`: `<module>/rev/<name>`.
-#[must_use]
-pub fn rev_capability_key(module: &str, name: &str) -> Vec<u8> {
-    format!("{module}/rev/{name}").into_bytes()
-}
-
 /// `FwdCapabilityKey`: `<module>/fwd/<16 hex digits>` (see the crate docs).
 #[must_use]
 pub fn fwd_capability_key(module: &str, cap: &Capability) -> Vec<u8> {
-    format!("{module}/fwd/{:016x}", cap.index).into_bytes()
-}
-
-/// `IndexToKey` (big-endian u64).
-#[must_use]
-pub fn index_to_key(index: u64) -> [u8; 8] {
-    index.to_be_bytes()
+    cosmos_sdk_capability::fwd_capability_key(module, cap.index)
 }
 
 /// `IndexFromKey` (`sdk.BigEndianToUint64`): empty → 0.
 pub fn index_from_key(key: &[u8]) -> Result<u64> {
-    if key.is_empty() {
-        return Ok(0);
-    }
-    let b: [u8; 8] = key
-        .get(..8)
-        .and_then(|s| s.try_into().ok())
-        .ok_or_else(|| sdk::error::sdk::logic("capability index key shorter than 8 bytes"))?;
-    Ok(u64::from_be_bytes(b))
+    cosmos_sdk_capability::index_from_key(key)
+        .ok_or_else(|| sdk::error::sdk::logic("capability index key shorter than 8 bytes"))
 }
 
-fn owner_key(o: &Owner) -> String {
-    format!("{}/{}", o.module, o.name)
+fn owner_ref(o: &Owner) -> OwnerRef<'_> {
+    OwnerRef {
+        module: &o.module,
+        name: &o.name,
+    }
 }
 
 /// `CapabilityOwners.Get`: `(position, found)` of `owner` in the sorted set.
 #[must_use]
 pub fn owners_get(owners: &CapabilityOwners, owner: &Owner) -> (usize, bool) {
-    let key = owner_key(owner);
-    let i = owners.owners.partition_point(|o| owner_key(o) < key);
-    let found = owners.owners.get(i).is_some_and(|o| o == owner);
-    (i, found)
+    owner_ref(owner).position(&owners.owners, owner_ref)
 }
 
 /// `CapabilityOwners.Set`: inserts `owner` keeping the set sorted.
@@ -166,10 +146,6 @@ pub fn owners_remove(owners: &mut CapabilityOwners, owner: &Owner) {
 
 fn decode_owners(bz: &[u8]) -> Result<CapabilityOwners> {
     CapabilityOwners::decode(bz).map_err(|e| sdk::error::sdk::json_unmarshal(e.to_string()))
-}
-
-fn owners_key(index: u64) -> Vec<u8> {
-    [KEY_PREFIX_INDEX_CAPABILITY, &index_to_key(index)].concat()
 }
 
 // ---------------------------------------------------------------------------

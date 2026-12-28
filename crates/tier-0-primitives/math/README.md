@@ -1,5 +1,10 @@
 # math
 
+This crate re-exports the amount types from
+[`cosmos-sdk-math`](https://github.com/iqlusioninc/cosmos-sdk-rs/tree/main/crates/math).
+Existing keepers and applications use the same Rust types, with local
+tests that compare their public API against Celestia's Go fixtures.
+
 Consensus-compatible Rust port of Go's [`cosmossdk.io/math`](https://pkg.go.dev/cosmossdk.io/math@v1.5.3)
 **v1.5.3**, the numeric types the Cosmos SDK state machine uses for amounts,
 shares and rates:

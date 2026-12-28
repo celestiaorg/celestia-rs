@@ -209,10 +209,13 @@ pub fn to_bech32(prefix: &str, bz: &[u8]) -> String {
     encoding::bech32::encode(prefix, bz).unwrap_or_default()
 }
 
+// Keep raw SDK derivation separate from each application's Bech32 prefixes.
+pub use cosmos_sdk_types::address::{hash as address_hash, module_with_key};
+
 /// `authtypes.NewModuleAddress(name)`: `sha256(name)[:20]`.
 #[must_use]
 pub fn module_address(name: &str) -> Vec<u8> {
-    hash::sha256(name.as_bytes())[..20].to_vec()
+    cosmos_sdk_types::address::module(name).to_vec()
 }
 
 #[cfg(test)]

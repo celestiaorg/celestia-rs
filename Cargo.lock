@@ -1656,6 +1656,81 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
+name = "cosmos-sdk-capability"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=886b486506356bf6f878aaafec6e752c1c8a80e2#886b486506356bf6f878aaafec6e752c1c8a80e2"
+
+[[package]]
+name = "cosmos-sdk-math"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=886b486506356bf6f878aaafec6e752c1c8a80e2#886b486506356bf6f878aaafec6e752c1c8a80e2"
+dependencies = [
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "cosmos-sdk-proofs"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=886b486506356bf6f878aaafec6e752c1c8a80e2#886b486506356bf6f878aaafec6e752c1c8a80e2"
+dependencies = [
+ "ics23",
+ "prost 0.13.5",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "cosmos-sdk-slashing"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=886b486506356bf6f878aaafec6e752c1c8a80e2#886b486506356bf6f878aaafec6e752c1c8a80e2"
+dependencies = [
+ "cosmos-sdk-store",
+ "cosmos-sdk-version",
+]
+
+[[package]]
+name = "cosmos-sdk-snapshots"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=886b486506356bf6f878aaafec6e752c1c8a80e2#886b486506356bf6f878aaafec6e752c1c8a80e2"
+dependencies = [
+ "anyhow",
+ "cosmos-sdk-version",
+ "flate2",
+ "hex",
+ "prost 0.13.5",
+ "rustix",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
+name = "cosmos-sdk-store"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=886b486506356bf6f878aaafec6e752c1c8a80e2#886b486506356bf6f878aaafec6e752c1c8a80e2"
+dependencies = [
+ "cosmos-sdk-version",
+]
+
+[[package]]
+name = "cosmos-sdk-types"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=886b486506356bf6f878aaafec6e752c1c8a80e2#886b486506356bf6f878aaafec6e752c1c8a80e2"
+dependencies = [
+ "cosmos-sdk-version",
+ "sha2 0.10.9",
+ "unicode-general-category",
+]
+
+[[package]]
+name = "cosmos-sdk-version"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=886b486506356bf6f878aaafec6e752c1c8a80e2#886b486506356bf6f878aaafec6e752c1c8a80e2"
+
+[[package]]
 name = "cpubits"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3349,6 +3424,7 @@ name = "ics23-proofs"
 version = "0.0.1"
 dependencies = [
  "celestia-core-proto",
+ "cosmos-sdk-proofs",
  "hex",
  "iavl",
  "ics23",
@@ -4632,12 +4708,12 @@ checksum = "0e7465ac9959cc2b1404e8e2367b43684a6d13790fe23056cc8c6c5a6b7bcb94"
 name = "math"
 version = "0.0.1"
 dependencies = [
+ "cosmos-sdk-math",
  "num-bigint",
  "num-traits",
  "proptest",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -4882,7 +4958,7 @@ name = "multistore"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "encoding",
+ "cosmos-sdk-proofs",
  "flate2",
  "hash",
  "hex",
@@ -6626,6 +6702,8 @@ version = "0.0.1"
 dependencies = [
  "celestia-core-proto",
  "celestia-proto 0.0.1",
+ "cosmos-sdk-types",
+ "cosmos-sdk-version",
  "encoding",
  "gostr",
  "hash",
@@ -7013,6 +7091,7 @@ dependencies = [
 name = "snapshots"
 version = "0.0.1"
 dependencies = [
+ "cosmos-sdk-snapshots",
  "flate2",
  "hash",
  "iavl",
@@ -8132,6 +8211,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
+name = "unicode-general-category"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2281c8c1d221438e373249e065ca4989c4c36952c211ff21a0ee91c44a3869e7"
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8937,8 +9022,8 @@ name = "x-auth"
 version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
+ "cosmos-sdk-store",
  "encoding",
- "hash",
  "math",
  "prost 0.13.5",
  "protobuf-wkt",
@@ -8952,6 +9037,7 @@ name = "x-authz"
 version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
+ "cosmos-sdk-store",
  "encoding",
  "gostr",
  "math",
@@ -8972,6 +9058,7 @@ name = "x-bank"
 version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
+ "cosmos-sdk-store",
  "gostr",
  "math",
  "prost 0.13.5",
@@ -9000,6 +9087,7 @@ name = "x-capability"
 version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
+ "cosmos-sdk-capability",
  "kvstore",
  "prost 0.13.5",
  "sdk",
@@ -9033,6 +9121,7 @@ name = "x-distribution"
 version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
+ "cosmos-sdk-store",
  "gostr",
  "hash",
  "math",
@@ -9066,6 +9155,7 @@ name = "x-feegrant"
 version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
+ "cosmos-sdk-store",
  "gostr",
  "prost 0.13.5",
  "protobuf-wkt",
@@ -9142,7 +9232,6 @@ dependencies = [
  "celestia-proto 0.0.1",
  "encoding",
  "gostr",
- "hash",
  "hex",
  "k256",
  "kvstore",
@@ -9185,7 +9274,6 @@ dependencies = [
  "encoding",
  "gojson",
  "gostr",
- "hash",
  "hex",
  "prost 0.13.5",
  "sdk",
@@ -9284,6 +9372,7 @@ name = "x-slashing"
 version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
+ "cosmos-sdk-slashing",
  "encoding",
  "hash",
  "math",
@@ -9302,6 +9391,7 @@ name = "x-staking"
 version = "0.0.1"
 dependencies = [
  "celestia-proto 0.0.1",
+ "cosmos-sdk-store",
  "encoding",
  "gostr",
  "hash",

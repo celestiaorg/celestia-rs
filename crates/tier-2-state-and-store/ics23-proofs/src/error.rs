@@ -20,6 +20,19 @@ pub enum Error {
     Iavl(iavl::Error),
 }
 
+impl From<cosmos_sdk_proofs::Error> for Error {
+    fn from(value: cosmos_sdk_proofs::Error) -> Self {
+        use cosmos_sdk_proofs::Error as Shared;
+        match value {
+            Shared::EmptyKey => Self::EmptyKey,
+            Shared::InvalidProofOpType(name) => Self::InvalidProofOpType(name),
+            Shared::InvalidProof(message) => Self::InvalidProof(message),
+            Shared::MalformedProto(message) => Self::MalformedProto(message),
+            Shared::UnsupportedProofKind(message) => Self::UnsupportedProofKind(message),
+        }
+    }
+}
+
 impl From<iavl::Error> for Error {
     fn from(value: iavl::Error) -> Self {
         Self::Iavl(value)

@@ -229,24 +229,26 @@ pub fn complete_unbonding(ctx: &mut Context<'_>, del: &[u8], val: &[u8]) -> Resu
     let mut balances = Coins::new();
     let now = ctx.header.time;
     let delegator = crate::addr::acc_from_string(&ubd.delegator_address)?;
-    let mut i = 0;
-    while i < ubd.entries.len() {
-        let entry = ubd.entries[i].clone();
-        if entry.is_mature(&now) && !entry.on_hold() {
-            ubd.entries.remove(i);
-            store::delete_unbonding_index(ctx, entry.unbonding_id)?;
-            if !entry.balance.is_zero() {
-                let amt = Coin::with_amount(denom.clone(), entry.balance.clone());
-                x_bank::undelegate_coins_from_module_to_account(
-                    ctx,
-                    NOT_BONDED_POOL,
-                    &delegator,
-                    &Coins::sanitized(vec![amt.clone()])?,
-                )?;
-                balances = balances.add(&Coins(vec![amt]))?;
-            }
-        } else {
-            i += 1;
+    for entry in cosmos_sdk_store::staking::mature_entries(
+        &mut ubd.entries,
+        sdk::time::to_nanos(&now),
+        |entry| {
+            (
+                sdk::time::to_nanos(&entry.completion_time),
+                entry.unbonding_on_hold_ref_count,
+            )
+        },
+    ) {
+        store::delete_unbonding_index(ctx, entry.unbonding_id)?;
+        if !entry.balance.is_zero() {
+            let amt = Coin::with_amount(denom.clone(), entry.balance);
+            x_bank::undelegate_coins_from_module_to_account(
+                ctx,
+                NOT_BONDED_POOL,
+                &delegator,
+                &Coins::sanitized(vec![amt.clone()])?,
+            )?;
+            balances = balances.add(&Coins(vec![amt]))?;
         }
     }
     if ubd.entries.is_empty() {
@@ -408,20 +410,22 @@ pub fn complete_redelegation(
     let denom = store::bond_denom(ctx)?;
     let mut balances = Coins::new();
     let now = ctx.header.time;
-    let mut i = 0;
-    while i < red.entries.len() {
-        let entry = red.entries[i].clone();
-        if entry.is_mature(&now) && !entry.on_hold() {
-            red.entries.remove(i);
-            store::delete_unbonding_index(ctx, entry.unbonding_id)?;
-            if !entry.initial_balance.is_zero() {
-                balances = balances.add(&Coins(vec![Coin::with_amount(
-                    denom.clone(),
-                    entry.initial_balance.clone(),
-                )]))?;
-            }
-        } else {
-            i += 1;
+    for entry in cosmos_sdk_store::staking::mature_entries(
+        &mut red.entries,
+        sdk::time::to_nanos(&now),
+        |entry| {
+            (
+                sdk::time::to_nanos(&entry.completion_time),
+                entry.unbonding_on_hold_ref_count,
+            )
+        },
+    ) {
+        store::delete_unbonding_index(ctx, entry.unbonding_id)?;
+        if !entry.initial_balance.is_zero() {
+            balances = balances.add(&Coins(vec![Coin::with_amount(
+                denom.clone(),
+                entry.initial_balance,
+            )]))?;
         }
     }
     if red.entries.is_empty() {

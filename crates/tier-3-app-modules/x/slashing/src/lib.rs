@@ -8,6 +8,7 @@
 use celestia_proto::Any;
 use celestia_proto::cosmos::crypto::{ed25519, secp256k1};
 use celestia_proto::cosmos::slashing::v1beta1 as pb;
+use cosmos_sdk_slashing::{Chunk, MissedBlocks, SigningWindow};
 use math::LegacyDec;
 use prost::Message;
 use protobuf_wkt::{Duration, Timestamp};
@@ -23,12 +24,11 @@ pub const MODULE_NAME: &str = "slashing";
 /// Consensus version.
 pub const CONSENSUS_VERSION: u64 = 4;
 /// Bits per missed-block bitmap chunk.
-pub const MISSED_BLOCK_BITMAP_CHUNK_SIZE: i64 = 1024;
+pub use cosmos_sdk_slashing::CHUNK_BITS as MISSED_BLOCK_BITMAP_CHUNK_SIZE;
 
 const PARAMS: &[u8] = &[0x00];
 const SIGNING_INFO: u8 = 0x01;
 const ADDR_PUBKEY: u8 = 0x03;
-const MISSED_BLOCK_BITMAP: u8 = 0x12;
 const NEXT_MIGRATE_MISSED_BLOCKS: &[u8] = &[0xff];
 
 /// `comet.BlockIDFlagAbsent`.
@@ -82,18 +82,14 @@ pub fn addr_pubkey_key(addr: &[u8]) -> Vec<u8> {
 /// `ValidatorMissedBlockBitmapPrefixKey`.
 #[must_use]
 pub fn missed_bitmap_prefix(cons: &[u8]) -> Vec<u8> {
-    lp_key(MISSED_BLOCK_BITMAP, cons)
+    lp_key(MissedBlocks::CelestiaBitmap.prefix(), cons)
 }
 
 /// `ValidatorMissedBlockBitmapKey` (chunk index little-endian).
 #[must_use]
 pub fn missed_bitmap_key(cons: &[u8], chunk: i64) -> Vec<u8> {
     let mut k = missed_bitmap_prefix(cons);
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "mirrors Go's uint64(chunk) in the key; chunk indices are never negative"
-    )]
-    k.extend_from_slice(&(chunk as u64).to_le_bytes());
+    k.extend_from_slice(&chunk.to_le_bytes());
     k
 }
 
@@ -326,72 +322,47 @@ pub fn set_signing_info(ctx: &mut Context<'_>, cons: &[u8], info: &SigningInfo) 
 
 // ---- missed blocks bitmap ----
 
-const CHUNK_WORDS: usize = 16;
-
-/// Decodes a bitset chunk (`bitset.UnmarshalBinary`).
-fn decode_chunk(b: &[u8]) -> Result<[u64; CHUNK_WORDS]> {
-    let mut words = [0u64; CHUNK_WORDS];
-    let len = b
-        .get(..8)
-        .and_then(|x| x.try_into().ok())
-        .map(u64::from_be_bytes)
-        .ok_or_else(|| errs::logic("failed to decode bitmap chunk"))?;
-    let n = usize::try_from(len.div_ceil(64)).unwrap_or(usize::MAX);
-    for (i, w) in words.iter_mut().enumerate().take(n.min(CHUNK_WORDS)) {
-        *w = b
-            .get(8 + 8 * i..16 + 8 * i)
-            .and_then(|x| x.try_into().ok())
-            .map(u64::from_be_bytes)
-            .ok_or_else(|| errs::logic("failed to decode bitmap chunk"))?;
-    }
-    Ok(words)
+fn decode_chunk(bytes: &[u8]) -> Result<Chunk> {
+    Chunk::from_bitset(bytes).map_err(|e| errs::logic(e.to_string()))
 }
 
-/// Encodes a 1024-bit chunk (`bitset.MarshalBinary`).
-fn encode_chunk(words: &[u64; CHUNK_WORDS]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(8 + 8 * CHUNK_WORDS);
-    out.extend_from_slice(&(MISSED_BLOCK_BITMAP_CHUNK_SIZE as u64).to_be_bytes());
-    for w in words {
-        out.extend_from_slice(&w.to_be_bytes());
-    }
-    out
-}
-
-fn bit_pos(index: i64) -> (i64, usize, u32) {
+fn bit_pos(index: i64) -> (i64, usize) {
     let chunk = index / MISSED_BLOCK_BITMAP_CHUNK_SIZE;
     let bit = usize::try_from(index % MISSED_BLOCK_BITMAP_CHUNK_SIZE).unwrap_or(0);
-    (chunk, bit / 64, u32::try_from(bit % 64).unwrap_or(0))
+    (chunk, bit)
 }
 
-/// `GetMissedBlockBitmapValue`.
+fn load_chunk(ctx: &mut Context<'_>, key: &[u8]) -> Result<Chunk> {
+    Ok(ctx
+        .get(STORE_KEY, key)?
+        .as_deref()
+        .map(decode_chunk)
+        .transpose()?
+        .unwrap_or_default())
+}
+
+/// GetMissedBlockBitmapValue.
 pub fn get_missed_block(ctx: &mut Context<'_>, cons: &[u8], index: i64) -> Result<bool> {
-    let (chunk, word, bit) = bit_pos(index);
-    let words = match ctx.get(STORE_KEY, &missed_bitmap_key(cons, chunk))? {
-        Some(b) => decode_chunk(&b)?,
-        None => [0; CHUNK_WORDS],
-    };
-    Ok(words[word] >> bit & 1 == 1)
+    let (chunk, bit) = bit_pos(index);
+    load_chunk(ctx, &missed_bitmap_key(cons, chunk))?
+        .get(bit)
+        .map_err(|e| errs::logic(e.to_string()))
 }
 
-/// `SetMissedBlockBitmapValue`.
+/// SetMissedBlockBitmapValue.
 pub fn set_missed_block(
     ctx: &mut Context<'_>,
     cons: &[u8],
     index: i64,
     missed: bool,
 ) -> Result<()> {
-    let (chunk, word, bit) = bit_pos(index);
+    let (chunk, bit) = bit_pos(index);
     let key = missed_bitmap_key(cons, chunk);
-    let mut words = match ctx.get(STORE_KEY, &key)? {
-        Some(b) => decode_chunk(&b)?,
-        None => [0; CHUNK_WORDS],
-    };
-    if missed {
-        words[word] |= 1 << bit;
-    } else {
-        words[word] &= !(1 << bit);
-    }
-    ctx.set(STORE_KEY, key, encode_chunk(&words))
+    let mut bitmap = load_chunk(ctx, &key)?;
+    bitmap
+        .set(bit, missed)
+        .map_err(|e| errs::logic(e.to_string()))?;
+    ctx.set(STORE_KEY, key, bitmap.encode())
 }
 
 /// `DeleteMissedBlockBitmap`.
@@ -435,22 +406,20 @@ pub fn handle_validator_signature(
     }
     let mut info = get_signing_info(ctx, cons)?.ok_or_else(errors::no_signing_info_found)?;
     let window = get_params(ctx)?.signed_blocks_window;
-    if window == 0 {
-        return Err(sdk::error::go_panic("integer divide by zero"));
-    }
-    // Go `int64` arithmetic wraps (`MinInt64 % -1` is 0 in Go).
-    let index = info.index_offset.wrapping_rem(window);
-    info.index_offset = info.index_offset.wrapping_add(1);
+    let missed_blocks = MissedBlocks::for_sdk(ctx.sdk_version());
+    let vote = missed_blocks
+        .position(window, height, info.start_height, info.index_offset)
+        .ok_or_else(|| sdk::error::go_panic("integer divide by zero"))?;
+    let index = vote.index;
+    info.index_offset = vote.next_offset;
     let previous = get_missed_block(ctx, cons, index)
         .map_err(|e| e.wrap("failed to get the validator's bitmap value"))?;
     let missed = block_id_flag == BLOCK_ID_FLAG_ABSENT;
-    if !previous && missed {
-        set_missed_block(ctx, cons, index, true)?;
-        info.missed_blocks_counter = info.missed_blocks_counter.wrapping_add(1);
-    } else if previous && !missed {
-        set_missed_block(ctx, cons, index, false)?;
-        info.missed_blocks_counter = info.missed_blocks_counter.wrapping_sub(1);
+    let update = missed_blocks.record(info.missed_blocks_counter, previous, missed);
+    if update.write_vote {
+        set_missed_block(ctx, cons, index, missed)?;
     }
+    info.missed_blocks_counter = update.counter;
     let min_signed = get_params(ctx)?.min_signed_per_window_blocks()?;
     let cons_str = cons_to_string(cons)?;
     if missed {
@@ -463,15 +432,19 @@ pub fn handle_validator_signature(
             ],
         ));
     }
-    // Go: `int64` sums that wrap; a window near `MaxInt64` (any positive
-    // window passes validation) gives a negative minimum height (#1105).
-    let min_height = info.start_height.wrapping_add(window);
-    let max_missed = window.wrapping_sub(min_signed);
-    if height > min_height && info.missed_blocks_counter > max_missed {
+    // Keep the SDK's wrapping int64 comparisons even for a positive
+    // signing window near MaxInt64 (#1105).
+    let signing = SigningWindow {
+        start_height: info.start_height,
+        size: window,
+        min_signed,
+    };
+    if let Some(distribution_height) =
+        signing.distribution_height(height, info.missed_blocks_counter)
+    {
         let v = x_staking::store::get_validator_by_cons_addr(ctx, cons)?
             .ok_or_else(x_staking::errors::no_validator_found)?;
         if !v.jailed {
-            let distribution_height = height.wrapping_sub(1).wrapping_sub(1);
             let fraction = get_params(ctx)?.slash_fraction_downtime;
             let burned = x_staking::slash(ctx, cons, distribution_height, power, &fraction)?;
             ctx.events.emit(event(
@@ -499,18 +472,14 @@ pub fn handle_validator_signature(
 // ---- cosmos-sdk v0.46 (app versions 1 to 3) ----
 
 /// cosmos-sdk v0.46 `ValidatorMissedBlockBitArrayKeyPrefix`.
-const V046_MISSED_BLOCK_BIT_ARRAY: u8 = 0x02;
+const V046_MISSED_BLOCK_BIT_ARRAY: u8 = MissedBlocks::BitArray.prefix();
 
 /// cosmos-sdk v0.46 `ValidatorMissedBlockBitArrayKey`: one key per index
 /// of the signed blocks window (index little-endian).
 #[must_use]
 pub fn v046_missed_block_key(cons: &[u8], index: i64) -> Vec<u8> {
     let mut k = lp_key(V046_MISSED_BLOCK_BIT_ARRAY, cons);
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "mirrors Go's uint64(index) in the key; indices are never negative"
-    )]
-    k.extend_from_slice(&(index as u64).to_le_bytes());
+    k.extend_from_slice(&index.to_le_bytes());
     k
 }
 
@@ -592,21 +561,18 @@ fn v046_handle_validator_signature(
         ))
     })?;
     let window = v046_window(ctx)?;
-    if window == 0 {
-        return Err(errs::logic("integer divide by zero"));
-    }
-    // Go `int64` arithmetic wraps (`MinInt64 % -1` is 0 in Go).
-    let index = info.index_offset.wrapping_rem(window);
-    info.index_offset = info.index_offset.wrapping_add(1);
+    let vote = MissedBlocks::BitArray
+        .position(window, height, info.start_height, info.index_offset)
+        .ok_or_else(|| errs::logic("integer divide by zero"))?;
+    let index = vote.index;
+    info.index_offset = vote.next_offset;
     let previous = v046_missed_block(ctx, cons, index)?;
     let missed = !signed;
-    if !previous && missed {
-        v046_set_missed_block(ctx, cons, index, true)?;
-        info.missed_blocks_counter = info.missed_blocks_counter.wrapping_add(1);
-    } else if previous && !missed {
-        v046_set_missed_block(ctx, cons, index, false)?;
-        info.missed_blocks_counter = info.missed_blocks_counter.wrapping_sub(1);
+    let update = MissedBlocks::BitArray.record(info.missed_blocks_counter, previous, missed);
+    if update.write_vote {
+        v046_set_missed_block(ctx, cons, index, missed)?;
     }
+    info.missed_blocks_counter = update.counter;
     let min_signed = v046_min_signed_per_window(ctx)?;
     if missed {
         ctx.events.emit(event(
@@ -844,10 +810,10 @@ pub fn export_genesis(ctx: &mut Context<'_>) -> Result<pb::GenesisState> {
         let mut index = 0i64;
         let mut it = ctx.prefix_iter(STORE_KEY, &missed_bitmap_prefix(&cons))?;
         while let Some((_, v)) = it.next(ctx)? {
-            let words = decode_chunk(&v)?;
+            let bitmap = decode_chunk(&v)?;
             for i in 0..MISSED_BLOCK_BITMAP_CHUNK_SIZE {
                 let bit = usize::try_from(i).unwrap_or(0);
-                if words[bit / 64] >> (bit % 64) & 1 == 1 {
+                if bitmap.get(bit).map_err(|e| errs::logic(e.to_string()))? {
                     missed.push(pb::MissedBlock {
                         index,
                         missed: true,

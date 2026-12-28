@@ -123,6 +123,12 @@ impl<'a> Context<'a> {
         crate::version::is_sdk_v046(self.consensus_params.version.as_ref().map_or(0, |v| v.app))
     }
 
+    /// Effective SDK for shared storage and execution rules.
+    #[must_use]
+    pub fn sdk_version(&self) -> crate::version::SdkVersion {
+        crate::version::sdk_version(self.consensus_params.version.as_ref().map_or(0, |v| v.app))
+    }
+
     /// The release celestia-rs runs for this context
     /// ([`crate::version::release`] of the consensus app version).
     #[must_use]

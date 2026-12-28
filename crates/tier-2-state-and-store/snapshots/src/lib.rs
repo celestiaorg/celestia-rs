@@ -26,7 +26,7 @@ pub use reader::{DUMP_DESCRIPTOR_FILE, SnapshotItems, decode_gzip_extension, rea
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -438,77 +438,20 @@ fn restore_items(
     Ok(restorer.finish()?)
 }
 
-/// `io::Write` that cuts its input into chunk files, hashing as it goes.
-struct ChunkWriter {
-    dir: PathBuf,
+/// Compress exactly one Celestia store stream. Both snapshot formats
+/// hash the compressed bytes, including the zlib trailer.
+fn write_chunks(
+    dir: &Path,
     chunk_size: usize,
-    current: Option<(BufWriter<fs::File>, hash::Sha256Hasher)>,
-    written: usize,
-    chunk_hashes: Vec<Vec<u8>>,
-    total: hash::Sha256Hasher,
-    cancel: Arc<AtomicBool>,
-}
-
-impl ChunkWriter {
-    fn new(dir: PathBuf, chunk_size: usize, cancel: Arc<AtomicBool>) -> Self {
-        Self {
-            dir,
-            chunk_size: chunk_size.max(1),
-            current: None,
-            written: 0,
-            chunk_hashes: Vec::new(),
-            total: hash::Sha256Hasher::new(),
-            cancel,
-        }
-    }
-
-    fn close_chunk(&mut self) -> io::Result<()> {
-        if let Some((mut file, hasher)) = self.current.take() {
-            file.flush()?;
-            self.chunk_hashes.push(hasher.finalize().to_vec());
-        }
-        Ok(())
-    }
-
-    fn finish(mut self) -> io::Result<(Vec<Vec<u8>>, Vec<u8>)> {
-        self.close_chunk()?;
-        Ok((self.chunk_hashes, self.total.finalize().to_vec()))
-    }
-}
-
-impl Write for ChunkWriter {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        if data.is_empty() {
-            return Ok(0);
-        }
-        if self.cancel.load(Ordering::Relaxed) {
-            return Err(io::Error::other("snapshot cancelled"));
-        }
-        if self.current.is_none() || self.written >= self.chunk_size {
-            self.close_chunk()?;
-            let path = self.dir.join(self.chunk_hashes.len().to_string());
-            self.current = Some((
-                BufWriter::new(fs::File::create(path)?),
-                hash::Sha256Hasher::new(),
-            ));
-            self.written = 0;
-        }
-        let n = data.len().min(self.chunk_size - self.written);
-        if let Some((file, hasher)) = &mut self.current {
-            file.write_all(&data[..n])?;
-            hasher.update(&data[..n]);
-        }
-        self.total.update(&data[..n]);
-        self.written += n;
-        Ok(n)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        if let Some((file, _)) = &mut self.current {
-            file.flush()?;
-        }
-        Ok(())
-    }
+    store: &multistore::Store,
+    height: u64,
+    cancel: &AtomicBool,
+) -> Result<cosmos_sdk_snapshots::ChunkHashes> {
+    let writer = cosmos_sdk_snapshots::ChunkWriter::new(dir, chunk_size, cancel);
+    let mut encoder = ZlibEncoder::new(writer, Compression::new(COMPRESSION_LEVEL));
+    write_items(store, height, &mut encoder)?;
+    let hashes = encoder.finish()?.finish()?;
+    Ok(hashes)
 }
 
 /// Adler-32 of everything read through it (the zlib trailer's checksum).
@@ -1412,7 +1355,7 @@ fn write_snapshot(
     store: &multistore::Store,
     height: u64,
     format: u32,
-    cancel: &Arc<AtomicBool>,
+    cancel: &AtomicBool,
 ) -> Result<Snapshot> {
     let result = (|| {
         if dir.exists() {
@@ -1420,12 +1363,8 @@ fn write_snapshot(
         }
         fs::create_dir_all(dir)?;
         fs::write(dir.join(WRITING_FILE), [])?;
-        let mut encoder = ZlibEncoder::new(
-            ChunkWriter::new(dir.to_path_buf(), chunk_size, Arc::clone(cancel)),
-            Compression::new(COMPRESSION_LEVEL),
-        );
-        write_items(store, height, &mut encoder)?;
-        let (chunk_hashes, hash) = encoder.finish()?.finish()?;
+        let cosmos_sdk_snapshots::ChunkHashes { chunk_hashes, hash } =
+            write_chunks(dir, chunk_size, store, height, cancel)?;
         let snapshot = Snapshot {
             height,
             format,
