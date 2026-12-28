@@ -8,7 +8,7 @@
 use celestia_proto::Any;
 use celestia_proto::cosmos::crypto::{ed25519, secp256k1};
 use celestia_proto::cosmos::slashing::v1beta1 as pb;
-use cosmos_sdk_slashing::{Chunk, MissedBlocks};
+use cosmos_sdk_slashing::{Chunk, MissedBlocks, SigningWindow};
 use math::LegacyDec;
 use prost::Message;
 use protobuf_wkt::{Duration, Timestamp};
@@ -406,7 +406,8 @@ pub fn handle_validator_signature(
     }
     let mut info = get_signing_info(ctx, cons)?.ok_or_else(errors::no_signing_info_found)?;
     let window = get_params(ctx)?.signed_blocks_window;
-    let vote = MissedBlocks::for_sdk(ctx.sdk_version())
+    let missed_blocks = MissedBlocks::for_sdk(ctx.sdk_version());
+    let vote = missed_blocks
         .position(window, height, info.start_height, info.index_offset)
         .ok_or_else(|| sdk::error::go_panic("integer divide by zero"))?;
     let index = vote.index;
@@ -414,13 +415,11 @@ pub fn handle_validator_signature(
     let previous = get_missed_block(ctx, cons, index)
         .map_err(|e| e.wrap("failed to get the validator's bitmap value"))?;
     let missed = block_id_flag == BLOCK_ID_FLAG_ABSENT;
-    if !previous && missed {
-        set_missed_block(ctx, cons, index, true)?;
-        info.missed_blocks_counter = info.missed_blocks_counter.wrapping_add(1);
-    } else if previous && !missed {
-        set_missed_block(ctx, cons, index, false)?;
-        info.missed_blocks_counter = info.missed_blocks_counter.wrapping_sub(1);
+    let update = missed_blocks.record(info.missed_blocks_counter, previous, missed);
+    if update.write_vote {
+        set_missed_block(ctx, cons, index, missed)?;
     }
+    info.missed_blocks_counter = update.counter;
     let min_signed = get_params(ctx)?.min_signed_per_window_blocks()?;
     let cons_str = cons_to_string(cons)?;
     if missed {
@@ -433,15 +432,19 @@ pub fn handle_validator_signature(
             ],
         ));
     }
-    // Go: `int64` sums that wrap; a window near `MaxInt64` (any positive
-    // window passes validation) gives a negative minimum height (#1105).
-    let min_height = info.start_height.wrapping_add(window);
-    let max_missed = window.wrapping_sub(min_signed);
-    if height > min_height && info.missed_blocks_counter > max_missed {
+    // Keep the SDK's wrapping int64 comparisons even for a positive
+    // signing window near MaxInt64 (#1105).
+    let signing = SigningWindow {
+        start_height: info.start_height,
+        size: window,
+        min_signed,
+    };
+    if let Some(distribution_height) =
+        signing.distribution_height(height, info.missed_blocks_counter)
+    {
         let v = x_staking::store::get_validator_by_cons_addr(ctx, cons)?
             .ok_or_else(x_staking::errors::no_validator_found)?;
         if !v.jailed {
-            let distribution_height = height.wrapping_sub(1).wrapping_sub(1);
             let fraction = get_params(ctx)?.slash_fraction_downtime;
             let burned = x_staking::slash(ctx, cons, distribution_height, power, &fraction)?;
             ctx.events.emit(event(
@@ -565,13 +568,11 @@ fn v046_handle_validator_signature(
     info.index_offset = vote.next_offset;
     let previous = v046_missed_block(ctx, cons, index)?;
     let missed = !signed;
-    if !previous && missed {
-        v046_set_missed_block(ctx, cons, index, true)?;
-        info.missed_blocks_counter = info.missed_blocks_counter.wrapping_add(1);
-    } else if previous && !missed {
-        v046_set_missed_block(ctx, cons, index, false)?;
-        info.missed_blocks_counter = info.missed_blocks_counter.wrapping_sub(1);
+    let update = MissedBlocks::BitArray.record(info.missed_blocks_counter, previous, missed);
+    if update.write_vote {
+        v046_set_missed_block(ctx, cons, index, missed)?;
     }
+    info.missed_blocks_counter = update.counter;
     let min_signed = v046_min_signed_per_window(ctx)?;
     if missed {
         ctx.events.emit(event(
