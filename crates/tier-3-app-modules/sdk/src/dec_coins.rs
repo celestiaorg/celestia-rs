@@ -2,13 +2,14 @@
 //!
 //! Operations that panic in Go return an error here.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use celestia_proto::cosmos::base::v1beta1 as pb;
+use cosmos_sdk_coins as decimal;
+pub use cosmos_sdk_coins::DecCoin;
 use math::LegacyDec;
 
-use crate::coins::{Amount, Coin, Coins, add_panic, is_valid_denom};
+use crate::coins::{Coin, Coins, is_valid_denom};
 use crate::error::{Result, SdkError};
 
 fn panic_err(msg: impl Into<String>) -> SdkError {
@@ -17,37 +18,6 @@ fn panic_err(msg: impl Into<String>) -> SdkError {
 
 fn m<T>(r: math::Result<T>) -> Result<T> {
     r.map_err(|e| panic_err(e.to_string()))
-}
-
-/// One decimal coin.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DecCoin {
-    /// Denomination.
-    pub denom: String,
-    /// Amount.
-    pub amount: LegacyDec,
-}
-
-impl DecCoin {
-    /// Creates a coin.
-    pub fn new(denom: impl Into<String>, amount: LegacyDec) -> Self {
-        Self {
-            denom: denom.into(),
-            amount,
-        }
-    }
-
-    /// Zero amount.
-    #[must_use]
-    pub fn is_zero(&self) -> bool {
-        self.amount.is_zero()
-    }
-}
-
-impl fmt::Display for DecCoin {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}{}", self.amount, self.denom)
-    }
 }
 
 /// Decimal coins (sorted by denom, as produced by the Go operations).
@@ -107,7 +77,7 @@ impl DecCoins {
             .iter()
             .map(|c| pb::DecCoin {
                 denom: c.denom.clone(),
-                amount: String::from_utf8_lossy(&c.amount.marshal()).into_owned(),
+                amount: c.amount.as_scaled().to_string(),
             })
             .collect()
     }
@@ -141,56 +111,13 @@ impl DecCoins {
 
     /// `Add` (`safeAdd`): merges two sorted sets, dropping zero results.
     pub fn add(&self, other: &Self) -> Result<Self> {
-        let (a, b) = (&self.0, &other.0);
-        let (mut i, mut j) = (0, 0);
-        let mut sum = Vec::new();
-        loop {
-            if i == a.len() {
-                sum.extend(b[j..].iter().filter(|c| !c.is_zero()).cloned());
-                return Ok(Self(sum));
-            }
-            if j == b.len() {
-                sum.extend(a[i..].iter().filter(|c| !c.is_zero()).cloned());
-                return Ok(Self(sum));
-            }
-            let (ca, cb) = (&a[i], &b[j]);
-            match ca.denom.cmp(&cb.denom) {
-                std::cmp::Ordering::Less => {
-                    if !ca.is_zero() {
-                        sum.push(ca.clone());
-                    }
-                    i += 1;
-                }
-                std::cmp::Ordering::Equal => {
-                    let res = DecCoin::new(ca.denom.clone(), m(ca.amount.checked_add(&cb.amount))?);
-                    if !res.is_zero() {
-                        sum.push(res);
-                    }
-                    i += 1;
-                    j += 1;
-                }
-                std::cmp::Ordering::Greater => {
-                    if !cb.is_zero() {
-                        sum.push(cb.clone());
-                    }
-                    j += 1;
-                }
-            }
-        }
+        m(decimal::add(&self.0, &other.0)).map(Self)
     }
 
-    /// `SafeSub`: the difference and whether any amount is negative.
+    /// Return the difference and whether any amount is negative.
     pub fn safe_sub(&self, other: &Self) -> Result<(Self, bool)> {
-        let neg = Self(
-            other
-                .0
-                .iter()
-                .map(|c| DecCoin::new(c.denom.clone(), c.amount.neg()))
-                .collect(),
-        );
-        let diff = self.add(&neg)?;
-        let has_neg = diff.is_any_negative();
-        Ok((diff, has_neg))
+        let (coins, negative) = m(decimal::safe_sub(&self.0, &other.0))?;
+        Ok((Self(coins), negative))
     }
 
     /// `Sub` (errors where Go panics on a negative result).
@@ -202,112 +129,36 @@ impl DecCoins {
         Ok(diff)
     }
 
-    fn map_nonzero(&self, f: impl Fn(&LegacyDec) -> math::Result<LegacyDec>) -> Result<Self> {
-        let mut res = Self::new();
-        for c in &self.0 {
-            let p = DecCoin::new(c.denom.clone(), m(f(&c.amount))?);
-            if !p.is_zero() {
-                res = res.add(&Self(vec![p]))?;
-            }
-        }
-        Ok(res)
-    }
-
-    /// `MulDec`.
+    /// Multiply each amount with the SDK rounding rule.
     pub fn mul_dec(&self, d: &LegacyDec) -> Result<Self> {
-        self.map_nonzero(|a| a.checked_mul(d))
+        m(decimal::mul(&self.0, d)).map(Self)
     }
 
-    /// `MulDecTruncate`.
+    /// Multiply each amount, truncating toward zero.
     pub fn mul_dec_truncate(&self, d: &LegacyDec) -> Result<Self> {
-        if d.is_zero() {
-            return Ok(Self::new());
-        }
-        self.map_nonzero(|a| a.checked_mul_truncate(d))
+        m(decimal::mul_truncate(&self.0, d)).map(Self)
     }
 
-    /// `QuoDecTruncate`.
+    /// Divide each amount, truncating toward zero.
     pub fn quo_dec_truncate(&self, d: &LegacyDec) -> Result<Self> {
         if d.is_zero() {
             return Err(panic_err("invalid zero decimal"));
         }
-        self.map_nonzero(|a| a.checked_quo_truncate(d))
+        m(decimal::quo_truncate(&self.0, d)).map(Self)
     }
 
-    /// `Intersect`: per-denom minimum with `other`, zeros removed.
+    /// Per-denomination minimum with zero amounts removed.
     #[must_use]
     pub fn intersect(&self, other: &Self) -> Self {
-        // Stored SDK sets are ordered. Keep the first match available for
-        // repeated left denominations, including when its amount is zero.
-        let ordered = |a: &DecCoin, b: &DecCoin| a.denom <= b.denom;
-        let sorted = self.0.is_sorted_by(ordered) && other.0.is_sorted_by(ordered);
-        let mut first = BTreeMap::new();
-        if !sorted {
-            for coin in &other.0 {
-                first.entry(&coin.denom).or_insert(&coin.amount);
-            }
-        }
-
-        let mut right = other.0.as_slice();
-        let mut result = Vec::new();
-        let zero = LegacyDec::zero();
-        for coin in &self.0 {
-            let amount = if sorted {
-                while let Some((head, rest)) = right.split_first() {
-                    if head.denom >= coin.denom {
-                        break;
-                    }
-                    right = rest;
-                }
-                right
-                    .first()
-                    .filter(|c| c.denom == coin.denom)
-                    .map(|c| &c.amount)
-            } else {
-                first.get(&coin.denom).copied()
-            };
-            // A missing match still contributes zero to the minimum.
-            let minimum = LegacyDec::min_dec(&coin.amount, amount.unwrap_or(&zero));
-            if !minimum.is_zero() {
-                result.push(DecCoin::new(coin.denom.clone(), minimum));
-            }
-        }
-        Self(result)
+        Self(decimal::intersect(&self.0, &other.0))
     }
 
-    /// `TruncateDecimal`: integral coins and the decimal change.
+    /// Split whole coins from decimal change before combining duplicates.
     pub fn truncate_decimal(&self) -> Result<(Coins, Self)> {
-        let mut truncated = Coins::new();
-        let mut change = Self::new();
-        let mut append = |denom: &str, whole: Amount, fraction: LegacyDec| {
-            if !whole.is_zero() {
-                truncated.0.push(Coin::with_amount(denom, whole));
-            }
-            if !fraction.is_zero() {
-                change.0.push(DecCoin::new(denom, fraction));
-            }
-        };
-
-        // A canonical set needs no sorting or repeated singleton merges.
-        // Otherwise combine each component *after* truncation, in input
-        // order, so duplicates retain the same carries and overflow errors.
-        let unique_ordered = self.0.is_sorted_by(|a, b| a.denom < b.denom);
-        let mut sums: BTreeMap<&str, (Amount, LegacyDec)> = BTreeMap::new();
-        for coin in &self.0 {
-            let whole = coin.amount.truncate_int();
-            let fraction = m(coin.amount.checked_sub(&LegacyDec::from_int(&whole)))?;
-            if unique_ordered {
-                append(&coin.denom, whole, fraction);
-            } else {
-                let (units, remainder) = sums.entry(&coin.denom).or_default();
-                *units = units.checked_add(&whole).map_err(add_panic)?;
-                *remainder = m(remainder.checked_add(&fraction))?;
-            }
-        }
-        for (denom, (whole, fraction)) in sums {
-            append(denom, whole, fraction);
-        }
-        Ok((truncated, change))
+        let (whole, change) = m(decimal::truncate(&self.0, |name, amount| {
+            Coin::with_amount(name, amount)
+        }))?;
+        Ok((Coins(whole), Self(change)))
     }
 
     /// `Validate` (as a bool).

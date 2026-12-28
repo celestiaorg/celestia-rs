@@ -2,6 +2,7 @@
 //! fee_pool,hooks}.go`).
 
 use celestia_proto::celestia_core_proto::abci::VoteInfo;
+use cosmos_sdk_coins::distribution::{self as rewards, Allocation};
 use math::{Int, LegacyDec};
 use sdk::coins::{Coin, Coins};
 use sdk::dec_coins::DecCoins;
@@ -202,16 +203,13 @@ fn rewards_between(
     }
     let starting = store::get_historical(ctx, val, start)?;
     let ending = store::get_historical(ctx, val, end)?;
-    let diff = ending
-        .cumulative_reward_ratio
-        .safe_sub(&starting.cumulative_reward_ratio)?
-        .0;
-    if diff.is_any_negative() {
-        return Err(sdk::error::go_panic(
-            "negative rewards should not be possible",
-        ));
-    }
-    diff.mul_dec_truncate(stake)
+    m(rewards::between(
+        &starting.cumulative_reward_ratio.0,
+        &ending.cumulative_reward_ratio.0,
+        stake,
+    ))?
+    .map(DecCoins)
+    .ok_or_else(|| sdk::error::go_panic("negative rewards should not be possible"))
 }
 
 /// `CalculateDelegationRewards`.
@@ -248,9 +246,7 @@ pub fn calculate_delegation_rewards(
                 if period > start_period {
                     let r = rewards_between(ctx, &val, start_period, period, &stake)?;
                     rewards = rewards.add(&r)?;
-                    stake =
-                        m(stake
-                            .checked_mul_truncate(&m(LegacyDec::one().checked_sub(&fraction))?))?;
+                    stake = m(rewards::after_slash(&stake, &fraction))?;
                     start_period = period;
                 }
                 Ok(false)
@@ -258,17 +254,12 @@ pub fn calculate_delegation_rewards(
         )?;
     }
     let current_stake = v.tokens_from_shares(&d.shares)?;
-    if stake > current_stake {
-        let margin = m(LegacyDec::smallest().checked_mul_int64(3))?;
-        if stake <= m(current_stake.checked_add(&margin))? {
-            stake = current_stake;
-        } else {
-            return Err(sdk::error::go_panic(format!(
-                "calculated final stake for delegator {} greater than current stake",
-                d.delegator_address
-            )));
-        }
-    }
+    let stake = m(rewards::reconcile_stake(stake, &current_stake))?.ok_or_else(|| {
+        sdk::error::go_panic(format!(
+            "calculated final stake for delegator {} greater than current stake",
+            d.delegator_address
+        ))
+    })?;
     let r = rewards_between(ctx, &val, start_period, ending_period, &stake)?;
     rewards.add(&r)
 }
@@ -512,8 +503,7 @@ pub fn allocate_tokens(ctx: &mut Context<'_>, total_power: i64, votes: &[VoteInf
     }
     let mut remaining = fees.clone();
     let tax = store::get_params(ctx)?.community_tax;
-    let vote_mult = m(LegacyDec::one().checked_sub(&tax))?;
-    let fee_mult = fees.mul_dec_truncate(&vote_mult)?;
+    let allocation = m(Allocation::new(&fees.0, &tax, total_power))?;
     for vote in votes {
         let addr = vote
             .validator
@@ -523,8 +513,7 @@ pub fn allocate_tokens(ctx: &mut Context<'_>, total_power: i64, votes: &[VoteInf
         let power = vote.validator.as_ref().map_or(0, |v| v.power);
         let v = x_staking::store::get_validator_by_cons_addr(ctx, &addr)?
             .ok_or_else(x_staking::errors::no_validator_found)?;
-        let fraction = m(LegacyDec::new(power).checked_quo_truncate(&LegacyDec::new(total_power)))?;
-        let reward = fee_mult.mul_dec_truncate(&fraction)?;
+        let reward = DecCoins(m(allocation.reward(power))?);
         allocate_tokens_to_validator(ctx, &v, &reward)?;
         remaining = remaining.sub(&reward)?;
     }
@@ -579,10 +568,12 @@ fn allocate_tokens_v046(
         remaining = remaining.sub(&proposer_reward)?;
     }
     let community_tax = x_params::v046::get_dec(ctx, "distribution", "communitytax")?;
-    let vote_mult = m(LegacyDec::one()
-        .checked_sub(&proposer_mult)
-        .and_then(|d| d.checked_sub(&community_tax)))?;
-    let fee_mult = fees.mul_dec_truncate(&vote_mult)?;
+    let allocation = m(Allocation::with_proposer(
+        &fees.0,
+        &community_tax,
+        &proposer_mult,
+        total_power,
+    ))?;
     for vote in votes {
         let (addr, power) = vote
             .validator
@@ -591,8 +582,7 @@ fn allocate_tokens_v046(
         // Go calls a method on the nil validator and panics.
         let v = x_staking::store::get_validator_by_cons_addr(ctx, &addr)?
             .ok_or_else(x_staking::errors::no_validator_found)?;
-        let share = m(LegacyDec::new(power).checked_quo_truncate(&LegacyDec::new(total_power)))?;
-        let reward = fee_mult.mul_dec_truncate(&share)?;
+        let reward = DecCoins(m(allocation.reward(power))?);
         allocate_tokens_to_validator(ctx, &v, &reward)?;
         remaining = remaining.sub(&reward)?;
     }

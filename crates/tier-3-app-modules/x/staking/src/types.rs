@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use celestia_proto::Any;
 use celestia_proto::celestia_core_proto::abci::ValidatorUpdate;
 use celestia_proto::cosmos::staking::v1beta1 as pb;
+use cosmos_sdk_coins::staking::{DEFAULT_POWER_REDUCTION, ExchangeRate};
 use math::{Int, LegacyDec};
 use prost::Message;
 use protobuf_wkt::{Duration, Timestamp};
@@ -62,7 +63,7 @@ pub fn int_str(i: &Int) -> String {
 /// `sdk.DefaultPowerReduction` (10^6).
 #[must_use]
 pub fn power_reduction() -> Int {
-    Int::from_u64(1_000_000)
+    Int::from_u64(DEFAULT_POWER_REDUCTION)
 }
 
 /// `sdk.TokensToConsensusPower`.
@@ -363,25 +364,30 @@ impl Validator {
         self.status == BondStatus::Unbonding
     }
 
+    fn exchange_rate(&self) -> ExchangeRate<'_> {
+        ExchangeRate {
+            tokens: &self.tokens,
+            shares: &self.delegator_shares,
+        }
+    }
+
     /// `InvalidExRate`.
     #[must_use]
     pub fn invalid_ex_rate(&self) -> bool {
-        self.tokens.is_zero() && self.delegator_shares.is_positive()
+        self.exchange_rate().is_invalid()
     }
 
     /// `TokensFromShares`.
     pub fn tokens_from_shares(&self, shares: &LegacyDec) -> Result<LegacyDec> {
-        shares
-            .checked_mul_int(&self.tokens)
-            .and_then(|x| x.checked_quo(&self.delegator_shares))
+        self.exchange_rate()
+            .tokens_from_shares(shares)
             .map_err(math_err)
     }
 
     /// `TokensFromSharesTruncated`.
     pub fn tokens_from_shares_truncated(&self, shares: &LegacyDec) -> Result<LegacyDec> {
-        shares
-            .checked_mul_int(&self.tokens)
-            .and_then(|x| x.checked_quo_truncate(&self.delegator_shares))
+        self.exchange_rate()
+            .tokens_from_shares_truncated(shares)
             .map_err(math_err)
     }
 
@@ -390,9 +396,8 @@ impl Validator {
         if self.tokens.is_zero() {
             return Err(errors::insufficient_shares());
         }
-        self.delegator_shares
-            .checked_mul_int(amt)
-            .and_then(|x| x.checked_quo_int(&self.tokens))
+        self.exchange_rate()
+            .shares_from_tokens(amt)
             .map_err(math_err)
     }
 
@@ -401,9 +406,8 @@ impl Validator {
         if self.tokens.is_zero() {
             return Err(errors::insufficient_shares());
         }
-        self.delegator_shares
-            .checked_mul_int(amt)
-            .and_then(|x| x.checked_quo_truncate(&LegacyDec::from_int(&self.tokens)))
+        self.exchange_rate()
+            .shares_from_tokens_truncated(amt)
             .map_err(math_err)
     }
 
@@ -423,11 +427,10 @@ impl Validator {
 
     /// `AddTokensFromDel`: returns the issued shares.
     pub fn add_tokens_from_del(&mut self, amount: &Int) -> Result<LegacyDec> {
-        let issued = if self.delegator_shares.is_zero() {
-            LegacyDec::from_int(amount)
-        } else {
-            self.shares_from_tokens(amount)?
-        };
+        if self.tokens.is_zero() && !self.delegator_shares.is_zero() {
+            return Err(errors::insufficient_shares());
+        }
+        let issued = self.exchange_rate().issued(amount).map_err(math_err)?;
         self.tokens = self.tokens.checked_add(amount).map_err(math_err)?;
         self.delegator_shares = self
             .delegator_shares

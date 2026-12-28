@@ -44,8 +44,7 @@ pub const CURRENT_FORMAT: u32 = 3;
 /// iavl v0.19's, whose versions the restore keeps, so the store roots are
 /// the exporter's.
 pub const FORMAT_V046: u32 = 2;
-/// Chunk size in bytes (Go `snapshotChunkSize`).
-pub const CHUNK_SIZE: usize = 10_000_000;
+pub use cosmos_sdk_snapshots::CHUNK_SIZE;
 /// zlib level (Go `snapshotCompressionLevel`).
 pub const COMPRESSION_LEVEL: u32 = 7;
 /// Largest accepted item (Go `snapshotMaxItemSize = int(64e6)`: 64 MB, not

@@ -12,7 +12,7 @@ pub mod msgs;
 pub mod vesting_msgs;
 
 use celestia_proto::cosmos::bank::v1beta1::{GenesisState, Metadata, Params};
-use cosmos_sdk_store::bank::{self, BALANCES, DENOM_METADATA, SUPPLY, Write};
+use cosmos_sdk_store::bank::{self, BALANCES, DENOM_METADATA, PARAMS, SEND_ENABLED, SUPPLY, Write};
 use prost::Message;
 use sdk::coins::{Amount, Coin, Coins, math_err};
 use sdk::error::sdk as errs;
@@ -26,9 +26,6 @@ pub const STORE_KEY: &str = "bank";
 pub const MODULE_NAME: &str = "bank";
 /// Consensus version.
 pub const CONSENSUS_VERSION: u64 = 4;
-
-const SEND_ENABLED: u8 = 0x04;
-const PARAMS: &[u8] = &[0x05];
 
 /// Store key for the balance of an address in a denomination.
 #[must_use]
@@ -51,11 +48,14 @@ fn parse_int(b: &[u8]) -> Result<Amount> {
 /// `BalanceValueCodec`: a balance is its amount, or a whole `Coin` if it was
 /// last written before cosmos-sdk v0.46.
 fn parse_balance(b: &[u8]) -> Result<Amount> {
-    use celestia_proto::cosmos::base::v1beta1::Coin as PbCoin;
-    parse_int(b).or_else(|_| {
-        let coin = PbCoin::decode(b).map_err(|e| errs::logic(e.to_string()))?;
-        Amount::parse(&coin.amount).map_err(math_err)
-    })
+    use cosmos_sdk_coins::bank::{BalanceCodec, BalanceError};
+
+    BalanceCodec::Compatible
+        .decode(b)
+        .map_err(|error| match error {
+            BalanceError::Amount(error) => math_err(error),
+            other => errs::logic(other.to_string()),
+        })
 }
 
 /// Params.
@@ -104,13 +104,8 @@ pub fn set_params(ctx: &mut Context<'_>, mut p: Params) -> Result<()> {
 
 /// `SetSendEnabled` (`BoolValue` proto).
 pub fn set_send_enabled(ctx: &mut Context<'_>, denom: &str, enabled: bool) -> Result<()> {
-    let v = pbjson_bool(enabled);
+    let v = bank::send_enabled_value(enabled).to_vec();
     ctx.set(STORE_KEY, denom_key(SEND_ENABLED, denom), v)
-}
-
-fn pbjson_bool(b: bool) -> Vec<u8> {
-    // google.protobuf.BoolValue { value: b }
-    if b { vec![0x08, 0x01] } else { Vec::new() }
 }
 
 /// `GetBalance`.
@@ -333,13 +328,42 @@ pub fn add_coins(ctx: &mut Context<'_>, addr: &[u8], amt: &Coins) -> Result<()> 
 
 /// `SendCoins`.
 pub fn send_coins(ctx: &mut Context<'_>, from: &[u8], to: &[u8], amt: &Coins) -> Result<()> {
-    sub_unlocked_coins(ctx, from, amt)?;
-    sdk::frozen::check_send(ctx, from, to)?;
-    add_coins(ctx, to, amt)?;
+    use cosmos_sdk_coins::bank::{self, SendStep};
+    use sdk::version::SdkVersion;
+
+    let sdk = ctx.sdk_version();
+    bank::send_coins(sdk, |step| match step {
+        SendStep::Validate => {
+            if !amt.is_valid() {
+                return Err(errs::invalid_coins("").wrap(amt.to_string()));
+            }
+            Ok(())
+        }
+        SendStep::BlockBeforeSend | SendStep::TrackBeforeSend => Err(errs::invalid_request(
+            "bank hooks require the Osmosis keeper",
+        )),
+        SendStep::Debit => sub_unlocked_coins(ctx, from, amt),
+        SendStep::Restrict => {
+            if matches!(sdk, SdkVersion::Celestia(_)) {
+                sdk::frozen::check_send(ctx, from, to)?;
+            }
+            Ok(())
+        }
+        SendStep::Credit => add_coins(ctx, to, amt),
+        SendStep::EnsureAccount => ensure_account(ctx, to),
+        SendStep::Events => send_events(ctx, from, to, amt),
+    })
+}
+
+fn ensure_account(ctx: &mut Context<'_>, to: &[u8]) -> Result<()> {
     if !x_auth::has_account(ctx, to)? {
         let acc = x_auth::new_account_with_address(ctx, to)?;
         x_auth::set_account(ctx, &acc)?;
     }
+    Ok(())
+}
+
+fn send_events(ctx: &mut Context<'_>, from: &[u8], to: &[u8], amt: &Coins) -> Result<()> {
     let from_s = x_auth::bech32(from)?;
     ctx.events.emit(event(
         "transfer",
@@ -726,7 +750,7 @@ pub fn export_genesis(ctx: &mut Context<'_>) -> Result<GenesisState> {
     while let Some((k, v)) = it.next(ctx)? {
         send_enabled.push(SendEnabled {
             denom: gostr::from_go_bytes(&k[1..]).into_owned(),
-            enabled: v == pbjson_bool(true),
+            enabled: v == bank::send_enabled_value(true),
         });
     }
     Ok(GenesisState {
@@ -846,6 +870,12 @@ mod tests {
             Amount::from_u64(10)
         );
         assert!(x_auth::has_account(&mut ctx, &b)?);
+        let events = ctx.events.take();
+        let kinds: Vec<_> = events.iter().map(|e| e.r#type.as_str()).collect();
+        assert_eq!(
+            kinds,
+            ["coin_spent", "coin_received", "transfer", "message"]
+        );
         let err = send_coins(&mut ctx, &a, &b, &Coins(vec![Coin::new("utia", 1)])).unwrap_err();
         assert_eq!(err.code, 5);
         Ok(())
@@ -909,6 +939,10 @@ mod tests {
                 );
                 if let Err(e) = result {
                     assert_eq!((e.codespace, e.code), ("frozen", 2));
+                    // The SDK checks restrictions after debit. The transaction
+                    // cache owns rollback. This test observes it before rollback.
+                    let left = get_balance(&mut ctx, &from, "utia")?;
+                    assert_eq!(left, Coin::new("utia", 9));
                 }
             }
         }
@@ -925,3 +959,9 @@ mod tests {
         assert_eq!(&balance_key(&addr, "utia")[..2], &[0x02, 20]);
     }
 }
+
+#[cfg(test)]
+mod balances;
+
+#[cfg(test)]
+mod send_settings;

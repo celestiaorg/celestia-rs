@@ -2,8 +2,9 @@
 //! Lists and recovery addresses are consensus inputs from app commit
 //! 58be8ae90d00518800df5506b3a1e988f009c1c6 (app/frozen).
 
-use std::collections::HashSet;
 use std::sync::OnceLock;
+
+use cosmos_sdk_types::address::AddressSet;
 
 use crate::{Context, Result, SdkError};
 
@@ -16,7 +17,7 @@ pub const ERROR: &str = "account is frozen: funds can only move to the whitehat 
 
 /// A chain's immutable account list and recovery destination.
 pub struct Network {
-    listed: HashSet<Vec<u8>>,
+    listed: AddressSet,
     /// The exact string used by MsgSetWithdrawAddress's allow-list check.
     pub whitehat_text: &'static str,
     /// The decoded recovery address used for bank sends and withdrawals.
@@ -41,6 +42,14 @@ fn decode(text: &str) -> Vec<u8> {
     assert_eq!(prefix, "celestia");
     assert!(matches!(bytes.len(), 20 | 32));
     bytes
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "a malformed list compiled into the release must stop initialization"
+)]
+fn addresses(text: &str) -> AddressSet {
+    AddressSet::parse(text, |line| Some(decode(line))).expect("valid embedded frozen accounts")
 }
 
 /// Rules for the exact chain ID; all other chains have no restrictions.
@@ -70,12 +79,7 @@ pub fn network(chain_id: &str) -> Option<&'static Network> {
                 ),
             ]
             .map(|(list, whitehat_text)| Network {
-                listed: list
-                    .lines()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty() && !s.starts_with('#'))
-                    .map(decode)
-                    .collect(),
+                listed: addresses(list),
                 whitehat_text,
                 whitehat: decode(whitehat_text),
             })
@@ -158,7 +162,13 @@ mod tests {
                 encoding::hex::encode(&hash::sha256(data.as_bytes())),
                 digest
             );
-            assert_eq!(network(chain).unwrap().listed.len(), count);
+            let accounts = &network(chain).unwrap().listed;
+            assert_eq!(accounts.len(), count);
+            for line in data.lines().map(str::trim) {
+                if !line.is_empty() && !line.starts_with('#') {
+                    assert!(accounts.contains(&decode(line)));
+                }
+            }
         }
         for (chain, expected) in [
             (

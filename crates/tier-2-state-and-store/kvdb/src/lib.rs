@@ -235,19 +235,7 @@ pub struct StorageStats {
     pub cache_bytes: u64,
 }
 
-/// Smallest key greater than every key starting with `prefix`, or `None`
-/// when no such key exists (empty or all-`0xff` prefix).
-#[must_use]
-pub fn prefix_end(prefix: &[u8]) -> Option<Vec<u8>> {
-    let mut end = prefix.to_vec();
-    while let Some(last) = end.pop() {
-        if last < u8::MAX {
-            end.push(last + 1);
-            return Some(end);
-        }
-    }
-    None
-}
+pub use cosmos_sdk_store::prefix_end;
 
 fn bounds<'a>(
     start: Option<&'a [u8]>,

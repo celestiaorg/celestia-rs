@@ -389,12 +389,12 @@ pub fn get_delegation(ctx: &mut Context<'_>, del: &[u8], val: &[u8]) -> Result<O
 pub fn set_delegation(ctx: &mut Context<'_>, d: &Delegation) -> Result<()> {
     let del = crate::addr::acc_from_string(&d.delegator_address)?;
     let val = crate::addr::val_from_string(&d.validator_address)?;
-    ctx.set(STORE_KEY, keys::delegation(&del, &val), d.encode())?;
-    if ctx.is_sdk_v046() {
-        // cosmos-sdk v0.46 has no delegations-by-validator index.
-        return Ok(());
+    let keys = keys::delegation_keys(ctx.sdk_version().store_layout(), &del, &val);
+    ctx.set(STORE_KEY, keys.primary, d.encode())?;
+    if let Some(index) = keys.by_validator {
+        ctx.set(STORE_KEY, index, Vec::new())?;
     }
-    ctx.set(STORE_KEY, keys::delegation_by_val(&val, &del), Vec::new())
+    Ok(())
 }
 
 /// `RemoveDelegation` (calls `BeforeDelegationRemoved`).
@@ -402,11 +402,12 @@ pub fn remove_delegation(ctx: &mut Context<'_>, d: &Delegation) -> Result<()> {
     let del = crate::addr::acc_from_string(&d.delegator_address)?;
     let val = crate::addr::val_from_string(&d.validator_address)?;
     hooks::hooks().before_delegation_removed(ctx, &del, &val)?;
-    ctx.delete(STORE_KEY, &keys::delegation(&del, &val))?;
-    if ctx.is_sdk_v046() {
-        return Ok(());
+    let keys = keys::delegation_keys(ctx.sdk_version().store_layout(), &del, &val);
+    ctx.delete(STORE_KEY, &keys.primary)?;
+    if let Some(index) = keys.by_validator {
+        ctx.delete(STORE_KEY, &index)?;
     }
-    ctx.delete(STORE_KEY, &keys::delegation_by_val(&val, &del))
+    Ok(())
 }
 
 /// `GetAllDelegations`.
