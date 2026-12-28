@@ -8,6 +8,10 @@
   release whose commit has more than 100 checks, such as v0.8.1. They now ask
   GitHub for the `ci-ok` check only.
 
+- State sync at app versions 1 to 3 stopped when a peer offered a snapshot
+  with malformed metadata. The node now rejects that offer and tries the
+  next snapshot, as Go does.
+
 - A transaction with `MsgModuleQuerySafe` used other gas than in Go for three
   queries. `VerifyMembership` now charges the proof, and then all gas that
   the transaction used so far a second time, as ibc-go v8 does. The bank

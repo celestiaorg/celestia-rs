@@ -220,7 +220,12 @@ impl App {
             };
         if let Err(e) = manager.begin_restore(snapshot) {
             tracing::error!(error = %e, "failed to restore snapshot");
-            return result(R::Abort);
+            // Go `BaseApp.OfferSnapshot`: malformed metadata rejects only
+            // this offer, so a peer cannot end the state sync with it.
+            return result(match e {
+                snapshots::Error::InvalidMetadata(_) => R::Reject,
+                _ => R::Abort,
+            });
         }
         for name in stores::IAVL_STORES {
             if self.ms.is_mounted(name)
