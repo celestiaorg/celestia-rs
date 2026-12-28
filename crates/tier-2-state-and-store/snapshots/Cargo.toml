@@ -13,6 +13,7 @@ publish = false
 workspace = true
 
 [dependencies]
+cosmos-sdk-snapshots.workspace = true
 flate2 = { version = "=1.1.2", default-features = false, features = ["rust_backend"] }
 hash = { path = "../../tier-0-primitives/hash" }
 iavl = { path = "../iavl" }
