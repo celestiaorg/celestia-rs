@@ -1,0 +1,18 @@
+[package]
+name = "ibc-types"
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "IBC host paths, timeouts, packet commitments and ICS-20 denominations."
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+celestia-proto = { path = "../celestia-proto" }
+hash = { path = "../../tier-0-primitives/hash" }
+hex = "0.4"

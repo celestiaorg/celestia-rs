@@ -14,12 +14,12 @@ workspace = true
 
 [dependencies]
 txdecode = { path = "../../txdecode" }
+ibc-types = { path = "../../../tier-1-protocol-types/ibc-types" }
 gostr = { path = "../../../tier-0-primitives/gostr" }
 gojson = { path = "../../../tier-0-primitives/gojson" }
 celestia-proto = { path = "../../../tier-1-protocol-types/celestia-proto" }
 crypto = { path = "../../../tier-0-primitives/crypto" }
 encoding = { path = "../../../tier-0-primitives/encoding" }
-hash = { path = "../../../tier-0-primitives/hash" }
 hex = "0.4"
 ics23 = "0.12"
 merkle = { path = "../../../tier-0-primitives/merkle" }

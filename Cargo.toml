@@ -13,6 +13,7 @@ members = [
     "crates/tier-0-primitives/merkle",
     "crates/tier-1-protocol-types/celestia-core-proto",
     "crates/tier-1-protocol-types/celestia-proto",
+    "crates/tier-1-protocol-types/ibc-types",
     "crates/tier-1-protocol-types/legacy-amino",
     "crates/tier-1-protocol-types/leopard",
     "crates/tier-1-protocol-types/ctypes",
