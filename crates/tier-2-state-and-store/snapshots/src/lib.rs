@@ -411,6 +411,22 @@ fn read_restore_items<'a>(
     Ok(restorer)
 }
 
+/// Compress exactly one Celestia store stream. Both snapshot formats
+/// hash the compressed bytes, including the zlib trailer.
+fn write_chunks(
+    dir: &Path,
+    chunk_size: usize,
+    store: &multistore::Store,
+    height: u64,
+    cancel: &AtomicBool,
+) -> Result<cosmos_sdk_snapshots::ChunkHashes> {
+    let writer = cosmos_sdk_snapshots::ChunkWriter::new(dir, chunk_size, cancel);
+    let mut encoder = ZlibEncoder::new(writer, Compression::new(COMPRESSION_LEVEL));
+    write_items(store, height, &mut encoder)?;
+    let hashes = encoder.finish()?.finish()?;
+    Ok(hashes)
+}
+
 /// `io::Read` over chunk files in order.
 struct ChunkReader {
     decoded_limit: Option<u64>,
@@ -1360,7 +1376,7 @@ fn write_snapshot(
     store: &multistore::Store,
     height: u64,
     format: u32,
-    cancel: &Arc<AtomicBool>,
+    cancel: &AtomicBool,
 ) -> Result<Snapshot> {
     let result = (|| {
         if dir.exists() {
@@ -1368,13 +1384,8 @@ fn write_snapshot(
         }
         fs::create_dir_all(dir)?;
         fs::write(dir.join(WRITING_FILE), [])?;
-        let mut encoder = ZlibEncoder::new(
-            cosmos_sdk_snapshots::ChunkWriter::new(dir, chunk_size, cancel),
-            Compression::new(COMPRESSION_LEVEL),
-        );
-        write_items(store, height, &mut encoder)?;
         let cosmos_sdk_snapshots::ChunkHashes { chunk_hashes, hash } =
-            encoder.finish()?.finish()?;
+            write_chunks(dir, chunk_size, store, height, cancel)?;
         let snapshot = Snapshot {
             height,
             format,
