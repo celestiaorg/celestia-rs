@@ -391,6 +391,59 @@ fn empty_or_miscounted_validator_pages_are_a_bad_light_block() {
     }
 }
 
+/// Honest validator records on the second page still require the metadata
+/// of the set requested on the first page.
+#[test]
+fn validator_pages_must_describe_one_set() {
+    for (field, value, reason) in [
+        ("block_height", "4", "validator height mismatch"),
+        ("count", "2", "validator page count mismatch"),
+        ("total", "4", "validator total changed"),
+    ] {
+        let server = Server::start(move |path, _| {
+            if !path.starts_with("/validators") || query(path, "page") != Some(2) {
+                return None;
+            }
+            let Reply::Result(mut result) = honest(path) else {
+                return None;
+            };
+            result[field] = json!(value);
+            Some(Reply::Result(result))
+        });
+        let error = bad_light_block(server.provider().light_block(3));
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(server.paths().len(), 3);
+    }
+    let server = Server::start(|path, _| {
+        path.starts_with("/validators")
+            .then(|| Reply::Result(validators_result(3, &validators(1).validators, 2)))
+    });
+    let error = bad_light_block(server.provider().light_block(3));
+    assert!(
+        error.contains("more validators than the stated total"),
+        "{error}"
+    );
+    assert_eq!(server.paths().len(), 2);
+}
+
+/// Bound the work of converting a page before decoding any validator.
+#[test]
+fn a_validator_page_must_fit_the_rpc_limit() {
+    let server = Server::start(|path, _| {
+        path.starts_with("/validators").then(|| {
+            Reply::Result(json!({
+                "block_height":"3",
+                "validators":vec![Value::Null;101],
+                "count":"101",
+                "total":"101",
+            }))
+        })
+    });
+    let reason = other_error(server.provider().light_block(3));
+    assert_eq!(reason, "validator page exceeds the RPC limit");
+    assert_eq!(server.paths().len(), 2);
+}
+
 #[test]
 fn a_server_that_never_ends_the_validator_pages_is_stopped_at_100_pages() {
     // Each page has one new validator and the total is always more than
