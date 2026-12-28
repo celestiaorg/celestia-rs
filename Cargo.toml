@@ -132,6 +132,8 @@ anyhow = "1"
 # crates (anstream and its helpers) in the node binary.
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 
+cosmos-sdk-signing = { git = "https://github.com/iqlusioninc/cosmos-sdk-rs", rev = "4ef7ab77fe301be18d4b8216bc710310e0c4043c" }
+
 # Keep build directories small: several agent worktrees build concurrently
 # inside one fixed disk allowance.
 [profile.dev]

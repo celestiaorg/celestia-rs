@@ -13,6 +13,7 @@ publish = false
 workspace = true
 
 [dependencies]
+cosmos-sdk-signing.workspace = true
 gostr = { path = "../../../tier-0-primitives/gostr" }
 hex = "0.4"
 base64 = "0.23"

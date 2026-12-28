@@ -1656,6 +1656,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
+name = "cosmos-sdk-signing"
+version = "0.1.0"
+source = "git+https://github.com/iqlusioninc/cosmos-sdk-rs?rev=4ef7ab77fe301be18d4b8216bc710310e0c4043c#4ef7ab77fe301be18d4b8216bc710310e0c4043c"
+
+[[package]]
 name = "cpubits"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8893,6 +8898,7 @@ dependencies = [
  "base64 0.23.1",
  "celestia-core-proto",
  "celestia-proto 0.0.1",
+ "cosmos-sdk-signing",
  "crypto",
  "encoding",
  "flate2",
