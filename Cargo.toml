@@ -128,6 +128,7 @@ unnecessary_wraps = "allow"
 
 [workspace.dependencies]
 anyhow = "1"
+cosmos-sdk-gas = { git = "https://github.com/iqlusioninc/cosmos-sdk-rs", rev = "a6d24843d9e4a459f2a59496dd145acf152fe329" }
 # No `color` feature: it only styles help and error text, and costs six
 # crates (anstream and its helpers) in the node binary.
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }

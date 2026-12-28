@@ -49,5 +49,6 @@ unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = [
     "https://github.com/celestiaorg/lumina",
+    "https://github.com/iqlusioninc/cosmos-sdk-rs",
     "https://github.com/shiguredo/tobi-quic",
 ]

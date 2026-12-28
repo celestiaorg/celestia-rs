@@ -1593,6 +1593,22 @@ fn execute_txs_phased(ctx: &mut Context<'_>, txs: &[Vec<u8>]) -> Vec<abci::ExecT
     results.into_iter().map(Option::unwrap_or_default).collect()
 }
 
+// Charge the capped amount even on failure. The recovered SDK error
+// reports the original transaction meter, including any overrun.
+fn charge_block_gas(
+    block: &mut kvstore::BlockGas,
+    gas: &kvstore::GasMeter,
+    gas_wanted: u64,
+) -> Result<()> {
+    if block.consume(gas.consumed_to_limit()) {
+        return Ok(());
+    }
+    Err(sdk::error::sdk::out_of_gas(format!(
+        "out of gas in location: block gas meter; gasWanted: {gas_wanted}, gasUsed: {}",
+        gas.consumed()
+    )))
+}
+
 /// cosmos-sdk v0.52.8 (celestia-app v9) `FinalizeBlock`: `deliverTx` per
 /// tx (`runTx`: ante, then messages), with the block gas meter of a finite
 /// `block.max_gas` (`getBlockGasMeter`; `-1`/`0` means infinite).
@@ -1602,8 +1618,7 @@ fn execute_txs_sequential(ctx: &mut Context<'_>, txs: &[Vec<u8>]) -> Vec<abci::E
         .block
         .as_ref()
         .map_or(-1, |b| b.max_gas);
-    let block_limit = u64::try_from(max_gas).ok().filter(|l| *l > 0);
-    let mut block_used: u64 = 0;
+    let mut block_gas = kvstore::BlockGas::new(max_gas);
     let mut results = Vec::with_capacity(txs.len());
     for raw in txs {
         if txpipe::decode_tx_v9(raw).is_err() {
@@ -1617,7 +1632,7 @@ fn execute_txs_sequential(ctx: &mut Context<'_>, txs: &[Vec<u8>]) -> Vec<abci::E
         }
         let signers = extract_signers(txpipe::decode_tx_v9, raw);
         // `runTx`: "only run the tx if there is block gas remaining".
-        if block_limit.is_some_and(|l| block_used >= l) {
+        if block_gas.is_out_of_gas() {
             let mut r = tx::error_result(
                 &sdk::error::sdk::out_of_gas("no block gas left to run tx"),
                 0,
@@ -1628,25 +1643,11 @@ fn execute_txs_sequential(ctx: &mut Context<'_>, txs: &[Vec<u8>]) -> Vec<abci::E
             results.push(r);
             continue;
         }
-        // `consumeBlockGas`: the tx's gas (capped at its limit) is added to
-        // the block meter after the tx; exceeding the block limit panics
-        // and the recovered error replaces the tx's result.
-        let block_overflow = |used: u64, gas: &kvstore::GasMeter, gas_wanted: u64| {
-            let total = used.saturating_add(gas.consumed_to_limit());
-            let over = block_limit.is_some_and(|l| total > l);
-            let err = over.then(|| {
-                sdk::error::sdk::out_of_gas(format!(
-                    "out of gas in location: block gas meter; gasWanted: {gas_wanted}, gasUsed: {}",
-                    gas.consumed()
-                ))
-            });
-            (total, err)
-        };
         let (mut p, res) = tx::run_ante(ctx, raw, txpipe::decode_tx_v9, txpipe::ante, false);
         let mut r = if let Err(e) = res {
-            let (total, over) = block_overflow(block_used, &p.gas, p.gas_wanted);
-            block_used = total;
-            let e = over.unwrap_or(e);
+            let e = charge_block_gas(&mut block_gas, &p.gas, p.gas_wanted)
+                .err()
+                .unwrap_or(e);
             // A failed ante handler returns no events.
             tx::error_result(
                 &e,
@@ -1656,23 +1657,15 @@ fn execute_txs_sequential(ctx: &mut Context<'_>, txs: &[Vec<u8>]) -> Vec<abci::E
             )
         } else {
             let gas_wanted = p.gas_wanted;
-            let mut consumed = None;
-            let res = tx::run_msgs_gated(ctx, &mut p, true, |gas| {
-                let (total, over) = block_overflow(block_used, gas, gas_wanted);
-                consumed = Some(total);
-                over.map_or(Ok(()), Err)
+            // Gate a successful message branch before writing it. If the
+            // messages failed, the gate was skipped and we charge here.
+            let mut charged = false;
+            let mut res = tx::run_msgs_gated(ctx, &mut p, true, |gas| {
+                charged = true;
+                charge_block_gas(&mut block_gas, gas, gas_wanted)
             });
-            if let Some(total) = consumed {
-                block_used = total;
-            } else {
-                let (total, over) = block_overflow(block_used, &p.gas, gas_wanted);
-                block_used = total;
-                if let (Some(e), Err(_)) = (over, &res) {
-                    let mut r = tx::exec_result(&p, Err(e));
-                    r.signers = signers;
-                    results.push(r);
-                    continue;
-                }
+            if !charged {
+                res = charge_block_gas(&mut block_gas, &p.gas, gas_wanted).and(res);
             }
             tx::exec_result(&p, res)
         };
@@ -2037,6 +2030,47 @@ mod finalize_gas_tests {
             signatures: vec![sig.to_vec()],
         }
         .encode_to_vec()
+    }
+
+    /// The first ante failure costs one unit, filling a one-unit block.
+    /// Its own gas error survives. The second transaction cannot start.
+    #[test]
+    fn failed_ante_fills_the_block_at_the_transaction_cap() {
+        let mut app = App::new();
+        let header = Header {
+            chain_id: "test".into(),
+            height: 5,
+            ..Default::default()
+        };
+        let mut ctx = Context::new(&mut app.ms, header, ExecMode::Finalize);
+        ctx.consensus_params.block.get_or_insert_default().max_gas = 1;
+        let tx = signed_sends(&mut ctx, 1, 1);
+        let results = execute_txs_sequential(&mut ctx, &[tx.clone(), tx]);
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].code, 11, "{}", results[0].log);
+        assert!(results[0].gas_used > 1);
+        assert!(!results[0].log.contains("block gas meter"));
+        assert_eq!(results[1].code, 11);
+        assert!(results[1].log.contains("no block gas left to run tx"));
+        assert_eq!(results[1].gas_used, 0);
+    }
+
+    /// A failed transaction can exhaust both meters. Go puts its full
+    /// usage in the error log while charging the transaction limit.
+    #[test]
+    fn block_overrun_charges_the_cap_but_reports_actual_usage() {
+        let mut block = kvstore::BlockGas::new(10);
+        assert!(block.consume(6));
+        let mut gas = kvstore::GasMeter::new(5);
+        assert!(gas.consume(7, "send").is_err());
+        let error = charge_block_gas(&mut block, &gas, 5).unwrap_err();
+        assert_eq!(block.consumed(), 11);
+        assert_eq!(error.code, 11);
+        assert!(
+            error
+                .log
+                .contains("block gas meter; gasWanted: 5, gasUsed: 7")
+        );
     }
 
     /// Regression (soak, 2026-10-14): after the tx phase the block context
