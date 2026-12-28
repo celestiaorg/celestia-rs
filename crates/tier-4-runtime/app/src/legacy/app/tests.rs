@@ -365,6 +365,38 @@ fn v046_state_rejects_mempool_proposals_queries_and_snapshots() {
     }
 }
 
+/// Go `BaseApp.OfferSnapshot` answers `ErrInvalidMetadata` with `REJECT`.
+/// `ABORT` would let one peer's malformed offer end the state sync.
+#[test]
+fn malformed_snapshot_offers_are_rejected_without_aborting() {
+    use abci::response_offer_snapshot::Result as R;
+    let home = tempfile::tempdir().unwrap();
+    let mut app = App::open_with(home.path(), AppOptions::default()).unwrap();
+    for app_version in 1..=3 {
+        for (chunks, chunk_hashes) in [(0, vec![]), (1, vec![]), (1, vec![vec![1; 32]; 2])] {
+            let snapshot = snapshots::Snapshot {
+                height: 3,
+                format: snapshots::FORMAT_V046,
+                chunks,
+                hash: vec![1; 32],
+                chunk_hashes,
+            };
+            let offer = app.offer_snapshot(abci::RequestOfferSnapshot {
+                snapshot: Some(abci::Snapshot {
+                    height: snapshot.height,
+                    format: snapshot.format,
+                    chunks,
+                    hash: snapshot.hash.clone(),
+                    metadata: snapshot.metadata_bytes(),
+                }),
+                app_hash: vec![2; 32],
+                app_version,
+            });
+            assert_eq!(offer.result, R::Reject as i32, "v{app_version}");
+        }
+    }
+}
+
 /// A node configured to take state-sync snapshots writes format 2
 /// (cosmos-sdk v0.46) snapshots of a v1 state, as Go v0.46 does.
 #[test]
