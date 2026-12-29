@@ -957,6 +957,11 @@ impl App {
             ..Header::default()
         };
         self.check_header = header.clone();
+        if sdk::version::is_v12(genesis_app_version) {
+            // BaseApp.InitChain sets the CheckTx height from the request
+            // while InitGenesis itself still sees height zero.
+            self.check_header.height = req.initial_height;
+        }
         sdk::version::set_app_version(genesis_app_version);
         // Only the executing release's stores: celestia-app v9.0.8 has no
         // fibre / valaddr stores (ADR 0004), v4.1.0 no zkism either.
@@ -3196,7 +3201,7 @@ mod init_chain_validator_tests {
     use celestia_proto::celestia_core_proto::tendermint::crypto::{PublicKey, public_key::Sum};
     use legacy::check_genesis_validators;
 
-    fn genesis_request(
+    pub(super) fn genesis_request(
         app_version: u64,
         validators: Vec<ValidatorUpdate>,
     ) -> abci::RequestInitChain {

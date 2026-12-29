@@ -103,7 +103,11 @@ pub fn timeout_height(ctx: &Context<'_>, tx: &Tx) -> R<()> {
         reason = "mirrors Go's uint64(ctx.BlockHeight()); block heights are never negative"
     )]
     let height = ctx.height() as u64;
-    if t > 0 && height > t {
+    // From v12 CheckTx uses the committed header to admit a tx for
+    // the next block. Before the first commit it sees the initial
+    // height already. Proposal checks and delivery use their own block.
+    let next_block = crate::is_check_tx(ctx.mode) && !ctx.initial_block && crate::is_v12(ctx);
+    if t > 0 && (height > t || (height == t && next_block)) {
         return Err(errs::tx_timeout_height(format!(
             "block height: {}, timeout height: {t}",
             ctx.height()
