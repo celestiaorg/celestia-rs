@@ -508,11 +508,11 @@ pub fn validate_as(m: &ForwardMetadata, pfm: Pfm) -> Result<(), String> {
 /// committed error acknowledgement (celestia-app v10 and v11 build with
 /// celestiaorg/ibc-go v8.7.2); the fork puts it in the
 /// `packet_forward_error` event only (celestia-app's app version 12 builds
-/// with v8.7.3), so the path follows the ibc-go of that build.
+/// with v8.8.0-celestia), so the path follows the ibc-go of that build.
 fn identifier(id: &str, min: usize, max: usize, pfm: Pfm) -> Result<(), String> {
     let file = match pfm {
         Pfm::Upstream => "celestiaorg/ibc-go/v8@v8.7.2/modules/core/24-host/validate.go",
-        Pfm::Fork => "celestiaorg/ibc-go/v8@v8.7.3/modules/core/24-host/validate.go",
+        Pfm::Fork => "celestiaorg/ibc-go/v8@v8.8.0-celestia/modules/core/24-host/validate.go",
     };
     let length = gostr::go_len(id);
     let (msg, line) = if id.trim().is_empty() {

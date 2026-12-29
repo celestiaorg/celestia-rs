@@ -920,11 +920,11 @@ mod tests {
         let memos = [
             (
                 r#"{"forward":{"receiver":"cosmos1abc","port":"","channel":"channel-0"}}"#,
-                "failed to validate metadata: identifier cannot be blank: invalid identifier [celestiaorg/ibc-go/v8@v8.7.3/modules/core/24-host/validate.go:41]",
+                "failed to validate metadata: identifier cannot be blank: invalid identifier [celestiaorg/ibc-go/v8@v8.8.0-celestia/modules/core/24-host/validate.go:41]",
             ),
             (
                 r#"{"forward":{"receiver":"cosmos1abc","port":"transfer","channel":"channel/0"}}"#,
-                "failed to validate metadata: identifier channel/0 cannot contain separator '/': invalid identifier [celestiaorg/ibc-go/v8@v8.7.3/modules/core/24-host/validate.go:45]",
+                "failed to validate metadata: identifier channel/0 cannot contain separator '/': invalid identifier [celestiaorg/ibc-go/v8@v8.8.0-celestia/modules/core/24-host/validate.go:45]",
             ),
             (
                 r#"{"forward":{"receiver":"","port":"transfer","channel":"channel-0"}}"#,

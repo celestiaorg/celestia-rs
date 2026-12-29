@@ -599,9 +599,9 @@
         {
           "key": "error",
           "value": {
-            "len": 184,
-            "sha256": "5cc734b8b2021427427ad65abee40d43005b14de052c1ba0d2d694b89610c001",
-            "text": "failed to validate metadata: identifier x has invalid length: 1, must be between 2-128 characters: invalid identifier [celestiaorg/ibc-go/v8@v8.7.3/modules/core/24-host/validate.go:49]"
+            "len": 193,
+            "sha256": "ea08b69c0be6a376eda6a3021ae0fd35676a81edccbccb06941b19e345c443c2",
+            "text": "failed to validate metadata: identifier x has invalid length: 1, must be between 2-128 characters: invalid identifier [celestiaorg/ibc-go/v8@v8.8.0-celestia/modules/core/24-host/validate.go:49]"
           }
         },
         {
@@ -652,9 +652,9 @@
         {
           "key": "error",
           "value": {
-            "len": 183,
-            "sha256": "4dc527011a15a6ae4a48746909db44610772c349df5e063a34cca91559d77a30",
-            "text": "failed to validate metadata: identifier ! has invalid length: 1, must be between 8-64 characters: invalid identifier [celestiaorg/ibc-go/v8@v8.7.3/modules/core/24-host/validate.go:49]"
+            "len": 192,
+            "sha256": "a7e9b8923fb0fbf32e83cceee8d6c5470abe103467592c7b04029026323645c6",
+            "text": "failed to validate metadata: identifier ! has invalid length: 1, must be between 8-64 characters: invalid identifier [celestiaorg/ibc-go/v8@v8.8.0-celestia/modules/core/24-host/validate.go:49]"
           }
         },
         {
