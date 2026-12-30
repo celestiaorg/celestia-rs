@@ -30,3 +30,6 @@ doctest = false
 [dev-dependencies]
 gostr = { path = "../../tier-0-primitives/gostr" }
 proptest = "1"
+
+# Generated code: no workspace lints.
+[lints]

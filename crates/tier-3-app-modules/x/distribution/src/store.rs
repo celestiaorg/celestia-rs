@@ -199,57 +199,6 @@ impl Params {
     }
 }
 
-#[cfg(test)]
-#[expect(
-    deprecated,
-    reason = "test code: sets the deprecated proposer reward params"
-)]
-mod params_tests {
-    use super::*;
-
-    #[test]
-    fn nil_community_tax_differs_from_explicit_zero() {
-        let params = Params {
-            community_tax: LegacyDec::zero(),
-            base_proposer_reward: None,
-            bonus_proposer_reward: None,
-            withdraw_addr_enabled: true,
-        };
-        let mut wire = pb::Params {
-            community_tax: String::new(),
-            base_proposer_reward: String::new(),
-            bonus_proposer_reward: String::new(),
-            withdraw_addr_enabled: true,
-        };
-        assert_eq!(
-            params.validate_basic_wire(&wire).unwrap_err().log,
-            "community tax must be not nil"
-        );
-        wire.community_tax = "0".into();
-        params.validate_basic_wire(&wire).unwrap();
-    }
-
-    /// A `MsgUpdateParams` that leaves out the deprecated proposer rewards
-    /// decodes them as nil `LegacyDec`s. gogoproto still writes every
-    /// non-nullable custom field, and `LegacyDec.MarshalTo` writes nil as
-    /// `"0"`, so the stored params carry `12 01 30` and `1a 01 30`.
-    #[test]
-    fn nil_proposer_rewards_are_stored_as_zero_like_gogoproto() {
-        let params = Params {
-            community_tax: LegacyDec::zero(),
-            base_proposer_reward: None,
-            bonus_proposer_reward: None,
-            withdraw_addr_enabled: true,
-        };
-        assert_eq!(
-            params.encode(),
-            [
-                0x0a, 0x01, b'0', 0x12, 0x01, b'0', 0x1a, 0x01, b'0', 0x20, 0x01
-            ]
-        );
-    }
-}
-
 /// `Params.Get` (collections: missing is an error).
 pub fn get_params(ctx: &mut Context<'_>) -> Result<Params> {
     // cosmos-sdk v0.46 (app versions 1 to 3) keeps the params in the
@@ -600,4 +549,55 @@ pub fn set_user_outstanding(
 /// `UserOutstandingRewards.Remove`.
 pub fn remove_user_outstanding(ctx: &mut Context<'_>, del: &[u8], val: &[u8]) -> Result<()> {
     ctx.delete(STORE_KEY, &user_outstanding_key(del, val))
+}
+
+#[cfg(test)]
+#[expect(
+    deprecated,
+    reason = "test code: sets the deprecated proposer reward params"
+)]
+mod params_tests {
+    use super::*;
+
+    #[test]
+    fn nil_community_tax_differs_from_explicit_zero() {
+        let params = Params {
+            community_tax: LegacyDec::zero(),
+            base_proposer_reward: None,
+            bonus_proposer_reward: None,
+            withdraw_addr_enabled: true,
+        };
+        let mut wire = pb::Params {
+            community_tax: String::new(),
+            base_proposer_reward: String::new(),
+            bonus_proposer_reward: String::new(),
+            withdraw_addr_enabled: true,
+        };
+        assert_eq!(
+            params.validate_basic_wire(&wire).unwrap_err().log,
+            "community tax must be not nil"
+        );
+        wire.community_tax = "0".into();
+        params.validate_basic_wire(&wire).unwrap();
+    }
+
+    /// A `MsgUpdateParams` that leaves out the deprecated proposer rewards
+    /// decodes them as nil `LegacyDec`s. gogoproto still writes every
+    /// non-nullable custom field, and `LegacyDec.MarshalTo` writes nil as
+    /// `"0"`, so the stored params carry `12 01 30` and `1a 01 30`.
+    #[test]
+    fn nil_proposer_rewards_are_stored_as_zero_like_gogoproto() {
+        let params = Params {
+            community_tax: LegacyDec::zero(),
+            base_proposer_reward: None,
+            bonus_proposer_reward: None,
+            withdraw_addr_enabled: true,
+        };
+        assert_eq!(
+            params.encode(),
+            [
+                0x0a, 0x01, b'0', 0x12, 0x01, b'0', 0x1a, 0x01, b'0', 0x20, 0x01
+            ]
+        );
+    }
 }
