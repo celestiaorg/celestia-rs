@@ -9334,7 +9334,7 @@ pub fn run(
                 block_av,
                 height,
             );
-            upg.after_commit(&mut rust, height);
+            upg.after_commit(&mut rust, height)?;
             let e = stats.phases.entry(phase).or_default();
             e.0 += 1;
             e.1 += fb.txs.len() as u64;
@@ -10607,8 +10607,9 @@ fn failing_authority_msgs(recipient: &str, validator: &str, app_version: u64) ->
 
 /// `Service/Simulate` of `tx` on both apps (`DELIVER_SIM`), signed and with
 /// its signatures emptied (`BuildSimTx`, what `--gas auto` simulates):
-/// the gas estimate (`gas_info`) and the code must agree; the rest of the
-/// response (events, data) and the error text are compared as logs.
+/// the gas estimate (`gas_info`) and the code must agree, up to Rust's gas
+/// limit of a simulation; the rest of the response (events, data) and the
+/// error text are compared as logs.
 fn simulate_both(
     go: &mut GoApp,
     conn: u32,
@@ -10669,7 +10670,19 @@ fn simulate_both(
                 .map(|gi| (gi.gas_wanted, gi.gas_used))
         };
         let what = || format!("Simulate {kind} {first} tx={}", hex::encode(&bytes));
-        if (g.code, &g.codespace) != (r.code, &r.codespace) || gas(&g.value) != gas(&r.value) {
+        let go_gas_used = if g.code == 0 {
+            crate::simdiff::response_gas_used(&g.value)
+        } else {
+            crate::simdiff::error_gas_used(&g.log)
+        };
+        if r.code != 0 && crate::simdiff::capped_by_rust(go_gas_used, &r.log) {
+            stats.log_mismatches.push(format!(
+                "{} past Rust's simulation gas limit: go gas={go_gas_used:?} rust log={:?}",
+                what(),
+                r.log
+            ));
+        } else if (g.code, &g.codespace) != (r.code, &r.codespace) || gas(&g.value) != gas(&r.value)
+        {
             e.2 += 1;
             stats.mismatches.push(format!(
                 "{} go={}/{} gas={:?} log={:?}\n    rust={}/{} gas={:?} log={:?}",

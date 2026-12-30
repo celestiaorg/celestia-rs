@@ -8,7 +8,7 @@ use crate::{R, txview};
 
 /// Simulation has no trustworthy gas declaration. Use the block gas
 /// limit, capped at the local SDK query budget even for unlimited blocks.
-const SIMULATION_GAS_LIMIT: u64 = 100_000_000;
+pub const SIMULATION_GAS_LIMIT: u64 = 100_000_000;
 
 /// `SetGasMeter`: only genesis execution runs unmetered.
 pub fn set_gas_meter(ctx: &mut Context<'_>, simulate: bool, gas_limit: u64) {

@@ -165,8 +165,8 @@ pub(super) struct Upgrade {
     pub late_delegated: bool,
     /// The fuzz validator that takes the power.
     pub late_val: usize,
-    /// The bonded validators' operators (late phase).
-    pub bonded: Vec<String>,
+    /// The bonded validators' operators and stored signals (late phase).
+    pub bonded: Vec<(String, u64)>,
     /// Notable results (signal / try-upgrade / boundary txs).
     pub log: Vec<String>,
     /// Proposal ids seen at app version 9.
@@ -175,6 +175,35 @@ pub(super) struct Upgrade {
     pub v9_proposals_ended: BTreeMap<String, u64>,
     /// Txs the driver built, by type URL of their first message.
     pub built: BTreeMap<String, u64>,
+}
+
+/// The fuzz validator that takes over the power late at v10, from the
+/// bonded ones and their stored signals: never one whose signal is above
+/// 10. That signal would reach the quorum with the power, before a new one
+/// replaces it, and the v10 binary halts at a v11 upgrade.
+fn late_candidate(bonded: &[(usize, u64)]) -> Option<usize> {
+    bonded
+        .iter()
+        .rev()
+        .find(|(_, signal)| *signal <= 10)
+        .map(|(i, _)| *i)
+}
+
+/// The bonded validators with the version each one signals (0: none).
+fn bonded_signals(rust: &mut app::App) -> anyhow::Result<Vec<(String, u64)>> {
+    let bonded = bonded_validators(rust);
+    let mut query = rust.create_query_context(0, false)?;
+    let mut ctx = query.context();
+    bonded
+        .into_iter()
+        .map(|val| {
+            let addr = sdk::address::val_from_bech32(&val)?;
+            let signal = ctx
+                .get(x_signal::STORE_KEY, &addr)?
+                .map_or(0, |v| x_signal::version_from_bytes(&v));
+            Ok((val, signal))
+        })
+        .collect()
 }
 
 fn random_account(gn: &mut Gen, reserve_hl: bool) -> usize {
@@ -332,18 +361,25 @@ impl Upgrade {
         // on (a v11 quorum would halt both apps).
         self.late = self.v10_from.is_some_and(|h| height >= h + 40);
         let vals = Self::fuzz_validators(gn);
-        let bonded: Vec<usize> = vals
+        let bonded: Vec<(usize, u64)> = vals
             .iter()
-            .copied()
-            .filter(|i| self.bonded.contains(&gn.accts[*i].val))
+            .filter_map(|&i| {
+                let (_, signal) = self.bonded.iter().find(|(v, _)| *v == gn.accts[i].val)?;
+                Some((i, *signal))
+            })
             .collect();
-        if self.late && !self.late_delegated && !bonded.is_empty() {
-            self.late_val = bonded[bonded.len() - 1];
-            self.late_delegated = true;
+        if self.late && !self.late_delegated {
             // The generator's own signals (any version) stop.
             let signal = "celestia.signal.v1.MsgSignalVersion";
             gn.types.retain(|md| md.full_name() != signal);
             gn.scenario_msgs.retain(|a| !a.type_url.ends_with(signal));
+        }
+        if self.late
+            && !self.late_delegated
+            && let Some(late_val) = late_candidate(&bonded)
+        {
+            self.late_val = late_val;
+            self.late_delegated = true;
             // The bootstrap stake moves from the scenario's validator.
             let val0 = gn.validators.first().cloned().unwrap_or_default();
             for i in (0..ACCOUNTS - 1).filter(|&i| i != HL_ACCT) {
@@ -371,8 +407,14 @@ impl Upgrade {
         }
         // Validator signals: the fuzz validators (any version, mostly 10).
         if !vals.is_empty() && (gn.m.rng.one_in(3) || near || self.late) {
-            let i = if self.late && vals.contains(&self.late_val) {
+            let i = if self.late_delegated && vals.contains(&self.late_val) {
                 self.late_val
+            } else if self.late
+                && let Some((i, _)) = bonded.last()
+            {
+                // Every bonded one signals above 10: replace this signal,
+                // so that the power can move in the next block.
+                *i
             } else {
                 vals[gn.m.rng.below(vals.len())]
             };
@@ -1017,9 +1059,9 @@ impl Upgrade {
     }
 
     /// After `Commit`: the pending upgrade from the signal module.
-    pub fn after_commit(&mut self, rust: &mut app::App, height: i64) {
+    pub fn after_commit(&mut self, rust: &mut app::App, height: i64) -> anyhow::Result<()> {
         if self.v10_from.is_some_and(|h| height + 1 >= h + 40) && !self.late_delegated {
-            self.bonded = bonded_validators(rust);
+            self.bonded = bonded_signals(rust)?;
         }
         if self.late {
             let mut data = Vec::new();
@@ -1044,7 +1086,7 @@ impl Upgrade {
             }
         }
         if self.upgrade_height.is_some() {
-            return;
+            return Ok(());
         }
         let r = rust.query(&abci::RequestQuery {
             data: Vec::new(),
@@ -1062,6 +1104,7 @@ impl Upgrade {
                 u.app_version, u.upgrade_height
             ));
         }
+        Ok(())
     }
 }
 
@@ -1218,5 +1261,20 @@ mod clock_tests {
             );
         }
         assert_eq!(driver.paused_blocks, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nightly fuzz-exec 122 (`upgrade-s122103`): the power moved to a
+    /// validator that still signalled 11, and Go v10.6.0 halted.
+    #[test]
+    fn late_power_never_moves_to_a_signal_above_10() {
+        assert_eq!(late_candidate(&[]), None);
+        assert_eq!(late_candidate(&[(0, 11), (1, 12)]), None);
+        assert_eq!(late_candidate(&[(0, 10), (2, 11)]), Some(0));
+        assert_eq!(late_candidate(&[(0, 10), (1, 0), (2, 9)]), Some(2));
     }
 }

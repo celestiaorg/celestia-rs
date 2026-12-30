@@ -2821,6 +2821,7 @@ dependencies = [
  "x-icahost",
  "x-mint",
  "x-packetforward",
+ "x-signal",
  "x-slashing",
  "x-staking",
  "x-transfer",
