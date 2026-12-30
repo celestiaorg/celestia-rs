@@ -6,8 +6,8 @@
 //!
 //! The memo decoding, the override receiver, the denom on this chain and
 //! the forwarded `MsgTransfer` are the same in v6.1.2 as in upstream
-//! v8.2.0, so they come from [`x_packetforward`] ([`Pfm::Upstream`]). The
-//! keeper steps run here on the ibc-go v6 transfer of
+//! v8.2.0. [`Pfm::UpstreamV6`] keeps the v6.3.0 host location in error
+//! acknowledgements. The keeper steps run on the ibc-go v6 transfer of
 //! [`super::ibc_transfer`] (no total-escrow tracking). Not ported, and so
 //! aborting the block: a memo whose `forward` decodes to nil (a Go panic), and the refund of a
 //! forwarded voucher (burn or mint).
@@ -67,7 +67,7 @@ pub(super) fn on_recv_packet(ctx: &mut Context<'_>, p: &Packet) -> Result<Option
     let Ok(data) = tr::PacketData::decode(&p.data) else {
         return ibc_transfer::transfer_on_recv_packet(ctx, p).map(Some);
     };
-    let md = match memo::on_recv(&data.memo, Pfm::Upstream) {
+    let md = match memo::on_recv(&data.memo, Pfm::UpstreamV6) {
         Recv::NotForward => return ibc_transfer::transfer_on_recv_packet(ctx, p).map(Some),
         Recv::Error(e) => return Ok(Some(error_ack(&e))),
         Recv::NilForwardPanic => return Err(not_ported("forward metadata that decodes to nil")),
@@ -293,7 +293,7 @@ fn retry_timeout(
         port: port.to_owned(),
         ..ForwardMetadata::default()
     };
-    md.next = memo::retry_next(&data.memo, Pfm::Upstream)
+    md.next = memo::retry_next(&data.memo, Pfm::UpstreamV6)
         .map_err(|e| plain(format!("error unmarshaling memo json: {e}")))?;
     let amount = Amount::parse(&data.amount).map_err(|_| {
         plain(format!(
