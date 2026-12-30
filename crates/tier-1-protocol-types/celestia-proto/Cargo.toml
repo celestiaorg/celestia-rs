@@ -26,3 +26,6 @@ doctest = false
 
 [dev-dependencies]
 proptest = "1"
+
+# Generated code: no workspace lints.
+[lints]
