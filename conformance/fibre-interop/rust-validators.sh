@@ -86,7 +86,7 @@ G=(-grpc "$(grpc_addr 0)" -home "$D/n0" -key user0)
 REC=$W/records.jsonl
 if [ ${#FAIL[@]} -eq 0 ]; then
   echo "== Go client: escrow, uploads of $SIZES, payments, downloads"
-  interop deposit "${G[@]}" -amount 50000000000 || FAIL+=("deposit")
+  fund_escrow "${G[@]}"
   interop put "${G[@]}" -sizes "$SIZES" -seed 100 -out "$REC" || FAIL+=("put")
   [ -f "$REC" ] && signer_kinds "$REC" "$D"
   for i in 0 1 2 3; do echo "node $i peak RSS $(peak_rss "$(cat "$D/n$i/pid")") MiB"; done
