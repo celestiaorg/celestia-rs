@@ -4,6 +4,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import tomllib
 
@@ -79,6 +80,26 @@ def check(files, policy):
     return failures
 
 
+def has_functions(source):
+    """Whether any Rust file below `source` defines a function outside comments."""
+    return any(
+        re.search(r"^[^/\n]*\bfn\s+\w", path.read_text(), re.MULTILINE)
+        for path in source.rglob("*.rs")
+    )
+
+
+def unmeasured(crates, root):
+    """Crates without measured lines, except those that define no function.
+
+    A crate of re-exports (`math`) has nothing for LLVM to instrument.
+    """
+    return [
+        f"{name}: missing coverage"
+        for name, counts in crates.items()
+        if not counts["lines"]["count"] and has_functions(root / name / "src")
+    ]
+
+
 def cell(counts):
     total, covered = counts["count"], counts["covered"]
     return (
@@ -151,11 +172,7 @@ def main():
     policy = json.loads(args.policy.read_text())
     failures = check(files, policy)
     if args.require_all:
-        failures += [
-            f"{name}: missing coverage"
-            for name, counts in crates.items()
-            if not counts["lines"]["count"]
-        ]
+        failures += unmeasured(crates, args.root)
     report = {
         "schema_version": 1,
         "revision": subprocess.check_output(

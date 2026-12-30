@@ -84,6 +84,28 @@ class CoverageTests(unittest.TestCase):
             with self.subTest(items=items), self.assertRaises(ValueError):
                 coverage.collect({"data": [{"files": items}]}, self.root)
 
+    def test_require_all_excuses_only_crates_without_functions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, text in {
+                "facade": "//! Re-exports: fn in a comment.\npub use other::{Int, Uint};\n",
+                "code": "pub use other::Int;\npub(crate) const fn one() -> u8 {\n    1\n}\n",
+            }.items():
+                source = root / "crates/tier-0-primitives" / name / "src"
+                source.mkdir(parents=True)
+                (source / "lib.rs").write_text(text)
+            crates = {
+                f"crates/tier-0-primitives/{name}": {
+                    "files": 0,
+                    **coverage.empty_counts(),
+                }
+                for name in ("facade", "code")
+            }
+            self.assertEqual(
+                coverage.unmeasured(crates, root),
+                ["crates/tier-0-primitives/code: missing coverage"],
+            )
+
     def test_machine_readable_roundtrip(self):
         crates, files = coverage.collect(
             {"data": [{"files": [self.item(self.path)]}]}, self.root

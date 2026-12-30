@@ -109,8 +109,10 @@ python3 scripts/quality/coverage.py target/quality/llvm.json \
 
 For the full report, use `cargo llvm-cov --workspace --all-features --locked`,
 keeping the JSON output arguments, and pass the matching `--suite` plus
-`--require-all` to the reporter. `cargo llvm-cov report --html --output-dir
-target/quality/html` produces the annotated source without rerunning tests.
+`--require-all` to the reporter. That flag fails on a crate without measured
+lines, unless its source defines no function (`math` only re-exports).
+`cargo llvm-cov report --html --output-dir target/quality/html` produces the
+annotated source without rerunning tests.
 
 ## Fuzz evidence and cost
 
