@@ -63,6 +63,7 @@ x-icahost = { path = "../tier-3-app-modules/x/icahost" }
 x-mint = { path = "../tier-3-app-modules/x/mint" }
 x-evidence = { path = "../tier-3-app-modules/x/evidence" }
 x-packetforward = { path = "../tier-3-app-modules/x/packetforward" }
+x-signal = { path = "../tier-3-app-modules/x/signal" }
 x-slashing = { path = "../tier-3-app-modules/x/slashing" }
 x-staking = { path = "../tier-3-app-modules/x/staking" }
 x-transfer = { path = "../tier-3-app-modules/x/transfer" }

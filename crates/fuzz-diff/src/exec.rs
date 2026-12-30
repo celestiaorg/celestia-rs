@@ -24,6 +24,7 @@ use prost_reflect::{Kind, MessageDescriptor};
 
 use crate::mutate::{Mutator, encode, parse as parse_fields};
 use crate::pp::GoApp;
+use crate::simdiff::{capped_by_rust, error_gas_used, response_gas_used};
 
 const SIMULATE: &str = "/cosmos.tx.v1beta1.Service/Simulate";
 
@@ -747,16 +748,11 @@ async fn simulate(
 }
 
 /// A difference: `consensus` when the code, gas or result differ (what
-/// the chain hashes or stores), otherwise only the error text.
+/// the chain hashes or stores), otherwise only the error text or Rust's
+/// gas limit of a simulation ([`capped_by_rust`]).
 struct Diff {
     consensus: bool,
     text: String,
-}
-
-/// The `with gas used: 'N'` Go and Rust append to a failed simulation.
-fn gas_used(msg: &str) -> Option<&str> {
-    let i = msg.rfind("with gas used: '")?;
-    msg[i + 16..].split('\'').next()
 }
 
 fn differ(go: &SimOut, rust: &SimOut) -> Option<Diff> {
@@ -772,12 +768,14 @@ fn differ(go: &SimOut, rust: &SimOut) -> Option<Diff> {
                 return None;
             }
             Some(Diff {
-                consensus: gc != rc || gas_used(&gm) != gas_used(&rm),
+                consensus: !capped_by_rust(error_gas_used(&gm), &rm)
+                    && (gc != rc || error_gas_used(&gm) != error_gas_used(&rm)),
                 text: format!("go={gc} {gm:?}\nrust={rc} {rm:?}"),
             })
         }
         _ => Some(Diff {
-            consensus: true,
+            consensus: !matches!((go, rust), (Ok(g), Err((_, rm)))
+                if capped_by_rust(response_gas_used(g), rm)),
             text: format!(
                 "go={:?}\nrust={:?}",
                 go.as_ref().map(hex::encode),
@@ -960,6 +958,30 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nightly fuzz-exec 123 (`exec-strings-blob-s123020`).
+    #[test]
+    fn rust_simulation_gas_limit_is_not_a_mismatch() {
+        use celestia_proto::cosmos::base::abci::v1beta1::GasInfo;
+        use celestia_proto::cosmos::tx::v1beta1::SimulateResponse;
+        let go = |gas_used| {
+            Ok(SimulateResponse {
+                gas_info: Some(GasInfo {
+                    gas_wanted: u64::MAX,
+                    gas_used,
+                }),
+                result: None,
+            }
+            .encode_to_vec())
+        };
+        let rust = Err((2, "out of gas in location: pay for blob; gasWanted: 100000000, gasUsed: 178303003: out of gas with gas used: '178303003'".to_owned()));
+        let consensus = |go: &SimOut| differ(go, &rust).map(|d| d.consensus);
+        assert_eq!(consensus(&go(178_303_003)), Some(false));
+        assert_eq!(consensus(&go(90_000_000)), Some(true));
+        let failed = |gas| Err((5, format!("unauthorized with gas used: '{gas}'")));
+        assert_eq!(consensus(&failed(178_303_004)), Some(false));
+        assert_eq!(consensus(&failed(90_000_000)), Some(true));
+    }
 
     #[test]
     fn go_locations_stripped() {

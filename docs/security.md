@@ -856,7 +856,9 @@ line. Three more comparisons were added:
   `CheckTx` (`/cosmos.tx.v1beta1.Service/Simulate` through ABCI Query, as
   signed and with its signatures emptied the way `--gas auto` builds the
   simulated tx). The `gas_info` and the code must agree (a mismatch);
-  the response's other bytes and the error text are logs.
+  the response's other bytes and the error text are logs. One difference
+  is intended and also a log: Go meters no simulation, Rust stops one at
+  100 000 000 gas (`x_ante::setup::SIMULATION_GAS_LIMIT`).
   `deliver-diff.sh` now enables Go's gRPC server: without it the SDK never
   registers the tx service on the query router and Go answers `unknown
   query path`.
