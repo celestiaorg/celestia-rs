@@ -339,6 +339,11 @@ pub enum Recv {
 /// `OnRecvPacket` from the map decode to `metadata.Validate()`, for `pfm`.
 #[must_use]
 pub fn on_recv(memo: &str, pfm: Pfm) -> Recv {
+    on_recv_at(memo, pfm, 0)
+}
+
+/// The executing binary determines the IBC host even where PFM is unchanged.
+pub(super) fn on_recv_at(memo: &str, pfm: Pfm, app: u64) -> Recv {
     let src = gostr::to_go_bytes(memo);
     gojson::on_large_stack(src.len(), || {
         let Some(root) = forward_root(&src) else {
@@ -358,7 +363,7 @@ pub fn on_recv(memo: &str, pfm: Pfm) -> Recv {
                 Pfm::Upstream => Recv::NilForwardPanic,
                 Pfm::Fork => Recv::Error("forward metadata is null".into()),
             },
-            Memo::Forward(m) => match validate_as(&m, pfm) {
+            Memo::Forward(m) => match validate_at(&m, pfm, app) {
                 Ok(()) => Recv::Forward(m),
                 Err(e) => Recv::Error(e),
             },
@@ -477,20 +482,31 @@ pub fn validate(m: &ForwardMetadata) -> Result<(), String> {
 /// `pfm`'s `ForwardMetadata.Validate`. The fork also requires the next
 /// memo to be JSON (`json.Valid`, at most 10 000 nested levels).
 pub fn validate_as(m: &ForwardMetadata, pfm: Pfm) -> Result<(), String> {
+    validate_at(m, pfm, 0)
+}
+
+fn validate_at(m: &ForwardMetadata, pfm: Pfm, app: u64) -> Result<(), String> {
     if m.receiver.is_empty() {
         return Err("failed to validate metadata. receiver cannot be empty".into());
     }
+    let file = match pfm {
+        Pfm::Upstream if matches!(app, 4 | 5) => {
+            "cosmos/ibc-go/v8@v8.7.0/modules/core/24-host/validate.go"
+        }
+        Pfm::Upstream => "celestiaorg/ibc-go/v8@v8.7.2/modules/core/24-host/validate.go",
+        Pfm::Fork => "celestiaorg/ibc-go/v8@v8.8.0-celestia/modules/core/24-host/validate.go",
+    };
     identifier(
         &m.port,
         2,
         x_ibc::host::DEFAULT_MAX_PORT_CHARACTER_LENGTH,
-        pfm,
+        file,
     )?;
     identifier(
         &m.channel,
         8,
         x_ibc::host::DEFAULT_MAX_CHARACTER_LENGTH,
-        pfm,
+        file,
     )?;
     if pfm == Pfm::Fork
         && let Some(Ok(next)) = &m.next
@@ -505,15 +521,10 @@ pub fn validate_as(m: &ForwardMetadata, pfm: Pfm) -> Result<(), String> {
 /// identifier error. `%w` formats the `errorsmod` error with `%v`, which
 /// appends the source location of its innermost `Wrap` (`[file:line]`, the
 /// path cut after `github.com/`). Upstream puts that string in the
-/// committed error acknowledgement (celestia-app v10 and v11 build with
-/// celestiaorg/ibc-go v8.7.2); the fork puts it in the
-/// `packet_forward_error` event only (celestia-app's app version 12 builds
-/// with v8.7.3), so the path follows the ibc-go of that build.
-fn identifier(id: &str, min: usize, max: usize, pfm: Pfm) -> Result<(), String> {
-    let file = match pfm {
-        Pfm::Upstream => "celestiaorg/ibc-go/v8@v8.7.2/modules/core/24-host/validate.go",
-        Pfm::Fork => "celestiaorg/ibc-go/v8@v8.7.3/modules/core/24-host/validate.go",
-    };
+/// committed error acknowledgement. App versions 4 and 5 link upstream
+/// ibc-go v8.7.0, then v6 through v11 use the Celestia v8.7.2 path.
+/// In v12 the location appears only in the packet_forward_error event.
+fn identifier(id: &str, min: usize, max: usize, file: &str) -> Result<(), String> {
     let length = gostr::go_len(id);
     let (msg, line) = if id.trim().is_empty() {
         ("identifier cannot be blank".to_owned(), 41)

@@ -171,7 +171,7 @@ replace (
 	github.com/syndtr/goleveldb => github.com/syndtr/goleveldb v1.0.1-0.20210819022825-2ae1ddf74ef7
 )
 
-// The ibc-go fork that celestia-app (main, app version 12) builds with. Error
+// The ibc-go fork used by the recorded celestia-app v12 upgrade. Error
 // text in the packet_forward_error event holds ibc-go source paths, so they
 // must be the ones a celestia-app node prints.
-replace github.com/cosmos/ibc-go/v8 => github.com/celestiaorg/ibc-go/v8 v8.7.3
+replace github.com/cosmos/ibc-go/v8 => github.com/celestiaorg/ibc-go/v8 v8.8.0-celestia

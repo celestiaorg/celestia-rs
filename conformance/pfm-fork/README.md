@@ -22,8 +22,11 @@ the packet sent again, and for a forward that times out with no retries left
 the event of the error acknowledgement written for the source packet.
 
 The error text can hold ibc-go source paths, so the module also replaces
-ibc-go with the `celestiaorg/ibc-go` release that celestia-app builds with. Long memos
-are stored as runs, and forwarded memos by length and SHA-256.
+ibc-go with `celestiaorg/ibc-go/v8` at `v8.8.0-celestia`. This is the
+[replacement in the recorded v12 upgrade](https://github.com/celestiaorg/celestia-app/blob/15040cb9577273cecd6fd8d05fc6b7cad78db932/go.mod).
+The path and line number appear in the `packet_forward_error` event.
+The fixture stores long memos as runs and forwarded memos by length and
+SHA-256.
 
 The Rust test `x/packetforward/tests/fork_go.rs` checks the app version 12
 decisions and error events against this fixture. It does not cover gas, store

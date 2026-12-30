@@ -126,10 +126,15 @@ fn error_ack(ctx: &mut Context<'_>, p: &Packet, err: &str) -> Acknowledgement {
     Acknowledgement::error_string(&pfm_error_text(ctx, err))
 }
 
+/// Use the ABCI call's executing version, including on an upgrade height.
+fn executing(ctx: &Context<'_>) -> u64 {
+    let v = ctx.consensus_params.version.as_ref().map_or(0, |v| v.app);
+    sdk::version::executing(v)
+}
+
 /// Whether the context executes app version 12 or later.
 fn is_v12(ctx: &Context<'_>) -> bool {
-    let v = ctx.consensus_params.version.as_ref().map_or(0, |v| v.app);
-    sdk::version::is_v12(sdk::version::executing(v))
+    sdk::version::is_v12(executing(ctx))
 }
 
 /// The PFM release of the executing app version: the Celestia fork from
@@ -718,7 +723,7 @@ impl<A: IbcModule> IbcModule for PacketForwardMiddleware<A> {
         {
             return Ok(Some(error_ack(ctx, p, &e)));
         }
-        let md = match memo::on_recv(&data.memo, pfm(ctx)) {
+        let md = match memo::on_recv_at(&data.memo, pfm(ctx), executing(ctx)) {
             Recv::NotForward => return self.app.on_recv_packet(ctx, p, relayer),
             Recv::Error(e) => return Ok(Some(error_ack(ctx, p, &e))),
             Recv::NilForwardPanic => {
@@ -920,11 +925,11 @@ mod tests {
         let memos = [
             (
                 r#"{"forward":{"receiver":"cosmos1abc","port":"","channel":"channel-0"}}"#,
-                "failed to validate metadata: identifier cannot be blank: invalid identifier [celestiaorg/ibc-go/v8@v8.7.3/modules/core/24-host/validate.go:41]",
+                "failed to validate metadata: identifier cannot be blank: invalid identifier [celestiaorg/ibc-go/v8@v8.8.0-celestia/modules/core/24-host/validate.go:41]",
             ),
             (
                 r#"{"forward":{"receiver":"cosmos1abc","port":"transfer","channel":"channel/0"}}"#,
-                "failed to validate metadata: identifier channel/0 cannot contain separator '/': invalid identifier [celestiaorg/ibc-go/v8@v8.7.3/modules/core/24-host/validate.go:45]",
+                "failed to validate metadata: identifier channel/0 cannot contain separator '/': invalid identifier [celestiaorg/ibc-go/v8@v8.8.0-celestia/modules/core/24-host/validate.go:45]",
             ),
             (
                 r#"{"forward":{"receiver":"","port":"transfer","channel":"channel-0"}}"#,
@@ -1309,6 +1314,27 @@ mod tests {
         .unwrap();
         let res = ok_module().on_timeout_packet(&mut ctx, &p, &[]);
         (res, forward_error_events(&ctx))
+    }
+
+    /// Before v12 the route error is part of the acknowledgement commitment.
+    /// The v4 and v5 binaries link upstream ibc-go, then v6 switches to the fork.
+    #[test]
+    fn identifier_ack_uses_the_executing_ibc_host() {
+        let memo = r#"{"forward":{"receiver":"alice","port":"","channel":"channel-7"}}"#;
+        for (app, host) in [
+            (4, "cosmos/ibc-go/v8@v8.7.0"),
+            (5, "cosmos/ibc-go/v8@v8.7.0"),
+            (6, "celestiaorg/ibc-go/v8@v8.7.2"),
+            (11, "celestiaorg/ibc-go/v8@v8.7.2"),
+        ] {
+            let (result, received) = recv(app, memo);
+            assert_eq!(received, 0);
+            let ack = result.unwrap().unwrap();
+            let expected = format!(
+                r#"{{"error":"packet-forward-middleware error: failed to validate metadata: identifier cannot be blank: invalid identifier [{host}/modules/core/24-host/validate.go:41]"}}"#
+            );
+            assert_eq!(String::from_utf8(ack.bytes).unwrap(), expected, "v{app}");
+        }
     }
 
     fn forward(fields: &str) -> String {
