@@ -88,7 +88,9 @@ fn restore_chunks(
     let chunk_hashes: Vec<Vec<u8>> = chunks.iter().map(|c| hash::sha256(c).to_vec()).collect();
     let metadata = snapshots::proto::Metadata { chunk_hashes }.encode_to_vec();
     let count = u32::try_from(chunks.len()).expect("a few chunks");
-    let snapshot = Snapshot::from_abci(height, format, count, Vec::new(), &metadata)?;
+    // `RequestOfferSnapshot.hash`: SHA-256 over all chunks (`Manager::create`).
+    let snapshot_hash = hash::sha256(&chunks.concat()).to_vec();
+    let snapshot = Snapshot::from_abci(height, format, count, snapshot_hash, &metadata)?;
     let mut manager = Manager::new(scratch_dir(), SnapshotOptions::default())?;
     manager.begin_restore(snapshot)?;
     let mut done = None;

@@ -68,7 +68,12 @@ jobs:
             while IFS=$'\t' read -r id name; do
               log=$(mktemp)
               err=$(mktemp)
-              gh api "repos/$GH_REPO/actions/jobs/$id/logs" 2>"$err" |
+              # curl, not `gh api`: gh refuses to print a response with
+              # terminal escape sequences, and cargo's colours are some.
+              # curl drops the token when it follows the redirect to the
+              # log's storage host.
+              curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+                "$GITHUB_API_URL/repos/$GH_REPO/actions/jobs/$id/logs" 2>"$err" |
                 sed -E 's/\x1b\[[0-9;]*m//g; s/^[0-9T:.-]+Z //' |
                 grep -vE '^(\[command\]|Post job cleanup|Cleaning up orphan|Removing |Temporarily overriding|Adding repository directory|includeif\.|git version|/home/runner|/github/)' |
                 cut -c1-300 > "$log" || true
