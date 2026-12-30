@@ -157,7 +157,9 @@ pub fn go_f64_to_i64(f: f64) -> i64 {
 /// The packet-forward-middleware release that handles a memo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pfm {
-    /// Upstream v8.2.0 (app versions before 12).
+    /// Upstream v6.1.2 in the legacy transfer stack (app versions 2 and 3).
+    UpstreamV6,
+    /// Upstream v8.2.0 (app versions 4 through 11).
     Upstream,
     /// The Celestia fork of v8.2.0 (celestiaorg/ibc-apps#3), from app
     /// version 12.
@@ -281,7 +283,7 @@ fn decode_forward(
         } else if field_is(k, "next") {
             m.next = match (&v.kind, pfm) {
                 (Kind::Null, _) => None,
-                (_, Pfm::Upstream) => Some(marshal_next(v, src)),
+                (_, Pfm::UpstreamV6 | Pfm::Upstream) => Some(marshal_next(v, src)),
                 // `JSONObject.UnmarshalJSON`: a string's unquoted content,
                 // else the value's bytes.
                 (Kind::String(s), Pfm::Fork) => Some(Ok(go(s))),
@@ -360,7 +362,7 @@ pub(super) fn on_recv_at(memo: &str, pfm: Pfm, app: u64) -> Recv {
             Memo::NotForward => Recv::NotForward,
             Memo::ParseError(e) => Recv::Error(format!("error parsing forward metadata: {e}")),
             Memo::NilForward => match pfm {
-                Pfm::Upstream => Recv::NilForwardPanic,
+                Pfm::UpstreamV6 | Pfm::Upstream => Recv::NilForwardPanic,
                 Pfm::Fork => Recv::Error("forward metadata is null".into()),
             },
             Memo::Forward(m) => match validate_at(&m, pfm, app) {
@@ -404,7 +406,7 @@ pub fn retry_next(memo: &str, pfm: Pfm) -> Result<Option<Result<String, String>>
         return Ok(None);
     }
     match pfm {
-        Pfm::Upstream => unmarshal_next(memo).map(Some),
+        Pfm::UpstreamV6 | Pfm::Upstream => unmarshal_next(memo).map(Some),
         Pfm::Fork => Ok(Some(Ok(memo.to_owned()))),
     }
 }
@@ -490,6 +492,7 @@ fn validate_at(m: &ForwardMetadata, pfm: Pfm, app: u64) -> Result<(), String> {
         return Err("failed to validate metadata. receiver cannot be empty".into());
     }
     let file = match pfm {
+        Pfm::UpstreamV6 => "celestiaorg/ibc-go/v6@v6.3.0/modules/core/24-host/validate.go",
         Pfm::Upstream if matches!(app, 4 | 5) => {
             "cosmos/ibc-go/v8@v8.7.0/modules/core/24-host/validate.go"
         }
@@ -521,8 +524,9 @@ fn validate_at(m: &ForwardMetadata, pfm: Pfm, app: u64) -> Result<(), String> {
 /// identifier error. `%w` formats the `errorsmod` error with `%v`, which
 /// appends the source location of its innermost `Wrap` (`[file:line]`, the
 /// path cut after `github.com/`). Upstream puts that string in the
-/// committed error acknowledgement. App versions 4 and 5 link upstream
-/// ibc-go v8.7.0, then v6 through v11 use the Celestia v8.7.2 path.
+/// committed error acknowledgement. App versions 2 and 3 link Celestia's
+/// ibc-go v6.3.0, 4 and 5 link upstream v8.7.0, and 6 through 11 link
+/// Celestia's v8.7.2.
 /// In v12 the location appears only in the packet_forward_error event.
 fn identifier(id: &str, min: usize, max: usize, file: &str) -> Result<(), String> {
     let length = gostr::go_len(id);

@@ -108,7 +108,7 @@ fn emit_forward_error(
 /// The text of PFM's `newErrorAcknowledgement(err)`.
 fn pfm_error_text(ctx: &Context<'_>, err: &str) -> String {
     match pfm(ctx) {
-        Pfm::Upstream => format!("{ERROR_ACK_PREFIX}{err}"),
+        Pfm::UpstreamV6 | Pfm::Upstream => format!("{ERROR_ACK_PREFIX}{err}"),
         Pfm::Fork => FORK_ERROR_ACK_MESSAGE.to_owned(),
     }
 }
