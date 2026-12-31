@@ -306,6 +306,23 @@ pub fn activate_voting_period(ctx: &mut Context<'_>, mut proposal: Proposal) -> 
     insert_queue(ctx, ACTIVE_QUEUE_PREFIX, &end, proposal.id)
 }
 
+/// The smallest deposit of one denomination that `AddDeposit` accepts:
+/// `NewCoin(denom, min.ToLegacyDec().Mul(ratio).TruncateInt())`. Go panics
+/// when the product is out of range and when the amount is negative.
+fn deposit_threshold(min: &math::Int, ratio: &LegacyDec) -> Result<math::Int> {
+    let threshold = min
+        .to_legacy_dec()
+        .checked_mul(ratio)
+        .map_err(|_| sdk::error::go_panic("Int overflow"))?
+        .truncate_int();
+    if threshold.is_negative() {
+        return Err(sdk::error::go_panic(format!(
+            "negative coin amount: {threshold}"
+        )));
+    }
+    Ok(threshold)
+}
+
 /// `AddDeposit`: returns whether the voting period was activated.
 pub fn add_deposit(
     ctx: &mut Context<'_>,
@@ -327,12 +344,7 @@ pub fn add_deposit(
         let mut met = false;
         let mut thresholds = Vec::new();
         for m in &min {
-            let t = m
-                .amount
-                .to_legacy_dec()
-                .checked_mul(&ratio)
-                .map_err(math_err)?
-                .truncate_int();
+            let t = deposit_threshold(&m.amount, &ratio)?;
             thresholds.push(Coin::with_amount(m.denom.clone(), t.clone()).to_string());
             let Some(dep) = amount.iter().find(|c| c.denom == m.denom) else {
                 continue;
