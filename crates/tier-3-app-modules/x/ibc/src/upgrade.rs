@@ -454,15 +454,26 @@ fn restore_channel(
 }
 
 /// `WriteErrorReceipt` (Go panics on the invariant violations).
-fn duplicate_error_receipt_panic(sequence: u64, existing: u64) -> SdkError {
+fn duplicate_error_receipt_panic(ctx: &Context<'_>, sequence: u64, existing: u64) -> SdkError {
     let log = cherr::invalid_upgrade_sequence(format!(
         "error receipt sequence ({sequence}) must be greater than existing error receipt sequence ({existing})"
     ))
     .log;
     // `errorsmod.Wrapf` includes its call-site frame in `%v`. A recovered
     // governance message persists that text in `Proposal.failed_reason`.
+    // The frame names the ibc-go module that the executing release links.
+    // The line is the same in all three.
+    let committed = ctx.consensus_params.version.as_ref().map_or(0, |v| v.app);
+    let app = sdk::version::executing(committed);
+    let module = if sdk::version::is_v12(app) {
+        "celestiaorg/ibc-go/v8@v8.8.0-celestia"
+    } else if matches!(app, 4 | 5) {
+        "cosmos/ibc-go/v8@v8.7.0"
+    } else {
+        "celestiaorg/ibc-go/v8@v8.7.2"
+    };
     sdk::error::go_panic(format!(
-        "{log} [celestiaorg/ibc-go/v8@v8.7.2/modules/core/04-channel/keeper/upgrade.go:1048]"
+        "{log} [{module}/modules/core/04-channel/keeper/upgrade.go:1048]"
     ))
 }
 
@@ -480,6 +491,7 @@ pub fn write_error_receipt(
         && existing.sequence >= receipt.sequence
     {
         return Err(duplicate_error_receipt_panic(
+            ctx,
             receipt.sequence,
             existing.sequence,
         ));
@@ -1349,14 +1361,44 @@ pub use chpb::ResponseResultType;
 mod tests {
     use super::*;
 
+    /// A passed proposal persists this text in `failed_reason`. The frame
+    /// names the ibc-go module that the executing celestia-app links.
     #[test]
-    fn duplicate_error_receipt_panic_carries_go_wrap_frame() {
-        let e = duplicate_error_receipt_panic(2, 2);
-        assert!(e.is_panic());
-        assert_eq!(
-            e.log,
-            "error receipt sequence (2) must be greater than existing error receipt sequence (2): invalid upgrade sequence [celestiaorg/ibc-go/v8@v8.7.2/modules/core/04-channel/keeper/upgrade.go:1048]"
-        );
+    fn duplicate_error_receipt_panic_names_the_executing_ibc_go() -> Result<()> {
+        use celestia_proto::celestia_core_proto::tendermint::types::{
+            ConsensusParams, VersionParams,
+        };
+        for (app, module) in [
+            (4, "cosmos/ibc-go/v8@v8.7.0"),
+            (5, "cosmos/ibc-go/v8@v8.7.0"),
+            (6, "celestiaorg/ibc-go/v8@v8.7.2"),
+            (11, "celestiaorg/ibc-go/v8@v8.7.2"),
+            (12, "celestiaorg/ibc-go/v8@v8.8.0-celestia"),
+        ] {
+            let mut ms = sdk::MultiStore::new();
+            ms.mount(crate::STORE_KEY, sdk::Kind::Iavl)?;
+            let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+            ctx.consensus_params = ConsensusParams {
+                version: Some(VersionParams { app }),
+                ..ConsensusParams::default()
+            };
+            set_channel(&mut ctx, "transfer", "channel-0", &Channel::default())?;
+            let error = UpgradeError {
+                sequence: 2,
+                err: cherr::invalid_upgrade(""),
+            };
+            write_error_receipt(&mut ctx, "transfer", "channel-0", &error)?;
+            let e = write_error_receipt(&mut ctx, "transfer", "channel-0", &error).unwrap_err();
+            assert!(e.is_panic());
+            assert_eq!(
+                e.log,
+                format!(
+                    "error receipt sequence (2) must be greater than existing error receipt sequence (2): invalid upgrade sequence [{module}/modules/core/04-channel/keeper/upgrade.go:1048]"
+                ),
+                "v{app}"
+            );
+        }
+        Ok(())
     }
 
     #[test]
