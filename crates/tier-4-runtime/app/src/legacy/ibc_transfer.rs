@@ -1067,3 +1067,79 @@ pub(super) fn write_acknowledgement(
     emit_packet_data_event(ctx, "write_acknowledgement", p, &ch, Some(&bz));
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use celestia_proto::celestia_core_proto::tendermint::types::{ConsensusParams, VersionParams};
+    use sdk::{ExecMode, Header, MultiStore};
+
+    fn receive(app: u64, port: &str, channel: &str) -> Result<String> {
+        let mut ms = MultiStore::new();
+        let release = sdk::version::Release::for_app_version(app).unwrap();
+        crate::stores::mount_release(&mut ms, release)?;
+        let mut ctx = Context::new(&mut ms, Header::default(), ExecMode::Finalize);
+        ctx.consensus_params = ConsensusParams {
+            version: Some(VersionParams { app }),
+            ..ConsensusParams::default()
+        };
+        // A returning native token passes the token filter. Disable transfer
+        // so the v1 path gives a distinct acknowledgement without moving funds.
+        x_params::set_raw(&mut ctx, "transfer", b"ReceiveEnabled", b"false".to_vec())?;
+        let data = tr::PacketData {
+            denom: "transfer/channel-0/utia".into(),
+            amount: "1".into(),
+            sender: "sender".into(),
+            receiver: "receiver".into(),
+            memo: format!(
+                r#"{{"forward":{{"receiver":"dest","port":"{port}","channel":"{channel}"}}}}"#
+            ),
+        };
+        let p = Packet {
+            source_port: "transfer".into(),
+            source_channel: "channel-0".into(),
+            destination_port: "transfer".into(),
+            destination_channel: "channel-1".into(),
+            sequence: 1,
+            data: data.get_bytes(),
+            ..Packet::default()
+        };
+        let ack = on_recv_packet(&mut ctx, &p)?.expect("synchronous rejection");
+        if app > 1 {
+            assert!(ctx.events.is_empty());
+        }
+        Ok(ack.marshal())
+    }
+
+    /// The v3.13.0 binary bypasses PFM at v1. At v2 and v3 the v6.1.2
+    /// middleware commits the linked IBC host's error location in the JSON.
+    #[test]
+    fn legacy_forward_ack_uses_the_v6_host() -> Result<()> {
+        let disabled = error_ack(&tr::errors::receive_disabled(""));
+        assert_eq!(receive(1, "", "channel-0")?, disabled.marshal());
+        for (port, channel, message, line) in [
+            ("", "channel-0", "identifier cannot be blank", 41),
+            ("/", "", "identifier / cannot contain separator '/'", 45),
+            (
+                "transfer",
+                "chan-00",
+                "identifier chan-00 has invalid length: 7, must be between 8-64 characters",
+                49,
+            ),
+            (
+                "é",
+                "channel-0",
+                r"identifier é must contain only alphanumeric or the following characters: '.', '_', '+', '-', '#', '[', ']', '\u003c', '\u003e'",
+                53,
+            ),
+        ] {
+            let expected = format!(
+                r#"{{"error":"packet-forward-middleware error: failed to validate metadata: {message}: invalid identifier [celestiaorg/ibc-go/v6@v6.3.0/modules/core/24-host/validate.go:{line}]"}}"#
+            );
+            for app in [2, 3] {
+                assert_eq!(receive(app, port, channel)?, expected, "v{app} line {line}");
+            }
+        }
+        Ok(())
+    }
+}

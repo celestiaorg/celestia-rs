@@ -98,12 +98,12 @@ G=(-grpc "$(grpc_addr 0)" -home "$D/n0" -key user0)
 REC=$W/records.jsonl
 if [ ${#FAIL[@]} -eq 0 ]; then
   echo "== Go client: uploads of $SIZES to Go and Rust servers"
-  interop deposit "${G[@]}" -amount 50000000000 || FAIL+=("deposit")
+  fund_escrow "${G[@]}"
   interop put "${G[@]}" -sizes "$SIZES" -seed 300 -out "$REC" || FAIL+=("put")
   [ -f "$REC" ] && signer_kinds "$REC" "$D"
 
   echo "== Rust client (celestia-rs bridge of node 2): uploads, Go client downloads"
-  interop deposit -grpc "$(grpc_addr 2)" -home "$D/n2" -key val2 -amount 50000000000 || FAIL+=("bridge deposit")
+  fund_escrow -grpc "$(grpc_addr 2)" -home "$D/n2" -key val2
   TOKEN=$("$RS" da-auth write --home "$D/n2")
   interop bridge -grpc "$(grpc_addr 1)" -home "$D/n2" -key val2 -bridge "http://$BRIDGE" -token "$TOKEN" -sizes 1K,4M -seed 400 -out "$REC" || FAIL+=("bridge upload")
   signer_kinds "$REC" "$D" | tail -n 2

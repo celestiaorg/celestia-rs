@@ -29,7 +29,8 @@
 //	            validator each) run fibre.Put of -size bytes at once; with
 //	            -shared, one client runs the -clients Puts at once (many
 //	            streams on one connection per validator, beyond the
-//	            servers' 13-stream cap).
+//	            servers' 13-stream cap). With -payer-prefix, Put i uses
+//	            the funded key <prefix><i> even on the shared client.
 //	bridge      Upload and pay for -sizes with the Rust side's client: the
 //	            celestia-rs node's da-fibre bridge (JSON-RPC fibre.Submit at
 //	            -bridge, write token -token; lumina's celestia-fibre client),
@@ -193,6 +194,7 @@ func main() {
 	timeout := fs.Duration("timeout", 20*time.Minute, "overall deadline")
 	rpcTimeout := fs.Duration("rpc-timeout", 60*time.Second, "client RPCTimeout (per UploadShard / DownloadShard)")
 	amount := fs.Int64("amount", 0, "deposit: utia")
+	waitEscrow := fs.String("wait-escrow", "", "deposit: comma-separated app gRPC addresses to wait for the credit")
 	sizes := fs.String("sizes", "1024", "put: comma-separated blob sizes (bytes; suffix K or M)")
 	seed := fs.Uint64("seed", 1, "put: data seed")
 	quorum := fs.Bool("quorum", false, "put: return at the 2/3 signature quorum (fibre.Put for every blob)")
@@ -202,6 +204,7 @@ func main() {
 	target := fs.String("target", "", "exhaust: Fibre server host:port to fill")
 	maxTries := fs.Int("max-tries", 40, "exhaust: give up after this many accepted uploads")
 	clients := fs.Int("clients", 20, "concurrent: number of clients")
+	payerPrefix := fs.String("payer-prefix", "", "concurrent: use a separate payer per Put, numbered from 0")
 	shared := fs.Bool("shared", false, "concurrent: one client for all Puts")
 	size := fs.String("size", "1K", "concurrent: blob size")
 	bridgeURL := fs.String("bridge", "", "bridge: celestia-rs DA JSON-RPC URL")
@@ -239,7 +242,7 @@ func main() {
 
 	switch cmd {
 	case "deposit":
-		deposit(e, *amount)
+		deposit(e, *amount, *waitEscrow)
 	case "put":
 		put(e, parseSizes(*sizes), *seed, *quorum, *out, *rpcTimeout)
 	case "download":
@@ -249,7 +252,7 @@ func main() {
 	case "exhaust":
 		exhaust(e, *target, *maxTries)
 	case "concurrent":
-		concurrent(e, *clients, *shared, parseSizes(*size)[0], *seed, *rpcTimeout)
+		concurrent(e, *clients, *payerPrefix, *shared, parseSizes(*size)[0], *seed, *rpcTimeout)
 	case "bridge":
 		bridgeSubmit(e, *bridgeURL, *token, parseSizes(*sizes), *seed, *out, *rpcTimeout)
 	default:
@@ -321,13 +324,31 @@ func (e *env) newClient(rpcTimeout time.Duration) *fibre.Client {
 	return c
 }
 
+// SetupTxClient queries the account for every key returned by List. Each
+// payment needs just its own signer. Keep setup linear in the payer count.
+type payerKeyring struct {
+	keyring.Keyring
+	payer *keyring.Record
+}
+
+func (k payerKeyring) List() ([]*keyring.Record, error) {
+	return []*keyring.Record{k.payer}, nil
+}
+
 func (e *env) txClient() *user.TxClient {
-	tc, err := user.SetupTxClient(e.ctx, e.kr, e.conn, e.encCfg, user.WithDefaultAccount(e.key))
+	return e.txClientFor(e.key)
+}
+
+func (e *env) txClientFor(key string) *user.TxClient {
+	payer, err := e.kr.Key(key)
+	must(err)
+	keys := payerKeyring{Keyring: e.kr, payer: payer}
+	tc, err := user.SetupTxClient(e.ctx, keys, e.conn, e.encCfg, user.WithDefaultAccount(key))
 	must(err)
 	return tc
 }
 
-func deposit(e *env, amount int64) {
+func deposit(e *env, amount int64, waitAddrs string) {
 	tc := e.txClient()
 	msg := &fibretypes.MsgDepositToEscrow{Signer: tc.DefaultAddress().String(), Amount: sdk.NewCoin("utia", sdkmath.NewInt(amount))}
 	resp, err := tc.SubmitTx(e.ctx, []sdk.Msg{msg}, user.SetGasLimitAndGasPrice(300000, 0.1))
@@ -336,6 +357,48 @@ func deposit(e *env, amount int64) {
 		fail("deposit code %d", resp.Code)
 	}
 	fmt.Printf("deposited %dutia into the escrow of %s at height %d\n", amount, tc.DefaultAddress(), resp.Height)
+	if waitAddrs != "" {
+		ctx, cancel := context.WithTimeout(e.ctx, 30*time.Second)
+		defer cancel()
+		for _, addr := range strings.Split(waitAddrs, ",") {
+			if err := waitForEscrow(ctx, addr, msg); err != nil {
+				fail("waiting for escrow of %s at %s after height %d: %v", msg.Signer, addr, resp.Height, err)
+			}
+		}
+	}
+}
+
+// A successful deposit is visible on the submitting node first. Each
+// validator checks the promise against its own latest committed escrow.
+// These devnets start each payer with an empty escrow, so the first
+// credited balance identifies the deposit without probing a promise.
+func waitForEscrow(ctx context.Context, addr string, deposit *fibretypes.MsgDepositToEscrow) error {
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	client := fibretypes.NewQueryClient(conn)
+	req := &fibretypes.QueryEscrowAccountRequest{Signer: deposit.Signer}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		res, err := client.EscrowAccount(ctx, req, grpc.WaitForReady(true))
+		if err != nil {
+			return err
+		}
+		if a := res.EscrowAccount; res.Found && a != nil && a.Signer == deposit.Signer {
+			balance := a.AvailableBalance
+			if balance.Denom == deposit.Amount.Denom && balance.IsValid() && balance.IsGTE(deposit.Amount) {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 // validatorSet returns the consensus validator set at height (sorted as
@@ -647,8 +710,21 @@ func exhaust(e *env, target string, maxTries int) {
 	fail("exhaust: %d uploads accepted, budget never exhausted", maxTries)
 }
 
-func concurrent(e *env, n int, shared bool, size int, seed uint64, rpcTimeout time.Duration) {
-	tc := e.txClient()
+func concurrent(e *env, n int, payerPrefix string, shared bool, size int, seed uint64, rpcTimeout time.Duration) {
+	// Prepare the signers before starting any uploads. Put chooses the key for
+	// both the promise and the payment from its TxClient, even with one shared
+	// Fibre connection. Leave the single-payer mode available for manual runs.
+	payers := make([]*user.TxClient, n)
+	if payerPrefix == "" {
+		tc := e.txClient()
+		for i := range payers {
+			payers[i] = tc
+		}
+	} else {
+		for i := range payers {
+			payers[i] = e.txClientFor(payerPrefix + strconv.Itoa(i))
+		}
+	}
 	var one *fibre.Client
 	if shared {
 		one = e.newClient(rpcTimeout)
@@ -667,7 +743,7 @@ func concurrent(e *env, n int, shared bool, size int, seed uint64, rpcTimeout ti
 				defer func() { _ = c.Stop(e.ctx) }()
 			}
 			data := blobData(size, seed+uint64(i))
-			res, err := fibre.Put(e.ctx, c, tc, namespace(seed+uint64(i)), data)
+			res, err := fibre.Put(e.ctx, c, payers[i], namespace(seed+uint64(i)), data)
 			if err != nil {
 				errs[i] = err
 				return
