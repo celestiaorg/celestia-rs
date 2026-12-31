@@ -193,6 +193,7 @@ func main() {
 	timeout := fs.Duration("timeout", 20*time.Minute, "overall deadline")
 	rpcTimeout := fs.Duration("rpc-timeout", 60*time.Second, "client RPCTimeout (per UploadShard / DownloadShard)")
 	amount := fs.Int64("amount", 0, "deposit: utia")
+	waitEscrow := fs.String("wait-escrow", "", "deposit: comma-separated app gRPC addresses to wait for the credit")
 	sizes := fs.String("sizes", "1024", "put: comma-separated blob sizes (bytes; suffix K or M)")
 	seed := fs.Uint64("seed", 1, "put: data seed")
 	quorum := fs.Bool("quorum", false, "put: return at the 2/3 signature quorum (fibre.Put for every blob)")
@@ -239,7 +240,7 @@ func main() {
 
 	switch cmd {
 	case "deposit":
-		deposit(e, *amount)
+		deposit(e, *amount, *waitEscrow)
 	case "put":
 		put(e, parseSizes(*sizes), *seed, *quorum, *out, *rpcTimeout)
 	case "download":
@@ -327,7 +328,7 @@ func (e *env) txClient() *user.TxClient {
 	return tc
 }
 
-func deposit(e *env, amount int64) {
+func deposit(e *env, amount int64, waitAddrs string) {
 	tc := e.txClient()
 	msg := &fibretypes.MsgDepositToEscrow{Signer: tc.DefaultAddress().String(), Amount: sdk.NewCoin("utia", sdkmath.NewInt(amount))}
 	resp, err := tc.SubmitTx(e.ctx, []sdk.Msg{msg}, user.SetGasLimitAndGasPrice(300000, 0.1))
@@ -336,6 +337,48 @@ func deposit(e *env, amount int64) {
 		fail("deposit code %d", resp.Code)
 	}
 	fmt.Printf("deposited %dutia into the escrow of %s at height %d\n", amount, tc.DefaultAddress(), resp.Height)
+	if waitAddrs != "" {
+		ctx, cancel := context.WithTimeout(e.ctx, 30*time.Second)
+		defer cancel()
+		for _, addr := range strings.Split(waitAddrs, ",") {
+			if err := waitForEscrow(ctx, addr, msg); err != nil {
+				fail("waiting for escrow of %s at %s after height %d: %v", msg.Signer, addr, resp.Height, err)
+			}
+		}
+	}
+}
+
+// A successful deposit is visible on the submitting node first. Each
+// validator checks the promise against its own latest committed escrow.
+// These devnets start each payer with an empty escrow, so the first
+// credited balance identifies the deposit without probing a promise.
+func waitForEscrow(ctx context.Context, addr string, deposit *fibretypes.MsgDepositToEscrow) error {
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	client := fibretypes.NewQueryClient(conn)
+	req := &fibretypes.QueryEscrowAccountRequest{Signer: deposit.Signer}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		res, err := client.EscrowAccount(ctx, req, grpc.WaitForReady(true))
+		if err != nil {
+			return err
+		}
+		if a := res.EscrowAccount; res.Found && a != nil && a.Signer == deposit.Signer {
+			balance := a.AvailableBalance
+			if balance.Denom == deposit.Amount.Denom && balance.IsValid() && balance.IsGTE(deposit.Amount) {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 // validatorSet returns the consensus validator set at height (sorted as

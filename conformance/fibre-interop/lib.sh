@@ -21,6 +21,13 @@ build_interop() {
 
 interop() { "$GOBIN/fibre-interop" "$@"; }
 
+# Uploads may reach quorum even when a lagging validator rejects the
+# first shard. Wait for all four before testing recovery with peers down.
+fund_escrow() {
+  interop deposit "$@" -amount 50000000000 \
+    -wait-escrow "$(grpc_addr 0),$(grpc_addr 1),$(grpc_addr 2),$(grpc_addr 3)"
+}
+
 # set_genesis_budget <dir> <bytes>: x/fibre full_stake_storage_budget in
 # node 0's genesis, then copy it to every node.
 set_genesis_budget() {
