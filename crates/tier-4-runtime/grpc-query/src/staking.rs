@@ -63,8 +63,8 @@ fn acc_addr(s: &str) -> QResult<Vec<u8>> {
     codec_to_bytes(s, ACC)
 }
 
-fn internal_err(e: &QueryError) -> QueryError {
-    internal(e.go_error_string())
+fn internal_err(e: QueryError) -> QueryError {
+    e.wrapped(internal)
 }
 
 /// `GetValidator` as the stored proto (`ErrNoValidatorFound` if missing).
@@ -137,7 +137,7 @@ fn validators(
             Ok(Some(val))
         },
     )
-    .map_err(|e| internal_err(&e))?;
+    .map_err(internal_err)?;
     Ok(pb::QueryValidatorsResponse {
         validators,
         pagination: page(pr),
@@ -190,10 +190,10 @@ fn validator_delegations(
             Ok(())
         },
     )
-    .map_err(|e| internal_err(&e))?;
+    .map_err(internal_err)?;
     let mut delegation_responses = Vec::with_capacity(dels.len());
     for d in dels {
-        delegation_responses.push(delegation_response(ctx, d).map_err(|e| internal_err(&e))?);
+        delegation_responses.push(delegation_response(ctx, d).map_err(internal_err)?);
     }
     Ok(pb::QueryValidatorDelegationsResponse {
         delegation_responses,
@@ -218,7 +218,7 @@ fn validator_unbonding_delegations(
         unbonding_responses.push(decode(&ubd)?);
         Ok(())
     })
-    .map_err(|e| internal_err(&e))?;
+    .map_err(internal_err)?;
     Ok(pb::QueryValidatorUnbondingDelegationsResponse {
         unbonding_responses,
         pagination: page(pr),
@@ -243,7 +243,7 @@ fn delegation(
             req.delegator_addr, req.validator_addr
         )));
     };
-    let resp = delegation_response(ctx, d).map_err(|e| internal_err(&e))?;
+    let resp = delegation_response(ctx, d).map_err(internal_err)?;
     Ok(pb::QueryDelegationResponse {
         delegation_response: Some(resp),
     })
@@ -289,10 +289,10 @@ fn delegator_delegations(
             Ok(())
         },
     )
-    .map_err(|e| internal_err(&e))?;
+    .map_err(internal_err)?;
     let mut delegation_responses = Vec::with_capacity(dels.len());
     for d in dels {
-        delegation_responses.push(delegation_response(ctx, d).map_err(|e| internal_err(&e))?);
+        delegation_responses.push(delegation_response(ctx, d).map_err(internal_err)?);
     }
     Ok(pb::QueryDelegatorDelegationsResponse {
         delegation_responses,
@@ -313,12 +313,12 @@ fn delegator_validator(
     let del = acc_addr(&req.delegator_addr)?;
     let val = val_addr(&req.validator_addr)?;
     let Some(d) = get::<pb::Delegation>(ctx, STORE, &keys::delegation(&del, &val))? else {
-        return Err(internal_err(&QueryError::Sdk(
+        return Err(internal_err(QueryError::Sdk(
             x_staking::errors::no_delegation(),
         )));
     };
-    let val = val_addr(&d.validator_address).map_err(|e| internal_err(&e))?;
-    let v = get_validator(ctx, &val).map_err(|e| internal_err(&e))?;
+    let val = val_addr(&d.validator_address).map_err(internal_err)?;
+    let v = get_validator(ctx, &val).map_err(internal_err)?;
     Ok(pb::QueryDelegatorValidatorResponse { validator: Some(v) })
 }
 
@@ -341,7 +341,7 @@ fn delegator_unbonding_delegations(
             Ok(())
         },
     )
-    .map_err(|e| internal_err(&e))?;
+    .map_err(internal_err)?;
     Ok(pb::QueryDelegatorUnbondingDelegationsResponse {
         unbonding_responses,
         pagination: page(pr),
@@ -390,12 +390,12 @@ fn redelegations(
                 ))),
             }
         })();
-        (res.map_err(|e| internal_err(&e))?, None)
+        (res.map_err(internal_err)?, None)
     } else if req.delegator_addr.is_empty()
         && !req.src_validator_addr.is_empty()
         && req.dst_validator_addr.is_empty()
     {
-        let src = val_addr(&req.src_validator_addr).map_err(|e| internal_err(&e))?;
+        let src = val_addr(&req.src_validator_addr).map_err(internal_err)?;
         let prefix = keys::reds_from_val_src(&src);
         let mut reds = Vec::new();
         let pr = paginate(ctx, STORE, &prefix, req.pagination.as_ref(), |ctx, k, _| {
@@ -405,10 +405,10 @@ fn redelegations(
             reds.push(decode::<pb::Redelegation>(&v)?);
             Ok(())
         })
-        .map_err(|e| internal_err(&e))?;
+        .map_err(internal_err)?;
         (reds, page(pr))
     } else {
-        let del = acc_addr(&req.delegator_addr).map_err(|e| internal_err(&e))?;
+        let del = acc_addr(&req.delegator_addr).map_err(internal_err)?;
         let mut reds = Vec::new();
         let pr = paginate(
             ctx,
@@ -420,12 +420,12 @@ fn redelegations(
                 Ok(())
             },
         )
-        .map_err(|e| internal_err(&e))?;
+        .map_err(internal_err)?;
         (reds, page(pr))
     };
     let mut redelegation_responses = Vec::with_capacity(reds.len());
     for red in reds {
-        redelegation_responses.push(redelegation_response(ctx, red).map_err(|e| internal_err(&e))?);
+        redelegation_responses.push(redelegation_response(ctx, red).map_err(internal_err)?);
     }
     Ok(pb::QueryRedelegationsResponse {
         redelegation_responses,
@@ -487,7 +487,7 @@ fn delegator_validators(
             Ok(())
         },
     )
-    .map_err(|e| internal_err(&e))?;
+    .map_err(internal_err)?;
     Ok(pb::QueryDelegatorValidatorsResponse {
         validators,
         pagination: page(pr),
@@ -566,5 +566,35 @@ mod gas_tests {
             .filter(|charge| *charge == (3, "ReadPerByte"))
             .count();
         assert_eq!(cursor_reads, 2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use celestia_proto::cosmos::base::query::v1beta1::PageRequest;
+
+    /// A reverse page from the last key makes the page iterator of Go panic,
+    /// and the handler returns no error then.
+    #[test]
+    fn a_panic_of_the_paginator_is_no_status() {
+        let mut ms = sdk::MultiStore::new();
+        ms.mount(STORE, sdk::Kind::Iavl).unwrap();
+        let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        ctx.set(
+            STORE,
+            [[keys::VALIDATORS].as_slice(), b"a".as_slice()].concat(),
+            Vec::new(),
+        )
+        .unwrap();
+        let req = pb::QueryValidatorsRequest {
+            pagination: Some(PageRequest {
+                key: b"a".to_vec(),
+                reverse: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(validators(&mut ctx, req).unwrap_err().is_panic());
     }
 }

@@ -115,7 +115,7 @@ fn proposals(
         Some(&mut predicate),
         |_, _, v| decode::<v1::Proposal>(v),
     )
-    .map_err(|e| internal(e.go_error_string()))?;
+    .map_err(|e| e.wrapped(internal))?;
     Ok(v1::QueryProposalsResponse {
         proposals,
         pagination: page(pr),
@@ -154,7 +154,7 @@ fn votes(ctx: &mut Context<'_>, req: v1::QueryVotesRequest) -> QResult<v1::Query
         Some(&prefix),
         |_, _, v| decode::<v1::Vote>(v),
     )
-    .map_err(|e| internal(e.go_error_string()))?;
+    .map_err(|e| e.wrapped(internal))?;
     Ok(v1::QueryVotesResponse {
         votes,
         pagination: page(pr),
@@ -239,7 +239,7 @@ fn deposits(
         Some(&prefix),
         |_, _, v| decode::<v1::Deposit>(v),
     )
-    .map_err(|e| internal(e.go_error_string()))?;
+    .map_err(|e| e.wrapped(internal))?;
     Ok(v1::QueryDepositsResponse {
         deposits,
         pagination: page(pr),

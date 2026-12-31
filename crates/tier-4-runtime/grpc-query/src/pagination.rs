@@ -16,6 +16,9 @@ pub const DEFAULT_LIMIT: u64 = 100;
 /// Error of a request with both offset and key.
 pub const BOTH_OFFSET_AND_KEY: &str = "invalid request, either offset or key is expected, got both";
 
+/// The panic of a prefix iterator that has no current entry.
+const NO_KEY: &str = "prefixIterator invalid, cannot call Key()";
+
 /// A raw entry: key relative to the iterated prefix, value.
 pub type Entry = (Vec<u8>, Vec<u8>);
 
@@ -175,9 +178,10 @@ fn prefix_iter<'s>(
             let mut probe = Cursor::open(ctx, store, plen, fwd)?;
             if probe.valid() {
                 probe.next(ctx)?;
-                if probe.valid() {
-                    end = Some(probe.cur().0);
+                if !probe.valid() {
+                    return Err(QueryError::Panic(NO_KEY.into()));
                 }
+                end = Some(probe.cur().0);
             }
         }
         let items = range_raw(ctx, store, prefix, None, end.as_deref(), true)?;
@@ -217,14 +221,15 @@ pub fn paginate(
         }
         return Ok(PageResponse { next_key, total: 0 });
     }
-    let end = p.offset.saturating_add(p.limit);
+    // The uint64 of Go wraps.
+    let end = p.offset.wrapping_add(p.limit);
     while it.valid() {
         let (k, v) = it.cur();
         count += 1;
         if count > p.offset {
             if count <= end {
                 on_result(ctx, &k, &v)?;
-            } else if count == end + 1 {
+            } else if count == end.wrapping_add(1) {
                 next_key = k;
                 if !p.count_total {
                     break;
@@ -273,14 +278,15 @@ pub fn filtered_paginate(
             total: 0,
         });
     }
-    let end = p.offset.saturating_add(p.limit);
+    // The uint64 of Go wraps.
+    let end = p.offset.wrapping_add(p.limit);
     while it.valid() {
         let (k, v) = it.cur();
         let accumulate = hits >= p.offset && hits < end;
         if on_result(ctx, &k, &v, accumulate)? {
             hits += 1;
         }
-        if hits == end + 1 {
+        if hits == end.wrapping_add(1) {
             if next_key.is_none() {
                 next_key = Some(k);
             }
@@ -335,7 +341,8 @@ pub fn generic_filtered_paginate<T>(
             },
         ));
     }
-    let end = p.offset.saturating_add(p.limit);
+    // The uint64 of Go wraps.
+    let end = p.offset.wrapping_add(p.limit);
     while it.valid() {
         let (k, v) = it.cur();
         if let Some(t) = on_result(ctx, &k, &v)? {
@@ -344,7 +351,7 @@ pub fn generic_filtered_paginate<T>(
             }
             hits += 1;
         }
-        if hits == end + 1 {
+        if hits == end.wrapping_add(1) {
             if next_key.is_none() {
                 next_key = Some(k);
             }
@@ -529,6 +536,7 @@ mod tests {
         ms
     }
 
+    /// A page by offset has its entries, the next key and the total.
     #[test]
     fn paginate_offset_limit_total() {
         let mut ms = setup(5);
@@ -550,6 +558,7 @@ mod tests {
         assert_eq!(r.total, 5);
     }
 
+    /// A reverse page starts at its key and goes back.
     #[test]
     fn paginate_reverse_key() {
         let mut ms = setup(5);
@@ -570,6 +579,80 @@ mod tests {
         assert_eq!(r.next_key, vec![0]);
     }
 
+    #[test]
+    fn a_reverse_page_needs_an_entry_after_its_key() {
+        // `getIterator` reads the key after the next one, and the prefix
+        // iterator panics at its end.
+        let mut ms = setup(3);
+        let mut ctx = Context::new(&mut ms, Header::default(), ExecMode::Finalize);
+        let page = |key: u8| PageRequest {
+            key: vec![key],
+            reverse: true,
+            ..Default::default()
+        };
+        let panics = |e: &QueryError| matches!(e, QueryError::Panic(m) if m == NO_KEY);
+        let e = paginate(&mut ctx, "s", &[1], Some(&page(2)), |_, _, _| Ok(())).unwrap_err();
+        assert!(panics(&e));
+        let e = filtered_paginate(&mut ctx, "s", &[1], Some(&page(2)), |_, _, _, _| Ok(true))
+            .unwrap_err();
+        assert!(panics(&e));
+        let e =
+            generic_filtered_paginate(&mut ctx, "s", &[1], Some(&page(2)), |_, _, _| Ok(Some(())))
+                .unwrap_err();
+        assert!(panics(&e));
+        // Without an entry at or after the key there is no such read.
+        let mut got = Vec::new();
+        paginate(&mut ctx, "s", &[1], Some(&page(3)), |_, k, _| {
+            got.push(k[0]);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(got, vec![2, 1, 0]);
+    }
+
+    /// The sum of the offset and the limit wraps as in Go.
+    #[test]
+    fn the_end_of_a_page_wraps_like_uint64() {
+        let mut ms = setup(3);
+        let mut ctx = Context::new(&mut ms, Header::default(), ExecMode::Finalize);
+        // (offset, limit, entries in the page, next key)
+        for (offset, limit, entries, next) in [
+            (1, u64::MAX, 0, vec![]),
+            (2, u64::MAX, 0, vec![]),
+            (0, u64::MAX, 3, vec![]),
+            (1, u64::MAX - 1, 2, vec![]),
+        ] {
+            let page = PageRequest {
+                offset,
+                limit,
+                ..Default::default()
+            };
+            let mut got = 0;
+            let r = paginate(&mut ctx, "s", &[1], Some(&page), |_, _, _| {
+                got += 1;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(
+                (got, r.next_key),
+                (entries, next.clone()),
+                "{offset} {limit}"
+            );
+            let (items, _) =
+                generic_filtered_paginate(&mut ctx, "s", &[1], Some(&page), |_, _, _| Ok(Some(())))
+                    .unwrap();
+            assert_eq!(items.len(), entries, "{offset} {limit}");
+            let mut kept = 0;
+            filtered_paginate(&mut ctx, "s", &[1], Some(&page), |_, _, _, accumulate| {
+                kept += usize::from(accumulate);
+                Ok(true)
+            })
+            .unwrap();
+            assert_eq!(kept, entries, "{offset} {limit}");
+        }
+    }
+
+    /// An offset after the last entry gives an empty page.
     #[test]
     fn collection_offset_past_end() {
         let mut ms = setup(3);

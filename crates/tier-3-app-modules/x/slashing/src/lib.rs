@@ -94,7 +94,7 @@ pub fn missed_bitmap_key(cons: &[u8], chunk: i64) -> Vec<u8> {
 }
 
 fn math_err(e: math::MathError) -> SdkError {
-    sdk::error::go_panic(e.to_string())
+    sdk::error::math_panic(&e)
 }
 
 fn decode<M: Message + Default>(b: &[u8]) -> Result<M> {

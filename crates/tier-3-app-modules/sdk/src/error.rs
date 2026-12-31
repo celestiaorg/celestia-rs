@@ -56,6 +56,16 @@ pub fn go_panic(log: impl Into<String>) -> SdkError {
     SdkError::new("undefined", 111_222, log)
 }
 
+/// The Go panic of an `Int` or `LegacyDec` operation. A zero divisor
+/// panics in `math/big`, which has its own text.
+#[must_use]
+pub fn math_panic(e: &math::MathError) -> SdkError {
+    match e {
+        math::MathError::DivideByZero => go_panic("division by zero"),
+        _ => go_panic(e.to_string()),
+    }
+}
+
 /// Go's `defer func() { if r := recover(); r != nil { ... } }()` around
 /// `f`: when `f` raised a Go panic ([`go_panic`]) the result is that
 /// panic (the first one, as Go stops there), whatever `f` returned; the
@@ -145,6 +155,16 @@ sdk_errors! {
 mod tests {
     use super::*;
 
+    /// A division by zero has the code of a panic and the text of `math/big`.
+    #[test]
+    fn a_zero_divisor_has_the_text_of_big_int() {
+        let one = math::LegacyDec::one();
+        let e = one.checked_quo(&math::LegacyDec::zero()).unwrap_err();
+        let e = math_panic(&e);
+        assert_eq!((e.code, e.log.as_str()), (111_222, "division by zero"));
+    }
+
+    /// A registered error keeps its codespace and code, and a wrap goes first.
     #[test]
     fn codes_and_wrap() {
         let e = sdk::insufficient_funds("1utia is smaller than 2utia");
@@ -169,6 +189,7 @@ mod tests {
         assert_eq!(e.log, "integer overflow");
     }
 
+    /// The first panic is the outcome of the scope, even if the caller goes on.
     #[test]
     fn recover_yields_a_panic_a_caller_ignored() {
         let r: Result<u8> = recover(|| {
@@ -179,6 +200,7 @@ mod tests {
         assert_eq!(r.unwrap_err().log, "first");
     }
 
+    /// A scope returns a result or an error without a panic unchanged.
     #[test]
     fn recover_keeps_the_propagated_panic_and_plain_results() {
         let r: Result<()> = recover(|| Err(go_panic("boom").wrap("ignored by wrap")));
@@ -191,6 +213,7 @@ mod tests {
         assert!(recover(|| Ok::<_, SdkError>(())).is_ok());
     }
 
+    /// A gas meter counts nothing after a panic.
     #[test]
     fn gas_stops_at_the_panic() {
         let mut meter = kvstore::GasMeter::new(100);

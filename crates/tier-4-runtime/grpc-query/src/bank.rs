@@ -97,7 +97,7 @@ fn balance(ctx: &mut Context<'_>, req: QueryBalanceRequest) -> QResult<QueryBala
 }
 
 fn paginate_err(e: QueryError) -> QueryError {
-    invalid_arg(format!("paginate: {}", e.go_error_string()))
+    e.wrapped(|m| invalid_arg(format!("paginate: {m}")))
 }
 
 fn all_balances(
@@ -191,7 +191,7 @@ fn total_supply(
         None,
         |_, k, v| Ok((String::from_utf8_lossy(k).into_owned(), parse_amount(v)?)),
     )
-    .map_err(|e| internal(e.go_error_string()))?;
+    .map_err(|e| e.wrapped(internal))?;
     // sdk.NewCoins: drop zero amounts (already sorted by denom).
     let supply = supply
         .into_iter()
@@ -261,7 +261,7 @@ fn denoms_metadata(
             Ok(())
         },
     )
-    .map_err(|e| internal(e.go_error_string()))?;
+    .map_err(|e| e.wrapped(internal))?;
     Ok(QueryDenomsMetadataResponse {
         metadatas,
         pagination: page(pr),
@@ -361,7 +361,7 @@ fn send_enabled(
             })
         },
     )
-    .map_err(|e| internal(e.go_error_string()))?;
+    .map_err(|e| e.wrapped(internal))?;
     Ok(QuerySendEnabledResponse {
         send_enabled,
         pagination: page(pr),
@@ -389,5 +389,34 @@ mod gas_tests {
         };
         assert!(send_enabled(&mut ctx, req).unwrap().send_enabled.is_empty());
         assert_eq!(ctx.gas.consumed_to_limit(), 1_000);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use celestia_proto::cosmos::base::query::v1beta1::PageRequest;
+
+    /// A reverse page from the last key makes the page iterator of Go panic,
+    /// and the handler returns no error then.
+    #[test]
+    fn a_panic_of_the_paginator_is_no_status() {
+        let mut ms = sdk::MultiStore::new();
+        ms.mount(STORE, sdk::Kind::Iavl).unwrap();
+        let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        ctx.set(
+            STORE,
+            [DENOM_METADATA, b"a".as_slice()].concat(),
+            Vec::new(),
+        )
+        .unwrap();
+        let req = QueryDenomsMetadataRequest {
+            pagination: Some(PageRequest {
+                key: b"a".to_vec(),
+                reverse: true,
+                ..Default::default()
+            }),
+        };
+        assert!(denoms_metadata(&mut ctx, req).unwrap_err().is_panic());
     }
 }

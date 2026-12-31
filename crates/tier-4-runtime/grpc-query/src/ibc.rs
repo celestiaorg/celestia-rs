@@ -360,7 +360,7 @@ fn upgraded_client_state(
         .filter(|b| !b.is_empty())
         .ok_or_else(|| not_found("upgraded client not found"))?;
     let any =
-        decode::<Any>(&bz).map_err(|e| QueryError::Status(Code::Internal, e.go_error_string()))?;
+        decode::<Any>(&bz).map_err(|e| e.wrapped(|m| QueryError::Status(Code::Internal, m)))?;
     Ok(clpb::QueryUpgradedClientStateResponse {
         upgraded_client_state: Some(any),
     })
@@ -383,7 +383,7 @@ fn upgraded_consensus_state(
             ))
         })?;
     let any =
-        decode::<Any>(&bz).map_err(|e| QueryError::Status(Code::Internal, e.go_error_string()))?;
+        decode::<Any>(&bz).map_err(|e| e.wrapped(|m| QueryError::Status(Code::Internal, m)))?;
     Ok(clpb::QueryUpgradedConsensusStateResponse {
         upgraded_consensus_state: Some(any),
     })

@@ -10,7 +10,7 @@ use crate::keeper::{decode, parse_dec};
 use crate::{STORE_KEY, VOTES_PREFIX, get_params};
 
 fn math_err(e: math::MathError) -> sdk::SdkError {
-    sdk::error::go_panic(e.to_string())
+    sdk::error::math_panic(&e)
 }
 
 /// Outcome of a tally.

@@ -456,7 +456,7 @@ fn registered_apps(
 
 fn isms(ctx: &mut Context<'_>, req: ismpb::QueryIsmsRequest) -> QResult<ismpb::QueryIsmsResponse> {
     let (items, pagination) = hl_paginate(ctx, HL, &x_hyperlane::ISMS_KEY, req.pagination.as_ref())
-        .map_err(|e| invalid_arg(e.go_error_string()))?;
+        .map_err(|e| e.wrapped(invalid_arg))?;
     Ok(ismpb::QueryIsmsResponse {
         isms: decode_all::<Any>(&items)?,
         pagination: page(pagination),
@@ -874,7 +874,7 @@ fn zk_isms(ctx: &mut Context<'_>, req: zkpb::QueryIsmsRequest) -> QResult<zkpb::
         None,
         |_, _, v| decode::<zkpb::InterchainSecurityModule>(v),
     )
-    .map_err(|e| internal(e.go_error_string()))?;
+    .map_err(|e| e.wrapped(internal))?;
     Ok(zkpb::QueryIsmsResponse {
         isms,
         pagination: page(pagination),
@@ -909,7 +909,7 @@ fn zk_messages(
         Some(&prefix),
         |_, k, _| Ok(format!("0x{}", hex_lower(&k[8.min(k.len())..]))),
     )
-    .map_err(|e| internal(e.go_error_string()))?;
+    .map_err(|e| e.wrapped(internal))?;
     Ok(zkpb::QueryMessagesResponse {
         messages,
         pagination: page(pagination),
@@ -936,10 +936,12 @@ fn forwarding_token(
     let id = decode_hex_address(token_id)
         .map_err(|e| invalid_arg(format!("invalid token_id hex {}: {e}", go_quote(token_id))))?;
     let t = get_token(ctx, id.internal_id()).map_err(|e| {
-        QueryError::Status(
-            Code::FailedPrecondition,
-            format!("token {token_id} not found: {}", e.go_error_string()),
-        )
+        e.wrapped(|m| {
+            QueryError::Status(
+                Code::FailedPrecondition,
+                format!("token {token_id} not found: {m}"),
+            )
+        })
     })?;
     let t = x_warp::HypToken::from_proto(&t).map_err(hl)?;
     let has = x_warp::has_enrolled_router(ctx, t.id.internal_id(), domain).map_err(|e| {
