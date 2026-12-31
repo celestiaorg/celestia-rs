@@ -453,17 +453,21 @@ fn restore_channel(
     Ok(ch)
 }
 
+/// Go's `panic(errorsmod.Wrapf(...))` at a line of `upgrade.go`. `%v` of the
+/// error includes its call-site frame, and a recovered governance message
+/// persists that text in `Proposal.failed_reason`.
+fn wrapped_panic(e: &SdkError, line: u32) -> SdkError {
+    let frame =
+        sdk::version::ibc_go_frame(&format!("modules/core/04-channel/keeper/upgrade.go:{line}"));
+    sdk::error::go_panic(format!("{}{frame}", e.log))
+}
+
 /// `WriteErrorReceipt` (Go panics on the invariant violations).
 fn duplicate_error_receipt_panic(sequence: u64, existing: u64) -> SdkError {
-    let log = cherr::invalid_upgrade_sequence(format!(
+    let e = cherr::invalid_upgrade_sequence(format!(
         "error receipt sequence ({sequence}) must be greater than existing error receipt sequence ({existing})"
-    ))
-    .log;
-    // `errorsmod.Wrapf` includes its call-site frame in `%v`. A recovered
-    // governance message persists that text in `Proposal.failed_reason`.
-    sdk::error::go_panic(format!(
-        "{log} [celestiaorg/ibc-go/v8@v8.7.2/modules/core/04-channel/keeper/upgrade.go:1048]"
-    ))
+    ));
+    wrapped_panic(&e, 1048)
 }
 
 /// Writes an IBC channel-upgrade error receipt.
@@ -473,8 +477,8 @@ pub fn write_error_receipt(
     chan: &str,
     e: &UpgradeError,
 ) -> Result<()> {
-    let ch = get_channel(ctx, port, chan)?
-        .ok_or_else(|| sdk::error::go_panic(not_found(port, chan).log))?;
+    let ch =
+        get_channel(ctx, port, chan)?.ok_or_else(|| wrapped_panic(&not_found(port, chan), 1041))?;
     let receipt = e.receipt();
     if let Some(existing) = get_error_receipt(ctx, port, chan)?
         && existing.sequence >= receipt.sequence
@@ -487,13 +491,11 @@ pub fn write_error_receipt(
     if ch.upgrade_sequence <= receipt.sequence
         && (has_upgrade(ctx, port, chan)? || has_counterparty_upgrade(ctx, port, chan)?)
     {
-        return Err(sdk::error::go_panic(
-            cherr::invalid_upgrade_sequence(format!(
-                "attempting to write error receipt at sequence ({}) while upgrade information exists at the same sequence",
-                receipt.sequence
-            ))
-            .log,
+        let e = cherr::invalid_upgrade_sequence(format!(
+            "attempting to write error receipt at sequence ({}) while upgrade information exists at the same sequence",
+            receipt.sequence
         ));
+        return Err(wrapped_panic(&e, 1058));
     }
     ctx.set(
         crate::STORE_KEY,
@@ -518,8 +520,8 @@ pub fn write_error_receipt(
 /// `abortUpgrade` / `MustAbortUpgrade` (`err` is wrapped into an
 /// `UpgradeError` at the channel's upgrade sequence unless it is one).
 pub fn abort_upgrade(ctx: &mut Context<'_>, port: &str, chan: &str, err: Failure) -> Result<()> {
-    let ch = get_channel(ctx, port, chan)?
-        .ok_or_else(|| sdk::error::go_panic(not_found(port, chan).log))?;
+    let ch =
+        get_channel(ctx, port, chan)?.ok_or_else(|| wrapped_panic(&not_found(port, chan), 1004))?;
     let ue = match err {
         Failure::Upgrade(u) => u,
         Failure::Err(e) => UpgradeError {

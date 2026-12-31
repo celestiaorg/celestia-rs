@@ -947,7 +947,13 @@ pub fn prune_oldest_consensus_state(
             &k[prefix.len() - KEY_ITERATE_CONSENSUS_STATE_PREFIX.len()..],
         );
         let cons = get_consensus_state(ctx, client_id, &h)?.ok_or_else(|| {
-            sdk::error::go_panic("failed to retrieve consensus state while pruning")
+            let e = cerr::consensus_state_not_found(format!(
+                "failed to retrieve consensus state at height: {}",
+                height::to_string(&h)
+            ));
+            let frame =
+                sdk::version::ibc_go_frame("modules/light-clients/07-tendermint/update.go:186");
+            sdk::error::go_panic(format!("{}{frame}", e.log))
         })?;
         if is_expired(cs, ts_nanos(cons.timestamp.as_ref()), block_time(ctx)) {
             prune = Some(h);
