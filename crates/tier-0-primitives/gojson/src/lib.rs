@@ -528,6 +528,9 @@ fn string_end(b: &[u8], mut i: usize) -> usize {
     reason = "one state machine over the tokens; a split would scatter the stack handling"
 )]
 fn build(b: &[u8], span: Range<usize>) -> Value {
+    // A streaming decoder can stop in the middle of a run of number
+    // characters. Keep the original offsets and hide the unread suffix.
+    let b = &b[..span.end];
     let mut stack: Vec<Frame> = Vec::new();
     let mut i = span.start;
     loop {
@@ -832,6 +835,21 @@ mod tests {
             true
         }));
         assert_eq!(n, 9_998 + 4);
+    }
+
+    /// Consecutive Decode calls read adjacent numbers as separate documents.
+    #[test]
+    fn streaming_numbers_keep_their_scanned_span() {
+        for (stream, first, remaining) in [
+            ("01", "0", "1"),
+            ("  1-2", "1", "-2"),
+            (" -2.5e3-0.5", "-2.5e3", "-0.5"),
+        ] {
+            let value = parse_first(stream.as_bytes()).unwrap();
+            assert!(matches!(&value.kind, Kind::Number(n) if n == first));
+            assert_eq!(&stream[value.span.clone()], first);
+            assert_eq!(&stream[value.span.end..], remaining);
+        }
     }
 
     #[test]
