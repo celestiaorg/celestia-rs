@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- A passed proposal that writes a second IBC channel-upgrade error receipt
+  now stores the same `failed_reason` as Go at app versions 4, 5 and 12. The
+  text named the ibc-go release of app versions 6 to 11, so the node got
+  another app hash.
+
 - `install.sh` with a logged-in `gh`, and the macOS auto-updater, refused a
   release whose commit has more than 100 checks, such as v0.8.1. They now ask
   GitHub for the `ci-ok` check only.

@@ -7923,7 +7923,9 @@ pub fn run(
                         address: a.clone(),
                         power: *p,
                     }),
-                    block_id_flag: if *fuzz && gn.m.rng.one_in(3) {
+                    // Late in an upgrade run one of them holds the power: no
+                    // block commits without it.
+                    block_id_flag: if *fuzz && !upg.late && gn.m.rng.one_in(3) {
                         [1, 3][gn.m.rng.below(2)]
                     } else {
                         2
@@ -7971,6 +7973,7 @@ pub fn run(
             if let Some(set) = valsets.get(&h) {
                 let fuzzv: Vec<_> = set
                     .iter()
+                    .filter(|v| !upg.on || !upgrade::spared_from_evidence(&v.0))
                     // `DELIVER_HL` keeps the scenario's validators bonded
                     // for its proposal's tally.
                     // `DELIVER_UPGRADE` too (its validator's signal
@@ -9334,7 +9337,7 @@ pub fn run(
                 block_av,
                 height,
             );
-            upg.after_commit(&mut rust, height)?;
+            upg.after_commit(&gn, &mut rust, height)?;
             let e = stats.phases.entry(phase).or_default();
             e.0 += 1;
             e.1 += fb.txs.len() as u64;
@@ -9489,6 +9492,13 @@ pub fn run(
         stats
             .upgrade
             .push(format!("proposals submitted at v9 that ended at {k}: {n}"));
+    }
+    if upg.on {
+        // `nightly.sh` reads this line (`late_phase_gate`).
+        stats.upgrade.push(format!(
+            "late phase: non-raising upgrade pending for {} blocks after its height",
+            upg.late_stuck_blocks
+        ));
     }
     stats.upgrade_built = upg.built;
     Ok(stats)
