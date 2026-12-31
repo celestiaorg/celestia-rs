@@ -541,6 +541,38 @@ fn steps<'a>(path: &'a [InnerOp], raw: &[OpBacking]) -> Vec<Step<'a>> {
         .collect()
 }
 
+/// The backing array of a step's prefix after Go `InnerOp.Apply`.
+fn record_apply(step: &mut Step<'_>, child: &[u8]) {
+    let prefix_end = step.op.prefix.len();
+    let child_end = prefix_end.saturating_add(child.len());
+    let Some(spare) = step.prefix.get_mut(prefix_end..child_end) else {
+        return;
+    };
+    spare.copy_from_slice(child);
+    let suffix_end = child_end.saturating_add(step.op.suffix.len());
+    if let Some(spare) = step.prefix.get_mut(child_end..suffix_end) {
+        spare.copy_from_slice(&step.op.suffix);
+    }
+}
+
+/// The [`steps`] of `p` after Go calculated its root.
+fn calculated_steps<'a>(
+    p: &'a ExistenceProof,
+    raw: &[OpBacking],
+) -> core::result::Result<Vec<Step<'a>>, String> {
+    let leaf = p
+        .leaf
+        .as_ref()
+        .ok_or("existence Proof needs defined LeafOp")?;
+    let mut path = steps(&p.path, raw);
+    let mut child = leaf_apply(leaf, &p.key, &p.value)?;
+    for step in &mut path {
+        record_apply(step, &child);
+        child = inner_apply(step.op, &child)?;
+    }
+    Ok(path)
+}
+
 /// `leftBranchesAreEmpty`.
 fn left_branches_are_empty(branches: &Branches<'_>, step: &Step<'_>) -> R<bool> {
     let spec = branches.spec;
@@ -685,7 +717,8 @@ fn non_existence_verify(
     let branches = Branches::new(inner);
     match (&p.left, &p.right) {
         (None, Some(r)) => {
-            if !is_left_most(&branches, &steps(&r.path, &raw.right))? {
+            let right = calculated_steps(r, &raw.right).map_err(Fail::Err)?;
+            if !is_left_most(&branches, &right)? {
                 return fail("left proof missing, right proof must be left-most");
             }
         }
@@ -695,11 +728,8 @@ fn non_existence_verify(
             }
         }
         (Some(l), Some(r)) => {
-            if !is_left_neighbor(
-                &branches,
-                &steps(&l.path, &raw.left),
-                &steps(&r.path, &raw.right),
-            )? {
+            let right = calculated_steps(r, &raw.right).map_err(Fail::Err)?;
+            if !is_left_neighbor(&branches, &steps(&l.path, &raw.left), &right)? {
                 return fail("right proof missing, left proof must be right-most");
             }
         }
