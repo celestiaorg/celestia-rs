@@ -912,6 +912,43 @@ mod tests {
         Ok(())
     }
 
+    /// Go computes the smallest accepted deposit of each denomination with
+    /// `NewCoin(denom, minDep.ToLegacyDec().Mul(ratio).TruncateInt())`,
+    /// which panics on a value that is no coin amount. Codes and texts of
+    /// the first two cases are recorded from celestia-app v9.0.8, v10.6.0
+    /// and v11.0.3.
+    #[test]
+    fn deposit_threshold_panics_like_go() -> Result<()> {
+        let half_range = (0..255).fold(math::Int::from_u64(1), |n, _| {
+            n.checked_add(&n).expect("below 2^256")
+        });
+        let cases = [
+            ("1000", "-0.5".to_owned(), "negative coin amount: -500"),
+            ("1000", format!("1{}", "0".repeat(76)), "Int overflow"),
+            (&half_range.to_string(), "2".to_owned(), "Int overflow"),
+        ];
+        for (min_deposit, ratio, want) in cases {
+            let mut ms = ms();
+            let mut ctx = Context::new(&mut ms, Header::default(), ExecMode::Finalize);
+            let mut g = devnet_genesis();
+            g["params"]["min_deposit"] =
+                serde_json::json!([{"denom": "utia", "amount": min_deposit}]);
+            g["params"]["min_deposit_ratio"] = serde_json::json!(ratio);
+            g["proposals"] = serde_json::json!([{
+                "id": "1", "messages": [], "status": "PROPOSAL_STATUS_DEPOSIT_PERIOD",
+                "deposit_end_time": "1970-01-01T00:01:40Z", "total_deposit": []
+            }]);
+            init_genesis_json(&mut ctx, &g)?;
+            let paid = Coins(vec![Coin::new("utia", 10)]);
+            let e = keeper::add_deposit(&mut ctx, 1, &[1; 20], &paid)
+                .expect_err("the threshold is no coin amount");
+            assert!(e.is_panic(), "{ratio}: {e:?}");
+            assert_eq!(e.code, 111_222, "{ratio}");
+            assert_eq!(e.log, want, "{ratio}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn deposit_keys_are_length_prefixed() -> Result<()> {
         let mut ms = ms();
