@@ -178,9 +178,10 @@ fn prefix_iter<'s>(
             let mut probe = Cursor::open(ctx, store, plen, fwd)?;
             if probe.valid() {
                 probe.next(ctx)?;
-                if probe.valid() {
-                    end = Some(probe.cur().0);
+                if !probe.valid() {
+                    return Err(QueryError::Panic(NO_KEY.into()));
                 }
+                end = Some(probe.cur().0);
             }
         }
         let items = range_raw(ctx, store, prefix, None, end.as_deref(), true)?;
@@ -220,14 +221,15 @@ pub fn paginate(
         }
         return Ok(PageResponse { next_key, total: 0 });
     }
-    let end = p.offset.saturating_add(p.limit);
+    // The uint64 of Go wraps.
+    let end = p.offset.wrapping_add(p.limit);
     while it.valid() {
         let (k, v) = it.cur();
         count += 1;
         if count > p.offset {
             if count <= end {
                 on_result(ctx, &k, &v)?;
-            } else if count == end + 1 {
+            } else if count == end.wrapping_add(1) {
                 next_key = k;
                 if !p.count_total {
                     break;
@@ -276,14 +278,15 @@ pub fn filtered_paginate(
             total: 0,
         });
     }
-    let end = p.offset.saturating_add(p.limit);
+    // The uint64 of Go wraps.
+    let end = p.offset.wrapping_add(p.limit);
     while it.valid() {
         let (k, v) = it.cur();
         let accumulate = hits >= p.offset && hits < end;
         if on_result(ctx, &k, &v, accumulate)? {
             hits += 1;
         }
-        if hits == end + 1 {
+        if hits == end.wrapping_add(1) {
             if next_key.is_none() {
                 next_key = Some(k);
             }
@@ -338,7 +341,8 @@ pub fn generic_filtered_paginate<T>(
             },
         ));
     }
-    let end = p.offset.saturating_add(p.limit);
+    // The uint64 of Go wraps.
+    let end = p.offset.wrapping_add(p.limit);
     while it.valid() {
         let (k, v) = it.cur();
         if let Some(t) = on_result(ctx, &k, &v)? {
@@ -347,7 +351,7 @@ pub fn generic_filtered_paginate<T>(
             }
             hits += 1;
         }
-        if hits == end + 1 {
+        if hits == end.wrapping_add(1) {
             if next_key.is_none() {
                 next_key = Some(k);
             }
