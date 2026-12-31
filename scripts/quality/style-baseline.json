@@ -689,7 +689,7 @@
     "crates/tier-3-app-modules/x/ibc/src/lib.rs": 4,
     "crates/tier-3-app-modules/x/ibc/src/lightclients/tendermint.rs": 5,
     "crates/tier-3-app-modules/x/ibc/src/router.rs": 1,
-    "crates/tier-3-app-modules/x/ibc/src/upgrade.rs": 3,
+    "crates/tier-3-app-modules/x/ibc/src/upgrade.rs": 2,
     "crates/tier-3-app-modules/x/icahost/src/host.rs": 2,
     "crates/tier-3-app-modules/x/icahost/src/lib.rs": 2,
     "crates/tier-3-app-modules/x/minfee/src/lib.rs": 3,
