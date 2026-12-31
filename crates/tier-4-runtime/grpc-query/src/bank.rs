@@ -391,3 +391,33 @@ mod gas_tests {
         assert_eq!(ctx.gas.consumed_to_limit(), 1_000);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use celestia_proto::cosmos::base::query::v1beta1::PageRequest;
+
+    /// A reverse page from the last key makes the page iterator of Go panic,
+    /// and the handler returns no error then.
+    #[test]
+    fn a_panic_of_the_paginator_is_no_status() {
+        let mut ms = sdk::MultiStore::new();
+        ms.mount(STORE, sdk::Kind::Iavl).unwrap();
+        let mut ctx = Context::new(&mut ms, sdk::Header::default(), sdk::ExecMode::Finalize);
+        ctx.set(
+            STORE,
+            [DENOM_METADATA, b"a".as_slice()].concat(),
+            Vec::new(),
+        )
+        .unwrap();
+        let req = QueryDenomsMetadataRequest {
+            pagination: Some(PageRequest {
+                key: b"a".to_vec(),
+                reverse: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(denoms_metadata(&mut ctx, req).unwrap_err().is_panic());
+    }
+}
