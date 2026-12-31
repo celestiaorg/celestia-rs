@@ -947,7 +947,13 @@ pub fn prune_oldest_consensus_state(
             &k[prefix.len() - KEY_ITERATE_CONSENSUS_STATE_PREFIX.len()..],
         );
         let cons = get_consensus_state(ctx, client_id, &h)?.ok_or_else(|| {
-            sdk::error::go_panic("failed to retrieve consensus state while pruning")
+            let e = cerr::consensus_state_not_found(format!(
+                "failed to retrieve consensus state at height: {}",
+                height::to_string(&h)
+            ));
+            let frame =
+                sdk::version::ibc_go_frame("modules/light-clients/07-tendermint/update.go:186");
+            sdk::error::go_panic(format!("{}{frame}", e.log))
         })?;
         if is_expired(cs, ts_nanos(cons.timestamp.as_ref()), block_time(ctx)) {
             prune = Some(h);
@@ -1357,6 +1363,40 @@ mod delay_tests {
         ms.mount(crate::STORE_KEY, sdk::Kind::Iavl)
             .expect("mount IBC store");
         (ms, sdk::Header::default())
+    }
+
+    /// Go `pruneOldestConsensusState` panics with an `errorsmod.Wrapf`
+    /// error when an iteration key has no consensus state.
+    #[test]
+    fn pruning_a_missing_consensus_state_panics_with_go_s_frame() {
+        for (version, module) in [
+            (5, "cosmos/ibc-go/v8@v8.7.0"),
+            (9, "celestiaorg/ibc-go/v8@v8.7.2"),
+            (11, "celestiaorg/ibc-go/v8@v8.7.2"),
+            (12, "celestiaorg/ibc-go/v8@v8.8.0-celestia"),
+        ] {
+            sdk::version::set_app_version(version);
+            let (mut ms, header) = context();
+            let mut ctx = Context::new(&mut ms, header, sdk::ExecMode::Finalize);
+            let height = Height {
+                revision_number: 1,
+                revision_height: 5,
+            };
+            let key = ckey("07-tendermint-0", &iteration_key(&height));
+            ctx.set(crate::STORE_KEY, key, consensus_state_key(&height))
+                .expect("set the iteration key");
+            let e =
+                prune_oldest_consensus_state(&mut ctx, "07-tendermint-0", &ClientState::default())
+                    .expect_err("no consensus state");
+            assert!(e.is_panic());
+            assert_eq!(
+                e.log,
+                format!(
+                    "failed to retrieve consensus state at height: 1-5: consensus state not found [{module}/modules/light-clients/07-tendermint/update.go:186]"
+                )
+            );
+        }
+        sdk::version::set_app_version(0);
     }
 
     #[test]

@@ -117,7 +117,8 @@ pub struct Release {
     pub commit_memory_stores: &'static [&'static str],
     /// Upgrade plan names the release's binary registers a handler for.
     pub upgrade_handlers: &'static [&'static str],
-    /// The cosmos-sdk the release's `go.mod` replaces cosmos-sdk with.
+    /// The cosmos-sdk whose rules the release follows. App versions 11 and
+    /// 12 build on later tags ([`Release::cosmos_sdk_tag`]).
     pub cosmos_sdk: CosmosSdk,
     /// The hyperlane-cosmos the release builds on (`None` before v4).
     pub hyperlane: Option<HyperlaneCosmos>,
@@ -433,6 +434,29 @@ impl Release {
     #[must_use]
     pub const fn sdk_version(&self) -> SdkVersion {
         SdkVersion::Celestia(self.cosmos_sdk)
+    }
+
+    /// The celestiaorg/cosmos-sdk tag in the `go.mod` of the release, which
+    /// Go prints in error frames: celestia-app v11.0.3 and v12.0.0-corto
+    /// have later tags than the rules in `cosmos_sdk`.
+    #[must_use]
+    pub const fn cosmos_sdk_tag(&self) -> &'static str {
+        match self.app_version {
+            11 => "v0.52.19",
+            12 => "v0.53.9",
+            _ => self.cosmos_sdk.tag(),
+        }
+    }
+
+    /// The ibc-go v8 module in the `go.mod` of the release, which Go prints
+    /// in error frames. App versions 1 to 3 have ibc-go v6 and run as v9.
+    #[must_use]
+    pub const fn ibc_go_module(&self) -> &'static str {
+        match self.app_version {
+            4 | 5 => "cosmos/ibc-go/v8@v8.7.0",
+            12 => "celestiaorg/ibc-go/v8@v8.8.0-celestia",
+            _ => "celestiaorg/ibc-go/v8@v8.7.2",
+        }
     }
 
     /// The release that defines `v`, or `None` outside `1..=12`.
@@ -800,9 +824,16 @@ pub fn cosmos_sdk_frame(file_line: &str) -> String {
     let v = if r.keeps_v9_rules() {
         CosmosSdk::V0_52_8.tag()
     } else {
-        r.cosmos_sdk.tag()
+        r.cosmos_sdk_tag()
     };
     format!(" [celestiaorg/cosmos-sdk@{v}/{file_line}]")
+}
+
+/// The `%v` frame of an error wrapped at `file_line` of the executing
+/// celestia-app's ibc-go: ` [celestiaorg/ibc-go/v8@v8.7.2/...]`.
+#[must_use]
+pub fn ibc_go_frame(file_line: &str) -> String {
+    format!(" [{}/{file_line}]", release(0).ibc_go_module())
 }
 
 #[cfg(test)]
@@ -1130,8 +1161,11 @@ mod tests {
             (5, "v1.31.0-sdk-v0.50.14"),
             (6, "v0.51.8"),
             (7, "v0.52.8"),
+            (8, "v0.52.6"),
             (9, "v0.52.8"),
             (10, "v0.52.12"),
+            (11, "v0.52.19"),
+            (12, "v0.53.9"),
             (13, "v0.52.12"),
         ] {
             set_app_version(v);
