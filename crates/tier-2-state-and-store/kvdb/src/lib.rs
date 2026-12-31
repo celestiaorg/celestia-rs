@@ -998,6 +998,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "rocksdb")]
     fn blob_files(dir: &std::path::Path) -> usize {
         std::fs::read_dir(dir)
             .unwrap()
@@ -1663,10 +1664,12 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "rocksdb")]
     const CRASH_DIR: &str = "KVDB_RECYCLED_WAL_CRASH_DIR";
     #[cfg(feature = "rocksdb")]
     const CRASH_ACK_PATH: &str = "KVDB_RECYCLED_WAL_CRASH_ACK_PATH";
     /// Keys alive at any time in the crash test.
+    #[cfg(feature = "rocksdb")]
     const CRASH_WINDOW: u64 = 50;
 
     #[cfg(feature = "rocksdb")]
@@ -1678,6 +1681,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "rocksdb")]
     fn crash_key(i: u64) -> Vec<u8> {
         [b"k".as_slice(), &i.to_be_bytes()].concat()
     }
