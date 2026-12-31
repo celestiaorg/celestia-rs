@@ -273,6 +273,7 @@ impl App {
         let deps = crate::txpipe::ante_deps(self.node_min_gas_price.clone())
             .with_ibc(crate::ibc::ANTE_HOOKS);
         let mut ctx = Context::new(&mut self.ms, header, mode);
+        ctx.initial_block = self.last_height == 0;
         ctx.consensus_params = x_consensus::get_params(&mut ctx)
             .ok()
             .flatten()

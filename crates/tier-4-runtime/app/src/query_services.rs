@@ -105,6 +105,7 @@ pub fn simulate(app: &mut App, tx_bytes: &[u8]) -> (GasInfo, Result<SdkResult, S
     let header = app.check_header.clone();
     let mut ctx = Context::new(&mut app.ms, header, ExecMode::Check);
     ctx.mode = ExecMode::Simulate;
+    ctx.initial_block = app.last_height == 0;
     ctx.consensus_params = x_consensus::get_params(&mut ctx)
         .ok()
         .flatten()
@@ -514,6 +515,70 @@ mod tests {
             signatures: vec![vec![0; 64]],
         }
         .encode_to_vec()
+    }
+
+    /// At height one CheckTx first sees the initial header and then
+    /// the committed header. Only the latter checks the next height.
+    #[test]
+    fn check_timeout_height_across_the_first_commit() {
+        use crate::abci::{CheckTxType, RequestCheckTx, RequestFinalizeBlock};
+        let mut raw = TxRaw::decode(simulate_send(0).as_slice()).unwrap();
+        let mut body = TxBody::decode(raw.body_bytes.as_slice()).unwrap();
+        body.timeout_height = 1;
+        raw.body_bytes = body.encode_to_vec();
+        let mut auth = AuthInfo::decode(raw.auth_info_bytes.as_slice()).unwrap();
+        auth.fee.as_mut().unwrap().gas_limit = 200_000;
+        raw.auth_info_bytes = auth.encode_to_vec();
+        let tx = raw.encode_to_vec();
+        for version in [11, 12] {
+            let mut app = App::new();
+            let mut request =
+                crate::init_chain_validator_tests::genesis_request(version, Vec::new());
+            request.initial_height = 1;
+            app.init_chain(request).unwrap();
+            if version == 12 {
+                assert_eq!(app.check_header.height, 1);
+            }
+            for committed in [false, true] {
+                if committed {
+                    let block = app
+                        .finalize_block(RequestFinalizeBlock {
+                            height: 1,
+                            txs: vec![tx.clone()],
+                            ..Default::default()
+                        })
+                        .unwrap();
+                    // Delivery checks height one itself on both releases.
+                    assert_eq!(block.tx_results.len(), 1);
+                    assert_ne!(block.tx_results[0].code, 30);
+                    app.commit().unwrap();
+                }
+                let expired = version == 12 && committed;
+                for kind in [CheckTxType::New, CheckTxType::Recheck] {
+                    let response = app
+                        .check_tx(&RequestCheckTx {
+                            tx: tx.clone(),
+                            r#type: kind.into(),
+                        })
+                        .unwrap();
+                    assert_eq!(
+                        response.code == 30,
+                        expired,
+                        "v{version} {kind:?} {committed}: {}",
+                        response.log
+                    );
+                    if expired {
+                        assert_eq!(response.codespace, "sdk");
+                        assert_eq!(
+                            response.log,
+                            "block height: 1, timeout height: 1: tx timeout height"
+                        );
+                    }
+                }
+                let (_, res) = simulate(&mut app, &tx);
+                assert_eq!(res.is_err_and(|e| e.code == 30), expired);
+            }
+        }
     }
 
     #[test]
