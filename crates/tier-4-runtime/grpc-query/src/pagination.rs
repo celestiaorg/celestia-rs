@@ -16,6 +16,9 @@ pub const DEFAULT_LIMIT: u64 = 100;
 /// Error of a request with both offset and key.
 pub const BOTH_OFFSET_AND_KEY: &str = "invalid request, either offset or key is expected, got both";
 
+/// The panic of a prefix iterator that has no current entry.
+const NO_KEY: &str = "prefixIterator invalid, cannot call Key()";
+
 /// A raw entry: key relative to the iterated prefix, value.
 pub type Entry = (Vec<u8>, Vec<u8>);
 
@@ -568,6 +571,78 @@ mod tests {
         .unwrap();
         assert_eq!(got, vec![2, 1]);
         assert_eq!(r.next_key, vec![0]);
+    }
+
+    #[test]
+    fn a_reverse_page_needs_an_entry_after_its_key() {
+        // `getIterator` reads the key after the next one, and the prefix
+        // iterator panics at its end.
+        let mut ms = setup(3);
+        let mut ctx = Context::new(&mut ms, Header::default(), ExecMode::Finalize);
+        let page = |key: u8| PageRequest {
+            key: vec![key],
+            reverse: true,
+            ..Default::default()
+        };
+        let panics = |e: &QueryError| matches!(e, QueryError::Panic(m) if m == NO_KEY);
+        let e = paginate(&mut ctx, "s", &[1], Some(&page(2)), |_, _, _| Ok(())).unwrap_err();
+        assert!(panics(&e));
+        let e = filtered_paginate(&mut ctx, "s", &[1], Some(&page(2)), |_, _, _, _| Ok(true))
+            .unwrap_err();
+        assert!(panics(&e));
+        let e =
+            generic_filtered_paginate(&mut ctx, "s", &[1], Some(&page(2)), |_, _, _| Ok(Some(())))
+                .unwrap_err();
+        assert!(panics(&e));
+        // Without an entry at or after the key there is no such read.
+        let mut got = Vec::new();
+        paginate(&mut ctx, "s", &[1], Some(&page(3)), |_, k, _| {
+            got.push(k[0]);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(got, vec![2, 1, 0]);
+    }
+
+    #[test]
+    fn the_end_of_a_page_wraps_like_uint64() {
+        let mut ms = setup(3);
+        let mut ctx = Context::new(&mut ms, Header::default(), ExecMode::Finalize);
+        // (offset, limit, entries in the page, next key)
+        for (offset, limit, entries, next) in [
+            (1, u64::MAX, 0, vec![]),
+            (2, u64::MAX, 0, vec![]),
+            (0, u64::MAX, 3, vec![]),
+            (1, u64::MAX - 1, 2, vec![]),
+        ] {
+            let page = PageRequest {
+                offset,
+                limit,
+                ..Default::default()
+            };
+            let mut got = 0;
+            let r = paginate(&mut ctx, "s", &[1], Some(&page), |_, _, _| {
+                got += 1;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(
+                (got, r.next_key),
+                (entries, next.clone()),
+                "{offset} {limit}"
+            );
+            let (items, _) =
+                generic_filtered_paginate(&mut ctx, "s", &[1], Some(&page), |_, _, _| Ok(Some(())))
+                    .unwrap();
+            assert_eq!(items.len(), entries, "{offset} {limit}");
+            let mut kept = 0;
+            filtered_paginate(&mut ctx, "s", &[1], Some(&page), |_, _, _, accumulate| {
+                kept += usize::from(accumulate);
+                Ok(true)
+            })
+            .unwrap();
+            assert_eq!(kept, entries, "{offset} {limit}");
+        }
     }
 
     #[test]
