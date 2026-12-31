@@ -149,6 +149,16 @@ impl QueryError {
         }
     }
 
+    /// The error that a handler makes from the text of this one. A panic
+    /// leaves the handler as it is.
+    #[must_use]
+    pub fn wrapped(self, status: impl FnOnce(String) -> Self) -> Self {
+        if self.is_panic() {
+            return self;
+        }
+        status(self.go_error_string())
+    }
+
     /// Whether this is a recovered panic (the ABCI response then carries
     /// no height).
     #[must_use]

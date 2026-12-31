@@ -51,7 +51,7 @@ fn allowances(
         allowances.push(decode(v)?);
         Ok(())
     })
-    .map_err(|e| internal(e.go_error_string()))?;
+    .map_err(|e| e.wrapped(internal))?;
     Ok(pb::QueryAllowancesResponse {
         allowances,
         pagination: page(pr),
@@ -75,7 +75,7 @@ fn allowances_by_granter(
             }
             Ok(Some(decode::<pb::Grant>(v)?))
         })
-        .map_err(|e| internal(e.go_error_string()))?;
+        .map_err(|e| e.wrapped(internal))?;
     Ok(pb::QueryAllowancesByGranterResponse {
         allowances,
         pagination: page(pr),

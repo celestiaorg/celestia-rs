@@ -97,7 +97,7 @@ fn balance(ctx: &mut Context<'_>, req: QueryBalanceRequest) -> QResult<QueryBala
 }
 
 fn paginate_err(e: QueryError) -> QueryError {
-    invalid_arg(format!("paginate: {}", e.go_error_string()))
+    e.wrapped(|m| invalid_arg(format!("paginate: {m}")))
 }
 
 fn all_balances(
@@ -191,7 +191,7 @@ fn total_supply(
         None,
         |_, k, v| Ok((String::from_utf8_lossy(k).into_owned(), parse_amount(v)?)),
     )
-    .map_err(|e| internal(e.go_error_string()))?;
+    .map_err(|e| e.wrapped(internal))?;
     // sdk.NewCoins: drop zero amounts (already sorted by denom).
     let supply = supply
         .into_iter()
@@ -261,7 +261,7 @@ fn denoms_metadata(
             Ok(())
         },
     )
-    .map_err(|e| internal(e.go_error_string()))?;
+    .map_err(|e| e.wrapped(internal))?;
     Ok(QueryDenomsMetadataResponse {
         metadatas,
         pagination: page(pr),
@@ -361,7 +361,7 @@ fn send_enabled(
             })
         },
     )
-    .map_err(|e| internal(e.go_error_string()))?;
+    .map_err(|e| e.wrapped(internal))?;
     Ok(QuerySendEnabledResponse {
         send_enabled,
         pagination: page(pr),
@@ -416,7 +416,6 @@ mod tests {
                 reverse: true,
                 ..Default::default()
             }),
-            ..Default::default()
         };
         assert!(denoms_metadata(&mut ctx, req).unwrap_err().is_panic());
     }
