@@ -33,6 +33,10 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 SIZES=${SIZES:-1K,300K,8M,64M}
 CLIENTS=${CLIENTS:-20}
 BIG_PUTS=${BIG_PUTS:-3}
+if ! [[ $CLIENTS =~ ^(0|[1-9][0-9]*)$ && $BIG_PUTS =~ ^(0|[1-9][0-9]*)$ ]]; then
+  echo "CLIENTS and BIG_PUTS must be nonnegative integers" >&2
+  exit 2
+fi
 OFF=${DEVNET_PORT_OFFSET:-21000}
 W=$(mktemp -d)
 GOBIN=${GOBIN:-$W/bin}
@@ -60,6 +64,15 @@ celestia-appd() { "$RS" "$@"; }
 D=$W/net
 mkdir -p "$D"
 make_net "$D" "$CHAIN_ID" "rs rs rs rs" "5000000000 5000000000 5000000000 5000000000"
+# A commit can change the sequence visible to gas estimation between two
+# concurrent payments by one signer. Give every in-flight Put its own payer.
+# set_genesis_budget below copies node 0's updated genesis to all four nodes.
+payers=$((CLIENTS > BIG_PUTS ? CLIENTS : BIG_PUTS))
+for ((i = 0; i < payers; i++)); do
+  "$RS" keys add "payer$i" --home "$D/n0" --keyring-backend test >/dev/null 2>&1
+  address=$("$RS" keys show "payer$i" -a --home "$D/n0" --keyring-backend test)
+  "$RS" genesis add-genesis-account "$address" 100000000000utia --home "$D/n0" >/dev/null
+done
 # Storage budget. A validator's budget is full_stake_budget x assigned rows
 # / 4096 original rows and its shard of a blob is assigned rows x row size,
 # so the full-stake budget counts in upload sizes (plus proofs): what this
@@ -85,6 +98,18 @@ wait_healthy 120 "$(fibre_addr 0)" "$(fibre_addr 1)" "$(fibre_addr 2)" "$(fibre_
 G=(-grpc "$(grpc_addr 0)" -home "$D/n0" -key user0)
 REC=$W/records.jsonl
 if [ ${#FAIL[@]} -eq 0 ]; then
+  # Bound the number of Go processes during setup. A failed deposit stops
+  # the test before any upload, and each payer can be reused across batches.
+  for ((base = 0; base < payers; base += 4)); do
+    deposits=()
+    for ((i = base; i < base + 4 && i < payers; i++)); do
+      interop deposit -grpc "$(grpc_addr 0)" -home "$D/n0" -key "payer$i" -amount 50000000000 &
+      deposits+=("$!")
+    done
+    for pid in "${deposits[@]}"; do wait "$pid" || FAIL+=("payer deposit"); done
+    if [ "${#FAIL[@]}" -ne 0 ]; then echo "payer deposit failed" >&2; exit 1; fi
+  done
+
   echo "== Go client: escrow, uploads of $SIZES, payments, downloads"
   fund_escrow "${G[@]}"
   interop put "${G[@]}" -sizes "$SIZES" -seed 100 -out "$REC" || FAIL+=("put")
@@ -93,10 +118,11 @@ if [ ${#FAIL[@]} -eq 0 ]; then
   echo "== Go client: unknown blob"
   interop notfound "${G[@]}" || FAIL+=("notfound")
   echo "== $CLIENTS Go clients at once"
-  interop concurrent "${G[@]}" -clients "$CLIENTS" -seed 1000 -rpc-timeout 15s || FAIL+=("concurrent clients")
-  interop concurrent "${G[@]}" -clients "$CLIENTS" -shared -size 2M -seed 2000 -rpc-timeout 15s || FAIL+=("concurrent Puts on one client")
+  concurrent_args=("${G[@]}" -payer-prefix payer)
+  interop concurrent "${concurrent_args[@]}" -clients "$CLIENTS" -seed 1000 -rpc-timeout 15s || FAIL+=("concurrent clients")
+  interop concurrent "${concurrent_args[@]}" -clients "$CLIENTS" -shared -size 2M -seed 2000 -rpc-timeout 15s || FAIL+=("concurrent Puts on one client")
   if [ "$BIG_PUTS" -gt 0 ]; then
-    interop concurrent "${G[@]}" -clients "$BIG_PUTS" -shared -size 127M -seed 3000 -rpc-timeout 120s || FAIL+=("concurrent 127 MiB Puts")
+    interop concurrent "${concurrent_args[@]}" -clients "$BIG_PUTS" -shared -size 127M -seed 3000 -rpc-timeout 120s || FAIL+=("concurrent 127 MiB Puts")
     for i in 0 1 2 3; do echo "node $i peak RSS $(peak_rss "$(cat "$D/n$i/pid")") MiB"; done
   fi
 
