@@ -15,7 +15,7 @@ use crate::store::{self, CurrentRewards, HistoricalRewards, StartingInfo};
 use crate::{MODULE_NAME, errors};
 
 fn m<T>(r: math::Result<T>) -> Result<T> {
-    r.map_err(|e| sdk::error::go_panic(e.to_string()))
+    r.map_err(|e| sdk::error::math_panic(&e))
 }
 
 fn is_vesting(acc: Option<&x_auth::Account>) -> bool {

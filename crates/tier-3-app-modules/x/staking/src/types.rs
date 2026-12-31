@@ -31,7 +31,7 @@ pub enum Repr {
 /// Maps a math error to the error Go would raise (a panic in most paths).
 #[must_use]
 pub fn math_err(e: math::MathError) -> SdkError {
-    sdk::error::go_panic(e.to_string())
+    sdk::error::math_panic(&e)
 }
 
 pub(crate) fn dec(s: &str, r: Repr) -> Result<LegacyDec> {

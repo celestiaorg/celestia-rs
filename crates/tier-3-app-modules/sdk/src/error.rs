@@ -56,6 +56,16 @@ pub fn go_panic(log: impl Into<String>) -> SdkError {
     SdkError::new("undefined", 111_222, log)
 }
 
+/// The Go panic of an `Int` or `LegacyDec` operation. A zero divisor
+/// panics in `math/big`, which has its own text.
+#[must_use]
+pub fn math_panic(e: &math::MathError) -> SdkError {
+    match e {
+        math::MathError::DivideByZero => go_panic("division by zero"),
+        _ => go_panic(e.to_string()),
+    }
+}
+
 /// Go's `defer func() { if r := recover(); r != nil { ... } }()` around
 /// `f`: when `f` raised a Go panic ([`go_panic`]) the result is that
 /// panic (the first one, as Go stops there), whatever `f` returned; the
@@ -144,6 +154,14 @@ sdk_errors! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zero_divisor_has_the_text_of_big_int() {
+        let one = math::LegacyDec::one();
+        let e = one.checked_quo(&math::LegacyDec::zero()).unwrap_err();
+        let e = math_panic(&e);
+        assert_eq!((e.code, e.log.as_str()), (111_222, "division by zero"));
+    }
 
     #[test]
     fn codes_and_wrap() {
