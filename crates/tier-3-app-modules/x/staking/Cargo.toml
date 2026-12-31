@@ -13,6 +13,7 @@ publish = false
 workspace = true
 
 [dependencies]
+cosmos-sdk-coins.workspace = true
 cosmos-sdk-store.workspace = true
 tracing = "0.1"
 gostr = { path = "../../../tier-0-primitives/gostr" }

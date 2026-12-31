@@ -967,30 +967,7 @@ impl core::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Return the exclusive end bound for keys with `prefix`.
-#[must_use]
-pub fn prefix_end_bytes(prefix: &[u8]) -> Option<Vec<u8>> {
-    if prefix.is_empty() {
-        return None;
-    }
-    let mut end = prefix.to_vec();
-    loop {
-        let last = end.last_mut()?;
-        if *last != 0xff {
-            *last += 1;
-            return Some(end);
-        }
-        end.pop();
-    }
-}
-
-/// Return an exclusive end bound that includes `bytes`.
-#[must_use]
-pub fn inclusive_end_bytes(bytes: &[u8]) -> Vec<u8> {
-    let mut out = bytes.to_vec();
-    out.push(0);
-    out
-}
+pub use cosmos_sdk_store::{inclusive_end as inclusive_end_bytes, prefix_end as prefix_end_bytes};
 
 /// Encode a `u64` as big-endian bytes.
 #[must_use]

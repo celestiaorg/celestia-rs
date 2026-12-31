@@ -19,14 +19,7 @@ pub const BOTH_OFFSET_AND_KEY: &str = "invalid request, either offset or key is 
 /// A raw entry: key relative to the iterated prefix, value.
 pub type Entry = (Vec<u8>, Vec<u8>);
 
-/// `storetypes.PrefixEndBytes` (`None` for "no upper bound").
-#[must_use]
-pub fn prefix_end(prefix: &[u8]) -> Option<Vec<u8>> {
-    if prefix.is_empty() {
-        return None;
-    }
-    sdk::context::prefix_end(prefix)
-}
+pub use sdk::context::prefix_end;
 
 /// Entries of `store` under `prefix` in `[start, end)` (both relative to
 /// `prefix`; `end == None` means up to the end of the prefix), keys

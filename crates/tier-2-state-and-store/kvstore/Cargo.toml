@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 cosmos-sdk-gas.workspace = true
+cosmos-sdk-store.workspace = true
 iavl = { path = "../iavl" }
 
 [dev-dependencies]

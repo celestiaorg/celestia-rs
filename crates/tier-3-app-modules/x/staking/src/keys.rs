@@ -2,29 +2,22 @@
 
 use cosmos_sdk_store::staking;
 pub use cosmos_sdk_store::staking::{
-    DELEGATION, HISTORICAL_INFO, PARAMS, REDELEGATION, REDELEGATION_BY_VAL_DST_INDEX,
-    REDELEGATION_BY_VAL_SRC_INDEX, REDELEGATION_QUEUE, UNBONDING_DELEGATION,
-    UNBONDING_DELEGATION_BY_VAL_INDEX, UNBONDING_INDEX, UNBONDING_QUEUE, VALIDATOR_UPDATES,
-    VALIDATORS, VALIDATORS_BY_CONS_ADDR, unbonding_index,
+    DELEGATION, DELEGATION_BY_VAL_INDEX, HISTORICAL_INFO, LAST_TOTAL_POWER, LAST_VALIDATOR_POWER,
+    PARAMS, REDELEGATION, REDELEGATION_BY_VAL_DST_INDEX, REDELEGATION_BY_VAL_SRC_INDEX,
+    REDELEGATION_QUEUE, UNBONDING_DELEGATION, UNBONDING_DELEGATION_BY_VAL_INDEX, UNBONDING_INDEX,
+    UNBONDING_QUEUE, VALIDATOR_UPDATES, VALIDATORS, VALIDATORS_BY_CONS_ADDR,
+    VALIDATORS_BY_POWER_INDEX, unbonding_index,
 };
 use protobuf_wkt::Timestamp;
 use sdk::codec::length_prefixed as lp;
 use sdk::version::StoreLayout;
 
-/// Bonded validator powers (`0x11 || len || valAddr`).
-pub const LAST_VALIDATOR_POWER: u8 = 0x11;
-/// Last total power.
-pub const LAST_TOTAL_POWER: &[u8] = &[0x12];
-/// Validators by power index.
-pub const VALIDATORS_BY_POWER_INDEX: u8 = 0x23;
 /// Unbonding ID counter.
 pub const UNBONDING_ID: &[u8] = &[0x37];
 /// Unbonding operation type by ID.
 pub const UNBONDING_TYPE: u8 = 0x39;
 /// Validator queue.
 pub const VALIDATOR_QUEUE: u8 = 0x43;
-/// Delegations by validator.
-pub const DELEGATION_BY_VAL_INDEX: u8 = 0x71;
 /// Lazy migration cursor for the delegations-by-validator index.
 pub const NEXT_MIGRATE_DELEGATIONS_BY_VALIDATOR_INDEX: &[u8] = &[0x81];
 /// Lazy migration cursor for historical info keys.
@@ -53,29 +46,19 @@ pub fn validator_by_cons_addr(cons: &[u8]) -> Vec<u8> {
 /// `GetLastValidatorPowerKey`.
 #[must_use]
 pub fn last_validator_power(op: &[u8]) -> Vec<u8> {
-    cat(LAST_VALIDATOR_POWER, &[&lp(op)])
+    staking::last_validator_power(&lp(op))
 }
 
 /// `GetValidatorsByPowerIndexKey`.
 #[must_use]
 pub fn power_index(consensus_power: i64, op: &[u8]) -> Vec<u8> {
-    let inv: Vec<u8> = op.iter().map(|b| !b).collect();
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "mirrors Go's uint64(consensusPower) in the key"
-    )]
-    let power = (consensus_power as u64).to_be_bytes();
-    cat(VALIDATORS_BY_POWER_INDEX, &[&power, &lp(&inv)])
+    staking::power_index(consensus_power, &lp(op))
 }
 
 /// `ParseValidatorPowerRankKey`.
 #[must_use]
 pub fn parse_power_index(key: &[u8]) -> Vec<u8> {
-    key.get(10..)
-        .unwrap_or_default()
-        .iter()
-        .map(|b| !b)
-        .collect()
+    staking::operator_from_power_index(key)
 }
 
 /// Strips `prefix || len` from a `prefix || len || addr` key.
@@ -96,6 +79,12 @@ pub fn delegation(del: &[u8], val: &[u8]) -> Vec<u8> {
     staking::delegation(&lp(del), &lp(val))
 }
 
+/// Keys to update in primary, then reverse-index order.
+#[must_use]
+pub fn delegation_keys(layout: StoreLayout, del: &[u8], val: &[u8]) -> staking::DelegationKeys {
+    staking::delegation_keys(layout, &lp(del), &lp(val))
+}
+
 /// `GetDelegationsByValPrefixKey`.
 #[must_use]
 pub fn delegations_by_val(val: &[u8]) -> Vec<u8> {
@@ -105,7 +94,7 @@ pub fn delegations_by_val(val: &[u8]) -> Vec<u8> {
 /// `GetDelegationsByValKey`.
 #[must_use]
 pub fn delegation_by_val(val: &[u8], del: &[u8]) -> Vec<u8> {
-    cat(DELEGATION_BY_VAL_INDEX, &[&lp(val), del])
+    staking::delegation_by_validator(&lp(val), del)
 }
 
 /// `ParseDelegationsByValKey`: `(val, del)`.
