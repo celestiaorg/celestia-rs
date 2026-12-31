@@ -1359,6 +1359,40 @@ mod delay_tests {
         (ms, sdk::Header::default())
     }
 
+    /// Go `pruneOldestConsensusState` panics with an `errorsmod.Wrapf`
+    /// error when an iteration key has no consensus state.
+    #[test]
+    fn pruning_a_missing_consensus_state_panics_with_go_s_frame() {
+        for (version, module) in [
+            (5, "cosmos/ibc-go/v8@v8.7.0"),
+            (9, "celestiaorg/ibc-go/v8@v8.7.2"),
+            (11, "celestiaorg/ibc-go/v8@v8.7.2"),
+            (12, "celestiaorg/ibc-go/v8@v8.8.0-celestia"),
+        ] {
+            sdk::version::set_app_version(version);
+            let (mut ms, header) = context();
+            let mut ctx = Context::new(&mut ms, header, sdk::ExecMode::Finalize);
+            let height = Height {
+                revision_number: 1,
+                revision_height: 5,
+            };
+            let key = ckey("07-tendermint-0", &iteration_key(&height));
+            ctx.set(crate::STORE_KEY, key, consensus_state_key(&height))
+                .expect("set the iteration key");
+            let e =
+                prune_oldest_consensus_state(&mut ctx, "07-tendermint-0", &ClientState::default())
+                    .expect_err("no consensus state");
+            assert!(e.is_panic());
+            assert_eq!(
+                e.log,
+                format!(
+                    "failed to retrieve consensus state at height: 1-5: consensus state not found [{module}/modules/light-clients/07-tendermint/update.go:186]"
+                )
+            );
+        }
+        sdk::version::set_app_version(0);
+    }
+
     #[test]
     fn block_delay_error_includes_both_heights_like_go() {
         let mut ms = sdk::MultiStore::new();

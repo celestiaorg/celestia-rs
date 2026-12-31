@@ -611,14 +611,15 @@ mod tests {
 
     /// `StakeAuthorization.MsgTypeURL` panics with `normalizeAuthzType`'s
     /// wrapped error; gov's `PANICKED: %v` prints its frame in the
-    /// executing release's cosmos-sdk (deliver-diff `v9-upgrade` seed 8513).
+    /// executing release's cosmos-sdk (deliver-diff `v9-upgrade` seed 8513;
+    /// recorded from celestia-app v9.0.8, v10.6.0 and v11.0.3).
     #[test]
     fn unknown_stake_type_panics_with_go_s_frame() {
         let a = Authorization::Stake(staking::StakeAuthorization {
             authorization_type: 5,
             ..Default::default()
         });
-        for (v, sdk) in [(9, "v0.52.8"), (10, "v0.52.12")] {
+        for (v, sdk) in [(9, "v0.52.8"), (10, "v0.52.12"), (11, "v0.52.19")] {
             sdk::version::set_app_version(v);
             let e = a.msg_type_url().unwrap_err();
             assert!(e.is_panic());
