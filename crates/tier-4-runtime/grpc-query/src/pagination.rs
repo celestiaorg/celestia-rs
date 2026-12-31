@@ -536,6 +536,7 @@ mod tests {
         ms
     }
 
+    /// A page by offset has its entries, the next key and the total.
     #[test]
     fn paginate_offset_limit_total() {
         let mut ms = setup(5);
@@ -557,6 +558,7 @@ mod tests {
         assert_eq!(r.total, 5);
     }
 
+    /// A reverse page starts at its key and goes back.
     #[test]
     fn paginate_reverse_key() {
         let mut ms = setup(5);
@@ -608,6 +610,7 @@ mod tests {
         assert_eq!(got, vec![2, 1, 0]);
     }
 
+    /// The sum of the offset and the limit wraps as in Go.
     #[test]
     fn the_end_of_a_page_wraps_like_uint64() {
         let mut ms = setup(3);
@@ -649,6 +652,7 @@ mod tests {
         }
     }
 
+    /// An offset after the last entry gives an empty page.
     #[test]
     fn collection_offset_past_end() {
         let mut ms = setup(3);
