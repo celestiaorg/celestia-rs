@@ -213,6 +213,24 @@ upgrade_run() { # <seed> <flags...>
     "$ROOT/crates/fuzz-diff/deliver-diff.sh" v9-upgrade "$BLOCKS" 6 "$s"
 }
 
+# An upgrade shard fails when fewer than half of its runs did what the late
+# phase is for: schedule an upgrade that does not raise the app version, and
+# keep it pending after its height. One run can miss it (for example when a
+# proposal raises the minimum gas price and the first upgrade never comes).
+late_phase_gate() {
+  local total=0 reached=0 out
+  [ "$BLOCKS" -ge 200 ] || return 0
+  for out in "$FINDINGS"/upgrade-*.out; do
+    [ -e "$out" ] || continue
+    total=$((total + 1))
+    if grep -aq '^UPGRADE late phase: .* pending for [1-9]' "$out"; then
+      reached=$((reached + 1))
+    fi
+  done
+  echo "late phase: $reached of $total upgrade runs held a non-raising upgrade pending"
+  [ $((reached * 2)) -ge "$total" ]
+}
+
 case $JOB in
 regressions)
   # Pinned deliver findings (crates/fuzz-diff/deliver-regressions.txt).
@@ -397,6 +415,11 @@ campaign-*of*)
   if [ "$SKIPPED" -ne 0 ]; then
     FAILED=1
     echo "INCOMPLETE campaign: $SKIPPED required runs skipped" | tee -a "$SUMMARY"
+  fi
+  ;;
+upgrade-*of*)
+  if [ -z "${DRY_RUN:-}" ]; then
+    late_phase_gate | tee -a "$SUMMARY" || FAILED=1
   fi
   ;;
 esac

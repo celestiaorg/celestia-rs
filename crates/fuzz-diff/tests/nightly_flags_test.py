@@ -69,6 +69,34 @@ class NightlyFlagsTest(unittest.TestCase):
         })
 
 
+    def late_phase_gate(self, blocks_per_run, blocks="300"):
+        """The gate's exit code for runs whose late phase held the pending
+        upgrade for these numbers of blocks (None: the run printed none)."""
+        source = (Path(__file__).resolve().parents[1] / "nightly.sh").read_text()
+        match = re.search(r"^late_phase_gate\(\) \{\n.*?^\}", source, re.M | re.S)
+        self.assertIsNotNone(match, "missing late_phase_gate function")
+        with tempfile.TemporaryDirectory() as folder:
+            for i, n in enumerate(blocks_per_run):
+                line = "" if n is None else (
+                    "UPGRADE late phase: non-raising upgrade pending for "
+                    f"{n} blocks after its height\n")
+                (Path(folder) / f"upgrade-s{i}-IBC.out").write_text("PHASE x\n" + line)
+            return subprocess.run(
+                ["bash", "-uo", "pipefail", "-c",
+                 match.group() + "\nlate_phase_gate"],
+                env={**os.environ, "FINDINGS": folder, "BLOCKS": blocks},
+                capture_output=True, text=True,
+            ).returncode
+
+    def test_upgrade_shard_fails_when_most_runs_miss_the_late_phase(self):
+        self.assertEqual(self.late_phase_gate([200, 180, 0]), 0)
+        self.assertEqual(self.late_phase_gate([200, None]), 0)
+        self.assertEqual(self.late_phase_gate([200, 0, None]), 1)
+        self.assertEqual(self.late_phase_gate([0]), 1)
+        # No run, or runs too short to get there: nothing to check.
+        self.assertEqual(self.late_phase_gate([]), 0)
+        self.assertEqual(self.late_phase_gate([0], blocks="100"), 0)
+
     def dry_runs(self, job, seed):
         script = Path(__file__).resolve().parents[1] / "nightly.sh"
         with tempfile.TemporaryDirectory() as folder:

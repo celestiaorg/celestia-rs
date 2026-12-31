@@ -133,6 +133,9 @@ const V9_ROUTERS: &[(u32, &str)] = &[
     ),
 ];
 
+/// Blocks at app version 10 before the late phase.
+const LATE_AFTER_BLOCKS: i64 = 40;
+
 /// State of the upgrade driver.
 #[derive(Default)]
 #[expect(
@@ -162,11 +165,21 @@ pub(super) struct Upgrade {
     pub routers: usize,
     /// Late at v10: the fuzz validators hold the power (see `txs`).
     pub late: bool,
-    pub late_delegated: bool,
     /// The fuzz validator that takes the power.
-    pub late_val: usize,
-    /// The bonded validators' operators and stored signals (late phase).
+    pub late_val: Option<usize>,
+    /// Blocks in which the driver moved stake to it.
+    pub late_moves: usize,
+    /// The bonded validators' operators, by descending power, with their
+    /// stored signals (late phase).
     pub bonded: Vec<(String, u64)>,
+    /// The fuzz accounts' delegations to them (late phase).
+    pub stakes: Vec<Stake>,
+    /// The fuzz accounts' utia balances (late phase).
+    pub balances_utia: Vec<u128>,
+    /// The pending upgrade of the late phase: (app version, height).
+    pub late_upgrade: Option<(u64, i64)>,
+    /// Blocks after that height with the upgrade still pending.
+    pub late_stuck_blocks: u64,
     /// Notable results (signal / try-upgrade / boundary txs).
     pub log: Vec<String>,
     /// Proposal ids seen at app version 9.
@@ -177,24 +190,117 @@ pub(super) struct Upgrade {
     pub built: BTreeMap<String, u64>,
 }
 
-/// The fuzz validator that takes over the power late at v10, from the
-/// bonded ones and their stored signals: never one whose signal is above
-/// 10. That signal would reach the quorum with the power, before a new one
-/// replaces it, and the v10 binary halts at a v11 upgrade.
-fn late_candidate(bonded: &[(usize, u64)]) -> Option<usize> {
-    bonded
-        .iter()
-        .rev()
-        .find(|(_, signal)| *signal <= 10)
-        .map(|(i, _)| *i)
+/// The fuzz validator that no evidence names: a double sign tombstones a
+/// validator for good, and the late phase needs one that can be bonded.
+const SPARED_VALIDATOR: usize = 3;
+
+/// The consensus key of account `i`'s validator.
+fn consensus_key(i: usize) -> [u8; 32] {
+    hash::sha256(format!("upgrade validator {i}").as_bytes())
 }
 
-/// The bonded validators with the version each one signals (0: none).
-fn bonded_signals(rust: &mut app::App) -> anyhow::Result<Vec<(String, u64)>> {
-    let bonded = bonded_validators(rust);
+/// Whether `address` is the consensus address of [`SPARED_VALIDATOR`].
+pub(super) fn spared_from_evidence(address: &[u8]) -> bool {
+    hash::sha256(&consensus_key(SPARED_VALIDATOR)).starts_with(address) && address.len() == 20
+}
+
+/// Account `i` creates a validator with a small stake. The commission's
+/// rate and maximum rate have 18 decimals.
+fn create_validator(gn: &Gen, i: usize, rate: &str, max_rate: &str) -> Any {
+    use celestia_proto::cosmos::staking::v1beta1 as st;
+    Any::pack(&st::MsgCreateValidator {
+        description: Some(st::Description {
+            moniker: format!("upg{i}"),
+            ..Default::default()
+        }),
+        commission: Some(st::CommissionRates {
+            rate: rate.into(),
+            max_rate: max_rate.into(),
+            max_change_rate: "10000000000000000".into(),
+        }),
+        min_self_delegation: "1".into(),
+        #[expect(
+            deprecated,
+            reason = "delegator_address is deprecated; Go still decodes it"
+        )]
+        delegator_address: String::new(),
+        validator_address: gn.accts[i].val.clone(),
+        pubkey: Some(Any::pack(
+            &celestia_proto::cosmos::crypto::ed25519::PubKey {
+                key: consensus_key(i).to_vec(),
+            },
+        )),
+        value: Some(Coin {
+            denom: "utia".into(),
+            amount: (1_000_000_000u64 * (1 + i as u64)).to_string(),
+        }),
+    })
+}
+
+/// A delegation of a fuzz account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Stake {
+    /// The delegator (an index into `gn.accts`).
+    pub delegator: usize,
+    /// The validator's operator address.
+    pub validator: String,
+    pub amount_utia: u128,
+}
+
+/// The tokens of one unit of consensus power: less does not count.
+const POWER_REDUCTION_UTIA: u128 = 1_000_000;
+
+/// Accounts keep at least half of this for fees and other messages.
+const MIN_LIQUID_UTIA: u128 = 20_000_000_000_000;
+
+/// The fuzz validator that takes over the power late at v10, from the
+/// bonded ones (by descending power) and their stored signals: the current
+/// one while it is bonded, otherwise the strongest. None while any of them
+/// signals above 10: moving the stake (also away from the others) could
+/// bring that signal to the quorum, and the v10 binary halts at a v11
+/// upgrade.
+fn late_target(bonded: &[(usize, u64)], current: Option<usize>) -> Option<usize> {
+    if bonded.iter().any(|(_, signal)| *signal > 10) {
+        return None;
+    }
+    current
+        .filter(|c| bonded.iter().any(|(i, _)| i == c))
+        .or_else(|| bonded.first().map(|(i, _)| *i))
+}
+
+/// The message that takes `stake` away from its validator, towards
+/// `target`. A redelegation moves it at once, but the SDK refuses one from
+/// a validator that itself received a redelegation of the same delegator;
+/// every second round undelegates what is left. That also raises the
+/// target's share.
+fn move_stake(stake: &Stake, delegator: &str, target: &str, round: usize) -> Any {
+    use celestia_proto::cosmos::staking::v1beta1 as st;
+    let amount = Some(Coin {
+        denom: "utia".into(),
+        amount: stake.amount_utia.to_string(),
+    });
+    if round.is_multiple_of(2) {
+        Any::pack(&st::MsgBeginRedelegate {
+            delegator_address: delegator.to_owned(),
+            validator_src_address: stake.validator.clone(),
+            validator_dst_address: target.to_owned(),
+            amount,
+        })
+    } else {
+        Any::pack(&st::MsgUndelegate {
+            delegator_address: delegator.to_owned(),
+            validator_address: stake.validator.clone(),
+            amount,
+        })
+    }
+}
+
+/// The bonded validators, by descending power, with the version each one
+/// signals (0: none).
+fn bonded_signals(rust: &app::App) -> anyhow::Result<Vec<(String, u64)>> {
     let mut query = rust.create_query_context(0, false)?;
     let mut ctx = query.context();
-    bonded
+    super::bonded_validators_from_context(&mut ctx)?
         .into_iter()
         .map(|val| {
             let addr = sdk::address::val_from_bech32(&val)?;
@@ -204,6 +310,37 @@ fn bonded_signals(rust: &mut app::App) -> anyhow::Result<Vec<(String, u64)>> {
             Ok((val, signal))
         })
         .collect()
+}
+
+/// The fuzz accounts' delegations to the `bonded` validators.
+fn fuzz_stakes(gn: &Gen, rust: &mut app::App, bonded: &[(String, u64)]) -> Vec<Stake> {
+    use celestia_proto::cosmos::staking::v1beta1 as st;
+    let mut stakes = Vec::new();
+    for (delegator, acct) in gn.accts.iter().enumerate().take(ACCOUNTS) {
+        let response = super::query_app::<st::QueryDelegatorDelegationsResponse>(
+            rust,
+            "/cosmos.staking.v1beta1.Query/DelegatorDelegations",
+            &st::QueryDelegatorDelegationsRequest {
+                delegator_addr: acct.acc.clone(),
+                pagination: None,
+            },
+        );
+        for d in response.into_iter().flat_map(|r| r.delegation_responses) {
+            let (Some(delegation), Some(balance)) = (d.delegation, d.balance) else {
+                continue;
+            };
+            let amount_utia = balance.amount.parse().unwrap_or(0);
+            let validator = delegation.validator_address;
+            if amount_utia >= POWER_REDUCTION_UTIA && bonded.iter().any(|(v, _)| *v == validator) {
+                stakes.push(Stake {
+                    delegator,
+                    validator,
+                    amount_utia,
+                });
+            }
+        }
+    }
+    stakes
 }
 
 fn random_account(gn: &mut Gen, reserve_hl: bool) -> usize {
@@ -290,35 +427,7 @@ impl Upgrade {
         // Setup at v9: fuzz validators (a minority of the power).
         if !v10 && b < 4 {
             let i = b;
-            let msg = Any::pack(
-                &celestia_proto::cosmos::staking::v1beta1::MsgCreateValidator {
-                    description: Some(celestia_proto::cosmos::staking::v1beta1::Description {
-                        moniker: format!("upg{i}"),
-                        ..Default::default()
-                    }),
-                    commission: Some(celestia_proto::cosmos::staking::v1beta1::CommissionRates {
-                        rate: "100000000000000000".into(),
-                        max_rate: "200000000000000000".into(),
-                        max_change_rate: "10000000000000000".into(),
-                    }),
-                    min_self_delegation: "1".into(),
-                    #[expect(
-                        deprecated,
-                        reason = "delegator_address is deprecated; Go still decodes it"
-                    )]
-                    delegator_address: String::new(),
-                    validator_address: gn.accts[i].val.clone(),
-                    pubkey: Some(Any::pack(
-                        &celestia_proto::cosmos::crypto::ed25519::PubKey {
-                            key: hash::sha256(format!("upgrade validator {i}").as_bytes()).to_vec(),
-                        },
-                    )),
-                    value: Some(Coin {
-                        denom: "utia".into(),
-                        amount: (1_000_000_000u64 * (1 + i as u64)).to_string(),
-                    }),
-                },
-            );
+            let msg = create_validator(gn, i, "100000000000000000", "200000000000000000");
             self.push(gn, &mut out, i, vec![msg], 400_000);
         }
         // An account at the fibre module address before the upgrade (v9
@@ -359,64 +468,45 @@ impl Upgrade {
         // EndBlocker never applies, and the signal module stays pending
         // for good (security.md, open items). No signal above 10 from then
         // on (a v11 quorum would halt both apps).
-        self.late = self.v10_from.is_some_and(|h| height >= h + 40);
+        let was_late = self.late;
+        self.late = self
+            .v10_from
+            .is_some_and(|h| height >= h + LATE_AFTER_BLOCKS);
         let vals = Self::fuzz_validators(gn);
-        let bonded: Vec<(usize, u64)> = vals
+        let bonded: Vec<(usize, u64)> = self
+            .bonded
             .iter()
-            .filter_map(|&i| {
-                let (_, signal) = self.bonded.iter().find(|(v, _)| *v == gn.accts[i].val)?;
+            .filter_map(|(v, signal)| {
+                let i = vals.iter().copied().find(|&i| gn.accts[i].val == *v)?;
                 Some((i, *signal))
             })
             .collect();
-        if self.late && !self.late_delegated {
+        if self.late && !was_late {
             // The generator's own signals (any version) stop.
             let signal = "celestia.signal.v1.MsgSignalVersion";
             gn.types.retain(|md| md.full_name() != signal);
             gn.scenario_msgs.retain(|a| !a.type_url.ends_with(signal));
         }
-        if self.late
-            && !self.late_delegated
-            && let Some(late_val) = late_candidate(&bonded)
-        {
-            self.late_val = late_val;
-            self.late_delegated = true;
-            // The bootstrap stake moves from the scenario's validator.
-            let val0 = gn.validators.first().cloned().unwrap_or_default();
-            for i in (0..ACCOUNTS - 1).filter(|&i| i != HL_ACCT) {
-                use celestia_proto::cosmos::staking::v1beta1 as st;
-                let coin = |n: &str| {
-                    Some(Coin {
-                        denom: "utia".into(),
-                        amount: n.into(),
-                    })
-                };
-                let msgs = vec![
-                    Any::pack(&st::MsgUndelegate {
-                        delegator_address: gn.accts[i].acc.clone(),
-                        validator_address: val0.clone(),
-                        amount: coin("100000000000000"),
-                    }),
-                    Any::pack(&st::MsgDelegate {
-                        delegator_address: gn.accts[i].acc.clone(),
-                        validator_address: gn.accts[self.late_val].val.clone(),
-                        amount: coin("450000000000000"),
-                    }),
-                ];
-                self.push(gn, &mut out, i, msgs, 1_000_000);
+        if self.late && self.late_upgrade.is_none() {
+            self.late_val = late_target(&bonded, self.late_val);
+            self.move_stakes(gn, &mut out);
+            if bonded.is_empty() {
+                self.bond_a_validator(gn, &mut out, &vals);
+            }
+            // Replace the signals that keep the stake from moving.
+            for (i, _) in bonded.iter().filter(|(_, signal)| *signal > 10) {
+                let msg = Any::pack(&signal::MsgSignalVersion {
+                    validator_address: gn.accts[*i].val.clone(),
+                    version: 10,
+                });
+                self.push(gn, &mut out, *i, vec![msg], 200_000);
             }
         }
         // Validator signals: the fuzz validators (any version, mostly 10).
         if !vals.is_empty() && (gn.m.rng.one_in(3) || near || self.late) {
-            let i = if self.late_delegated && vals.contains(&self.late_val) {
-                self.late_val
-            } else if self.late
-                && let Some((i, _)) = bonded.last()
-            {
-                // Every bonded one signals above 10: replace this signal,
-                // so that the power can move in the next block.
-                *i
-            } else {
-                vals[gn.m.rng.below(vals.len())]
+            let i = match self.late_val {
+                Some(i) if self.late => i,
+                _ => vals[gn.m.rng.below(vals.len())],
             };
             let version = if self.late {
                 [10, 10, 10, 9][gn.m.rng.below(4)]
@@ -573,6 +663,63 @@ impl Upgrade {
             self.boundary_tx(gn, &mut out, hl_token);
         }
         out
+    }
+
+    /// Every fuzz validator can be jailed before the late phase (they miss
+    /// blocks). Unjails them, which fails until their jail time ends, and
+    /// always for one that evidence tombstoned.
+    /// An account without a validator also creates one: this fails where a
+    /// proposal raised `min_commission_rate` above v10's maximum of 60%.
+    fn bond_a_validator(&mut self, gn: &mut Gen, out: &mut Vec<Vec<u8>>, vals: &[usize]) {
+        for &i in vals {
+            let msg = Any::pack(&celestia_proto::cosmos::slashing::v1beta1::MsgUnjail {
+                validator_addr: gn.accts[i].val.clone(),
+            });
+            self.push(gn, out, i, vec![msg], 300_000);
+        }
+        let fresh = (0..ACCOUNTS - 1).find(|i| *i != HL_ACCT && !vals.contains(i));
+        if let Some(i) = fresh {
+            let max = "600000000000000000";
+            let msg = create_validator(gn, i, max, max);
+            self.push(gn, out, i, vec![msg], 400_000);
+        }
+    }
+
+    /// Moves the fuzz accounts' stake to `late_val`, one tx per delegation,
+    /// and delegates half of their liquid tokens to it (the stake of the
+    /// scenario's own accounts cannot move, so the fuzz stake alone can be
+    /// just below the quorum). Earlier blocks spread the stake, and any of
+    /// these txs can fail, so this repeats with what is left until the
+    /// upgrade is pending.
+    fn move_stakes(&mut self, gn: &mut Gen, out: &mut Vec<Vec<u8>>) {
+        let Some(target) = self.late_val.map(|i| gn.accts[i].val.clone()) else {
+            return;
+        };
+        let round = self.late_moves;
+        self.late_moves += 1;
+        for (i, balance_utia) in std::mem::take(&mut self.balances_utia)
+            .into_iter()
+            .enumerate()
+        {
+            if balance_utia >= MIN_LIQUID_UTIA {
+                let msg = Any::pack(&celestia_proto::cosmos::staking::v1beta1::MsgDelegate {
+                    delegator_address: gn.accts[i].acc.clone(),
+                    validator_address: target.clone(),
+                    amount: Some(Coin {
+                        denom: "utia".into(),
+                        amount: (balance_utia / 2).to_string(),
+                    }),
+                });
+                self.push(gn, out, i, vec![msg], 1_000_000);
+            }
+        }
+        for stake in std::mem::take(&mut self.stakes) {
+            if stake.validator != target {
+                let delegator = gn.accts[stake.delegator].acc.clone();
+                let msg = move_stake(&stake, &delegator, &target, round);
+                self.push(gn, out, stake.delegator, vec![msg], 1_000_000);
+            }
+        }
     }
 
     /// v9 setup of generated block `b`: authz grants (incl. for v10-only
@@ -1003,7 +1150,11 @@ impl Upgrade {
         }
         for (t, r) in txs.iter().zip(results) {
             let urls = type_urls(gn.app_version, t);
-            if urls.iter().any(|u| u.contains("signal.v1.")) || self.held.contains(t) {
+            let staking = self.late
+                && urls
+                    .iter()
+                    .any(|u| u.starts_with("/cosmos.staking.") || u.ends_with(".MsgUnjail"));
+            if staking || urls.iter().any(|u| u.contains("signal.v1.")) || self.held.contains(t) {
                 // The signalled versions (and by which validator).
                 let signals: Vec<String> = txdecode::decode_for(gn.app_version, t)
                     .map(|tx| {
@@ -1059,9 +1210,22 @@ impl Upgrade {
     }
 
     /// After `Commit`: the pending upgrade from the signal module.
-    pub fn after_commit(&mut self, rust: &mut app::App, height: i64) -> anyhow::Result<()> {
-        if self.v10_from.is_some_and(|h| height + 1 >= h + 40) && !self.late_delegated {
+    pub fn after_commit(
+        &mut self,
+        gn: &Gen,
+        rust: &mut app::App,
+        height: i64,
+    ) -> anyhow::Result<()> {
+        let next_is_late = self
+            .v10_from
+            .is_some_and(|h| height + 1 >= h + LATE_AFTER_BLOCKS);
+        if next_is_late && self.late_upgrade.is_none() {
             self.bonded = bonded_signals(rust)?;
+            self.stakes = fuzz_stakes(gn, rust, &self.bonded);
+            self.balances_utia = gn.accts[..ACCOUNTS]
+                .iter()
+                .map(|a| super::account_balance_readonly(rust, &a.acc))
+                .collect::<anyhow::Result<_>>()?;
         }
         if self.late {
             let mut data = Vec::new();
@@ -1085,7 +1249,8 @@ impl Upgrade {
                 ));
             }
         }
-        if self.upgrade_height.is_some() {
+        // Between the first upgrade and the late phase nothing is pending.
+        if self.upgrade_height.is_some() && !self.late {
             return Ok(());
         }
         let r = rust.query(&abci::RequestQuery {
@@ -1098,7 +1263,15 @@ impl Upgrade {
             r.value.as_slice(),
         ) && let Some(u) = u.upgrade
         {
-            self.upgrade_height = Some(u.upgrade_height);
+            if self.late {
+                let upgrade = (u.app_version, u.upgrade_height);
+                self.late_stuck_blocks += u64::from(height > u.upgrade_height);
+                if self.late_upgrade.replace(upgrade) == Some(upgrade) {
+                    return Ok(());
+                }
+            } else {
+                self.upgrade_height = Some(u.upgrade_height);
+            }
             self.log.push(format!(
                 "h={height} upgrade pending: app version {} at height {}",
                 u.app_version, u.upgrade_height
@@ -1271,10 +1444,49 @@ mod tests {
     /// Nightly fuzz-exec 122 (`upgrade-s122103`): the power moved to a
     /// validator that still signalled 11, and Go v10.6.0 halted.
     #[test]
-    fn late_power_never_moves_to_a_signal_above_10() {
-        assert_eq!(late_candidate(&[]), None);
-        assert_eq!(late_candidate(&[(0, 11), (1, 12)]), None);
-        assert_eq!(late_candidate(&[(0, 10), (2, 11)]), Some(0));
-        assert_eq!(late_candidate(&[(0, 10), (1, 0), (2, 9)]), Some(2));
+    fn late_power_never_moves_while_a_signal_is_above_10() {
+        assert_eq!(late_target(&[], None), None);
+        assert_eq!(late_target(&[(0, 11), (1, 12)], None), None);
+        assert_eq!(late_target(&[(0, 10), (2, 11)], Some(0)), None);
+    }
+
+    /// Switching targets would need a second redelegation of the same stake,
+    /// which the SDK refuses.
+    #[test]
+    fn late_power_moves_to_one_bonded_validator() {
+        // The strongest first, then the same one while it is bonded.
+        assert_eq!(late_target(&[(3, 0), (1, 10)], None), Some(3));
+        assert_eq!(late_target(&[(3, 0), (1, 10)], Some(1)), Some(1));
+        assert_eq!(late_target(&[(3, 0), (1, 10)], Some(2)), Some(3));
+    }
+
+    /// A tombstoned validator can never be bonded again.
+    #[test]
+    fn one_validator_is_spared_from_evidence() {
+        let address = |i| hash::sha256(&consensus_key(i))[..20].to_vec();
+        assert!(spared_from_evidence(&address(SPARED_VALIDATOR)));
+        assert!(!spared_from_evidence(&address(0)));
+        assert!(!spared_from_evidence(&[]));
+    }
+
+    /// The SDK refuses to redelegate stake it redelegated before.
+    #[test]
+    fn stake_that_cannot_be_redelegated_is_undelegated() {
+        let stake = Stake {
+            delegator: 4,
+            validator: "from".into(),
+            amount_utia: 99_999_997_459_997,
+        };
+        let urls: Vec<String> = (0..3)
+            .map(|round| move_stake(&stake, "me", "to", round).type_url)
+            .collect();
+        assert_eq!(
+            urls,
+            [
+                "/cosmos.staking.v1beta1.MsgBeginRedelegate",
+                "/cosmos.staking.v1beta1.MsgUndelegate",
+                "/cosmos.staking.v1beta1.MsgBeginRedelegate",
+            ]
+        );
     }
 }

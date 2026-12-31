@@ -816,8 +816,12 @@ short, non-hex, `0X`, non-ASCII) and transferred over at v10; around `H`
 fibre escrow / withdrawal, valaddr hosts, `MsgCreateNativeSyntheticToken`
 (direct and proposed), `MsgForward` with and without fields 7/8, `MsgExec`
 of the v9 grants, fees paid by the v9 allowances; every generated tx is
-also proposed unfiltered at `H..H+2`; late at v10 the fuzz validators take
-5/6 of the power and signal 10 / 9. `DELIVER_HL`, `DELIVER_IBC` (packets
+also proposed unfiltered at `H..H+2`; from 40 blocks after `H` one fuzz
+validator takes 5/6 of the power and signals 10 / 9 until a non-raising
+upgrade is pending, which then stays pending for the rest of the run. The
+driver moves the stake where it is at that time and repeats, evidence spares
+one fuzz validator, and jailed ones are unjailed. A nightly `upgrade-*` shard
+fails if fewer than half of its runs get there. `DELIVER_HL`, `DELIVER_IBC` (packets
 in flight across the switch), `DELIVER_WIRE` and `DELIVER_SWEEP` combine
 with it. When a signed Hyperlane ISM is selected, the driver first completes
 both collateral and synthetic incoming paths at v9 using its reserved account,
