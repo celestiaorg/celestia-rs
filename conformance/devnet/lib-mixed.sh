@@ -2,6 +2,7 @@
 # double-sign-evidence.sh). Expects ROOT, OFF, RS, W and FAIL.
 
 PIDS=()
+RS_EXTRA_BY_PID=()
 cleanup() {
   for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
   wait 2>/dev/null || true
@@ -82,21 +83,25 @@ start_node() { # <dir> <i>
   fi
   echo $! > "$h/pid"
   PIDS+=($!)
+  # A retry belongs to this launch, even when two networks reuse an index.
+  RS_EXTRA_BY_PID[$!]=${RS_EXTRA:-}
 }
 
 # Ports above 32767 can be taken as ephemeral source ports by the other
 # nodes' outbound dials before a node binds them; restart nodes that died
 # on "address already in use".
 ensure_up() { # <dir> <i>...
-  local d=$1 i t
+  local d=$1 i t pid
   shift
   for t in 1 2 3 4 5; do
     sleep 8
     local again=0
     for i in "$@"; do
-      if ! kill -0 "$(cat "$d/n$i/pid")" 2>/dev/null && grep -qi "address already in use" "$d/n$i/node.log"; then
+      pid=$(cat "$d/n$i/pid")
+      [[ $pid =~ ^[0-9]+$ ]] || return 1
+      if ! kill -0 "$pid" 2>/dev/null && grep -qi "address already in use" "$d/n$i/node.log"; then
         echo "node $i lost a port race; restarting"
-        start_node "$d" "$i"
+        RS_EXTRA="${RS_EXTRA_BY_PID[$pid]:-}" start_node "$d" "$i"
         again=1
       fi
     done
