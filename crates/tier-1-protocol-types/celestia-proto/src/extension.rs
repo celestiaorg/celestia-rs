@@ -9,6 +9,8 @@
 //! A registered message is decoded like one that has only a gogoproto Go
 //! type, which chain modules outside the Cosmos SDK normally have.
 
+mod decode;
+
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
@@ -121,7 +123,7 @@ impl Extension {
     /// message that is not registered.
     pub(crate) fn check(&self, type_url: &str, value: &[u8]) -> Option<Result<(), String>> {
         let descriptor = self.descriptor(type_url)?;
-        let decoded = DynamicMessage::decode(descriptor, value);
+        let decoded = decode::decode(descriptor, value);
         Some(decoded.map(|_| ()).map_err(|e| e.to_string()))
     }
 
@@ -135,7 +137,7 @@ impl Extension {
             return None;
         }
         let descriptor = self.descriptor(type_url)?;
-        Some(DynamicMessage::decode(descriptor, value).map(|message| {
+        Some(decode::decode(descriptor, value).map(|message| {
             let mut signers = vec![];
             read_signers(&message, &self.signer, SIGNER_DEPTH_MAX, &mut signers);
             signers

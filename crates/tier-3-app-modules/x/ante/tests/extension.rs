@@ -34,6 +34,19 @@ message MsgCall {
 }
 
 message NotSent { string sender = 1; }
+
+message Node {
+  option (cosmos.msg.v1.signer) = "name";
+  Node next = 1;
+  string name = 2;
+}
+
+message MsgBatch {
+  option (cosmos.msg.v1.signer) = "lead";
+  option (cosmos.msg.v1.signer) = "others";
+  Node lead = 1;
+  repeated Node others = 2;
+}
 "#;
 
 /// The encoded descriptors of [`PROTO`] with `extra` at its end.
@@ -213,4 +226,72 @@ fn tables_agree_with_the_generated_ones() {
         }
     }
     assert!(compared > 1000, "{compared}");
+}
+
+// Encode nested fields from the leaf out so each byte is written once.
+fn nested(links: usize, leaf: &[u8]) -> Vec<u8> {
+    let mut reversed: Vec<u8> = leaf.iter().rev().copied().collect();
+    let mut prefix = Vec::new();
+    for _ in 0..links {
+        prefix.clear();
+        prost::encode_length_delimiter(reversed.len(), &mut prefix).unwrap();
+        reversed.extend(prefix.iter().rev());
+        reversed.push(10);
+    }
+    reversed.reverse();
+    reversed
+}
+
+/// Signer lookup accepts and validates registered payloads up to the Go limit.
+#[test]
+fn registered_payload_uses_the_dynamic_message_depth_budget() {
+    use celestia_proto::signers::{Signer, get_signers_go, unpack_check};
+    register("").unwrap();
+    let url = "/other.v1.Node";
+    let sender = x_auth::bech32(&[7; 20]).unwrap();
+    let mut field = Vec::new();
+    prost::encoding::string::encode(2, &sender, &mut field);
+    let mut value = nested(128, &[]);
+    value.extend_from_slice(&field);
+    let decoded =
+        txdecode::default_tx_decode(&tx(url, value)).unwrap_or_else(|e| panic!("{}", e.log));
+    assert_eq!(txview::signers(&decoded).unwrap(), [[7; 20]]);
+
+    // The Go decoder counts the root against the budget. The signer
+    // follows the nested payload, which still needs full validation.
+    let mut deepest = nested(9_999, &[]);
+    deepest.extend_from_slice(&field);
+    assert_eq!(
+        get_signers_go(url, &deepest).unwrap().unwrap(),
+        [Signer::Str(sender)]
+    );
+    assert!(unpack_check(url, &nested(10_000, &[])).is_err());
+    assert!(unpack_check(url, &nested(9_999, &[18, 1, 0xff])).is_err());
+    assert!(unpack_check(url, &nested(9_999, &[10, 1])).is_err());
+}
+
+/// The first signer spans two fields on the wire. The list follows it in option order.
+#[test]
+fn registered_signers_merge_messages_and_preserve_list_order() {
+    use celestia_proto::signers::{Signer, get_signers_go};
+    register("").unwrap();
+    let mut value = Vec::new();
+    let mut append = |tag, name: &str| {
+        let mut field = nested(2, &[]);
+        if !name.is_empty() {
+            prost::encoding::string::encode(2, &name.to_owned(), &mut field);
+        }
+        prost::encoding::bytes::encode(tag, &field, &mut value);
+    };
+    append(2, "first");
+    append(1, "lead");
+    append(1, "");
+    append(2, "last");
+    let signers = get_signers_go("/other.v1.MsgBatch", &value)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        signers,
+        ["lead", "first", "last"].map(|name| Signer::Str(name.into()))
+    );
 }
